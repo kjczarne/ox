@@ -3,7 +3,9 @@
 // file stays the source of truth and can still be edited by hand.
 
 import { createMemo, createSignal, For, type JSX, Match, onMount, Show, Switch } from "solid-js";
-import { runCommand, saveSettings } from "../actions";
+import { api, call } from "../api";
+import { openPath, runCommand, saveSettings } from "../actions";
+import type { McpStatus, TagRegistryInfo } from "../types";
 import { allPlugins, getPlugin, pluginEnabled, pluginSettings, type SettingSpec } from "../plugins";
 import { closeModal, config, openModal } from "../state";
 
@@ -218,6 +220,128 @@ function FilesSection() {
   );
 }
 
+function AgentsSection() {
+  const [st, setSt] = createSignal<McpStatus | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const [out, setOut] = createSignal<{ ok: boolean; text: string } | null>(null);
+  onMount(() => void api.mcpStatus().then(setSt).catch((e) => setOut({ ok: false, text: String(e?.message ?? e) })));
+  const install = async () => {
+    setBusy(true);
+    setOut(null);
+    try {
+      const r = await api.mcpInstall("local", "ox");
+      setOut({ ok: true, text: r.output || "Added." });
+    } catch (e) {
+      setOut({ ok: false, text: (e as Error).message });
+    }
+    setBusy(false);
+  };
+  const go = (id: string) => {
+    closeModal(false);
+    void runCommand(id);
+  };
+  return (
+    <>
+      <h2>Claude Code</h2>
+      <p class="settings-note">
+        Ox's MCP server lets Claude Code search and read your notes, see the note and selection you have open (with unsaved edits), open notes for you and write
+        notes, which appear here at once.
+      </p>
+      <Row name="MCP server" desc={st()?.url ? `Running while Ox is open (${st()!.url}). Claude Code connects through \`ox mcp\`.` : "Not running."}>
+        <span class="setting-status" classList={{ ok: !!st()?.url }}>
+          {st()?.url ? "On" : "Off"}
+        </span>
+      </Row>
+      <Row
+        name="Add Ox to Claude Code"
+        desc={st()?.claude ? "Registers Ox with Claude Code for this vault's folder (local scope), using the command below." : "Claude Code (claude) was not found. Install it, then run the command below."}
+      >
+        <button type="button" class="btn small" disabled={!st()?.claude || busy()} onClick={() => void install()}>
+          {busy() ? "Adding…" : "Add"}
+        </button>
+      </Row>
+      <div class="settings-code-row">
+        <code class="settings-code">{st()?.command ?? ""}</code>
+        <button type="button" class="btn small" onClick={() => void navigator.clipboard.writeText(st()?.command ?? "")}>
+          Copy
+        </button>
+      </div>
+      <Show when={out()}>
+        {(o) => <pre class="settings-output" classList={{ error: !o().ok }}>{o().text}</pre>}
+      </Show>
+      <Row name="Start Claude Code" desc="In a terminal beside your notes, in the vault folder (terminal:claude). Send the note and selection to it with terminal:send-context.">
+        <button type="button" class="btn small" onClick={() => go("terminal:claude")}>
+          Start
+        </button>
+      </Row>
+      <Show when={st()?.tools.length}>
+        <p class="settings-note">Tools: {st()!.tools.join(", ")}.</p>
+      </Show>
+    </>
+  );
+}
+
+function TagsSchemasSection() {
+  const [reg, setReg] = createSignal<TagRegistryInfo | null>(null);
+  const [schemas, setSchemas] = createSignal<{ schemas: { id: string; file: string; error: string | null }[]; errors: string[] } | null>(null);
+  onMount(() => {
+    void api.tagRegistry().then(setReg);
+    void call("schema.list").then(setSchemas);
+  });
+  const go = (id: string) => {
+    closeModal(false);
+    void runCommand(id);
+  };
+  const open = (path: string) => {
+    closeModal(false);
+    void openPath(path);
+  };
+  const dirs = () => config()?.schemas?.dirs?.join(", ") || ".ox/schemas";
+  return (
+    <>
+      <h2>Tags and schemas</h2>
+      <Row
+        name="Tag registry"
+        desc={
+          reg()?.present
+            ? `${reg()!.tags.length} tags in ${reg()!.path}. Completion offers them first; tags outside their namespaces get a warning.${reg()!.error ? ` Problem: ${reg()!.error}` : ""}`
+            : "None, so no tag warnings. Create .ox/tags.yaml from the tags you use, then add descriptions."
+        }
+      >
+        <button type="button" class="btn small" onClick={() => (reg()?.present ? open(reg()!.path) : go("tags:init-registry"))}>
+          {reg()?.present ? "Open" : "Create"}
+        </button>
+      </Row>
+      <Row
+        name="Schemas"
+        desc={`JSON Schema files (YAML or JSON) in ${dirs()}. A note uses one through \`kind: name\` in its frontmatter, or a [[schemas.rules]] folder or tag rule in .ox/config.toml.`}
+      >
+        <span class="setting-status">{schemas()?.schemas.length ?? 0}</span>
+      </Row>
+      <For each={schemas()?.schemas ?? []}>
+        {(s) => (
+          <div class="schema-row">
+            <code>{s.id}</code>
+            <span class="schema-file">{s.file}</span>
+            <Show when={s.error}>
+              <span class="schema-error">{s.error}</span>
+            </Show>
+            <button type="button" class="btn small" onClick={() => open(s.file)}>
+              Open
+            </button>
+          </div>
+        )}
+      </For>
+      <For each={schemas()?.errors ?? []}>{(e) => <div class="schema-error">{e}</div>}</For>
+      <Row name="Problems" desc="Every note's frontmatter, schema and tag problems, to jump to.">
+        <button type="button" class="btn small" onClick={() => go("problems:vault")}>
+          Show
+        </button>
+      </Row>
+    </>
+  );
+}
+
 function SettingsDialog(props: { initial?: string }) {
   const [section, setSection] = createSignal(props.initial ?? "editor");
   let body!: HTMLDivElement;
@@ -249,6 +373,8 @@ function SettingsDialog(props: { initial?: string }) {
         <div class="settings-nav-head">Options</div>
         <NavButton id="editor" label="Editor" />
         <NavButton id="plugins" label="Plugins" />
+        <NavButton id="tags" label="Tags and schemas" />
+        <NavButton id="agents" label="Claude Code" />
         <NavButton id="files" label="Files and hotkeys" />
         <Show when={options().length}>
           <div class="settings-nav-head">Plugin options</div>
@@ -265,6 +391,12 @@ function SettingsDialog(props: { initial?: string }) {
           </Match>
           <Match when={section() === "files"}>
             <FilesSection />
+          </Match>
+          <Match when={section() === "tags"}>
+            <TagsSchemasSection />
+          </Match>
+          <Match when={section() === "agents"}>
+            <AgentsSection />
           </Match>
           <Match when={section().startsWith("plugin:")}>
             <Show when={pluginEnabled(section().slice(7))} fallback={<p class="settings-note">This plugin is off. Turn it on under Plugins.</p>}>

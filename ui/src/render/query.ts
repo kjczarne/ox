@@ -80,6 +80,12 @@ html,body{margin:0;background:transparent;color:var(--text);font:13px/1.45 var(-
 .ox-error{color:var(--danger);white-space:pre-wrap;font:12px var(--font-mono)}</style>`;
 }
 
+/** Today in local time (toISOString would give the UTC date, a day off in the evening). */
+function localToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
 /** The `ox` object a VIEW script sees, then the script itself. */
@@ -94,7 +100,7 @@ window.ox = {
   rows: ${json(rows)},
   tasks: ${json(rows.filter((x) => x.task).map((x) => x.task))},
   this: ${json(r.this)},
-  today: ${json(new Date().toISOString().slice(0, 10))},
+  today: ${json(localToday())},
   root: document.getElementById("root"),
   open: (path, line) => __post({ action: "open", path, line }),
   toggle: (t) => __post({ action: "toggle", path: t.path, line: t.line, raw: t.raw }),

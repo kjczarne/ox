@@ -1,0 +1,1512 @@
+//! The MCP server (OX-36, OX-37): tools for agents such as Claude Code over the Model Context
+//! Protocol (JSON-RPC 2.0, tools only).
+//!
+//! - A running Ox (`ox serve` or the desktop app) serves MCP over HTTP on 127.0.0.1 with a
+//!   bearer token, and publishes the address in a private runtime file (see `instance`).
+//! - `ox mcp` speaks MCP over stdio, which is how Claude Code starts it. It forwards every
+//!   message to the running Ox for the vault, so tools see the open editor and writes go through
+//!   the same core. With no Ox running it answers from its own copy of the vault; the editor
+//!   tools then say that Ox is not open.
+//! - `ox mcp install` registers `ox mcp` with Claude Code (`claude mcp add`).
+//!
+//! The protocol is small enough to implement directly here: `initialize`, `ping`, `tools/list`
+//! and `tools/call`, over newline-delimited stdio or Streamable HTTP with JSON responses.
+
+use crate::index::FileKind;
+use crate::rpc;
+use crate::vault::{Error, Vault, is_hidden};
+use serde_json::{Value, json};
+use std::fmt::Write as _;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const EDITOR_TIMEOUT: Duration = Duration::from_secs(4);
+
+const INSTRUCTIONS: &str = "Ox is the user's Markdown and HTML notes editor. These tools read and write the notes \
+in one vault (an Obsidian-style folder). Paths are relative to the vault root, e.g. `Daily/2026-11-27.md`; \
+read_note and the other note tools also accept a note name as a wikilink would (`Alpha`). \
+get_active_note and get_selection return what the user has open in Ox right now, including unsaved edits. \
+Writes appear in Ox at once. To change an existing note, read it first and pass its hash as base_hash, \
+or use mode \"append\". Notes may have YAML frontmatter checked against schemas; validate reports problems.";
+
+// ---------------------------------------------------------------------------------------------
+// Tools
+
+fn tool(name: &str, title: &str, description: &str, schema: Value, read_only: bool) -> Value {
+    json!({
+        "name": name,
+        "title": title,
+        "description": description,
+        "inputSchema": schema,
+        "annotations": { "readOnlyHint": read_only, "openWorldHint": false },
+    })
+}
+
+pub fn tools() -> Vec<Value> {
+    let path = json!({ "type": "string", "description": "Vault-relative path (Projects/Alpha.md) or a note name as in a wikilink (Alpha)" });
+    vec![
+        tool(
+            "search",
+            "Search notes",
+            "Full-text search over the vault. Words match anywhere in words; quote a phrase for an exact match. Filters: tag:#name, path:Folder/, file:name, kind:html, field=value (frontmatter).",
+            json!({ "type": "object", "properties": { "query": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 30 } }, "required": ["query"] }),
+            true,
+        ),
+        tool(
+            "read_note",
+            "Read a note",
+            "The text of a note, with its hash (pass it to write_note as base_hash to change the note). Optionally a range of lines (1-based, inclusive).",
+            json!({ "type": "object", "properties": { "path": path, "start_line": { "type": "integer", "minimum": 1 }, "end_line": { "type": "integer", "minimum": 1 } }, "required": ["path"] }),
+            true,
+        ),
+        tool(
+            "list_notes",
+            "List notes",
+            "Notes in the vault, optionally in a folder, with a tag (including tags under it), or whose name matches a fuzzy query.",
+            json!({ "type": "object", "properties": { "folder": { "type": "string" }, "tag": { "type": "string" }, "name": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 2000, "default": 200 }, "offset": { "type": "integer", "minimum": 0, "default": 0 } } }),
+            true,
+        ),
+        tool(
+            "outline",
+            "Outline of a note",
+            "The headings of a note with their line numbers.",
+            json!({ "type": "object", "properties": { "path": path }, "required": ["path"] }),
+            true,
+        ),
+        tool(
+            "backlinks",
+            "Backlinks",
+            "Notes that link to a note, with the linking lines. With unlinked: true, also notes that mention its name without a link.",
+            json!({ "type": "object", "properties": { "path": path, "unlinked": { "type": "boolean", "default": false } }, "required": ["path"] }),
+            true,
+        ),
+        tool(
+            "query",
+            "Query notes",
+            "Run a Dataview-like query: TABLE fields | LIST | TASK, then FROM (#tag, \"folder\", [[note]]), WHERE, SORT, GROUP BY, LIMIT. Fields are frontmatter keys, key:: value fields and file.* (name, path, folder, mtime, tags, inlinks, outlinks).",
+            json!({ "type": "object", "properties": { "query": { "type": "string" }, "from_note": { "type": "string", "description": "The note the query runs from (for this.*)" } }, "required": ["query"] }),
+            true,
+        ),
+        tool(
+            "query_tasks",
+            "Query tasks",
+            "Run an Obsidian Tasks query, one statement per line, e.g. \"not done\\ndue before in 1 week\\nsort by due\". Tasks are listed with their file and line.",
+            json!({ "type": "object", "properties": { "query": { "type": "string" }, "from_note": { "type": "string" } }, "required": ["query"] }),
+            true,
+        ),
+        tool(
+            "get_active_note",
+            "Active note",
+            "The note the user has open in Ox (the last note they were in), with its current text including unsaved edits, the cursor line, and the other open notes.",
+            json!({ "type": "object", "properties": { "include_content": { "type": "boolean", "default": true } } }),
+            true,
+        ),
+        tool(
+            "get_selection",
+            "Selection",
+            "The text the user has selected in the active note in Ox, with its line range.",
+            json!({ "type": "object", "properties": {} }),
+            true,
+        ),
+        tool(
+            "open_note",
+            "Open a note",
+            "Open a note in Ox for the user, optionally at a line (1-based), in the main pane or a new tab.",
+            json!({ "type": "object", "properties": { "path": path, "line": { "type": "integer", "minimum": 1 }, "new_tab": { "type": "boolean", "default": false } }, "required": ["path"] }),
+            false,
+        ),
+        tool(
+            "write_note",
+            "Write a note",
+            "Create a note (mode create, the default; fails if it exists), replace one (mode overwrite, which needs base_hash from read_note), or add text to its end (mode append). Only .md and .html notes. Returns the new hash and any problems found in the note.",
+            json!({ "type": "object", "properties": { "path": { "type": "string", "description": "Vault-relative path ending in .md or .html" }, "content": { "type": "string" }, "mode": { "type": "string", "enum": ["create", "overwrite", "append"], "default": "create" }, "base_hash": { "type": "string" } }, "required": ["path", "content"] }),
+            false,
+        ),
+        tool(
+            "validate",
+            "Validate notes",
+            "Problems in a note's frontmatter (YAML, dates, tags, schema) and undeclared tags; without a path, every note that has problems.",
+            json!({ "type": "object", "properties": { "path": path } }),
+            true,
+        ),
+    ]
+}
+
+struct ToolError(String);
+
+impl From<Error> for ToolError {
+    fn from(e: Error) -> Self {
+        ToolError(e.to_string())
+    }
+}
+impl From<rpc::RpcError> for ToolError {
+    fn from(e: rpc::RpcError) -> Self {
+        ToolError(e.message)
+    }
+}
+impl From<String> for ToolError {
+    fn from(e: String) -> Self {
+        ToolError(e)
+    }
+}
+
+type ToolResult = Result<String, ToolError>;
+
+fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {
+    str_arg(args, key).ok_or_else(|| ToolError(format!("`{key}` is required")))
+}
+
+fn uint_arg(args: &Value, key: &str) -> Option<u64> {
+    args.get(key).and_then(Value::as_u64)
+}
+
+/// A vault path from a path or a note name.
+fn resolve_note(v: &Vault, input: &str) -> Result<String, ToolError> {
+    let p = input
+        .trim()
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    let p = p.trim_start_matches("[[").trim_end_matches("]]");
+    let idx = v.index();
+    if idx.get(p).is_some() {
+        return Ok(p.to_string());
+    }
+    let md = format!("{p}.md");
+    if idx.get(&md).is_some() {
+        return Ok(md);
+    }
+    if let Some(found) = idx.resolve(p, "") {
+        return Ok(found);
+    }
+    Err(ToolError(format!(
+        "No note `{input}` in the vault. Use list_notes or search to find it."
+    )))
+}
+
+fn cell_text(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().map(cell_text).collect::<Vec<_>>().join(", "),
+        Value::Object(o) => {
+            if let Some(l) = o.get("$link").and_then(Value::as_str) {
+                format!("[[{}]]", l.trim_end_matches(".md"))
+            } else if let Some(d) = o.get("$date").and_then(Value::as_str) {
+                d.to_string()
+            } else if let Some(d) = o.get("$dur").and_then(Value::as_str) {
+                d.to_string()
+            } else {
+                Value::Object(o.clone()).to_string()
+            }
+        }
+        other => other.to_string(),
+    }
+    .replace('|', "\\|")
+    .replace('\n', " ")
+}
+
+fn task_line(t: &Value) -> String {
+    let mut s = format!(
+        "- [{}] {}",
+        t["status"].as_str().unwrap_or(" "),
+        t["description"].as_str().unwrap_or("")
+    );
+    for (k, label) in [
+        ("start", "start"),
+        ("scheduled", "scheduled"),
+        ("due", "due"),
+        ("done", "done"),
+    ] {
+        if let Some(d) = t.get(k).and_then(Value::as_str) {
+            let _ = write!(s, " [{label}:: {d}]");
+        }
+    }
+    if let Some(p) = t
+        .get("priority")
+        .and_then(Value::as_str)
+        .filter(|p| *p != "none")
+    {
+        let _ = write!(s, " [priority:: {p}]");
+    }
+    if let Some(r) = t.get("recurrence").and_then(Value::as_str) {
+        let _ = write!(s, " [repeat:: {r}]");
+    }
+    let _ = write!(
+        s,
+        " — {}:{}",
+        t["path"].as_str().unwrap_or(""),
+        t["line"].as_u64().unwrap_or(0) + 1
+    );
+    s
+}
+
+fn call_tool(v: &Vault, name: &str, args: &Value) -> ToolResult {
+    match name {
+        "search" => {
+            let q = req_str(args, "query")?;
+            let limit = uint_arg(args, "limit").unwrap_or(30).clamp(1, 200);
+            let r = rpc::dispatch(v, "search.query", json!({ "q": q, "limit": limit }))?;
+            let hits = r["hits"].as_array().cloned().unwrap_or_default();
+            let mut out = format!(
+                "{} matching notes{}\n",
+                r["total"],
+                if hits.len() < r["total"].as_u64().unwrap_or(0) as usize {
+                    format!(" (first {})", hits.len())
+                } else {
+                    String::new()
+                }
+            );
+            for h in hits {
+                let _ = writeln!(out, "\n{}", h["path"].as_str().unwrap_or(""));
+                for m in h["matches"].as_array().into_iter().flatten().take(5) {
+                    let _ = writeln!(
+                        out,
+                        "  {}: {}",
+                        m["line"].as_u64().unwrap_or(0) + 1,
+                        m["text"].as_str().unwrap_or("").trim()
+                    );
+                }
+                let more = h["total_matches"].as_u64().unwrap_or(0).saturating_sub(5);
+                if more > 0 {
+                    let _ = writeln!(out, "  … {more} more");
+                }
+            }
+            Ok(out)
+        }
+        "read_note" => {
+            let path = resolve_note(v, req_str(args, "path")?)?;
+            let r = v.read(&path)?;
+            let lines: Vec<&str> = r.content.split('\n').collect();
+            let n = lines.len();
+            let a = uint_arg(args, "start_line").unwrap_or(1).max(1) as usize;
+            let b = (uint_arg(args, "end_line").unwrap_or(n as u64) as usize).min(n);
+            let body = if a == 1 && b == n {
+                r.content.clone()
+            } else if a > b {
+                String::new()
+            } else {
+                lines[a - 1..b].join("\n")
+            };
+            let range = if a == 1 && b == n {
+                format!("{n} lines")
+            } else {
+                format!("lines {a}–{b} of {n}")
+            };
+            Ok(format!("{path} ({range}, hash {})\n\n{body}", r.hash))
+        }
+        "list_notes" => {
+            let idx = v.index();
+            let folder = str_arg(args, "folder").map(|f| format!("{}/", f.trim_matches('/')));
+            let tag = str_arg(args, "tag").map(|t| t.trim_start_matches('#').to_lowercase());
+            let limit = uint_arg(args, "limit").unwrap_or(200).clamp(1, 2000) as usize;
+            let offset = uint_arg(args, "offset").unwrap_or(0) as usize;
+            let mut paths: Vec<String> = if let Some(q) = str_arg(args, "name") {
+                let opts = crate::switcher::Options {
+                    limit: 2000,
+                    headings: false,
+                    aliases: true,
+                    notes_only: true,
+                    recent: &[],
+                };
+                let mut seen = std::collections::HashSet::new();
+                crate::switcher::query(&idx, q, &opts)
+                    .into_iter()
+                    .map(|h| h.path)
+                    .filter(|p| seen.insert(p.clone()))
+                    .collect()
+            } else {
+                let mut p: Vec<String> = idx
+                    .files
+                    .values()
+                    .filter(|e| matches!(e.kind, FileKind::Markdown | FileKind::Html))
+                    .map(|e| e.path.clone())
+                    .collect();
+                p.sort();
+                p
+            };
+            paths.retain(|p| {
+                let e = idx.get(p);
+                folder.as_ref().is_none_or(|f| p.starts_with(f.as_str()))
+                    && tag.as_ref().is_none_or(|t| {
+                        e.and_then(|e| e.note.as_ref()).is_some_and(|n| {
+                            n.tags.iter().any(|x| {
+                                let x = x.to_lowercase();
+                                x == *t || x.starts_with(&format!("{t}/"))
+                            })
+                        })
+                    })
+            });
+            let total = paths.len();
+            let mut out = format!(
+                "{total} notes{}\n",
+                if total > offset + limit || offset > 0 {
+                    format!(" (showing {}–{})", offset + 1, (offset + limit).min(total))
+                } else {
+                    String::new()
+                }
+            );
+            for p in paths.into_iter().skip(offset).take(limit) {
+                let title = idx
+                    .get(&p)
+                    .and_then(|e| e.note.as_ref())
+                    .and_then(|n| n.title.clone());
+                match title {
+                    Some(t) => {
+                        let _ = writeln!(out, "{p} — {t}");
+                    }
+                    None => {
+                        let _ = writeln!(out, "{p}");
+                    }
+                }
+            }
+            Ok(out)
+        }
+        "outline" => {
+            let path = resolve_note(v, req_str(args, "path")?)?;
+            let idx = v.index();
+            let note = idx
+                .get(&path)
+                .and_then(|e| e.note.as_ref())
+                .ok_or_else(|| ToolError(format!("{path} is not a note")))?;
+            if note.headings.is_empty() {
+                return Ok(format!("{path} has no headings"));
+            }
+            let mut out = format!("{path}\n");
+            for h in &note.headings {
+                let _ = writeln!(
+                    out,
+                    "{}{} {} (line {})",
+                    "  ".repeat(h.level.saturating_sub(1) as usize),
+                    "#".repeat(h.level as usize),
+                    h.text,
+                    h.line + 1
+                );
+            }
+            Ok(out)
+        }
+        "backlinks" => {
+            let path = resolve_note(v, req_str(args, "path")?)?;
+            let mut out = String::new();
+            let section = |out: &mut String, title: &str, r: Value| {
+                let files = r.as_array().cloned().unwrap_or_default();
+                let _ = writeln!(out, "{title}: {} notes", files.len());
+                for f in files {
+                    let _ = writeln!(out, "\n{}", f["path"].as_str().unwrap_or(""));
+                    for it in f["items"].as_array().into_iter().flatten().take(8) {
+                        let _ = writeln!(
+                            out,
+                            "  {}: {}",
+                            it["line"].as_u64().unwrap_or(0) + 1,
+                            it["text"].as_str().unwrap_or("").trim()
+                        );
+                    }
+                }
+            };
+            section(
+                &mut out,
+                &format!("Linked mentions of {path}"),
+                rpc::dispatch(v, "links.backlinks", json!({ "path": path }))?,
+            );
+            if args
+                .get("unlinked")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                out.push('\n');
+                section(
+                    &mut out,
+                    "Unlinked mentions",
+                    rpc::dispatch(v, "links.unlinked", json!({ "path": path }))?,
+                );
+            }
+            Ok(out)
+        }
+        "query" => {
+            let q = req_str(args, "query")?;
+            let from = match str_arg(args, "from_note") {
+                Some(n) => Some(resolve_note(v, n)?),
+                None => None,
+            };
+            let r = rpc::dispatch(v, "query.run", json!({ "query": q, "path": from }))?;
+            let errors: Vec<&str> = r["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !errors.is_empty() {
+                return Err(ToolError(format!("Query error: {}", errors.join("; "))));
+            }
+            let kind = r["kind"].as_str().unwrap_or("table");
+            let cols: Vec<String> = r["columns"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(cell_text)
+                .collect();
+            let mut out = format!("{} results\n", r["count"]);
+            for g in r["groups"].as_array().into_iter().flatten() {
+                if !g["key"].is_null() {
+                    let _ = writeln!(out, "\n## {}", cell_text(&g["key"]));
+                }
+                let rows = g["rows"].as_array().cloned().unwrap_or_default();
+                match kind {
+                    "task" => {
+                        for row in rows {
+                            if let Some(t) = row.get("task") {
+                                let _ = writeln!(out, "{}", task_line(t));
+                            }
+                        }
+                    }
+                    "list" => {
+                        for row in rows {
+                            let cells: Vec<String> = row["cells"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(cell_text)
+                                .collect();
+                            let _ = writeln!(out, "- {}", cells.join(": "));
+                        }
+                    }
+                    _ => {
+                        let _ = writeln!(
+                            out,
+                            "\n| {} |\n|{}|",
+                            cols.join(" | "),
+                            " --- |".repeat(cols.len().max(1))
+                        );
+                        for row in rows {
+                            let cells: Vec<String> = row["cells"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(cell_text)
+                                .collect();
+                            let _ = writeln!(out, "| {} |", cells.join(" | "));
+                        }
+                    }
+                }
+            }
+            Ok(out)
+        }
+        "query_tasks" => {
+            let q = req_str(args, "query")?;
+            let from = match str_arg(args, "from_note") {
+                Some(n) => Some(resolve_note(v, n)?),
+                None => None,
+            };
+            let r = rpc::dispatch(v, "tasks.query", json!({ "query": q, "path": from }))?;
+            let errors: Vec<&str> = r["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !errors.is_empty() {
+                return Err(ToolError(format!(
+                    "Tasks query error: {}",
+                    errors.join("; ")
+                )));
+            }
+            let mut out = format!("{} tasks\n", r["total"]);
+            for g in r["groups"].as_array().into_iter().flatten() {
+                let names: Vec<&str> = g["names"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|n| !n.is_empty())
+                    .collect();
+                if !names.is_empty() {
+                    let _ = writeln!(out, "\n## {}", names.join(" › "));
+                }
+                for t in g["tasks"].as_array().into_iter().flatten() {
+                    let _ = writeln!(out, "{}", task_line(t));
+                }
+            }
+            Ok(out)
+        }
+        "get_active_note" => {
+            let include = args
+                .get("include_content")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let r = v.ui_request(
+                "editor.active",
+                json!({ "include_content": include }),
+                EDITOR_TIMEOUT,
+            )?;
+            let Some(path) = r.get("path").and_then(Value::as_str) else {
+                return Ok("No note is open in Ox.".into());
+            };
+            let mut out = format!("Active note: {path}");
+            if r["dirty"].as_bool() == Some(true) {
+                out.push_str(" (has unsaved edits; the text below includes them)");
+            }
+            if let Some(l) = r["cursor"]["line"].as_u64() {
+                let _ = write!(out, "\nCursor: line {}", l + 1);
+            }
+            if r["focused"].as_bool() == Some(false) {
+                out.push_str(
+                    "\nThe user is not in this note right now (it was the last note they were in).",
+                );
+            }
+            if let Some(sel) = r["selection"]["text"].as_str().filter(|s| !s.is_empty()) {
+                let _ = write!(
+                    out,
+                    "\nSelection: lines {}–{} ({} characters)",
+                    r["selection"]["from_line"].as_u64().unwrap_or(0) + 1,
+                    r["selection"]["to_line"].as_u64().unwrap_or(0) + 1,
+                    sel.chars().count()
+                );
+            }
+            let pinned: Vec<&str> = r["pinned"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !pinned.is_empty() {
+                let _ = write!(out, "\nPinned: {}", pinned.join(", "));
+            }
+            let open: Vec<&str> = r["open"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|p| *p != path)
+                .collect();
+            if !open.is_empty() {
+                let _ = write!(out, "\nAlso open: {}", open.join(", "));
+            }
+            if let Some(text) = r["content"].as_str() {
+                let _ = write!(out, "\n\n{text}");
+            }
+            Ok(out)
+        }
+        "get_selection" => {
+            let r = v.ui_request("editor.selection", json!({}), EDITOR_TIMEOUT)?;
+            let Some(path) = r.get("path").and_then(Value::as_str) else {
+                return Ok("No note is open in Ox.".into());
+            };
+            match r["text"].as_str().filter(|s| !s.is_empty()) {
+                Some(text) => Ok(format!(
+                    "Selection in {path}, lines {}–{}:\n\n{text}",
+                    r["from_line"].as_u64().unwrap_or(0) + 1,
+                    r["to_line"].as_u64().unwrap_or(0) + 1
+                )),
+                None => Ok(format!(
+                    "Nothing is selected in {path} (cursor on line {}).",
+                    r["from_line"].as_u64().unwrap_or(0) + 1
+                )),
+            }
+        }
+        "open_note" => {
+            let path = resolve_note(v, req_str(args, "path")?)?;
+            let line = uint_arg(args, "line").map(|l| l.saturating_sub(1));
+            let new_tab = args
+                .get("new_tab")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            v.ui_request(
+                "editor.open",
+                json!({ "path": path, "line": line, "new_tab": new_tab }),
+                EDITOR_TIMEOUT,
+            )?;
+            Ok(format!("Opened {path} in Ox"))
+        }
+        "write_note" => {
+            let path = req_str(args, "path")?
+                .trim_start_matches("./")
+                .trim_start_matches('/')
+                .to_string();
+            let content = args
+                .get("content")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ToolError("`content` is required".into()))?;
+            if is_hidden(&path)
+                || !matches!(
+                    FileKind::from_path(&path),
+                    FileKind::Markdown | FileKind::Html
+                )
+            {
+                return Err(ToolError(format!(
+                    "{path}: only .md and .html notes outside hidden folders can be written"
+                )));
+            }
+            let mode = str_arg(args, "mode").unwrap_or("create");
+            let exists = v.index().get(&path).is_some() || v.root().join(&path).exists();
+            let w = match mode {
+                "create" => {
+                    if exists {
+                        return Err(ToolError(format!(
+                            "{path} already exists. Read it and use mode \"overwrite\" with its hash, or mode \"append\"."
+                        )));
+                    }
+                    v.create(&path, content)?
+                }
+                "overwrite" => {
+                    if !exists {
+                        return Err(ToolError(format!(
+                            "{path} does not exist; use mode \"create\""
+                        )));
+                    }
+                    let base = str_arg(args, "base_hash").ok_or_else(|| ToolError("mode \"overwrite\" needs base_hash: read the note first and pass its hash".into()))?;
+                    match v.write(&path, content, Some(base), false) {
+                        Err(Error::Conflict { .. }) => {
+                            return Err(ToolError(format!(
+                                "{path} changed since you read it (the user may be editing it). Read it again and redo the change."
+                            )));
+                        }
+                        r => r?,
+                    }
+                }
+                "append" => {
+                    if !exists {
+                        v.create(&path, content)?
+                    } else {
+                        let r = v.read(&path)?;
+                        let mut text = r.content.clone();
+                        if !text.is_empty() && !text.ends_with('\n') {
+                            text.push('\n');
+                        }
+                        text.push_str(content);
+                        if !text.ends_with('\n') {
+                            text.push('\n');
+                        }
+                        v.write(&path, &text, Some(&r.hash), false)?
+                    }
+                }
+                other => {
+                    return Err(ToolError(format!(
+                        "unknown mode {other:?}: use create, overwrite or append"
+                    )));
+                }
+            };
+            let mut out = format!(
+                "{} {path} (hash {})",
+                if w.created { "Created" } else { "Wrote" },
+                w.hash
+            );
+            if let Ok(l) = v.lint(&path, None)
+                && !l.diagnostics.is_empty()
+            {
+                let _ = write!(out, "\n\nProblems in the note:");
+                for d in l.diagnostics.iter().take(20) {
+                    let _ = write!(out, "\n  line {}: {}", d.line + 1, d.message);
+                }
+            }
+            Ok(out)
+        }
+        "validate" => {
+            let fmt = |d: &crate::lint::Diagnostic| {
+                format!(
+                    "line {}: {} {}",
+                    d.line + 1,
+                    if d.severity == crate::lint::Severity::Error {
+                        "error"
+                    } else {
+                        "warning"
+                    },
+                    d.message
+                )
+            };
+            if let Some(p) = str_arg(args, "path") {
+                let path = resolve_note(v, p)?;
+                let r = v.lint(&path, None)?;
+                let mut out = match &r.schema {
+                    Some(s) => format!("{path}: checked against schema {} ({})", s.id, s.reason),
+                    None => format!("{path}: no schema; base checks only"),
+                };
+                if r.diagnostics.is_empty() {
+                    out.push_str("\nNo problems.");
+                }
+                for d in &r.diagnostics {
+                    let _ = write!(out, "\n  {}", fmt(d));
+                }
+                return Ok(out);
+            }
+            let all = v.lint_all();
+            let count: usize = all.iter().map(|(_, d)| d.len()).sum();
+            let mut out = format!("{count} problems in {} notes", all.len());
+            for (p, ds) in all.iter().take(200) {
+                let _ = write!(out, "\n\n{p}");
+                for d in ds.iter().take(10) {
+                    let _ = write!(out, "\n  {}", fmt(d));
+                }
+                if ds.len() > 10 {
+                    let _ = write!(out, "\n  … {} more", ds.len() - 10);
+                }
+            }
+            if all.len() > 200 {
+                let _ = write!(out, "\n\n… and {} more notes", all.len() - 200);
+            }
+            Ok(out)
+        }
+        other => Err(ToolError(format!("unknown tool {other}"))),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Protocol
+
+fn response(id: Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn error(id: Value, code: i64, message: impl Into<String>) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message.into() } })
+}
+
+/// Handle one JSON-RPC message (or a batch). Returns the response, or `None` for notifications
+/// and responses.
+pub fn handle(v: &Vault, msg: &Value) -> Option<Value> {
+    if let Value::Array(items) = msg {
+        let out: Vec<Value> = items.iter().filter_map(|m| handle(v, m)).collect();
+        return (!out.is_empty()).then_some(Value::Array(out));
+    }
+    let method = msg.get("method").and_then(Value::as_str)?;
+    let id = msg.get("id").cloned()?;
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    Some(match method {
+        "initialize" => {
+            let asked = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let version = PROTOCOL_VERSIONS
+                .iter()
+                .find(|p| **p == asked)
+                .copied()
+                .unwrap_or(PROTOCOL_VERSIONS[0]);
+            response(
+                id,
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": { "name": "ox", "title": format!("Ox ({})", v.name()), "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": INSTRUCTIONS,
+                }),
+            )
+        }
+        "ping" => response(id, json!({})),
+        "tools/list" => response(id, json!({ "tools": tools() })),
+        "tools/call" => {
+            let Some(name) = params.get("name").and_then(Value::as_str) else {
+                return Some(error(id, -32602, "tools/call needs a tool name"));
+            };
+            if !tools().iter().any(|t| t["name"] == name) {
+                return Some(error(id, -32602, format!("unknown tool {name}")));
+            }
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let (text, is_error) = match call_tool(v, name, &args) {
+                Ok(t) => (t, false),
+                Err(ToolError(e)) => (e, true),
+            };
+            response(
+                id,
+                json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }),
+            )
+        }
+        _ => error(id, -32601, format!("method not found: {method}")),
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// HTTP transport (in the running Ox)
+
+const MAX_BODY: usize = 32 << 20;
+
+fn write_http(
+    stream: &mut TcpStream,
+    status: &str,
+    ctype: Option<&str>,
+    body: &[u8],
+    extra: &str,
+) -> std::io::Result<()> {
+    let mut head = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{extra}",
+        body.len()
+    );
+    if let Some(c) = ctype {
+        let _ = write!(head, "Content-Type: {c}\r\n");
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+fn origin_ok(origin: Option<&str>) -> bool {
+    let Some(o) = origin else { return true };
+    let host = o
+        .strip_prefix("http://")
+        .or_else(|| o.strip_prefix("https://"))
+        .unwrap_or("");
+    let host = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+fn serve_conn(stream: TcpStream, v: &Vault, token: &str) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(300)));
+    let Ok(mut writer) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(stream);
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            return;
+        }
+        let mut parts = line.split_whitespace();
+        let (method, target) = (
+            parts.next().unwrap_or("").to_string(),
+            parts.next().unwrap_or("").to_string(),
+        );
+        let mut headers: Vec<(String, String)> = Vec::new();
+        loop {
+            let mut h = String::new();
+            if reader.read_line(&mut h).unwrap_or(0) == 0 {
+                return;
+            }
+            let h = h.trim_end();
+            if h.is_empty() {
+                break;
+            }
+            if let Some((k, val)) = h.split_once(':') {
+                headers.push((k.trim().to_ascii_lowercase(), val.trim().to_string()));
+            }
+            if headers.len() > 100 {
+                return;
+            }
+        }
+        let header = |k: &str| {
+            headers
+                .iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.as_str())
+        };
+        let len: usize = header("content-length")
+            .and_then(|l| l.parse().ok())
+            .unwrap_or(0);
+        if len > MAX_BODY {
+            let _ = write_http(
+                &mut writer,
+                "413 Payload Too Large",
+                None,
+                b"",
+                "Connection: close\r\n",
+            );
+            return;
+        }
+        let mut body = vec![0u8; len];
+        if reader.read_exact(&mut body).is_err() {
+            return;
+        }
+        let close = header("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
+        let path = target.split('?').next().unwrap_or("");
+        let res = if path != "/mcp" {
+            write_http(&mut writer, "404 Not Found", None, b"", "")
+        } else if header("authorization") != Some(&format!("Bearer {token}")) {
+            write_http(
+                &mut writer,
+                "401 Unauthorized",
+                Some("text/plain"),
+                b"bad or missing token",
+                "WWW-Authenticate: Bearer\r\n",
+            )
+        } else if !origin_ok(header("origin")) {
+            write_http(
+                &mut writer,
+                "403 Forbidden",
+                Some("text/plain"),
+                b"cross-origin requests are refused",
+                "",
+            )
+        } else if method != "POST" {
+            write_http(
+                &mut writer,
+                "405 Method Not Allowed",
+                None,
+                b"",
+                "Allow: POST\r\n",
+            )
+        } else {
+            match serde_json::from_slice::<Value>(&body) {
+                Err(e) => write_http(
+                    &mut writer,
+                    "400 Bad Request",
+                    Some("application/json"),
+                    error(Value::Null, -32700, e.to_string())
+                        .to_string()
+                        .as_bytes(),
+                    "",
+                ),
+                Ok(msg) => match handle(v, &msg) {
+                    Some(r) => write_http(
+                        &mut writer,
+                        "200 OK",
+                        Some("application/json"),
+                        r.to_string().as_bytes(),
+                        "",
+                    ),
+                    None => write_http(&mut writer, "202 Accepted", None, b"", ""),
+                },
+            }
+        };
+        if res.is_err() || close {
+            return;
+        }
+    }
+}
+
+/// Serve MCP over HTTP on 127.0.0.1 (a free port). Returns the address.
+pub fn serve_http(vault: Arc<Vault>, token: String) -> std::io::Result<SocketAddr> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let addr = listener.local_addr()?;
+    let token = Arc::new(token);
+    std::thread::Builder::new()
+        .name("ox-mcp-http".into())
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let v = vault.clone();
+                let t = token.clone();
+                let _ = std::thread::Builder::new()
+                    .name("ox-mcp-conn".into())
+                    .spawn(move || serve_conn(stream, &v, &t));
+            }
+        })?;
+    Ok(addr)
+}
+
+/// Start the HTTP server and publish it for `ox mcp`. Keep the returned registration alive
+/// while the vault is open.
+pub fn start(vault: Arc<Vault>) -> std::io::Result<(String, crate::instance::Registration)> {
+    let token = random_token();
+    let addr = serve_http(vault.clone(), token.clone())?;
+    let url = format!("http://{addr}/mcp");
+    let reg = crate::instance::register(vault.root(), &url, &token)?;
+    Ok((url, reg))
+}
+
+pub fn random_token() -> String {
+    let mut b = [0u8; 24];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = f.read_exact(&mut b);
+    } else {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+            ^ (std::process::id() as u128) << 64;
+        b[..16].copy_from_slice(&seed.to_le_bytes());
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// POST one message to a running Ox. `Ok(None)` for an accepted notification.
+pub fn post(url: &str, token: &str, body: &str) -> Result<Option<String>, String> {
+    let rest = url
+        .strip_prefix("http://")
+        .ok_or("only http:// endpoints")?;
+    let (host, path) = rest
+        .split_once('/')
+        .map(|(h, p)| (h, format!("/{p}")))
+        .unwrap_or((rest, "/".into()));
+    let mut s = TcpStream::connect(host).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(Duration::from_secs(600))).ok();
+    let req = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let mut resp = Vec::new();
+    s.read_to_end(&mut resp).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&resp);
+    let (head, body) = text.split_once("\r\n\r\n").ok_or("bad HTTP response")?;
+    let status: u16 = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    match status {
+        200 => Ok(Some(body.to_string())),
+        202 => Ok(None),
+        s => Err(format!("HTTP {s}: {}", body.trim())),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// stdio transport (`ox mcp`)
+
+/// Serve MCP on stdin/stdout for the vault at `root`, forwarding to a running Ox when there is
+/// one. Returns when stdin closes.
+pub fn run_stdio(root: &Path) -> std::io::Result<()> {
+    let root = std::fs::canonicalize(root)?;
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout().lock();
+    let mut local: Option<Arc<Vault>> = None;
+    let mut watcher = None;
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let msg: Value = match serde_json::from_str(&line) {
+            Ok(m) => m,
+            Err(e) => {
+                writeln!(
+                    stdout,
+                    "{}",
+                    error(Value::Null, -32700, format!("parse error: {e}"))
+                )?;
+                stdout.flush()?;
+                continue;
+            }
+        };
+        let mut reply: Option<Option<String>> = None;
+        if let Some(inst) = crate::instance::find(&root) {
+            match post(&inst.url, &inst.token, &line) {
+                Ok(r) => reply = Some(r),
+                Err(e) => eprintln!(
+                    "ox mcp: the running Ox did not answer ({e}); answering from the vault directly"
+                ),
+            }
+        }
+        let reply = match reply {
+            Some(r) => r,
+            None => {
+                if local.is_none() {
+                    let v = Vault::open(&root).map_err(|e| std::io::Error::other(e.to_string()))?;
+                    watcher = crate::watch::watch(v.clone()).ok();
+                    v.start_search();
+                    local = Some(v);
+                }
+                handle(local.as_ref().unwrap(), &msg).map(|r| r.to_string())
+            }
+        };
+        if let Some(r) = reply {
+            writeln!(stdout, "{}", r.trim())?;
+            stdout.flush()?;
+        }
+    }
+    drop(watcher);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Claude Code registration
+
+/// Where the `claude` command is: on PATH, or where its installer puts it.
+pub fn find_claude() -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        dirs.push(home.join(".local/bin"));
+        dirs.push(home.join(".claude/local"));
+        dirs.push(home.join(".npm-global/bin"));
+    }
+    dirs.into_iter()
+        .map(|d| d.join("claude"))
+        .find(|p| p.is_file())
+}
+
+/// The `claude mcp add` arguments that register `exe mcp --vault root`.
+pub fn install_args(exe: &Path, root: &Path, scope: &str, name: &str) -> Vec<String> {
+    vec![
+        "mcp".into(),
+        "add".into(),
+        "--scope".into(),
+        scope.into(),
+        name.into(),
+        "--".into(),
+        exe.to_string_lossy().into_owned(),
+        "mcp".into(),
+        "--vault".into(),
+        root.to_string_lossy().into_owned(),
+    ]
+}
+
+pub fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-:=@+,".contains(c))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// Register this Ox with Claude Code. `local` scope applies when Claude Code runs in the vault
+/// folder; `user` everywhere. Returns what was run and its output.
+pub fn install(root: &Path, scope: &str, name: &str) -> Result<String, String> {
+    if !matches!(scope, "local" | "user" | "project") {
+        return Err(format!("unknown scope {scope}: use local, user or project"));
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let claude = find_claude().ok_or("Claude Code (`claude`) was not found on PATH")?;
+    let args = install_args(&exe, root, scope, name);
+    let out = std::process::Command::new(&claude)
+        .args(&args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("could not run claude: {e}"))?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .trim()
+    .to_string();
+    if out.status.success() {
+        Ok(text)
+    } else {
+        Err(if text.is_empty() {
+            format!("claude exited with {}", out.status)
+        } else {
+            text
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vault() -> (tempfile::TempDir, Arc<Vault>) {
+        let dir = tempfile::tempdir().unwrap();
+        let w = |p: &str, t: &str| {
+            let full = dir.path().join(p);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, t).unwrap();
+        };
+        w(
+            "Projects/Alpha.md",
+            "---\ntags: [project]\nstatus: active\n---\n# Alpha\n\nLinks to [[Beta]].\n\n## Plans\nplan\n- [ ] ship it  [due:: 2026-12-01]\n",
+        );
+        w(
+            "Projects/Beta.md",
+            "# Beta\nBack to [[Alpha]]. Mentions Alpha too.\n",
+        );
+        w(
+            "Daily/2026-11-27.md",
+            "---\ndate: 2026-13-01\n---\n# Today\n",
+        );
+        let v = Vault::open(dir.path()).unwrap();
+        (dir, v)
+    }
+
+    fn call(v: &Vault, name: &str, args: Value) -> (String, bool) {
+        let r = handle(v, &json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": name, "arguments": args } })).unwrap();
+        assert_eq!(r["id"], 7);
+        (
+            r["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+            r["result"]["isError"].as_bool().unwrap(),
+        )
+    }
+
+    #[test]
+    fn handshake_and_tool_list() {
+        let (_d, v) = vault();
+        let r = handle(&v, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } } })).unwrap();
+        assert_eq!(r["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(r["result"]["serverInfo"]["name"], "ox");
+        let r = handle(&v, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "1999-01-01" } })).unwrap();
+        assert_eq!(r["result"]["protocolVersion"], PROTOCOL_VERSIONS[0]);
+        assert!(
+            handle(
+                &v,
+                &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+            )
+            .is_none()
+        );
+        let r = handle(
+            &v,
+            &json!({ "jsonrpc": "2.0", "id": "a", "method": "tools/list" }),
+        )
+        .unwrap();
+        let names: Vec<&str> = r["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "search",
+                "read_note",
+                "list_notes",
+                "outline",
+                "backlinks",
+                "query",
+                "query_tasks",
+                "get_active_note",
+                "get_selection",
+                "open_note",
+                "write_note",
+                "validate"
+            ]
+        );
+        let r = handle(&v, &json!({ "jsonrpc": "2.0", "id": 2, "method": "nope" })).unwrap();
+        assert_eq!(r["error"]["code"], -32601);
+        let r = handle(&v, &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "nope" } })).unwrap();
+        assert_eq!(r["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn read_tools() {
+        let (_d, v) = vault();
+        let (t, e) = call(&v, "read_note", json!({ "path": "Alpha" }));
+        assert!(
+            !e && t.starts_with("Projects/Alpha.md (12 lines, hash ") && t.contains("## Plans"),
+            "{t}"
+        );
+        let (t, _) = call(
+            &v,
+            "read_note",
+            json!({ "path": "Projects/Alpha.md", "start_line": 5, "end_line": 5 }),
+        );
+        assert!(
+            t.contains("lines 5–5 of 12") && t.ends_with("# Alpha"),
+            "{t}"
+        );
+        let (t, e) = call(&v, "read_note", json!({ "path": "Gamma" }));
+        assert!(e && t.contains("No note `Gamma`"), "{t}");
+        let (t, _) = call(&v, "list_notes", json!({ "folder": "Projects" }));
+        assert!(
+            t.starts_with("2 notes") && t.contains("\nProjects/Alpha.md\n"),
+            "{t}"
+        );
+        let (t, _) = call(&v, "list_notes", json!({ "tag": "#project" }));
+        assert!(t.starts_with("1 notes"), "{t}");
+        let (t, _) = call(&v, "outline", json!({ "path": "Alpha" }));
+        assert!(
+            t.contains("# Alpha (line 5)") && t.contains("  ## Plans (line 9)"),
+            "{t}"
+        );
+        let (t, _) = call(
+            &v,
+            "backlinks",
+            json!({ "path": "Alpha", "unlinked": true }),
+        );
+        assert!(
+            t.contains("Linked mentions of Projects/Alpha.md: 1 notes")
+                && t.contains("Projects/Beta.md\n  2: Back to [[Alpha]]"),
+            "{t}"
+        );
+        let (t, e) = call(&v, "search", json!({ "query": "plan" }));
+        assert!(!e && t.contains("Projects/Alpha.md"), "{t}");
+        let (t, e) = call(&v, "query_tasks", json!({ "query": "not done" }));
+        assert!(
+            !e && t.contains("- [ ] ship it [due:: 2026-12-01] — Projects/Alpha.md:11"),
+            "{t}"
+        );
+        let (t, e) = call(
+            &v,
+            "query",
+            json!({ "query": "TABLE status FROM \"Projects\" SORT file.name" }),
+        );
+        assert!(!e && t.contains("| [[Projects/Alpha]] | active |"), "{t}");
+        let (t, e) = call(&v, "query_tasks", json!({ "query": "frobnicate" }));
+        assert!(e && t.contains("Tasks query error"), "{t}");
+        let (t, _) = call(&v, "validate", json!({ "path": "Daily/2026-11-27.md" }));
+        assert!(
+            t.contains("line 2: error `date`: 2026-13-01 is not a valid date"),
+            "{t}"
+        );
+        let (t, _) = call(&v, "validate", json!({}));
+        assert!(t.starts_with("1 problems in 1 notes"), "{t}");
+    }
+
+    #[test]
+    fn write_tool_modes() {
+        let (d, v) = vault();
+        let (t, e) = call(
+            &v,
+            "write_note",
+            json!({ "path": "Replies/Answer.md", "content": "# Answer\n" }),
+        );
+        assert!(!e && t.starts_with("Created Replies/Answer.md"), "{t}");
+        let (t, e) = call(
+            &v,
+            "write_note",
+            json!({ "path": "Replies/Answer.md", "content": "x" }),
+        );
+        assert!(e && t.contains("already exists"), "{t}");
+        let (t, e) = call(
+            &v,
+            "write_note",
+            json!({ "path": "Replies/Answer.md", "content": "more", "mode": "append" }),
+        );
+        assert!(!e, "{t}");
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("Replies/Answer.md")).unwrap(),
+            "# Answer\nmore\n"
+        );
+        let (t, e) = call(
+            &v,
+            "write_note",
+            json!({ "path": "Replies/Answer.md", "content": "new", "mode": "overwrite" }),
+        );
+        assert!(e && t.contains("base_hash"), "{t}");
+        let hash = v.read("Replies/Answer.md").unwrap().hash;
+        let (_, e) = call(
+            &v,
+            "write_note",
+            json!({ "path": "Replies/Answer.md", "content": "new\n", "mode": "overwrite", "base_hash": hash }),
+        );
+        assert!(!e);
+        let (t, e) = call(
+            &v,
+            "write_note",
+            json!({ "path": "Replies/Answer.md", "content": "again\n", "mode": "overwrite", "base_hash": hash }),
+        );
+        assert!(e && t.contains("changed since you read it"), "{t}");
+        for bad in [".ox/config.toml", "notes.txt", ".obsidian/x.md"] {
+            let (t, e) = call(&v, "write_note", json!({ "path": bad, "content": "x" }));
+            assert!(e && t.contains("only .md and .html"), "{bad}: {t}");
+        }
+        let (t, _) = call(
+            &v,
+            "write_note",
+            json!({ "path": "Bad.md", "content": "---\ndate: 2026-02-30\n---\n" }),
+        );
+        assert!(
+            t.contains("Problems in the note:\n  line 2: `date`: 2026-02-30 is not a valid date"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn editor_tools_ask_the_editor() {
+        let (_d, v) = vault();
+        // No editor: a clear error at once.
+        let (t, e) = call(&v, "get_selection", json!({}));
+        assert!(e && t.contains("Ox has no window open"), "{t}");
+        // A window that does not answer: an error after the timeout.
+        v.ui_window(1);
+        let started = std::time::Instant::now();
+        let (t, e) = call(&v, "get_selection", json!({}));
+        assert!(
+            e && t.contains("No Ox window answered") && started.elapsed() >= EDITOR_TIMEOUT,
+            "{t}"
+        );
+        // An editor that answers.
+        let v2 = v.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<(u64, String, Value)>();
+        v.subscribe(move |e| {
+            if let crate::vault::Event::UiRequest { id, method, params } = e {
+                let _ = tx.send((*id, method.clone(), params.clone()));
+            }
+        });
+        std::thread::spawn(move || {
+            while let Ok((id, method, params)) = rx.recv() {
+                let r = match method.as_str() {
+                    "editor.active" => {
+                        json!({ "path": "Projects/Alpha.md", "dirty": true, "focused": true, "cursor": { "line": 4 }, "content": "# Alpha (unsaved)", "pinned": ["Daily/2026-11-27.md"], "open": ["Projects/Alpha.md", "Projects/Beta.md"], "selection": { "text": "", "from_line": 4, "to_line": 4 } })
+                    }
+                    "editor.selection" => {
+                        json!({ "path": "Projects/Alpha.md", "text": "plan", "from_line": 9, "to_line": 9 })
+                    }
+                    "editor.open" => {
+                        assert_eq!(params["path"], "Projects/Beta.md");
+                        json!({ "opened": true })
+                    }
+                    _ => Value::Null,
+                };
+                v2.ui_reply(id, Ok(r));
+            }
+        });
+        let (t, e) = call(&v, "get_active_note", json!({}));
+        assert!(
+            !e && t.starts_with("Active note: Projects/Alpha.md (has unsaved edits")
+                && t.contains("Cursor: line 5")
+                && t.contains("Pinned: Daily/2026-11-27.md")
+                && t.contains("Also open: Projects/Beta.md")
+                && t.ends_with("# Alpha (unsaved)"),
+            "{t}"
+        );
+        let (t, _) = call(&v, "get_selection", json!({}));
+        assert_eq!(t, "Selection in Projects/Alpha.md, lines 10–10:\n\nplan");
+        let (t, e) = call(&v, "open_note", json!({ "path": "Beta" }));
+        assert!(!e && t == "Opened Projects/Beta.md in Ox", "{t}");
+    }
+
+    #[test]
+    fn http_transport() {
+        let (_d, v) = vault();
+        let addr = serve_http(v.clone(), "sekret".into()).unwrap();
+        let url = format!("http://{addr}/mcp");
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string();
+        let r = post(&url, "sekret", &body).unwrap().unwrap();
+        assert!(r.contains("\"read_note\""));
+        assert!(
+            post(&url, "wrong", &body)
+                .unwrap_err()
+                .starts_with("HTTP 401")
+        );
+        assert_eq!(
+            post(
+                &url,
+                "sekret",
+                &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string()
+            )
+            .unwrap(),
+            None
+        );
+        assert!(
+            post(&format!("http://{addr}/other"), "sekret", &body)
+                .unwrap_err()
+                .starts_with("HTTP 404")
+        );
+        // A browser page on another origin is refused.
+        let mut s = TcpStream::connect(addr).unwrap();
+        write!(s, "POST /mcp HTTP/1.1\r\nHost: x\r\nOrigin: http://evil.example\r\nAuthorization: Bearer sekret\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 403"), "{resp}");
+    }
+
+    #[test]
+    fn install_command() {
+        let args = install_args(
+            Path::new("/usr/bin/ox"),
+            Path::new("/home/u/My Notes"),
+            "local",
+            "ox",
+        );
+        assert_eq!(
+            args.join(" "),
+            "mcp add --scope local ox -- /usr/bin/ox mcp --vault /home/u/My Notes"
+        );
+        assert_eq!(shell_quote("/home/u/My Notes"), "'/home/u/My Notes'");
+        assert_eq!(shell_quote("--vault"), "--vault");
+        assert!(
+            install(Path::new("/tmp"), "galaxy", "ox")
+                .unwrap_err()
+                .contains("unknown scope")
+        );
+    }
+}

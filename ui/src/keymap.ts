@@ -91,6 +91,9 @@ function handleKeydown(e: KeyboardEvent) {
   const hasMod = e.ctrlKey || e.altKey || e.metaKey;
   const fnKey = /^F\d{1,2}$/.test(chord.split("+").pop()!);
   const target = e.target as Element | null;
+  // In a terminal, Ctrl+letter belongs to the shell (Ctrl+C, Ctrl+W, Ctrl+P…); Ox keeps chords
+  // with Alt, Shift or function keys.
+  if (!pending && target?.closest?.(".ox-terminal") && /^Ctrl\+([A-Za-z]|\[|\]|\\|@|\^|_|Space)$/.test(chord)) return;
   if (!pending && !hasMod && !fnKey && isEditable(target)) return;
   if (COMPLETION_KEYS.has(chord) && target?.closest(".cm-editor")) {
     const view = EditorView.findFromDOM(target.closest(".cm-editor") as HTMLElement);

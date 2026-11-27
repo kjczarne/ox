@@ -70,7 +70,7 @@ pub async fn serve(
     ui_dir: Option<PathBuf>,
     open: bool,
 ) -> Result<()> {
-    let (tx, _) = broadcast::channel::<String>(4096);
+    let (tx, _) = broadcast::channel::<String>(16384);
     let sender = tx.clone();
     vault.subscribe(move |e| {
         if let Ok(s) = serde_json::to_string(&json!({ "event": e })) {
@@ -78,6 +78,17 @@ pub async fn serve(
         }
     });
     vault.start_search();
+    // MCP for agents: on its own port, published for `ox mcp` (see ox_core::instance).
+    let _mcp = match ox_core::mcp::start(vault.clone()) {
+        Ok((url, reg)) => {
+            vault.set_mcp_url(Some(url));
+            Some(reg)
+        }
+        Err(e) => {
+            eprintln!("ox: the MCP server is off: {e}");
+            None
+        }
+    };
     let _watcher = match ox_core::watch::watch(vault.clone()) {
         Ok(w) => Some(w),
         Err(e) => {
@@ -198,6 +209,7 @@ struct Request {
 }
 
 async fn client(socket: WebSocket, st: AppState) {
+    st.vault.ui_window(1);
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
@@ -257,4 +269,5 @@ async fn client(socket: WebSocket, st: AppState) {
     forwarder.abort();
     drop(out_tx);
     let _ = writer.await;
+    st.vault.ui_window(-1);
 }

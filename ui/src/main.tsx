@@ -4,6 +4,7 @@ import { advancePinnedDaily, applyConfigPayload, defaultLayout, focusActive, han
 import { flushAll } from "./docs";
 import { installKeymap } from "./keymap";
 import { registerPlugin } from "./plugins";
+import { terminalPlugin } from "./plugins/terminal";
 import { timelinePlugin } from "./plugins/timeline";
 import { setFiles, setFolders, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
@@ -14,6 +15,7 @@ async function boot() {
   setTheme(theme());
   registerCommands();
   registerPlugin(timelinePlugin);
+  registerPlugin(terminalPlugin);
   installKeymap();
   onEvent((e) => void handleEvent(e));
 

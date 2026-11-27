@@ -1,0 +1,46 @@
+# Editing and Vim
+
+Notes are edited in CodeMirror. Vim mode is on if it was on in Obsidian; switch it in Settings → Editor (or `[editor] vim` in the [configuration](config.md)).
+
+Edits save themselves a second after you stop typing (Settings → Editor → Autosave delay; 0 turns it off). `file:save` (Ctrl+S, or `:w`) saves at once. The status bar shows *unsaved*, *saved* or *conflict*.
+
+## Vim
+
+Everything the CodeMirror Vim mode supports works: motions, operators, text objects, registers, marks, macros, visual block mode, `:s`, `/` search. Ox adds:
+
+| Keys | Does |
+| --- | --- |
+| `gf` | Follow the link under the cursor |
+| `gt` / `gT` | Next / previous tab |
+| `za` `zc` `zo` `zM` `zR` | Toggle, close and open the fold; fold all; unfold all |
+| `Ctrl-w` then `h` `j` `k` `l` | Focus the pane to the left, below, above, right |
+| `Ctrl-w` then `v` / `s` | Split right / down |
+| `Ctrl-w` then `q` / `w` / `o` | Close the pane / next pane / close the other panes |
+| `:w` `:wa` | Save, save all |
+| `:q` `:wq` `:x` | Close the tab (saving first) |
+| `:e name` | Open a note by name, creating it if it does not exist; `:e` alone reloads |
+| `:sp` `:vs` | Split down / right |
+| `:tabnew` `:bn` `:bp` | New tab, next tab, previous tab |
+| `:ox command:id` | Run any Ox command |
+
+Your vimrc can map keys to any Ox command; see [Hotkeys and vimrc](keys.md).
+
+## Completion
+
+Typing `[[` offers notes and aliases as you type. After `[[note#` it offers that note's headings, and after `[[note#^` its block IDs. Choosing one inserts the link with the shortest unambiguous name.
+
+Typing `#` and a letter offers tags, registered tags first; in frontmatter, keys and values come from the note's schema. See [Tags](tags.md) and [Frontmatter schemas](schemas.md).
+
+## Folding
+
+Headings and lists fold. Use the arrows in the gutter, `za` and friends in Vim, or `fold:toggle`, `fold:all` and `fold:unfold-all`.
+
+## Other editing commands
+
+| Command | Does |
+| --- | --- |
+| `editor:insert-wikilink` | Wraps the selection in `[[ ]]` and opens completion |
+| `editor:go-to-line` | Asks for a line number |
+| `template:insert` | Inserts a template at the cursor; see [Daily notes and templates](daily.md) |
+| `frontmatter:insert-required` | Adds the keys the note's schema requires |
+| `timeline:insert-block` | Inserts a deadline timeline block |

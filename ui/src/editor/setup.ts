@@ -15,6 +15,7 @@ import { livePreview } from "./livepreview";
 import { wikilinkSource } from "./complete";
 import { linkAt } from "./links";
 import { markdownSupport } from "./lang";
+import { noteChecks, noteCompletionSource } from "./notecheck";
 import { oxHighlight, oxTheme } from "./theme";
 
 export type FollowMode = "current" | "tab" | "split-right";
@@ -108,12 +109,13 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
   if (kind === "markdown") {
     ext.push(
       languageSlot.of(markdownSupport()),
-      autocompletion({ override: [wikilinkSource(env.pathOf)], icons: false, activateOnTyping: true }),
+      autocompletion({ override: [wikilinkSource(env.pathOf), noteCompletionSource(env.pathOf)], icons: false, activateOnTyping: true }),
+      noteChecks(env.pathOf),
       codeBlocks,
       previewSlot.of(previewExtension(path, mode)),
     );
   } else if (kind === "html") {
-    ext.push(languageSlot.of(html()), autocompletion({ icons: false }));
+    ext.push(languageSlot.of(html()), autocompletion({ icons: false }), noteChecks(env.pathOf));
   } else {
     ext.push(languageSlot.of([]));
   }

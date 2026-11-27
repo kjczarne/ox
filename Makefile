@@ -1,6 +1,6 @@
 # Common tasks. `make` builds the UI and a release `ox` with the UI embedded.
 
-.PHONY: all ui ox desktop test test-rust test-ui e2e dev clean
+.PHONY: all ui ox desktop test test-rust test-ui e2e dev docs docs-serve clean
 
 all: ox
 
@@ -32,6 +32,22 @@ test-ui: ui/node_modules
 e2e: ui
 	cargo build
 	cd ui && npm run e2e
+
+# User guide (docs/src, mdBook) as HTML in target/docs. Uses mdbook from PATH, or installs
+# a pinned copy into .tools/ (no system-wide install).
+MDBOOK_VERSION := 0.5.4
+MDBOOK := $(shell command -v mdbook 2>/dev/null || echo .tools/bin/mdbook)
+
+.tools/bin/mdbook:
+	cargo install mdbook --version $(MDBOOK_VERSION) --locked --root .tools
+
+docs: $(MDBOOK)
+	$(MDBOOK) build docs
+	@echo "Built target/docs/index.html"
+
+# The guide with live reload at http://localhost:3000
+docs-serve: $(MDBOOK)
+	$(MDBOOK) serve docs --open
 
 # UI development with hot reload: run both, then open http://localhost:5173/#token=dev
 dev:

@@ -1,0 +1,92 @@
+# Deadline timeline
+
+The deadline timeline plugin (on by default) draws open tasks as bars, from their start or scheduled date to their due date, so you can see what is coming and what is late. It has two forms: a `timeline` block for notes, and the **Deadlines** tab.
+
+## The timeline block
+
+````markdown
+```timeline
+not done
+path does not include Archive
+window 3 days before, 3 weeks after
+```
+````
+
+`timeline:insert-block` inserts one at the cursor. In a daily note the block is centred on the note's date, and counts days left from that date; elsewhere it is centred on today.
+
+It lists every open task due by the end of the window, however late, coloured by how soon it is due:
+
+| Colour | Due |
+| --- | --- |
+| Red, with stripes for each day late | Before today |
+| Orange | Today |
+| Yellow | Within 3 days |
+| Blue | Within a week |
+| Grey | Later |
+
+Tasks due after the window appear as chips under it ("Further out"). Cancelled tasks never show.
+
+Apart from the lines below, a timeline block takes the [Tasks query language](tasks.md#the-tasks-block): filters, `sort by`, and `group by`, which becomes lanes.
+
+| Line | Effect |
+| --- | --- |
+| `window 3 days before, 3 weeks after` | The days around the centre date (`window 10 days after` changes only one side) |
+| `bar from earliest` / `start` / `scheduled` | Where bars start (default: the earlier of start and scheduled) |
+| `show done` | Finished tasks, with a ✓ on the day they were done and how late or early |
+| `show scheduled` | Tasks with a scheduled date and no due date, as diamonds |
+| `show recurrences` | The next dates of recurring tasks, as dashed circles |
+| `hide dependencies` | No arrows between tasks |
+| `later chips 8` / `hide later` | How many tasks due after the window to list |
+
+## The Deadlines tab
+
+`timeline:open` opens the timeline in a tab of its own, for looking further ahead. Its toolbar:
+
+- **Days, Weeks, Months:** zoom (also `+` and `-`).
+- **‹ Today ›:** move through time (also `[`, `]` and `t`).
+- **Lanes:** group by tag, note, folder or priority.
+- **Finished, Recurrences, Scheduled only, Dependencies:** extra layers.
+- **Filter:** text, a `#tag`, or a Tasks line such as `path includes Projects` (`/` focuses it).
+
+The tab remembers its settings, and the workspace keeps it open across restarts.
+
+## Changing tasks on the timeline
+
+- **Click** a task to edit it; **Ctrl+click** opens its note at the task.
+- **Drag** a bar's right end to change the due date, its left end to change the start (or scheduled) date, or its middle to move both.
+
+With the timeline focused (click it, or Tab to it):
+
+| Keys | Does |
+| --- | --- |
+| `j` / `k` | Select the next / previous task |
+| `h` / `l` | Move the due date a day earlier / later |
+| `H` / `L` | Move the start date a day earlier / later |
+| Enter or `e` | Edit the task |
+| `x` | Complete it (or reopen a finished one) |
+| `o` | Open its note at the task |
+| Esc | Back to the editor (in a block) |
+
+Every change is written at once and shows a notice with **Undo**. Several changes to one task in a row share one Undo, which goes back to where you started.
+
+## Dependencies
+
+Tasks with `id` and `dependsOn` fields are linked: an arrow runs from a task to each task waiting for it, red when the waiting task starts before the other is due. A task waiting for an unfinished task is faded and marked ⛔; hover over it to see what it waits for.
+
+## Options
+
+Settings → Plugin options → Deadline timeline:
+
+| Option | Default |
+| --- | --- |
+| Days before, days after (the block's window) | 3, 21 |
+| Soon, this week (colour thresholds, in days) | 3, 7 |
+| Further-out chips | 8 |
+| Bars start at | Earlier of start and scheduled |
+| Lines for every timeline (query lines added to every block and the tab) | none |
+| Drag to reschedule | on |
+| Dependency arrows | on |
+| Dim blocked tasks | on |
+| Deadlines view zoom | Weeks |
+
+A block's own lines override these.

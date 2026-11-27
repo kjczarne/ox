@@ -26,6 +26,7 @@ export interface Config {
     statuses: { symbol: string; name: string; next: string; type: string }[];
     presets: Record<string, string>;
   };
+  schemas?: { dirs: string[]; rules: { folder?: string; tag?: string; schema: string }[] };
   /** `[plugins.<id>]`: `enabled` and the plugin's settings. */
   plugins: Record<string, Record<string, unknown>>;
 }
@@ -85,14 +86,54 @@ export interface NoteMeta {
 }
 
 export interface OxEvent {
-  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection";
+  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection" | "ui_request" | "term" | "term_exit";
   path?: string;
   change?: "created" | "modified" | "removed";
   hash?: string | null;
   origin?: "ox" | "external";
   moves?: [string, string][];
-  file?: "config" | "keymap" | "vimrc";
+  file?: "config" | "keymap" | "vimrc" | "tags" | "schemas";
   connected?: boolean;
+  /** ui_request, term, term_exit */
+  id?: number;
+  method?: string;
+  params?: any;
+  /** term: output, base64 */
+  data?: string;
+  code?: number | null;
+}
+
+export interface Diagnostic {
+  line: number;
+  col: number;
+  end_line: number;
+  end_col: number;
+  severity: "error" | "warning";
+  message: string;
+  source: "yaml" | "frontmatter" | "schema" | "tags";
+  key?: string;
+}
+
+export interface LintResult {
+  diagnostics: Diagnostic[];
+  schema: { id: string; file: string; reason: string } | null;
+  frontmatter: Record<string, unknown> | null;
+  frontmatter_lines: [number, number] | null;
+}
+
+export interface TagRegistryInfo {
+  present: boolean;
+  path: string;
+  tags: { tag: string; description: string }[];
+  namespaces: string[];
+  error: string | null;
+}
+
+export interface McpStatus {
+  url: string | null;
+  command: string;
+  claude: string | null;
+  tools: string[];
 }
 
 export interface ChildOut {

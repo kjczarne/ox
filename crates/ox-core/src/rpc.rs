@@ -182,6 +182,66 @@ struct ConfigSetP {
 }
 
 #[derive(Deserialize)]
+struct LintP {
+    path: String,
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct IdP {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct ReplyP {
+    id: u64,
+    result: Option<Value>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TermOpenP {
+    #[serde(default = "default_cols")]
+    cols: u16,
+    #[serde(default = "default_rows")]
+    rows: u16,
+    shell: Option<String>,
+    run: Option<String>,
+    #[serde(default)]
+    title: String,
+}
+
+fn default_cols() -> u16 {
+    80
+}
+fn default_rows() -> u16 {
+    24
+}
+
+#[derive(Deserialize)]
+struct TermP {
+    id: u64,
+    data: Option<String>,
+    cols: Option<u16>,
+    rows: Option<u16>,
+}
+
+#[derive(Deserialize)]
+struct InstallP {
+    #[serde(default = "default_scope")]
+    scope: String,
+    #[serde(default = "default_name")]
+    name: String,
+}
+
+fn default_scope() -> String {
+    "local".into()
+}
+fn default_name() -> String {
+    "ox".into()
+}
+
+#[derive(Deserialize)]
 struct SearchP {
     q: String,
     limit: Option<usize>,
@@ -453,6 +513,121 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             Ok(json!({ "nodes": nodes, "edges": edges }))
         }
         "tags.list" => ok(crate::graph::tag_counts(&v.index())),
+        "tags.registry" => {
+            let reg = v.tag_registry();
+            Ok(json!({
+                "present": reg.is_some(),
+                "path": crate::tagreg::PATH,
+                "tags": reg.as_ref().map(|r| r.tags.iter().map(|(t, d)| json!({ "tag": t, "description": d })).collect::<Vec<_>>()).unwrap_or_default(),
+                "namespaces": reg.as_ref().map(|r| r.namespaces.iter().cloned().collect::<Vec<_>>()).unwrap_or_default(),
+                "error": reg.as_ref().and_then(|r| r.error.clone()),
+            }))
+        }
+        "tags.init_registry" => {
+            // Start .ox/tags.yaml from the tags in use; never replaces an existing file.
+            let path = crate::tagreg::PATH;
+            if v.root().join(path).exists() {
+                return Ok(json!({ "path": path, "created": false }));
+            }
+            let text = crate::tagreg::generate(&crate::graph::tag_counts(&v.index()), 3);
+            v.write(path, &text, None, false)?;
+            v.reload_tags();
+            Ok(json!({ "path": path, "created": true }))
+        }
+        "lint.note" => {
+            let l: LintP = params(p)?;
+            ok(v.lint(&l.path, l.text.as_deref())?)
+        }
+        "lint.all" => {
+            let all = v.lint_all();
+            Ok(json!(
+                all.into_iter()
+                    .map(|(path, diagnostics)| json!({ "path": path, "diagnostics": diagnostics }))
+                    .collect::<Vec<_>>()
+            ))
+        }
+        "schema.list" => {
+            let s = v.schemas();
+            Ok(json!({
+                "schemas": s.list.iter().map(|x| json!({ "id": x.id(), "file": x.file, "error": x.error })).collect::<Vec<_>>(),
+                "errors": s.errors,
+            }))
+        }
+        "schema.get" => {
+            let IdP { id } = params(p)?;
+            let s = v.schemas();
+            let x = s
+                .get(&id)
+                .ok_or_else(|| RpcError::from(Error::NotFound(format!("schema {id}"))))?;
+            Ok(json!({ "id": x.id(), "file": x.file, "schema": x.json }))
+        }
+        "ui.reply" => {
+            let r: ReplyP = params(p)?;
+            let res = match r.error {
+                Some(e) => Err(e),
+                None => Ok(r.result.unwrap_or(Value::Null)),
+            };
+            Ok(json!({ "accepted": v.ui_reply(r.id, res) }))
+        }
+        "term.open" => {
+            let t: TermOpenP = params(p)?;
+            let id = v
+                .terminals
+                .open(
+                    v.root(),
+                    t.cols,
+                    t.rows,
+                    t.shell.as_deref(),
+                    t.run.as_deref(),
+                    &t.title,
+                )
+                .map_err(invalid)?;
+            Ok(json!({ "id": id }))
+        }
+        "term.write" => {
+            let t: TermP = params(p)?;
+            v.terminals
+                .write(t.id, t.data.unwrap_or_default().as_bytes())
+                .map_err(invalid)?;
+            Ok(Value::Null)
+        }
+        "term.resize" => {
+            let t: TermP = params(p)?;
+            v.terminals
+                .resize(t.id, t.cols.unwrap_or(80), t.rows.unwrap_or(24))
+                .map_err(invalid)?;
+            Ok(Value::Null)
+        }
+        "term.attach" => {
+            let t: TermP = params(p)?;
+            let (buffer, alive) = v.terminals.attach(t.id).map_err(invalid)?;
+            Ok(json!({ "buffer": buffer, "alive": alive }))
+        }
+        "term.close" => {
+            let t: TermP = params(p)?;
+            Ok(json!({ "closed": v.terminals.close(t.id) }))
+        }
+        "term.list" => ok(v.terminals.list()),
+        "mcp.status" => {
+            let exe = std::env::current_exe().unwrap_or_default();
+            let args = crate::mcp::install_args(&exe, v.root(), "local", "ox");
+            let command = std::iter::once("claude".to_string())
+                .chain(args)
+                .map(|a| crate::mcp::shell_quote(&a))
+                .collect::<Vec<_>>()
+                .join(" ");
+            Ok(json!({
+                "url": v.mcp_url(),
+                "command": command,
+                "claude": crate::mcp::find_claude().map(|p| p.to_string_lossy().into_owned()),
+                "tools": crate::mcp::tools().iter().map(|t| t["name"].clone()).collect::<Vec<_>>(),
+            }))
+        }
+        "mcp.install" => {
+            let i: InstallP = params(p)?;
+            let out = crate::mcp::install(v.root(), &i.scope, &i.name).map_err(invalid)?;
+            Ok(json!({ "output": out }))
+        }
         "tasks.query" => {
             let q: QueryP = params(p)?;
             let cfg = v.config();

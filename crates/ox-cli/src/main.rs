@@ -78,6 +78,43 @@ enum Cmd {
         #[arg(long, short)]
         vault: Option<PathBuf>,
     },
+    /// MCP server for agents (Claude Code): `ox mcp` speaks MCP on stdin/stdout
+    Mcp {
+        #[command(subcommand)]
+        cmd: Option<McpCmd>,
+        #[arg(long, short)]
+        vault: Option<PathBuf>,
+    },
+    /// Check notes' frontmatter, schemas and tags, like the MCP `validate` tool
+    Validate {
+        /// A note (default: every note)
+        path: Option<String>,
+        #[arg(long, short)]
+        vault: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpCmd {
+    /// Register `ox mcp` for this vault with Claude Code (`claude mcp add`)
+    Install {
+        #[arg(long, short)]
+        vault: Option<PathBuf>,
+        /// local: when Claude Code runs in the vault folder; user: everywhere; project: .mcp.json in the vault
+        #[arg(long, default_value = "local")]
+        scope: String,
+        /// Server name in Claude Code
+        #[arg(long, default_value = "ox")]
+        name: String,
+        /// Print the command instead of running it
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show whether an Ox is running for the vault and how agents reach it
+    Status {
+        #[arg(long, short)]
+        vault: Option<PathBuf>,
+    },
 }
 
 fn vault_path(p: Option<PathBuf>) -> PathBuf {
@@ -305,6 +342,107 @@ fn main() -> Result<()> {
             match v.vimrc() {
                 Some((p, _)) => println!("vimrc    {p}"),
                 None => println!("vimrc    none (create .ox/vimrc to add mappings)"),
+            }
+            Ok(())
+        }
+        Cmd::Mcp { cmd: None, vault } => {
+            ox_core::mcp::run_stdio(&vault_path(vault))?;
+            Ok(())
+        }
+        Cmd::Mcp {
+            cmd:
+                Some(McpCmd::Install {
+                    vault,
+                    scope,
+                    name,
+                    dry_run,
+                }),
+            vault: outer,
+        } => {
+            let root = std::fs::canonicalize(vault_path(vault.or(outer)))?;
+            let exe = std::env::current_exe()?;
+            let args = ox_core::mcp::install_args(&exe, &root, &scope, &name);
+            let line = std::iter::once("claude".to_string())
+                .chain(args.iter().cloned())
+                .map(|a| ox_core::mcp::shell_quote(&a))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if dry_run || ox_core::mcp::find_claude().is_none() {
+                if !dry_run {
+                    eprintln!(
+                        "Claude Code (`claude`) is not on PATH. Run this once it is installed:"
+                    );
+                }
+                println!("{line}");
+                if scope == "local" {
+                    eprintln!(
+                        "(run it in {}; the local scope applies to that folder)",
+                        root.display()
+                    );
+                }
+                return Ok(());
+            }
+            match ox_core::mcp::install(&root, &scope, &name) {
+                Ok(out) => {
+                    println!("{out}");
+                    println!(
+                        "Claude Code now has the `{name}` MCP server for {} ({scope} scope).",
+                        root.display()
+                    );
+                    Ok(())
+                }
+                Err(e) => bail!("{e}\nThe command was: {line}"),
+            }
+        }
+        Cmd::Mcp {
+            cmd: Some(McpCmd::Status { vault }),
+            vault: outer,
+        } => {
+            let root = std::fs::canonicalize(vault_path(vault.or(outer)))?;
+            match ox_core::instance::find(&root) {
+                Some(i) => println!(
+                    "Ox is running for {} (pid {}); MCP at {}",
+                    i.root, i.pid, i.url
+                ),
+                None => println!(
+                    "No Ox is running for {}; `ox mcp` will answer from the vault directly (no editor tools).",
+                    root.display()
+                ),
+            }
+            match ox_core::mcp::find_claude() {
+                Some(p) => println!("Claude Code: {}", p.display()),
+                None => println!("Claude Code: not found on PATH"),
+            }
+            Ok(())
+        }
+        Cmd::Validate { path, vault } => {
+            let v = open_vault(vault)?;
+            let show = |p: &str, ds: &[ox_core::lint::Diagnostic]| {
+                for d in ds {
+                    let sev = if d.severity == ox_core::lint::Severity::Error {
+                        "error"
+                    } else {
+                        "warning"
+                    };
+                    println!("{p}:{}:{}: {sev}: {}", d.line + 1, d.col + 1, d.message);
+                }
+            };
+            let count = match path {
+                Some(p) => {
+                    let r = v.lint(&p, None)?;
+                    show(&p, &r.diagnostics);
+                    r.diagnostics.len()
+                }
+                None => {
+                    let all = v.lint_all();
+                    for (p, ds) in &all {
+                        show(p, ds);
+                    }
+                    all.iter().map(|(_, d)| d.len()).sum()
+                }
+            };
+            if count > 0 {
+                std::process::exit(1);
             }
             Ok(())
         }

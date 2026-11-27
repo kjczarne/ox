@@ -7,11 +7,12 @@ import { activeLeaf, activeLeafId, closeTab, leafOfTab, markActive, selectTab, s
 import { editorTick } from "../state";
 import { basename, editorMode, focusActive, handleOpenError, runCommand, saveSettings, stem, tabView } from "../actions";
 import { isViewPath, viewFor, viewOwner, viewTitle, type ViewSpec } from "../plugins";
+import { openMergeDialog } from "./MergeDialog";
 import { destroyEditor } from "../editor/tabeditor";
 
-function tabTitle(path: string | null) {
+function tabTitle(path: string | null, view?: Record<string, unknown>) {
   if (!path) return "New tab";
-  if (isViewPath(path)) return viewTitle(path);
+  if (isViewPath(path)) return typeof view?.title === "string" && view.title ? view.title : viewTitle(path);
   return /\.md$/i.test(path) ? stem(path) : basename(path);
 }
 
@@ -44,7 +45,7 @@ function TabButton(props: { leaf: Leaf; tab: Tab; index: number }) {
         focusActive();
       }}
     >
-      <span class="tab-title">{tabTitle(props.tab.path)}</span>
+      <span class="tab-title">{tabTitle(props.tab.path, props.tab.view)}</span>
       <span class="tab-close" onMouseDown={(e) => e.stopPropagation()} onClick={close} title="Close tab">
         <span class="tab-dot" />
         <span class="tab-x">×</span>
@@ -76,7 +77,10 @@ function EditorHost(props: { tab: Tab }) {
     <div class="editor-wrap">
       <Show when={doc()?.conflict()}>
         <div class="banner warn">
-          <span>This note changed on disk while you were editing.</span>
+          <span>This note changed on disk where you were editing.</span>
+          <button class="btn primary" onClick={() => void openMergeDialog(doc()!)}>
+            Compare
+          </button>
           <button class="btn" onClick={() => runCommand("file:keep-mine")}>
             Keep my version
           </button>
@@ -220,6 +224,7 @@ function ViewHost(props: { tab: Tab; view: ViewSpec }) {
   let el!: HTMLDivElement;
   onMount(() => {
     const dispose = props.view.mount(el, {
+      tabId: props.tab.id,
       state: { ...(props.tab.view ?? {}) },
       setState: (patch) => {
         const l = leafOfTab(props.tab.id);

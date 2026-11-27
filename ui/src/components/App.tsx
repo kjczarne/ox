@@ -23,7 +23,8 @@ import {
   vault,
   vimMode,
 } from "../state";
-import { currentPath, scheduleSaveWorkspace, workspaceSnapshot } from "../actions";
+import { currentPath, runCommand, scheduleSaveWorkspace, workspaceSnapshot } from "../actions";
+import { problemCounts } from "../editor/notecheck";
 import { FileTree } from "./FileTree";
 import { Outline } from "./Outline";
 import { BacklinksPane, GraphPane, SearchPane, TagsPane } from "./Panes";
@@ -68,6 +69,20 @@ function StatusBar() {
         <span class="status-warn">Disconnected from ox, reconnecting…</span>
       </Show>
       <span class="spacer" />
+      <Show when={(currentPath() && problemCounts()[currentPath()!]) || undefined}>
+        {(c) => (
+          <Show when={c().errors + c().warnings > 0}>
+            <button class="status-problems" title="Problems in this note (frontmatter, schema, tags)" onClick={() => void runCommand("problems:note")}>
+              <Show when={c().errors}>
+                <span class="err">● {c().errors}</span>
+              </Show>
+              <Show when={c().warnings}>
+                <span class="warn">▲ {c().warnings}</span>
+              </Show>
+            </button>
+          </Show>
+        )}
+      </Show>
       <Show when={currentPath()}>
         <span class="status-path">{currentPath()}</span>
         <span class="status-save" classList={{ dirty: !!doc()?.dirty(), conflict: !!doc()?.conflict() }}>

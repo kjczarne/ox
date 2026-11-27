@@ -1,0 +1,58 @@
+# Claude Code and MCP
+
+Ox has an [MCP](https://modelcontextprotocol.io/) server, so Claude Code (or any MCP client) can work with your notes and with what you have open in Ox: "summarise the note I'm in", "add these tasks to today's daily note", "which of my projects have no owner?".
+
+## Setting it up
+
+Register Ox with Claude Code once per vault, either from Settings → Claude Code → **Add**, or from a terminal:
+
+```sh
+ox mcp install --vault ~/notes
+```
+
+This runs `claude mcp add`. By default it uses Claude Code's `local` scope, which applies when Claude Code runs in the vault folder, as it does in Ox's [terminal](terminal.md). Other choices:
+
+```sh
+ox mcp install --scope user      # for Claude Code started anywhere
+ox mcp install --dry-run         # print the command instead of running it
+ox mcp install --name notes      # call the server something other than "ox"
+```
+
+Then start Claude Code in the vault, for example with `terminal:claude` in Ox, and ask `/mcp` to check that `ox` is connected.
+
+## What Claude Code can do
+
+| Tool | Does |
+| --- | --- |
+| `search` | Full-text search, with the [search filters](search.md) |
+| `read_note` | Reads a note (or a range of lines), with its hash |
+| `list_notes` | Lists notes, by folder, tag or a fuzzy name |
+| `outline` | A note's headings |
+| `backlinks` | Notes linking to a note, and optionally unlinked mentions |
+| `query` | Runs a [query](queries.md) |
+| `query_tasks` | Runs a [Tasks query](tasks.md#the-tasks-block) |
+| `get_active_note` | The note you were last in, with your unsaved edits, the cursor line and the other open notes |
+| `get_selection` | The text you have selected there |
+| `open_note` | Opens a note in Ox for you, beside the note you were in |
+| `write_note` | Creates a note, replaces one, or appends to one |
+| `validate` | [Problems](schemas.md#problems) in a note or the vault |
+
+Notes can be named by path (`Projects/Alpha.md`) or as a wikilink names them (`Alpha`).
+
+`write_note` is careful with your notes:
+
+- **create** (the default) refuses to replace a note that exists;
+- **overwrite** needs the hash `read_note` returned, and refuses if the note changed since, for example because you are editing it;
+- **append** adds to the end.
+
+It writes only `.md` and `.html` notes, never inside hidden folders such as `.ox` or `.obsidian`, and reports any problems the new note has. A note Claude writes appears in Ox at once; if you have it open with unsaved edits, the change is merged with yours (see [Changes from outside Ox](external-edits.md)).
+
+## How it works
+
+Claude Code starts `ox mcp`, which looks for an Ox that has the vault open. If one is running, `ox mcp` passes every request to it, so Claude sees your open editor and writes through the same code that saves your edits. If none is running, `ox mcp` answers from the files directly; the tools that need the editor (`get_active_note`, `get_selection`, `open_note`) then say that Ox is not open.
+
+A running Ox serves MCP on `127.0.0.1`, on a random port, with a random token. It publishes both in a file only you can read, in `$XDG_RUNTIME_DIR/ox/` (never inside your vault), and removes the file when it closes. Requests from web pages are refused.
+
+`ox mcp status` shows whether an Ox is running for a vault, and whether Claude Code is installed.
+
+To use another MCP client, configure it to run `ox mcp --vault /path/to/vault` (the desktop app also accepts `ox-desktop mcp --vault …`).

@@ -1,0 +1,55 @@
+# Links, embeds and renames
+
+## Links
+
+Ox understands the links Obsidian writes:
+
+| Link | Goes to |
+| --- | --- |
+| `[[Alpha]]` | The note named Alpha, wherever it is |
+| `[[Projects/Alpha]]` | A note by path, when names are ambiguous |
+| `[[Alpha#Plans]]` | A heading in Alpha |
+| `[[Alpha#^block-1]]` | A block marked `^block-1` |
+| `[[Alpha\|the plan]]` | Alpha, shown as "the plan" |
+| `[text](Projects/Alpha.md)` | A Markdown link, relative to the note |
+| `[[report.html]]` | An HTML note |
+
+In live preview, click a link to follow it, Ctrl+click to open it in a new tab, and Alt+click to open it in a split. In the editor, Alt+Enter or `gf` follows the link under the cursor (`editor:follow-link-tab` and `editor:follow-link-split` for a new tab or split). `nav:back` and `nav:forward` (Ctrl+Alt+← and →) move through the tab's history.
+
+A link to a note that does not exist is shown differently; following it creates the note, in the folder of the note you came from.
+
+## Embeds
+
+| Embed | Shows |
+| --- | --- |
+| `![[Alpha]]` | The whole note |
+| `![[Alpha#Plans]]` | One section |
+| `![[Alpha#^block-1]]` | One block |
+| `![[diagram.png]]`, `![[diagram.png\|300]]` | An image, optionally at a width |
+| `![[report.html]]` | An HTML note, in a sandboxed frame |
+
+Embedded notes can embed others, up to three levels deep.
+
+## Renaming and moving
+
+Rename a note with `file:rename` (F2) or `r` in the file tree; move it with `file:move`, `m` in the file tree, or by dragging it onto a folder. Ox rewrites every wikilink and Markdown link to it across the vault, so each still points where it did, keeping any heading, block or alias part. A note that changes on disk during the rename is left alone and reported.
+
+Renaming a folder moves everything in it and updates links the same way.
+
+## The file tree
+
+Open the file tree with Ctrl+Shift+E (`filetree:focus`). With it focused:
+
+| Keys | Does |
+| --- | --- |
+| `j` / `k` | Move down / up |
+| `h` / `l` | Collapse / expand |
+| Enter or `o` | Open |
+| `s` / `t` | Open in a split / in a new tab |
+| `n` / `N` | New note / new folder |
+| `r` / `m` / `d` | Rename / move / move to trash |
+| `y` | Copy the path |
+| `/` | Filter |
+| Esc | Back to the editor |
+
+`file:reveal` shows the active note in the tree.

@@ -27,6 +27,20 @@ export function emitIndexChange() {
   }, 250);
 }
 
+// Terminal output and exits, by session.
+const termSubs = new Map<number, (e: OxEvent) => void>();
+
+export function onTermEvent(id: number, f: (e: OxEvent) => void): () => void {
+  termSubs.set(id, f);
+  return () => {
+    if (termSubs.get(id) === f) termSubs.delete(id);
+  };
+}
+
+export function emitTermEvent(e: OxEvent) {
+  if (e.id != null) termSubs.get(e.id)?.(e);
+}
+
 export function emitFileEvent(e: OxEvent) {
   if (e.path) for (const f of [...(fileSubs.get(e.path) ?? [])]) f();
   if (e.moves) for (const [a, b] of e.moves) for (const p of [a, b]) for (const f of [...(fileSubs.get(p) ?? [])]) f();

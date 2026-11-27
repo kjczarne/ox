@@ -2249,3 +2249,167 @@ h5.ox-group {
     transition: none;
   }
 }
+
+/* Note checks (OX-32 to OX-34) */
+
+.status-problems {
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 8px;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+.status-problems:hover {
+  background: var(--bg-hover);
+}
+.status-problems .err {
+  color: var(--danger);
+}
+.status-problems .warn {
+  color: var(--warn);
+}
+.cm-ox-schema-hover {
+  max-width: 420px;
+  padding: 6px 9px;
+  font: 12.5px/1.45 var(--font-ui);
+  display: grid;
+  gap: 3px;
+}
+.cm-ox-schema-head {
+  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.cm-ox-schema-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.cm-tooltip-lint {
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+}
+
+/* Settings: Claude Code, tags and schemas */
+
+.setting-status {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 1px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+}
+.setting-status.ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+}
+.settings-code-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0 0 12px;
+}
+.settings-code {
+  flex: 1;
+  min-width: 0;
+  font: 11.5px/1.5 var(--font-mono);
+  background: var(--code-bg);
+  border-radius: var(--radius);
+  padding: 6px 9px;
+  overflow-wrap: anywhere;
+}
+.settings-output {
+  font: 11.5px/1.5 var(--font-mono);
+  background: var(--code-bg);
+  border-left: 3px solid var(--ok);
+  border-radius: var(--radius);
+  padding: 6px 9px;
+  white-space: pre-wrap;
+  margin: 0 0 12px;
+}
+.settings-output.error {
+  border-left-color: var(--danger);
+}
+.schema-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0 4px 12px;
+  font-size: 12.5px;
+}
+.schema-file {
+  color: var(--muted);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.schema-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+/* Terminal */
+
+.ox-terminal-view {
+  padding: 6px 4px 4px 10px;
+  background: var(--bg);
+  min-height: 0;
+}
+.ox-terminal {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.ox-terminal .xterm {
+  height: 100%;
+}
+.ox-terminal .xterm-viewport {
+  background: var(--bg) !important;
+}
+
+/* Compare (merge) dialog */
+
+.merge-dialog {
+  display: flex;
+  flex-direction: column;
+  height: min(720px, 82vh);
+}
+.merge-head {
+  padding: 0 0 6px;
+}
+.merge-sub {
+  padding: 4px 16px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.merge-labels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 4px 16px;
+  border-top: 1px solid var(--border);
+}
+.merge-host {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.merge-host .cm-mergeView {
+  height: 100%;
+}
+.merge-dialog .prompt-buttons {
+  align-items: center;
+}
+.merge-dialog .hint {
+  margin-right: auto;
+  color: var(--faint);
+  font-size: 11px;
+}

@@ -6,6 +6,7 @@ import { Annotation, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { api, RpcError } from "./api";
+import { merge3 } from "./merge3";
 import { config, notify } from "./state";
 import type { OxEvent } from "./types";
 
@@ -81,6 +82,7 @@ export class Doc {
     }
     const content = this.text();
     let ok = true;
+    let tryMerge = false;
     this.inflight = (async () => {
       try {
         const r = await api.write(this.path, content, this.hash, force);
@@ -91,9 +93,10 @@ export class Doc {
         this.setDeleted(false);
       } catch (e) {
         ok = false;
-        if (e instanceof RpcError && e.code === "conflict") {
+        if (e instanceof RpcError && e.code === "conflict" && !force) {
+          tryMerge = true;
+        } else if (e instanceof RpcError && e.code === "conflict") {
           this.setConflict(e.data?.disk_hash ?? "?");
-          notify(`${this.path} changed on disk since it was opened. Run "Keep my version" to overwrite or "Reload from disk" to discard your edits.`, "warn", 0);
         } else {
           notify(`Could not save ${this.path}: ${(e as Error).message}`, "error");
         }
@@ -101,6 +104,12 @@ export class Doc {
     })();
     await this.inflight;
     this.inflight = null;
+    if (tryMerge) {
+      // Changed on disk since we loaded it: merge if the changes are apart, else ask.
+      if (await this.mergeDisk()) return this.save();
+      this.setConflict("?");
+      notify(`${this.path} changed on disk where you were editing. Use Compare to merge, or keep one version.`, "warn", 0);
+    }
     return ok;
   }
 
@@ -129,6 +138,49 @@ export class Doc {
   async reload() {
     const r = await api.read(this.path);
     this.applyDisk(r.content, r.hash);
+  }
+
+  /** The note changed on disk while it has unsaved edits: apply the disk change on top of the
+   * edits when they touch different lines. Returns false for a conflict. */
+  async mergeDisk(): Promise<boolean> {
+    const r = await api.read(this.path).catch(() => null);
+    if (!r) return false;
+    if (r.hash === this.hash) return true;
+    const first = this.views.values().next().value as EditorView | undefined;
+    if (!first) return false;
+    const base = this.saved.replace(/\r\n/g, "\n");
+    const theirs = r.content.replace(/\r\n/g, "\n");
+    const mine = first.state.doc.toString();
+    const changes = merge3(base, mine, theirs);
+    if (!changes) return false;
+    for (const v of this.views) v.dispatch({ changes, annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)] });
+    this.saved = r.content;
+    this.hash = r.hash;
+    this.crlf = /\r\n/.test(r.content) && !/(^|[^\r])\n/.test(r.content);
+    this.setConflict(null);
+    this.setVersion((n) => n + 1);
+    if (first.state.doc.toString() === theirs) this.setDirty(false);
+    else {
+      // Our edits are still unsaved, now on top of the new version.
+      clearTimeout(this.timer);
+      const ms = config()?.editor.autosave_ms ?? 1000;
+      if (ms > 0) this.timer = window.setTimeout(() => this.save(), ms);
+    }
+    return true;
+  }
+
+  /** Take `text` (edited in the compare dialog) as the note, based on the disk version `hash`. */
+  async resolveWith(text: string, disk: string, hash: string) {
+    for (const v of this.views) {
+      const cur = v.state.doc.toString();
+      if (cur !== text) v.dispatch({ changes: { from: 0, to: cur.length, insert: text }, annotations: remoteChange.of(true) });
+    }
+    this.saved = disk;
+    this.hash = hash;
+    this.setConflict(null);
+    this.setDirty(text !== disk.replace(/\r\n/g, "\n"));
+    this.setVersion((n) => n + 1);
+    if (this.dirty()) await this.save();
   }
 }
 
@@ -209,6 +261,10 @@ export async function handleFileEvent(e: OxEvent) {
     }
     return;
   }
+  if (await d.mergeDisk()) {
+    notify(`${e.path} changed on disk; the change was merged with your unsaved edits.`);
+    return;
+  }
   d.setConflict(e.hash ?? "?");
-  notify(`${e.path} changed on disk while you were editing. Run "Keep my version" or "Reload from disk".`, "warn", 0);
+  notify(`${e.path} changed on disk where you were editing. Use Compare to merge, or keep one version.`, "warn", 0);
 }

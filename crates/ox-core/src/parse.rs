@@ -74,6 +74,9 @@ pub struct ParsedNote {
     /// Dataview-style inline fields: `key:: value` lines and `[key:: value]` outside tasks.
     #[serde(skip)]
     pub fields: Vec<(String, String)>,
+    /// Every inline `#tag` with where it is: (line, byte column of `#`, tag).
+    #[serde(skip)]
+    pub tag_spans: Vec<(u32, u32, String)>,
 }
 
 static INLINE_FIELD_LINE: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -502,6 +505,7 @@ fn scan_inline(note: &mut ParsedNote, line: &str, base: usize, line_no: u32, st:
                             .any(|ch| !ch.is_ascii_digit() && ch != '/' && ch != '-' && ch != '_')
                     {
                         let tag = tag.to_string();
+                        note.tag_spans.push((line_no, i as u32, tag.clone()));
                         if !note.tags.contains(&tag) {
                             note.tags.push(tag);
                         }

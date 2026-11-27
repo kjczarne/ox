@@ -1,7 +1,7 @@
 // Transport to ox-core: Tauri IPC inside the desktop app, a WebSocket to `ox serve` otherwise.
 // Both speak the same methods (crates/ox-core/src/rpc.rs).
 
-import type { ConfigPayload, FileInfo, GraphData, Hit, MentionFile, NoteMeta, OxEvent, QueryResult, SearchResult, TagCount, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, OxEvent, QueryResult, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 export class RpcError extends Error {
   constructor(
@@ -193,4 +193,17 @@ export const api = {
   unlinked: (path: string): Promise<MentionFile[]> => call("links.unlinked", { path }),
   graph: (path: string, opts: { depth: number; tag?: string; folder?: string; unresolved?: boolean }): Promise<GraphData> => call("graph.local", { path, ...opts }),
   tags: (): Promise<TagCount[]> => call("tags.list"),
+  tagRegistry: (): Promise<TagRegistryInfo> => call("tags.registry"),
+  initTagRegistry: (): Promise<{ path: string; created: boolean }> => call("tags.init_registry"),
+  lint: (path: string, text?: string): Promise<LintResult> => call("lint.note", { path, text }),
+  lintAll: (): Promise<{ path: string; diagnostics: Diagnostic[] }[]> => call("lint.all"),
+  schema: (id: string): Promise<{ id: string; file: string; schema: any }> => call("schema.get", { id }),
+  uiReply: (id: number, result: unknown, error?: string): Promise<{ accepted: boolean }> => call("ui.reply", error ? { id, error } : { id, result }),
+  termOpen: (opts: { cols: number; rows: number; shell?: string; run?: string; title?: string }): Promise<{ id: number }> => call("term.open", opts),
+  termWrite: (id: number, data: string): Promise<void> => call("term.write", { id, data }),
+  termResize: (id: number, cols: number, rows: number): Promise<void> => call("term.resize", { id, cols, rows }),
+  termAttach: (id: number): Promise<{ buffer: string; alive: boolean }> => call("term.attach", { id }),
+  termClose: (id: number): Promise<{ closed: boolean }> => call("term.close", { id }),
+  mcpStatus: (): Promise<McpStatus> => call("mcp.status"),
+  mcpInstall: (scope = "local", name = "ox"): Promise<{ output: string }> => call("mcp.install", { scope, name }),
 };

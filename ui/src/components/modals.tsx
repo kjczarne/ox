@@ -398,3 +398,27 @@ export function confirmModal(message: string): Promise<boolean> {
     }, () => resolve(false));
   });
 }
+
+/** Every problem the core finds in the vault's notes (frontmatter, schemas, tags); Enter jumps. */
+export function showVaultProblems() {
+  let all: Promise<{ path: string; line: number; message: string; severity: string }[]> | null = null;
+  const load = () =>
+    (all ??= api.lintAll().then((files) => files.flatMap((f) => f.diagnostics.map((d) => ({ path: f.path, line: d.line, message: d.message, severity: d.severity })))));
+  openModal(() => (
+    <Picker
+      placeholder="Problems in the vault: filter by note or message"
+      source={async (q) => rank(await load(), q, (p) => `${p.message}  ${p.path}`).map((r) => ({ p: r.item, idx: r.indices }))}
+      row={({ p, idx }) => ({
+        label: p.message,
+        labelIdx: idx.filter((i) => i < p.message.length),
+        detail: `${p.path.replace(/\.md$/, "")}:${p.line + 1}`,
+        icon: p.severity === "error" ? "●" : "▲",
+      })}
+      empty={(q) => (q ? "No matching problems" : "No problems in the vault")}
+      onPick={(item, how) => {
+        closeModal(false);
+        if (item) void openPath(item.p.path, { mode: howToMode(how), target: { line: item.p.line } });
+      }}
+    />
+  ));
+}

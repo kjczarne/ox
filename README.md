@@ -2,7 +2,9 @@
 
 A keyboard-first editor for a folder of Markdown and HTML notes, built to replace Obsidian for daily work and to be the editor client for Hydrox repositories. The goals, requirements and milestones are in [DESIGN_DOC.md](DESIGN_DOC.md).
 
-This version covers milestones **M1** (editor and navigation), **M2** (rendering) and **M3** (daily work). It opens an existing Obsidian vault in place, without migrating anything.
+This version covers milestones **M1** (editor and navigation), **M2** (rendering), **M3** (daily work) and **M4** (schemas and agents). It opens an existing Obsidian vault in place, without migrating anything.
+
+**The user guide** is in [docs/src](docs/src/SUMMARY.md); `make docs` builds it as a website in `target/docs/` (`make docs-serve` to browse it with live reload). This README is the project overview.
 
 ## Status against the design doc
 
@@ -23,8 +25,10 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo | OX-29 |
 | Settings, plugins | A Settings dialog (`Mod+,`) for editor options and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
-| External edits | Clean notes reload; edited notes show a conflict with "keep mine" or "reload" | part of OX-39 |
-| Not yet | Problems pane (OX-35), plugins from outside Ox (OX-7), "Save as HTML" (OX-11); schemas, MCP server, terminal (M4); Hydrox (M5) | |
+| Tags and schemas | A tag registry (`.ox/tags.yaml`) for completion and warnings; frontmatter schemas (JSON Schema 2020-12 in YAML) chosen by `kind:` or folder and tag rules; inline diagnostics, key and value completion, hover docs, inserting required keys; a list of every problem in the vault | OX-32 to OX-34, most of OX-35 |
+| Agents | An MCP server with the 12 tools of OX-36, reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes | OX-36 to OX-38 |
+| External edits | Clean notes reload; a change on disk to a note with unsaved edits is merged when it touches other lines, and otherwise opens a side-by-side compare | OX-39 |
+| Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), "Save as HTML" (OX-11), the chat pane (OX-40); Hydrox (M5) | |
 
 Open decisions from the design doc:
 
@@ -131,7 +135,7 @@ LIMIT 20
 
 `TABLE [WITHOUT ID] fields`, `LIST [field]` or `TASK`, then any of `FROM` (`#tag`, `"folder"`, `[[note]]` for notes linking to it, `outgoing([[note]])`, with `and`, `or` and `-`), `WHERE`, `SORT`, `GROUP BY` and `LIMIT`. Fields are frontmatter keys, `key:: value` fields in the note, `file.*` (`name`, `path`, `folder`, `link`, `mtime`, `day`, `tags`, `aliases`, `outlinks`, `inlinks`, `frontmatter`, `size`) and, in `TASK` queries, task fields (`text`, `description`, `status`, `completed`, `checked`, `due`, `scheduled`, `start`, `completion`, `priority`, `tags`, `heading`, `line`, `urgency`, and `[key:: value]` fields on the task). `this` is the note the query is in, and `this.date` is its daily-note date or frontmatter `date`. Functions: `date()`, `dur()`, `contains()`, `icontains()`, `startswith()`, `endswith()`, `lower()`, `upper()`, `length()`, `default()`, `choice()`, `regextest()`, `replace()`, `split()`, `join()`, `round()`, `min()`, `max()`, `sum()`, `sort()`, `reverse()`, `dateformat()`, `link()`, `number()`, `string()`, `typeof()`.
 
-Add a line `VIEW` and JavaScript after it to render the result yourself. The script runs in a sandboxed frame, gets an `ox` object (`ox.tasks`, `ox.rows`, `ox.this`, `ox.open()`, `ox.edit()`, `ox.toggle()`, date and DOM helpers) and returns an element or HTML. [docs/deadline-timeline.md](docs/deadline-timeline.md) has a deadline timeline written this way, as an example.
+Add a line `VIEW` and JavaScript after it to render the result yourself. The script runs in a sandboxed frame, gets an `ox` object (`ox.tasks`, `ox.rows`, `ox.this`, `ox.open()`, `ox.edit()`, `ox.toggle()`, date and DOM helpers) and returns an element or HTML. [docs/src/examples/deadline-timeline-query.md](docs/src/examples/deadline-timeline-query.md) shows a deadline timeline written this way.
 
 ## Deadline timeline
 
@@ -183,6 +187,56 @@ default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
 A switched-off plugin's blocks show as code, its commands leave the palette, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands and views that are not files) is what outside plugins will use.
+
+## Tags and schemas
+
+**Tag registry.** `.ox/tags.yaml` declares the tags you mean to use, with descriptions:
+
+```yaml
+todo: Things to do
+todo/later: Put off until later
+lab: Research group
+```
+
+Typing `#` offers registered tags first (then the other tags in use, by count), and a tag whose top-level namespace is not in the file gets a warning, inline and in the problems list. Without the file there are no warnings. `tags:init-registry` (or Settings → Tags and schemas) writes a starting file from the tags in use, with their counts, for you to prune and describe.
+
+**Schemas.** A schema is a JSON Schema (2020-12) written in YAML or JSON, in `.ox/schemas/` (more folders with `[schemas] dirs`). `project.yaml` is the schema for notes with `kind: project`, and `sample@1.2.yaml` for `kind: sample@1.2` (`kind: sample` takes the highest version), following the Hydrox convention. Notes without `kind` can get one by rule:
+
+```toml
+[[schemas.rules]]
+folder = "Projects/**"   # a path glob; a plain folder name means everything in it
+schema = "project"
+
+[[schemas.rules]]
+tag = "meeting"           # notes with #meeting or a tag under it
+schema = "meeting"
+```
+
+Every note also gets base checks: valid YAML, `tags` and `aliases` are lists of strings (or one string), and dates parse (`date: 2026-02-30` is an error). Values containing `{{` are left alone, so templates are not flagged.
+
+In the editor, problems are underlined as you type (hover for the message); the status bar counts them, and clicking the count lists them. In frontmatter, completion offers the schema's keys (required ones first), enum and boolean values, tags under `tags:` and schema names under `kind:`; hovering a key shows its description and type. `frontmatter:insert-required` adds the missing required keys, with the schema's defaults. `problems:vault` lists every problem in the vault to jump to; `ox validate [NOTE]` prints them (and exits 1 if there are any).
+
+## Claude Code and MCP
+
+Ox has an MCP server, so Claude Code (or any MCP client) can work with your notes and with what you have open. Its tools: `search`, `read_note`, `list_notes`, `outline`, `backlinks`, `query` (the query language above), `query_tasks` (the Tasks language), `get_active_note` and `get_selection` (the note you were last in, with unsaved edits), `open_note`, `write_note` (create, overwrite with the hash from `read_note`, or append; only `.md` and `.html`, never hidden folders) and `validate`. Notes are named by path or as a wikilink would name them.
+
+Register Ox with Claude Code once per vault, from Settings → Claude Code (**Add**) or:
+
+```sh
+ox mcp install --vault ~/notes        # claude mcp add --scope local ox -- …/ox mcp --vault ~/notes
+ox mcp install --scope user           # for Claude Code started anywhere
+ox mcp install --dry-run              # print the command instead
+```
+
+Claude Code then starts `ox mcp`, which finds the running Ox for the vault (through a private file in `$XDG_RUNTIME_DIR/ox/`) and passes every request to it, so agents see the open editor and write through the same core: a note Claude writes appears in Ox at once, and a change to an open note merges with your unsaved edits (see below). When Ox is not running, `ox mcp` answers from the vault directly, and the editor tools say that Ox is not open. The running Ox serves MCP on 127.0.0.1 with a random token, and refuses requests from web pages.
+
+The protocol is implemented in `ox-core` rather than with the `rmcp` SDK the design doc suggests: Ox only needs tools, the core is synchronous, and `ox mcp` can then forward messages unchanged to the running Ox.
+
+**Terminal.** The terminal plugin (on by default) opens shells in tabs, in the vault folder: `terminal:open`, and `terminal:claude`, which starts Claude Code in a split beside the note. `terminal:send-context` pastes the active note (as `@path`) and the selected lines into the last terminal you used. Terminals keep running when you switch tabs, end when you close the tab, and reattach (with recent output) after a reload. In a terminal, Ctrl+letter goes to the shell (Ctrl+C, Ctrl+W, Ctrl+R…); F1, `Mod+,`, Alt chords and your pane-focus keys still reach Ox, and Ctrl+Shift+C and V copy and paste. The plugin's options set the shell, the Claude Code command, where new terminals open, the font size and the scrollback.
+
+## External edits
+
+A note open without unsaved edits reloads when its file changes. With unsaved edits, Ox reads the new version and merges it in when the two touch different lines (with a line between them), so an agent can append to the daily note you are typing in. Otherwise the tab shows a conflict: **Compare** opens both versions side by side (yours on the left, editable, with arrows that take a change from disk), and **Keep the left side** saves the result; you can also keep your version or reload from disk. `file:compare` opens the comparison at any time.
 
 ## Search, backlinks, graph and tags
 
@@ -275,6 +329,11 @@ nmap <leader>t :today<CR>
 | `theme:toggle` / `theme:light` / `theme:dark` | Theme | |
 | `settings:open` / `settings:plugins` | Settings | `Mod+,` |
 | `timeline:open` / `timeline:insert-block` | Deadlines tab; insert a `timeline` block (deadline timeline plugin) | |
+| `frontmatter:insert-required` | Add the schema's missing required keys | |
+| `problems:note` / `problems:vault` | Problems in this note / in every note | |
+| `tags:init-registry` | Write `.ox/tags.yaml` from the tags in use | |
+| `terminal:open` / `terminal:claude` / `terminal:focus` / `terminal:send-context` | Terminals (terminal plugin) | |
+| `file:compare` | Compare unsaved edits with the file on disk | |
 | `config:open-config` / `config:open-keymap` / `config:open-vimrc` / `config:reload` | Configuration | |
 | `keymap:import-obsidian` / `keymap:show-conflicts` | Hotkeys | |
 
@@ -288,6 +347,10 @@ ox search QUERY [-v VAULT]     full-text search with filters, with timing
 ox find QUERY [-v VAULT]       search like the quick switcher, with timing
 ox init [VAULT] [--force]      write .ox/config.toml and .ox/keymap.toml
 ox rpc METHOD [JSON] [-v VAULT]  call one core method, e.g. ox rpc tasks.query '{"query":"not done"}'
+ox validate [NOTE] [-v VAULT]  frontmatter, schema and tag problems (exit 1 if any)
+ox mcp [-v VAULT]              the MCP server on stdin/stdout (what Claude Code runs)
+ox mcp install [-v VAULT] [--scope local|user|project] [--dry-run]   register it with Claude Code
+ox mcp status [-v VAULT]       whether an Ox is running for the vault
 ```
 
 ## Architecture
@@ -296,6 +359,7 @@ ox rpc METHOD [JSON] [-v VAULT]  call one core method, e.g. ox rpc tasks.query '
 crates/ox-core   vault and save path, parsers (Markdown, HTML, YAML, tasks), in-memory index,
                  link resolution and rename rewriting, tasks and the Tasks query language,
                  the deadline timeline, the query language, full-text search (SQLite FTS5), link graph, daily notes,
+                 tag registry, schemas and note checks, the MCP server, terminal sessions,
                  templates, hotkey import, file watcher, and the RPC dispatcher every client uses
 crates/ox-cli    the `ox` binary: CLI commands and `ox serve` (WebSocket JSON-RPC + UI)
 ui/              TypeScript + SolidJS + CodeMirror 6 + Vim; live preview, renderers, panes,
@@ -313,14 +377,17 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (57 tests): parser, links, rename, tasks and task edits, task
+cargo test             # core (76 tests): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
-                       # hotkeys, config and settings writes
-cd ui && npm test      # UI (20 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
-                       # inline rendering, tables, date input, timeline dates and labels
-cd ui && npm run e2e   # 45 end-to-end tests in headless Chrome against a throwaway vault
+                       # hotkeys, config and settings writes, tag registry, schemas, note checks,
+                       # MCP tools and transports, instance discovery, terminal sessions
+cd ui && npm test      # UI (23 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # inline rendering, tables, date input, timeline dates and labels, merging
+cd ui && npm run e2e   # 56 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
+
+`make docs` builds the user guide from `docs/src/` with mdBook (installed into `.tools/` on first use).
 
 For UI work with hot reload, run `cargo run -- serve VAULT --port 7700 --token dev` and `npm run dev` in `ui/`, then open http://localhost:5173/#token=dev.
 

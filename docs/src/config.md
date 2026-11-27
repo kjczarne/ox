@@ -1,0 +1,118 @@
+# Configuration reference
+
+Ox's settings live in `.ox/config.toml` in the vault. Every key is optional: a key you leave out takes the value from your Obsidian settings if there is one, else the default below. [Settings](settings.md) edits this file for you; `ox init` or `config:open-config` writes one with your current values to start from.
+
+## daily
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `folder` | `""` | Folder for daily notes (`""`: the vault root) |
+| `format` | `"YYYY-MM-DD"` | File name, in Moment.js tokens; may contain `/` for subfolders |
+| `template` | `""` | Template for new daily notes (`""`: none) |
+| `open_on_startup` | `true` | Pin today's note on the left when the vault opens |
+
+## templates
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `folder` | `""` | Templates folder (`.ox/templates/` is always searched too) |
+| `date_format` | `"YYYY-MM-DD"` | Format of `{{date}}` |
+| `time_format` | `"HH:mm"` | Format of `{{time}}` |
+
+## editor
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `vim` | `true` | Vim key bindings |
+| `line_numbers` | `false` | Line numbers in the gutter |
+| `tab_size` | `4` | Spaces per tab |
+| `line_wrap` | `true` | Wrap long lines |
+| `autosave_ms` | `1000` | Milliseconds after the last edit before saving; `0` turns autosave off |
+| `readable_line_length` | `0` | Maximum text width in characters; `0` uses the full pane |
+
+## files
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `new_file_location` | `"current"` | Where new notes go: `"current"` (the active note's folder), `"root"` or `"folder"` |
+| `new_file_folder` | `""` | The folder, with `"folder"` |
+
+## tasks
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `format` | `"emoji"` | Field syntax for new fields: `"emoji"` or `"dataview"` |
+| `set_done_date` | `true` | Add a done date when completing a task |
+| `set_cancelled_date` | `true` | Add a cancelled date when cancelling |
+| `set_created_date` | `false` | Add a created date to the next occurrence of a recurring task |
+| `recurrence_on_next_line` | `false` | Put a recurring task's next occurrence below it, not above |
+| `global_filter` | `""` | Only checkbox items containing this text are tasks |
+| `global_query` | `""` | Query lines added to every `tasks` block |
+
+Statuses (what `[/]`, `[-]` and others mean, and what each becomes when clicked) and presets:
+
+```toml
+[[tasks.statuses]]
+symbol = "/"
+name = "In progress"
+next = "x"            # clicking it makes it done
+type = "IN_PROGRESS"  # TODO, IN_PROGRESS, DONE, CANCELLED or NON_TASK
+
+[tasks.presets]
+work = "path includes Work\nnot done"   # use as `preset work`
+```
+
+Setting `statuses` replaces the whole list, so include `" "` and `"x"`.
+
+## schemas
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `dirs` | `[".ox/schemas"]` | Folders with schema files |
+| `rules` | none | For notes without `kind`, which schema to use |
+
+```toml
+[[schemas.rules]]
+folder = "Projects/**"
+schema = "project"
+
+[[schemas.rules]]
+tag = "meeting"
+schema = "meeting"
+```
+
+See [Frontmatter schemas](schemas.md).
+
+## plugins
+
+Each plugin has a table with `enabled` and its options.
+
+**`[plugins.timeline]`** ([Deadline timeline](timeline.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `days_before`, `days_after` | `3`, `21` | A block's window around its date |
+| `soon_days`, `week_days` | `3`, `7` | Due within this many days: "soon", "this week" |
+| `later_chips` | `8` | Chips for tasks due after a block's window |
+| `bar_from` | `"earliest"` | Where bars start: `"earliest"`, `"start"` or `"scheduled"` |
+| `query` | `""` | Query lines added to every timeline |
+| `drag` | `true` | Drag bars to reschedule |
+| `arrows` | `true` | Dependency arrows |
+| `dim_blocked` | `true` | Fade tasks waiting for others |
+| `default_zoom` | `"week"` | The Deadlines tab's starting zoom: `"day"`, `"week"` or `"month"` |
+
+**`[plugins.terminal]`** ([Terminal](terminal.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `shell` | `""` | The shell to run (`""`: `$SHELL`) |
+| `claude_command` | `"claude"` | What `terminal:claude` runs |
+| `placement` | `"right"` | Where new terminals open: `"right"`, `"down"` or `"tab"` |
+| `font_size` | `13` | In pixels |
+| `scrollback` | `5000` | Lines |
+
+## Other files in `.ox/`
+
+Hotkeys are in `keymap.toml` and Vim mappings in `vimrc` (see [Hotkeys and vimrc](keys.md)), the tag registry in `tags.yaml`, schemas in `schemas/`. See [Files Ox uses](files.md).

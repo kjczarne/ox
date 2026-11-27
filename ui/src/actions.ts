@@ -10,7 +10,10 @@ import { register, runCommand } from "./commands";
 import { flushAll, getDoc, handleFileEvent, moveDocs, openDocs } from "./docs";
 import { linkAt } from "./editor/links";
 import { docKind, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
-import { emitFileEvent, emitIndexChange } from "./bus";
+import { emitFileEvent, emitIndexChange, emitTermEvent } from "./bus";
+import { handleUiRequest, noteFocused } from "./bridge";
+import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
+import { openLintPanel } from "@codemirror/lint";
 import { host } from "./render/host";
 import { allEditors, configureEditors, destroyEditor, editorFor, existingEditor, TabEditor, type Target } from "./editor/tabeditor";
 import { applyVimrc } from "./editor/vimrc";
@@ -85,7 +88,7 @@ import {
   vault,
 } from "./state";
 import type { ConfigPayload, FileKind, OxEvent } from "./types";
-import { confirmModal, pickFolder, pickFrom, pickHeading, pickTemplate, promptModal, showPalette, showSwitcher } from "./components/modals";
+import { confirmModal, pickFolder, pickFrom, pickHeading, pickTemplate, promptModal, showPalette, showSwitcher, showVaultProblems } from "./components/modals";
 import { showSettings } from "./components/Settings";
 import { openTaskEditor } from "./components/TaskEditor";
 import { isViewPath, syncPlugins } from "./plugins";
@@ -612,6 +615,10 @@ export async function handleEvent(e: OxEvent) {
       emitIndexChange();
       break;
     case "config":
+      if (e.file === "tags" || e.file === "schemas") {
+        refreshNoteChecks();
+        break;
+      }
       await reloadConfig(true);
       if (e.file === "config" && Date.now() < quietConfigUntil) break;
       notify(`Reloaded ${e.file === "vimrc" ? "vimrc" : e.file === "keymap" ? "keymap" : "configuration"}`);
@@ -622,6 +629,13 @@ export async function handleEvent(e: OxEvent) {
       break;
     case "connection":
       setConnected(!!e.connected);
+      break;
+    case "ui_request":
+      void handleUiRequest(e);
+      break;
+    case "term":
+    case "term_exit":
+      emitTermEvent(e);
       break;
   }
 }
@@ -659,6 +673,7 @@ export const editorEnv: EditorEnv = {
   },
   focus: (view) => {
     const ed = TabEditor.of(view);
+    if (ed) noteFocused(ed.tabId);
     const leaf = ed && leafOfTab(ed.tabId);
     if (leaf && leaf.id !== activeLeafId()) markActive(leaf.id);
     setVimMode(vimModes.get(view) ?? "normal");
@@ -874,6 +889,16 @@ export function registerCommands() {
     { id: "file:reload", title: "Reload from disk (discard unsaved edits)", run: () => currentPath() && getDoc(currentPath()!)?.reload() },
     { id: "file:keep-mine", title: "Keep my version (overwrite the file on disk)", run: () => currentPath() && getDoc(currentPath()!)?.save(true) },
     {
+      id: "file:compare",
+      title: "Compare my unsaved version with the file on disk",
+      run: async () => {
+        const d = currentPath() ? getDoc(currentPath()!) : undefined;
+        if (!d) return notify("Open a note first", "warn");
+        const { openMergeDialog } = await import("./components/MergeDialog");
+        await openMergeDialog(d);
+      },
+    },
+    {
       id: "file:copy-path",
       title: "Copy file path",
       run: async () => {
@@ -1012,6 +1037,26 @@ export function registerCommands() {
     { id: "theme:dark", title: "Use dark theme", run: () => setTheme("dark") },
 
     { id: "settings:open", title: "Open settings", run: (section?: string) => showSettings(typeof section === "string" ? section : undefined) },
+    {
+      id: "frontmatter:insert-required",
+      title: "Insert the schema's required frontmatter keys",
+      run: async () => {
+        const ed = currentEditor();
+        if (!ed?.path) return notify("Open a note first", "warn");
+        notify(await insertRequiredKeys(ed.view, ed.path));
+      },
+    },
+    { id: "problems:note", title: "Show problems in this note", run: () => withView((v) => openLintPanel(v)) },
+    { id: "problems:vault", title: "Show problems in every note", run: () => showVaultProblems() },
+    {
+      id: "tags:init-registry",
+      title: "Create the tag registry (.ox/tags.yaml) from the tags in use",
+      run: async () => {
+        const r = await api.initTagRegistry();
+        if (!r.created) notify(`${r.path} exists already`);
+        await openPath(r.path);
+      },
+    },
     { id: "settings:plugins", title: "Open settings: plugins", run: () => showSettings("plugins") },
     { id: "config:reload", title: "Reload configuration, keymap and vimrc", run: () => reloadConfig() },
     { id: "config:open-config", title: "Edit configuration (.ox/config.toml)", run: () => openConfigFile("config") },

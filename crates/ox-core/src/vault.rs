@@ -5,12 +5,15 @@ use crate::daily;
 use crate::graph::{self, LinkGraph};
 use crate::index::{FileEntry, FileKind, Index, hash_bytes, link_name, parent, parse_file};
 use crate::links;
+use crate::schema::Schemas;
 use crate::search::{self, SearchIndex};
+use crate::tagreg::TagRegistry;
 use crate::template;
 use chrono::{Local, NaiveDate};
 use parking_lot::{Mutex, RwLock};
 use rayon::prelude::*;
 use serde::Serialize;
+use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
@@ -80,9 +83,26 @@ pub enum Event {
     },
     /// Folders appeared or disappeared.
     Tree,
-    /// A configuration file changed: "config", "keymap" or "vimrc".
+    /// A configuration file changed: "config", "keymap", "vimrc", "tags" or "schemas".
     Config {
         file: &'static str,
+    },
+    /// The core asks the editor something (the active note, the selection, to open a note);
+    /// the editor answers with `ui.reply`.
+    UiRequest {
+        id: u64,
+        method: String,
+        params: Value,
+    },
+    /// Output from a terminal session (base64).
+    Term {
+        id: u64,
+        data: String,
+    },
+    /// A terminal session ended.
+    TermExit {
+        id: u64,
+        code: Option<u32>,
     },
 }
 
@@ -128,6 +148,16 @@ pub struct Vault {
     search_dirty: Mutex<HashSet<String>>,
     search_started: std::sync::atomic::AtomicBool,
     graph: Mutex<Option<(u64, Arc<LinkGraph>)>>,
+    schemas: RwLock<Arc<Schemas>>,
+    tags: RwLock<Option<Arc<TagRegistry>>>,
+    /// Requests to the editor waiting for `ui.reply`.
+    ui_pending: Mutex<HashMap<u64, std::sync::mpsc::Sender<std::result::Result<Value, String>>>>,
+    ui_next: std::sync::atomic::AtomicU64,
+    pub terminals: crate::term::Terminals,
+    /// This Ox's MCP endpoint, once the host has started it.
+    mcp_url: RwLock<Option<String>>,
+    /// Editor windows connected (they answer `ui_request`).
+    ui_windows: std::sync::atomic::AtomicIsize,
 }
 
 #[derive(Default)]
@@ -264,8 +294,8 @@ impl Vault {
         for e in entries {
             index.insert(e);
         }
-        Ok(Arc::new(Vault {
-            root,
+        let schemas_cfg = config.schemas.clone();
+        let vault = Arc::new(Vault {
             index: RwLock::new(index),
             config: RwLock::new(config),
             config_warnings: RwLock::new(warnings),
@@ -276,7 +306,22 @@ impl Vault {
             search_dirty: Mutex::new(HashSet::new()),
             search_started: std::sync::atomic::AtomicBool::new(false),
             graph: Mutex::new(None),
-        }))
+            schemas: RwLock::new(Arc::new(Schemas::load(&root, &schemas_cfg))),
+            tags: RwLock::new(TagRegistry::load(&root).map(Arc::new)),
+            ui_pending: Mutex::new(HashMap::new()),
+            ui_next: std::sync::atomic::AtomicU64::new(1),
+            terminals: crate::term::Terminals::default(),
+            mcp_url: RwLock::new(None),
+            ui_windows: std::sync::atomic::AtomicIsize::new(0),
+            root,
+        });
+        let weak = Arc::downgrade(&vault);
+        vault.terminals.set_emitter(Arc::new(move |e| {
+            if let Some(v) = weak.upgrade() {
+                v.broadcast(e);
+            }
+        }));
+        Ok(vault)
     }
 
     pub fn root(&self) -> &Path {
@@ -304,8 +349,139 @@ impl Vault {
 
     pub fn reload_config(&self) {
         let (c, w) = config::load(&self.root);
+        let schemas_changed = c.schemas != self.config.read().schemas;
         *self.config.write() = c;
         *self.config_warnings.write() = w;
+        if schemas_changed {
+            self.reload_schemas();
+        }
+    }
+
+    pub fn schemas(&self) -> Arc<Schemas> {
+        self.schemas.read().clone()
+    }
+
+    pub fn reload_schemas(&self) {
+        let cfg = self.config.read().schemas.clone();
+        *self.schemas.write() = Arc::new(Schemas::load(&self.root, &cfg));
+    }
+
+    pub fn tag_registry(&self) -> Option<Arc<TagRegistry>> {
+        self.tags.read().clone()
+    }
+
+    pub fn reload_tags(&self) {
+        *self.tags.write() = TagRegistry::load(&self.root).map(Arc::new);
+    }
+
+    /// Whether a vault path is a schema file (in one of the schema folders).
+    fn is_schema_path(&self, rel: &str) -> bool {
+        self.config.read().schemas.dirs.iter().any(|d| {
+            let d = d.trim_matches('/');
+            !d.is_empty() && (rel == d || rel.starts_with(&format!("{d}/")))
+        })
+    }
+
+    /// Diagnostics for a note: its text as given (an editor's unsaved text), or as on disk.
+    pub fn lint(&self, path: &str, text: Option<&str>) -> Result<crate::lint::LintResult> {
+        let owned;
+        let text = match text {
+            Some(t) => t,
+            None => {
+                owned = self.read(path)?.content;
+                &owned
+            }
+        };
+        let cfg = self.config.read().clone();
+        let tags = self.tag_registry();
+        Ok(crate::lint::lint(
+            path,
+            text,
+            &cfg,
+            &self.schemas(),
+            tags.as_deref(),
+        ))
+    }
+
+    /// Diagnostics for every note that has any, sorted by path.
+    pub fn lint_all(&self) -> Vec<(String, Vec<crate::lint::Diagnostic>)> {
+        let paths: Vec<String> = {
+            let idx = self.index.read();
+            idx.files
+                .values()
+                .filter(|e| matches!(e.kind, FileKind::Markdown | FileKind::Html))
+                .map(|e| e.path.clone())
+                .collect()
+        };
+        let cfg = self.config.read().clone();
+        let tags = self.tag_registry();
+        let schemas = self.schemas();
+        let mut out: Vec<(String, Vec<crate::lint::Diagnostic>)> = paths
+            .par_iter()
+            .filter_map(|p| {
+                let text = fs::read_to_string(self.root.join(p)).ok()?;
+                let r = crate::lint::lint(p, &text, &cfg, &schemas, tags.as_deref());
+                (!r.diagnostics.is_empty()).then(|| (p.clone(), r.diagnostics))
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// Ask the editor something and wait for its answer (`ui.reply`). Fails when no window
+    /// answers within `timeout`.
+    pub fn ui_request(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: std::time::Duration,
+    ) -> std::result::Result<Value, String> {
+        if self.ui_windows.load(std::sync::atomic::Ordering::SeqCst) <= 0 {
+            return Err("Ox has no window open on this vault. Open it in Ox (`ox` or the desktop app) and try again.".into());
+        }
+        let id = self
+            .ui_next
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.ui_pending.lock().insert(id, tx);
+        self.emit(Event::UiRequest {
+            id,
+            method: method.to_string(),
+            params,
+        });
+        let r = rx.recv_timeout(timeout);
+        self.ui_pending.lock().remove(&id);
+        match r {
+            Ok(r) => r,
+            Err(_) => Err("No Ox window answered. Open this vault in Ox (`ox` or the desktop app) and try again.".into()),
+        }
+    }
+
+    /// The editor's answer to `ui_request`. Later answers to the same request are ignored.
+    pub fn ui_reply(&self, id: u64, result: std::result::Result<Value, String>) -> bool {
+        match self.ui_pending.lock().remove(&id) {
+            Some(tx) => tx.send(result).is_ok(),
+            None => false,
+        }
+    }
+
+    /// An editor window connected (`+1`) or went away (`-1`).
+    pub fn ui_window(&self, delta: isize) {
+        self.ui_windows
+            .fetch_add(delta, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn set_mcp_url(&self, url: Option<String>) {
+        *self.mcp_url.write() = url;
+    }
+
+    pub fn mcp_url(&self) -> Option<String> {
+        self.mcp_url.read().clone()
+    }
+
+    /// Send an event to every listener (terminal output comes this way).
+    pub fn broadcast(&self, e: Event) {
+        self.emit(e);
     }
 
     pub fn subscribe(&self, f: impl Fn(&Event) + Send + Sync + 'static) {
@@ -939,6 +1115,10 @@ impl Vault {
             if !seen.insert(rel.clone()) {
                 continue;
             }
+            if self.is_schema_path(&rel) {
+                self.reload_schemas();
+                configs.insert("schemas");
+            }
             if is_hidden(&rel) {
                 match rel.as_str() {
                     ".ox/config.toml"
@@ -946,6 +1126,11 @@ impl Vault {
                     | ".obsidian/templates.json" => {
                         self.reload_config();
                         configs.insert("config");
+                        configs.insert("schemas");
+                    }
+                    crate::tagreg::PATH => {
+                        self.reload_tags();
+                        configs.insert("tags");
                     }
                     ".ox/keymap.toml" | ".obsidian/hotkeys.json" => {
                         configs.insert("keymap");

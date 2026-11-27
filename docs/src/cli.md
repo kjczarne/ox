@@ -1,0 +1,64 @@
+# Command line
+
+`VAULT` defaults to the current folder everywhere.
+
+## Opening a vault
+
+```text
+ox [VAULT]
+ox serve [VAULT] [--port 7700] [--open] [--token TOKEN] [--ui-dir DIR]
+```
+
+`ox VAULT` serves Ox on 127.0.0.1 and opens it in an app window. `ox serve` only serves it; `--open` opens the window too. The printed address contains the access token; set your own with `--token` or `OX_TOKEN`. `--ui-dir` serves the editor from a folder instead of the built-in copy, for developing Ox itself.
+
+## Notes and the index
+
+```text
+ox index [VAULT] [--rebuild] [--json] [--unresolved]
+ox search QUERY [-v VAULT] [--limit 20]
+ox find QUERY [-v VAULT] [--limit 20]
+ox validate [NOTE] [-v VAULT]
+```
+
+- `ox index` indexes the vault and prints counts and timings. `--rebuild` deletes and rebuilds the full-text index (`.ox/index.sqlite`); `--unresolved` lists links that point to no file; `--json` prints the statistics as JSON.
+- `ox search` searches note text, with the [search filters](search.md).
+- `ox find` searches note names, aliases and headings, like the quick switcher.
+- `ox validate` prints [problems](schemas.md#problems) as `path:line:column: severity: message`, for one note or every note, and exits with status 1 if there are any.
+
+## Setting up a vault
+
+```text
+ox init [VAULT] [--force]
+```
+
+Writes `.ox/config.toml` with your current settings (taken from Obsidian where it has them) and `.ox/keymap.toml` with your Obsidian hotkeys, so you can edit them. `--force` overwrites existing files.
+
+## Agents
+
+```text
+ox mcp [-v VAULT]
+ox mcp install [-v VAULT] [--scope local|user|project] [--name ox] [--dry-run]
+ox mcp status [-v VAULT]
+```
+
+- `ox mcp` is the MCP server on standard input and output; Claude Code runs it. It talks to the running Ox for the vault if there is one.
+- `ox mcp install` registers `ox mcp` with Claude Code. `local` (the default) applies when Claude Code runs in the vault folder, `user` everywhere, and `project` writes a `.mcp.json` into the vault.
+- `ox mcp status` says whether an Ox is running for the vault and whether Claude Code is installed.
+
+See [Claude Code and MCP](mcp.md).
+
+## Scripting
+
+```text
+ox rpc METHOD [JSON] [-v VAULT]
+```
+
+Calls one of Ox's internal methods and prints the JSON result, for scripts and debugging. Examples:
+
+```sh
+ox rpc tasks.query '{"query": "not done\ndue before tomorrow"}' -v ~/notes
+ox rpc note.read '{"path": "Projects/Alpha.md"}'
+ox rpc timeline.query '{"source": "not done", "from": "2026-11-01", "to": "2026-12-31"}'
+```
+
+These methods are not a stable interface; they can change between versions of Ox.

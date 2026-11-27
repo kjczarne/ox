@@ -1,0 +1,34 @@
+# Files Ox uses
+
+## In the vault
+
+Everything Ox keeps is in a `.ox/` folder in the vault, hidden from the file tree, the switcher and search.
+
+| File | Holds | Safe to delete? |
+| --- | --- | --- |
+| `.ox/config.toml` | Settings; see the [configuration reference](config.md) | Yes: settings go back to Obsidian's and the defaults |
+| `.ox/keymap.toml` | Hotkeys; see [Hotkeys and vimrc](keys.md) | Yes: Obsidian's hotkeys and the defaults apply |
+| `.ox/vimrc` | Vim mappings | Yes: `.obsidian.vimrc` applies if there is one |
+| `.ox/tags.yaml` | The [tag registry](tags.md) | Yes: no tag warnings |
+| `.ox/schemas/` | [Frontmatter schemas](schemas.md) | Yes: notes get only the base checks |
+| `.ox/templates/` | Extra templates | Yes |
+| `.ox/workspace.json` | Your layout, open tabs, sidebars, theme, recent notes, named workspaces | Yes: the default layout returns |
+| `.ox/index.sqlite` | The full-text search index, a cache | Yes: Ox rebuilds it. Leave it out of sync and backups |
+
+Ox also uses:
+
+- `.trash/` in the vault: where deleted notes go. Empty it yourself when you are sure.
+- `.obsidian/`: read for daily notes, templates, hotkeys, the vimrc and the Tasks plugin's settings; never written.
+
+If the vault is a Git repository, a `.gitignore` with these lines keeps the machine-specific files out:
+
+```text
+.ox/index.sqlite*
+.ox/workspace.json
+```
+
+## Outside the vault
+
+While a vault is open, Ox writes a small file in `$XDG_RUNTIME_DIR/ox/` (or a private folder in the system temp folder) with the address and token of its [MCP](mcp.md) endpoint, readable only by you. It is removed when Ox closes. `ox mcp` reads it to find the running Ox.
+
+`ox mcp install` changes Claude Code's own configuration (through `claude mcp add`), not anything in the vault, unless you choose `--scope project`, which writes `.mcp.json` into the vault.

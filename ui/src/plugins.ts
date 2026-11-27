@@ -19,6 +19,8 @@ export type SettingSpec = { key: string; name: string; desc?: string } & (
 );
 
 export interface ViewContext {
+  /** The tab showing the view. */
+  tabId: string;
   /** Saved per tab (in the workspace). */
   state: Record<string, unknown>;
   setState(patch: Record<string, unknown>): void;

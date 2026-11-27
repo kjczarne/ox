@@ -68,7 +68,7 @@ put(
 );
 put("Todo.md", `# Todo\n- [ ] pay rent  [due:: ${plus(3)}]\n- [ ] renew passport  [start:: ${TODAY}] [due:: ${plus(30)}]\n`);
 put("Tasks Board.md", `# Board\n\n${fence}tasks\nnot done\ndue on or before in 2 weeks\nsort by due\n${fence}\n`);
-const timeline = /````markdown\n(```query[\s\S]*?)\n````/.exec(readFileSync(join(here, "../../docs/deadline-timeline.md"), "utf8"))[1];
+const timeline = /````markdown\n(```query[\s\S]*?)\n````/.exec(readFileSync(join(here, "../../docs/src/examples/deadline-timeline-query.md"), "utf8"))[1];
 put("Timeline.md", `---\ndate: ${TODAY}\n---\n# Timeline\n\n${timeline}\n`);
 // The timeline plugin
 put(
@@ -77,6 +77,14 @@ put(
 );
 put("Deadlines/Due Dates.md", `# Board\n\n${fence}timeline\npath includes Deadlines/Plan\nwindow 3 days before, 3 weeks after\n${fence}\n`);
 const planLine = (n) => disk("Deadlines/Plan.md").split("\n")[n];
+// M4: tag registry, schemas, terminal settings
+put(".ox/tags.yaml", "todo: Tasks\ntodo/later: Put off until later\nproject: Projects\nproj: Project tasks\ndaily: Daily notes\nreport: Reports\n");
+put(
+  ".ox/schemas/project.yaml",
+  "type: object\nrequired: [status, owner]\nproperties:\n  status:\n    description: Where the project stands\n    enum: [planned, active, done]\n  owner:\n    type: string\n    description: Who runs it\n  budget: {type: number}\n",
+);
+put(".ox/config.toml", '[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n');
+put("Checks.md", "---\nkind: project\nstatus: paused\n---\n# Checks\n\nSee #nonsense/x here.\n");
 
 // ---------------------------------------------------------------------------------------------
 // Harness
@@ -333,16 +341,35 @@ await check("external edits reload an open, unmodified note", async () => {
   await waitFor(async () => (await editorText()).includes("EXTERNAL EDIT"), "editor shows external edit");
 });
 
-await check("an external edit during unsaved typing shows a conflict, not data loss", async () => {
+await check("an external edit on other lines merges into unsaved typing", async () => {
   await editorFocused();
   await press("Escape", "G", "o");
   await type("local words");
   put("Gamma.md", "# Gamma\n\nSECOND EXTERNAL EDIT\n");
-  await page.waitForSelector(".banner.warn", { timeout: 4000 });
-  assert((await editorText()).includes("local words"), "local text kept");
+  await waitFor(async () => {
+    const t = await editorText();
+    return t.includes("SECOND EXTERNAL EDIT") && t.includes("local words");
+  }, "both changes in the editor");
+  assert(!(await page.$(".banner.warn")), "no conflict");
+  await waitFor(() => disk("Gamma.md").includes("SECOND EXTERNAL EDIT") && disk("Gamma.md").includes("local words"), "merged text saved");
   await press("Escape");
-  await palette("keep my version");
-  await waitFor(() => disk("Gamma.md").includes("local words"), "kept version saved");
+});
+
+await check("an external edit on the same line shows a conflict; Compare merges it", async () => {
+  await editorFocused();
+  await press("g", "g", "j", "j", "A");
+  await type(" MINE");
+  put("Gamma.md", disk("Gamma.md").replace("SECOND EXTERNAL EDIT", "THEIRS"));
+  await page.waitForSelector(".banner.warn", { timeout: 5000 });
+  assert((await editorText()).includes("SECOND EXTERNAL EDIT MINE"), "local text kept");
+  await press("Escape");
+  await page.evaluate(() => [...document.querySelectorAll(".banner.warn .btn")].find((b) => b.textContent.trim() === "Compare").click());
+  await page.waitForSelector(".merge-dialog .cm-mergeView");
+  const sides = await page.$$eval(".merge-dialog .cm-content", (els) => els.map((e) => e.textContent));
+  assert(sides[0].includes("SECOND EXTERNAL EDIT MINE") && sides[1].includes("THEIRS"), `both versions shown: ${sides}`);
+  await page.evaluate(() => [...document.querySelectorAll(".merge-dialog .btn")].find((b) => b.textContent.includes("Keep the left side")).click());
+  await waitFor(() => disk("Gamma.md").includes("SECOND EXTERNAL EDIT MINE") && !disk("Gamma.md").includes("THEIRS"), "kept version saved");
+  await waitFor(async () => !(await page.$(".banner.warn")), "conflict cleared");
 });
 
 await check("HTML notes render sandboxed; scripts stay off without opt-in", async () => {
@@ -706,6 +733,197 @@ await check("the Deadlines view opens in a tab with lanes, zoom and a filter", a
   await sleep(1800); // the workspace save is debounced
   const saved = JSON.stringify(JSON.parse(disk(".ox/workspace.json")).layout);
   assert(saved.includes('"path":"ox:timeline"') && saved.includes('"filter":"#proj/a"'), `view state saved: ${saved.slice(0, 300)}`);
+});
+
+
+// ---------------------------------------------------------------------------------------------
+// M4: schemas, tags, MCP, terminal
+
+const lintMarks = (kind) => page.$$eval(`.pane.active .cm-lintRange-${kind}`, (els) => els.map((e) => e.textContent));
+const completions = () => page.$$eval(".cm-tooltip-autocomplete li", (els) => els.map((e) => e.querySelector(".cm-completionLabel")?.textContent ?? e.textContent));
+
+await check("notes are checked against their schema and the tag registry", async () => {
+  await openNote("checks", "Checks");
+  await waitFor(async () => (await lintMarks("warning")).some((t) => t.includes("#nonsense/x")), "undeclared tag namespace warned");
+  await waitFor(async () => (await lintMarks("error")).some((t) => t.startsWith("status")), "status value is not in the enum");
+  const status = await page.$eval(".status-problems", (e) => e.textContent);
+  assert(status.includes("● 2") && status.includes("▲ 1"), `status bar: ${status}`);
+});
+
+await check("typing #to offers registered tags first", async () => {
+  await editorFocused();
+  await press("Escape", "G", "o");
+  await type("#to");
+  await waitFor(async () => (await completions()).length > 0, "completion list");
+  const items = await completions();
+  assert(items[0] === "#todo" || items[0] === "#todo/later", `first: ${items.slice(0, 5)}`);
+  assert(items.includes("#todo/later"), `items: ${items.slice(0, 8)}`);
+  await press("Escape", "Escape");
+});
+
+await check("frontmatter keys complete from the schema, with docs on hover", async () => {
+  await editorFocused();
+  await press("Escape", "g", "g", "j", "j", "o");
+  await type("ow");
+  await waitFor(async () => (await completions()).includes("owner"), "owner offered");
+  await press("Escape", "Escape", "u");
+  await sleep(200);
+  const box = await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".pane.active .cm-line")].find((l) => l.textContent.startsWith("status:"));
+    const r = document.createRange();
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    const node = walker.nextNode();
+    r.setStart(node, 1);
+    r.setEnd(node, 3);
+    const b = r.getBoundingClientRect();
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  });
+  await page.mouse.move(box.x, box.y);
+  await waitFor(() => page.$eval(".cm-ox-schema-hover", (e) => e.textContent).catch(() => ""), "hover docs").then((t) =>
+    assert(t.includes("Where the project stands") && t.includes("Schema project"), `hover: ${t}`),
+  );
+  await page.mouse.move(5, 5);
+});
+
+await check("inserting required keys adds the schema's missing keys", async () => {
+  await palette("insert the schema's required");
+  await waitFor(async () => (await editorText()).includes("owner:"), "owner added");
+  await editorFocused();
+  await press("A");
+  await type(" Ada");
+  await press("Escape");
+  await waitFor(() => disk("Checks.md").includes("owner: Ada"), "saved");
+});
+
+await check("the problems list covers the whole vault and jumps to a problem", async () => {
+  await palette("show problems in every note");
+  await waitFor(async () => (await pickerRows()).some((r) => r.includes("#nonsense/x")), "problem listed");
+  await type("nonsense");
+  await press("Enter");
+  await waitTab("Checks");
+});
+
+// MCP, driven the way Claude Code drives it: `ox mcp` on stdio, which reaches this running Ox.
+function mcpClient() {
+  const proc = spawn(OX, ["mcp", "--vault", vault], { stdio: ["pipe", "pipe", "pipe"] });
+  let buf = "";
+  const waiting = new Map();
+  proc.stdout.on("data", (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      waiting.get(msg.id)?.(msg);
+      waiting.delete(msg.id);
+    }
+  });
+  let next = 1;
+  const request = (method, params) =>
+    new Promise((resolve, reject) => {
+      const id = next++;
+      waiting.set(id, resolve);
+      proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      setTimeout(() => reject(new Error(`no answer to ${method}`)), 10000);
+    });
+  const tool = async (name, args = {}) => {
+    const r = await request("tools/call", { name, arguments: args });
+    return { text: r.result.content[0].text, error: r.result.isError };
+  };
+  return { request, tool, close: () => proc.stdin.end() };
+}
+
+await check("Claude Code via MCP reads the active note and selection", async () => {
+  const mcp = mcpClient();
+  try {
+    const init = await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "e2e" } });
+    assert(init.result.serverInfo.name === "ox", JSON.stringify(init));
+    const tools = (await mcp.request("tools/list", {})).result.tools.map((t) => t.name);
+    assert(tools.includes("get_active_note") && tools.includes("write_note"), `tools: ${tools}`);
+    await editorFocused();
+    await press("Escape", "g", "g");
+    await press("/");
+    await type("Checks");
+    await press("Enter", "V");
+    await sleep(100);
+    const active = await mcp.tool("get_active_note");
+    assert(!active.error && active.text.startsWith("Active note: Checks.md") && active.text.includes("owner: Ada"), active.text.slice(0, 200));
+    const sel = await mcp.tool("get_selection");
+    assert(sel.text.startsWith("Selection in Checks.md") && sel.text.endsWith("# Checks"), sel.text);
+    await press("Escape");
+  } finally {
+    mcp.close();
+  }
+});
+
+await check("a note Claude Code writes appears in Ox, and it can open it", async () => {
+  const mcp = mcpClient();
+  try {
+    await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "e2e" } });
+    const w = await mcp.tool("write_note", { path: "Replies/Agent reply.md", content: "# Agent reply\n\nWritten through MCP.\n" });
+    assert(!w.error && w.text.startsWith("Created Replies/Agent reply.md"), w.text);
+    await chord(["Control"], "o");
+    await type("agent reply");
+    await waitFor(async () => (await pickerRows())[0] === "Agent reply", "the new note is in the switcher");
+    await press("Escape");
+    const o = await mcp.tool("open_note", { path: "Agent reply" });
+    assert(!o.error, o.text);
+    await waitTab("Agent reply");
+    assert((await editorText()).includes("Written through MCP"), "content shown");
+    const v = await mcp.tool("validate", { path: "Checks.md" });
+    assert(v.text.includes("schema project") && v.text.includes("#nonsense/x"), v.text);
+  } finally {
+    mcp.close();
+  }
+});
+
+const termText = () => page.$eval(".pane.active .ox-terminal .xterm-rows", (e) => e.textContent).catch(() => "");
+
+await check("a terminal runs a shell in the vault folder; Ctrl+W stays in the shell", async () => {
+  const before = (await state()).panes.length;
+  await palette("open a terminal");
+  await waitFor(async () => (await state()).panes.length === before + 1, "terminal split opened");
+  await waitTab("Terminal");
+  await page.waitForSelector(".pane.active .ox-terminal .xterm");
+  await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("xterm-helper-textarea")), "terminal focused");
+  await type("echo ox-$((6*7)) && pwd\r");
+  await waitFor(async () => (await termText()).includes("ox-42"), "command output", 8000);
+  assert((await termText()).includes(vault.split("/").pop()), "runs in the vault folder");
+  await type("abc def");
+  await chord(["Control"], "w");
+  await sleep(300);
+  assert((await activeTab()) === "Terminal", "Ctrl+W did not close the tab");
+  assert(!(await termText()).includes("abc def"), "Ctrl+W deleted a word in the shell");
+  await chord(["Control"], "u");
+});
+
+await check("the note and selection can be sent to the terminal", async () => {
+  await chord(["Alt"], "h");
+  await waitFor(() => page.evaluate(() => !document.activeElement?.closest(".ox-terminal")), "focus left the terminal");
+  await openNote("checks", "Checks");
+  await editorFocused();
+  await press("Escape", "g", "g", "j", "V");
+  await palette("send the note and selection");
+  await waitFor(async () => (await activeTab()) === "Terminal", "terminal focused");
+  await waitFor(async () => (await termText()).includes("In @Checks.md, lines 2"), "context pasted");
+  await chord(["Control"], "u");
+  await chord(["Control"], "c");
+});
+
+await check("Settings shows the MCP server and the tag registry", async () => {
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="agents"]');
+  await waitFor(() => page.$eval(".settings .setting-status", (e) => e.textContent === "On").catch(() => false), "MCP on");
+  const cmd = await page.$eval(".settings-code", (e) => e.textContent);
+  assert(cmd.startsWith("claude mcp add --scope local ox -- ") && cmd.includes(" mcp --vault "), cmd);
+  await page.click('.settings-nav-item[data-section="tags"]');
+  await waitFor(() => page.$$eval(".schema-row code", (els) => els.map((e) => e.textContent).includes("project")), "schema listed");
+  const desc = await page.$eval(".settings .setting-desc", (e) => e.textContent);
+  assert(desc.startsWith("6 tags in .ox/tags.yaml"), desc);
+  await press("Escape");
 });
 
 await check("workspace layout survives a reload", async () => {

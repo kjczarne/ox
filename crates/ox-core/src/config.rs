@@ -14,6 +14,7 @@ pub struct Config {
     pub editor: EditorConfig,
     pub files: FilesConfig,
     pub tasks: TasksConfig,
+    pub schemas: SchemasConfig,
     /// Plugin switches and settings: `[plugins.<id>]` with `enabled` and the plugin's keys.
     pub plugins: std::collections::BTreeMap<String, Value>,
 }
@@ -101,6 +102,36 @@ impl Default for TasksConfig {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+        }
+    }
+}
+
+/// Frontmatter schemas (JSON Schema 2020-12, written in YAML or JSON).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct SchemasConfig {
+    /// Folders holding schema files, relative to the vault root. A file `name.yaml` or
+    /// `name@version.yaml` is the schema for `kind: name` / `kind: name@version`.
+    pub dirs: Vec<String>,
+    /// For notes without `kind`: the first rule whose folder glob or tag matches picks the schema.
+    pub rules: Vec<SchemaRule>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct SchemaRule {
+    /// A path glob such as `Projects/**` or `Meetings/*.md`.
+    pub folder: Option<String>,
+    /// A tag (with or without `#`); notes with the tag or a tag under it match.
+    pub tag: Option<String>,
+    pub schema: String,
+}
+
+impl Default for SchemasConfig {
+    fn default() -> Self {
+        Self {
+            dirs: vec![".ox/schemas".into()],
+            rules: vec![],
         }
     }
 }

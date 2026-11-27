@@ -1,24 +1,14 @@
-# Deadline timeline for the daily note
+# Example: a timeline from a query
 
-**Ox now has this built in:** the deadline timeline plugin's `timeline` block does the same in four lines, with editing, dragging and dependency arrows (see "Deadline timeline" in the README):
+This page shows what a `query` block with a `VIEW` script can do: a deadline timeline drawn from your tasks, with a row per open task, bars from start to due date, coloured by how soon they are due, and chips for tasks due later. Click a row to edit the task; Ctrl+click opens its note at the task.
 
-````markdown
-```timeline
-not done
-path does not include Projects/Chores.md
-window 3 days before, 3 weeks after
-```
-````
+For deadlines you do not need this: the built-in [deadline timeline](../timeline.md) does the same in a few lines, with dragging, keys and dependency arrows. Use this as a starting point for views of your own.
 
-The rest of this page is kept as an example of a `query` block with a `VIEW` script.
-
-An Ox `query` block that replaces a `dataviewjs` deadline timeline in a daily template. Paste it where that timeline was (you can keep the `dataviewjs` block during the switch-over: Obsidian shows `query` as code, and Ox shows `dataviewjs` as code).
-
-It is centred on the note's own date (`this.date`, the daily note's date), so the template needs no `{{date}}` in it. Click a row to edit the task; Ctrl/Cmd-click opens the note at the task.
+The view is centred on the note's own date (`this.date`, a daily note's date), so it works unchanged in a daily-note template.
 
 ````markdown
 ```query
-TASK WHERE !checked AND due AND !contains(file.path, "Projects/Chores.md") SORT due
+TASK WHERE !checked AND due AND !contains(file.path, "Archive/") SORT due
 VIEW
 const DAYS_BACK = 3;   // days shown before the note's date
 const DAYS_AHEAD = 21; // days shown after it
