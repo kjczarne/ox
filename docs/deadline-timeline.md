@@ -1,5 +1,17 @@
 # Deadline timeline for the daily note
 
+**Ox now has this built in:** the deadline timeline plugin's `timeline` block does the same in four lines, with editing, dragging and dependency arrows (see "Deadline timeline" in the README):
+
+````markdown
+```timeline
+not done
+path does not include Projects/Chores.md
+window 3 days before, 3 weeks after
+```
+````
+
+The rest of this page is kept as an example of a `query` block with a `VIEW` script.
+
 An Ox `query` block that replaces a `dataviewjs` deadline timeline in a daily template. Paste it where that timeline was (you can keep the `dataviewjs` block during the switch-over: Obsidian shows `query` as code, and Ox shows `dataviewjs` as code).
 
 It is centred on the note's own date (`this.date`, the daily note's date), so the template needs no `{{date}}` in it. Click a row to edit the task; Ctrl/Cmd-click opens the note at the task.

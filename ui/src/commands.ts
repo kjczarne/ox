@@ -22,6 +22,10 @@ export function register(...cmds: Command[]) {
   for (const c of cmds) registry.set(c.id, c);
 }
 
+export function unregister(...ids: string[]) {
+  for (const id of ids) registry.delete(id);
+}
+
 export function getCommand(id: string) {
   return registry.get(id);
 }

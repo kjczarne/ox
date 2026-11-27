@@ -146,15 +146,29 @@ export function App() {
       <Show when={modal()} keyed>
         {(m) => (
           <div class="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeModal()}>
-            <div class="modal">{m.render()}</div>
+            <div class={`modal ${m.cls ?? ""}`}>{m.render()}</div>
           </div>
         )}
       </Show>
       <div class="notices">
         <For each={notices()}>
           {(n) => (
-            <div class={`notice ${n.kind}`} onClick={() => dismissNotice(n.id)}>
-              {n.text}
+            <div class={`notice ${n.kind}`} classList={{ "has-action": !!n.action }} onClick={() => dismissNotice(n.id)}>
+              <span class="notice-text">{n.text}</span>
+              <Show when={n.action}>
+                {(a) => (
+                  <button
+                    class="btn small"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      dismissNotice(n.id);
+                      a().run();
+                    }}
+                  >
+                    {a().label}
+                  </button>
+                )}
+              </Show>
             </div>
           )}
         </For>

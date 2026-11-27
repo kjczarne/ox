@@ -1,0 +1,791 @@
+//! The deadline timeline (the `timeline` plugin): open tasks as bars from their start or
+//! scheduled date to their due date, around a centre date. The `timeline` block and the
+//! Deadlines view both use this; the UI only draws what it returns.
+//!
+//! A `timeline` block takes Tasks query lines (filters, `sort by`, `group by` for lanes) plus
+//! its own options:
+//!
+//! ```text
+//! window 3 days before, 3 weeks after
+//! bar from earliest | start | scheduled
+//! show done | show scheduled | show recurrences | hide dependencies
+//! later chips 8 | hide later
+//! ```
+
+use crate::config::Config;
+use crate::index::Index;
+use crate::taskquery::{self, TaskOut};
+use crate::tasks::{Priority, StatusType, next_date, status_of};
+use chrono::{Duration, NaiveDate};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+/// `[plugins.timeline]` in `.ox/config.toml`. Keys the UI uses (drag, arrows…) live in the same
+/// table and are ignored here.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// Days shown before the note's date (or today).
+    pub days_before: u32,
+    /// Days shown after it.
+    pub days_after: u32,
+    /// Due within this many days: "soon".
+    pub soon_days: u32,
+    /// Due within this many days: "this week".
+    pub week_days: u32,
+    /// Chips for tasks due after the window.
+    pub later_chips: u32,
+    /// Where bars start: "earliest" (of start and scheduled), "start" or "scheduled".
+    pub bar_from: String,
+    /// Query lines added to every timeline (e.g. `path does not include Archive`).
+    pub query: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            days_before: 3,
+            days_after: 21,
+            soon_days: 3,
+            week_days: 7,
+            later_chips: 8,
+            bar_from: "earliest".into(),
+            query: String::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// The plugin's settings from the configuration, with an error if they do not parse.
+    pub fn from_config(cfg: &Config) -> (Settings, Option<String>) {
+        match cfg.plugins.get("timeline") {
+            None => (Settings::default(), None),
+            Some(v) => match serde_json::from_value(v.clone()) {
+                Ok(s) => (s, None),
+                Err(e) => (
+                    Settings::default(),
+                    Some(format!("[plugins.timeline] in .ox/config.toml: {e}")),
+                ),
+            },
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarFrom {
+    #[default]
+    Earliest,
+    Start,
+    Scheduled,
+}
+
+impl BarFrom {
+    fn parse(s: &str) -> Option<BarFrom> {
+        match s.trim() {
+            "earliest" | "" => Some(BarFrom::Earliest),
+            "start" => Some(BarFrom::Start),
+            "scheduled" => Some(BarFrom::Scheduled),
+            _ => None,
+        }
+    }
+}
+
+/// Options for one timeline: the plugin settings, then the block's own lines.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Options {
+    pub before: i64,
+    pub after: i64,
+    pub bar_from: BarFrom,
+    pub show_done: bool,
+    pub show_scheduled: bool,
+    pub show_recurrences: bool,
+    pub show_dependencies: bool,
+    pub later_chips: usize,
+    pub soon_days: i64,
+    pub week_days: i64,
+}
+
+impl Options {
+    pub fn from_settings(s: &Settings) -> Options {
+        Options {
+            before: s.days_before as i64,
+            after: s.days_after as i64,
+            bar_from: BarFrom::parse(&s.bar_from).unwrap_or_default(),
+            show_done: false,
+            show_scheduled: false,
+            show_recurrences: false,
+            show_dependencies: true,
+            later_chips: s.later_chips as usize,
+            soon_days: s.soon_days as i64,
+            week_days: s.week_days as i64,
+        }
+    }
+}
+
+fn days(n: &str, unit: Option<&str>) -> i64 {
+    let n: i64 = n.parse().unwrap_or(0);
+    match unit.unwrap_or("d") {
+        u if u.starts_with('w') => n * 7,
+        _ => n,
+    }
+}
+
+/// Split a block's source into timeline options and the Tasks query lines that remain.
+pub fn parse_options(source: &str, opts: &mut Options) -> (String, Vec<String>) {
+    static WINDOW: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^window(?:\s+(\d+)\s*(d|days?|w|weeks?)?\s+before)?\s*,?(?:\s*(\d+)\s*(d|days?|w|weeks?)?\s+after)?$").unwrap()
+    });
+    static CHIPS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^later chips\s+(\d+)$").unwrap());
+    let mut query = Vec::new();
+    let mut errors = Vec::new();
+    for raw in source.lines() {
+        let line = raw.trim();
+        let low = line.to_lowercase();
+        if low.starts_with("window") && !low.starts_with("window ") && low != "window" {
+            query.push(raw.to_string());
+            continue;
+        }
+        if low.starts_with("window") {
+            match WINDOW.captures(&low) {
+                Some(c) if c.get(1).is_some() || c.get(3).is_some() => {
+                    if let Some(n) = c.get(1) {
+                        opts.before = days(n.as_str(), c.get(2).map(|m| m.as_str()));
+                    }
+                    if let Some(n) = c.get(3) {
+                        opts.after = days(n.as_str(), c.get(4).map(|m| m.as_str()));
+                    }
+                    if opts.before + opts.after > 3660 {
+                        errors.push(format!("{line}: the window is limited to ten years"));
+                    }
+                }
+                _ => errors.push(format!(
+                    "{line}: expected e.g. \"window 3 days before, 3 weeks after\""
+                )),
+            }
+            continue;
+        }
+        if let Some(rest) = low.strip_prefix("bar from ") {
+            match BarFrom::parse(rest) {
+                Some(b) => opts.bar_from = b,
+                None => errors.push(format!("{line}: expected start, scheduled or earliest")),
+            }
+            continue;
+        }
+        match low.as_str() {
+            "show done" | "show completed" => opts.show_done = true,
+            "show scheduled" => opts.show_scheduled = true,
+            "show recurrences" => opts.show_recurrences = true,
+            "show dependencies" => opts.show_dependencies = true,
+            "hide dependencies" => opts.show_dependencies = false,
+            "hide later" => opts.later_chips = 0,
+            _ => {
+                if let Some(c) = CHIPS.captures(&low) {
+                    opts.later_chips = c[1].parse().unwrap_or(0);
+                } else {
+                    query.push(raw.to_string());
+                }
+            }
+        }
+    }
+    (query.join("\n"), errors)
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Row {
+    /// `path:line`, unique per task.
+    pub key: String,
+    pub path: String,
+    pub line: u32,
+    pub raw: String,
+    pub description: String,
+    pub status: String,
+    pub status_type: StatusType,
+    pub heading: Option<String>,
+    pub priority: Priority,
+    pub tags: Vec<String>,
+    pub start: Option<NaiveDate>,
+    pub scheduled: Option<NaiveDate>,
+    pub due: Option<NaiveDate>,
+    pub done: Option<NaiveDate>,
+    pub recurrence: Option<String>,
+    /// The bar: from its start (or scheduled) date to its due date. A scheduled-only task is a
+    /// point on its scheduled date.
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub scheduled_only: bool,
+    /// Days from the reference date to the due (or scheduled) date; negative when late.
+    pub days_left: i64,
+    /// "over", "today", "soon", "week", "later", or "done".
+    pub level: &'static str,
+    /// For finished tasks: days finished after the due date (negative: early).
+    pub done_late: Option<i64>,
+    /// Next dates of a recurring task inside the window.
+    pub occurrences: Vec<NaiveDate>,
+    pub id: Option<String>,
+    pub depends_on: Vec<String>,
+    /// Open tasks this one waits for (their descriptions).
+    pub blocked_by: Vec<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Lane {
+    pub name: String,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Edge {
+    /// Row key of the task that must finish first.
+    pub from: String,
+    /// Row key of the task that waits.
+    pub to: String,
+    /// The waiting task starts before the other is due.
+    pub conflict: bool,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Output {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub today: NaiveDate,
+    /// The date levels and "days left" count from: the note's date in a block, else today.
+    pub reference: NaiveDate,
+    pub lanes: Vec<Lane>,
+    /// Open tasks due after the window (blocks only), soonest first.
+    pub later: Vec<Row>,
+    pub later_total: usize,
+    pub edges: Vec<Edge>,
+    pub total: usize,
+    pub errors: Vec<String>,
+    pub options: Options,
+}
+
+pub struct Ctx<'a> {
+    pub today: NaiveDate,
+    /// The note the block is in.
+    pub query_path: Option<&'a str>,
+    /// That note's date (daily note or frontmatter `date`).
+    pub this_date: Option<NaiveDate>,
+    pub cfg: &'a Config,
+    /// An explicit range (the Deadlines view). Without one the window is centred on
+    /// `this_date` (or today) and tasks due after it become "later" chips.
+    pub range: Option<(NaiveDate, NaiveDate)>,
+}
+
+fn level(n: i64, o: &Options) -> &'static str {
+    if n < 0 {
+        "over"
+    } else if n == 0 {
+        "today"
+    } else if n <= o.soon_days {
+        "soon"
+    } else if n <= o.week_days {
+        "week"
+    } else {
+        "later"
+    }
+}
+
+/// Dates of a recurring task after `first`, up to `end` (at most 60).
+fn occurrences(rule: &str, first: NaiveDate, end: NaiveDate) -> Vec<NaiveDate> {
+    if rule.to_lowercase().contains("when done") {
+        return vec![];
+    }
+    let mut out = Vec::new();
+    let mut d = first;
+    while out.len() < 60 {
+        match next_date(rule, d) {
+            Some(n) if n > d && n <= end => {
+                out.push(n);
+                d = n;
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
+    let task = &t.task;
+    let done = t.status_type == StatusType::Done;
+    let (from, to, scheduled_only) = match (task.due, task.scheduled) {
+        (Some(due), _) => {
+            let starts = match o.bar_from {
+                BarFrom::Earliest => [task.start, task.scheduled].into_iter().flatten().min(),
+                BarFrom::Start => task.start,
+                BarFrom::Scheduled => task.scheduled,
+            };
+            (starts.unwrap_or(due).min(due), due, false)
+        }
+        (None, Some(s)) if o.show_scheduled && !done => (s, s, true),
+        _ => return None,
+    };
+    let days_left = (to - reference).num_days();
+    Some(Row {
+        key: format!("{}:{}", t.path, t.line),
+        path: t.path.clone(),
+        line: t.line,
+        raw: t.raw.clone(),
+        description: task.description.clone(),
+        status: t.status.clone(),
+        status_type: t.status_type,
+        heading: t.heading.clone(),
+        priority: task.priority,
+        tags: task.tags.clone(),
+        start: task.start,
+        scheduled: task.scheduled,
+        due: task.due,
+        done: task.done,
+        recurrence: task.recurrence.clone(),
+        from,
+        to,
+        scheduled_only,
+        days_left,
+        level: if done {
+            "done"
+        } else if scheduled_only {
+            "later"
+        } else {
+            level(days_left, o)
+        },
+        done_late: match (done, task.done, task.due) {
+            (true, Some(d), Some(due)) => Some((d - due).num_days()),
+            _ => None,
+        },
+        occurrences: vec![],
+        id: task.id.clone(),
+        depends_on: task.depends_on.clone(),
+        blocked_by: vec![],
+    })
+}
+
+/// Build a timeline from a block's source (or the view's filter lines).
+pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
+    let (settings, settings_error) = Settings::from_config(ctx.cfg);
+    let mut opts = Options::from_settings(&settings);
+    // The shared lines first, so a block's own options win.
+    let (shared_query, shared_errors) = parse_options(&settings.query, &mut opts);
+    let (block_query, block_errors) = parse_options(source, &mut opts);
+    let mut errors: Vec<String> = settings_error.into_iter().collect();
+    errors.extend(
+        shared_errors
+            .into_iter()
+            .map(|e| format!("[plugins.timeline] query: {e}")),
+    );
+    errors.extend(block_errors);
+    let centre = ctx.this_date.unwrap_or(ctx.today);
+    let (from, to, reference) = match ctx.range {
+        Some((a, b)) => (a.min(b), a.max(b), ctx.today),
+        None => (
+            centre - Duration::days(opts.before),
+            centre + Duration::days(opts.after),
+            centre,
+        ),
+    };
+    let mut out = Output {
+        from,
+        to,
+        today: ctx.today,
+        reference,
+        lanes: vec![],
+        later: vec![],
+        later_total: 0,
+        edges: vec![],
+        total: 0,
+        errors,
+        options: opts.clone(),
+    };
+    if !out.errors.is_empty() {
+        return out;
+    }
+    let query = [shared_query.as_str(), block_query.as_str()]
+        .into_iter()
+        .filter(|q| !q.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let tq = taskquery::run(
+        index,
+        &query,
+        &taskquery::Ctx {
+            today: ctx.today,
+            query_path: ctx.query_path,
+            this_date: ctx.this_date,
+            cfg: &ctx.cfg.tasks,
+        },
+    );
+    if !tq.errors.is_empty() {
+        out.errors = tq.errors;
+        return out;
+    }
+
+    // Who blocks whom: ids of open tasks anywhere in the vault.
+    let mut open_ids: HashMap<&str, &str> = HashMap::new();
+    for entry in index.files.values() {
+        let Some(note) = entry.note.as_deref() else {
+            continue;
+        };
+        for item in &note.items {
+            if let Some(task) = &item.task
+                && let Some(id) = task.id.as_deref()
+                && !status_of(&ctx.cfg.tasks, task.status).0.is_done()
+            {
+                open_ids.insert(id, task.description.as_str());
+            }
+        }
+    }
+
+    let in_window = |a: NaiveDate, b: NaiveDate| b >= from && a <= to;
+    let mut later: Vec<Row> = Vec::new();
+    let mut seen_later: std::collections::HashSet<String> = Default::default();
+    for g in &tq.groups {
+        let mut rows: Vec<Row> = Vec::new();
+        for t in &g.tasks {
+            if matches!(t.status_type, StatusType::Cancelled | StatusType::NonTask) {
+                continue;
+            }
+            let Some(mut r) = row(t, &opts, reference) else {
+                continue;
+            };
+            let done = r.status_type == StatusType::Done;
+            if opts.show_recurrences
+                && !done
+                && let Some(rule) = r.recurrence.as_deref()
+            {
+                r.occurrences = occurrences(rule, r.to, to)
+                    .into_iter()
+                    .filter(|d| *d >= from)
+                    .collect();
+            }
+            r.blocked_by = r
+                .depends_on
+                .iter()
+                .filter_map(|id| open_ids.get(id.as_str()).map(|d| d.to_string()))
+                .collect();
+            let keep = if done {
+                in_window(r.from, r.to) || r.done.is_some_and(|d| in_window(d, d))
+            } else if ctx.range.is_none() {
+                // A block: everything due up to the window's end, however late (as in the
+                // daily-note script), and chips for what comes after.
+                if r.to > to && !r.scheduled_only {
+                    if seen_later.insert(r.key.clone()) {
+                        later.push(r);
+                    }
+                    continue;
+                }
+                r.scheduled_only && in_window(r.from, r.to) || !r.scheduled_only
+            } else {
+                // The view: what touches the range, counting days late up to today.
+                let late_to = if r.to < ctx.today && !r.scheduled_only {
+                    ctx.today
+                } else {
+                    r.to
+                };
+                in_window(r.from, late_to) || !r.occurrences.is_empty()
+            };
+            if keep {
+                rows.push(r);
+            }
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        rows.sort_by(|a, b| {
+            a.to.cmp(&b.to)
+                .then(b.priority.cmp(&a.priority))
+                .then(a.from.cmp(&b.from))
+                .then(a.description.cmp(&b.description))
+        });
+        out.lanes.push(Lane {
+            name: g
+                .names
+                .iter()
+                .filter(|n| !n.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" › "),
+            rows,
+        });
+    }
+    later.sort_by(|a, b| a.to.cmp(&b.to).then(a.description.cmp(&b.description)));
+    out.later_total = later.len();
+    later.truncate(opts.later_chips);
+    out.later = later;
+
+    // Dependency edges between rows that are shown.
+    let mut by_id: HashMap<&str, &Row> = HashMap::new();
+    for l in &out.lanes {
+        for r in &l.rows {
+            if let Some(id) = r.id.as_deref() {
+                by_id.entry(id).or_insert(r);
+            }
+        }
+    }
+    let mut edges = Vec::new();
+    for l in &out.lanes {
+        for r in &l.rows {
+            for dep in &r.depends_on {
+                if let Some(b) = by_id.get(dep.as_str()) {
+                    let e = Edge {
+                        from: b.key.clone(),
+                        to: r.key.clone(),
+                        conflict: b.status_type != StatusType::Done && r.from <= b.to,
+                    };
+                    if !edges.contains(&e) {
+                        edges.push(e);
+                    }
+                }
+            }
+        }
+    }
+    out.edges = edges;
+    let mut keys: Vec<&str> = out
+        .lanes
+        .iter()
+        .flat_map(|l| l.rows.iter().map(|r| r.key.as_str()))
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    out.total = keys.len();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::index::{FileEntry, parse_file};
+
+    fn index(files: &[(&str, &str)]) -> Index {
+        let mut idx = Index::default();
+        for (p, t) in files {
+            idx.insert(FileEntry::new(p.to_string(), 0, 0, None, parse_file(p, t)));
+        }
+        idx
+    }
+    fn d(s: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    }
+    fn cfg() -> Config {
+        let mut c = Config::default();
+        c.tasks.format = "dataview".into();
+        c
+    }
+
+    fn vault() -> Index {
+        index(&[
+            (
+                "Projects/Grant.md",
+                "# Grant\n\
+                 - [ ] Draft aims #work  [start:: 2026-11-16]  [due:: 2026-11-25]  [id:: aims]\n\
+                 - [ ] Budget #work  [scheduled:: 2026-11-24]  [due:: 2026-12-02]  [dependsOn:: aims]  [id:: budget]\n\
+                 - [ ] Review #work  [start:: 2026-12-03]  [due:: 2026-12-09]  [dependsOn:: budget]\n\
+                 - [ ] Submit #work  [due:: 2027-01-20]\n\
+                 - [x] Audit #work  [start:: 2026-11-12]  [due:: 2026-11-20]  [completion:: 2026-11-22]\n\
+                 - [-] Dropped  [due:: 2026-11-28]\n",
+            ),
+            (
+                "Daily/2026-11-20.md",
+                "- [ ] Passport photos #admin  [due:: 2026-11-10]\n\
+                 - [/] Movers #home  [due:: 2026-11-27]  [priority:: high]\n\
+                 - [ ] Rent #admin  [due:: 2026-12-01]  [repeat:: every month on the 1st]\n\
+                 - [ ] Call insurer  [scheduled:: 2026-11-30]\n\
+                 - [ ] Inverted  [start:: 2026-12-05]  [due:: 2026-12-01]\n",
+            ),
+            (
+                "Projects/Chores.md",
+                "- [ ] dishes  [due:: 2026-11-28]\n",
+            ),
+        ])
+    }
+
+    fn run_at(
+        idx: &Index,
+        src: &str,
+        this: Option<&str>,
+        range: Option<(&str, &str)>,
+        c: &Config,
+    ) -> Output {
+        run(
+            idx,
+            src,
+            &Ctx {
+                today: d("2026-11-27"),
+                query_path: Some("Daily/2026-11-27.md"),
+                this_date: this.map(d),
+                cfg: c,
+                range: range.map(|(a, b)| (d(a), d(b))),
+            },
+        )
+    }
+
+    fn names(o: &Output) -> Vec<String> {
+        o.lanes
+            .iter()
+            .flat_map(|l| {
+                l.rows
+                    .iter()
+                    .map(|r| r.description.split(" #").next().unwrap().to_string())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn options_split_from_the_query() {
+        let mut o = Options::from_settings(&Settings::default());
+        let (q, e) = parse_options(
+            "not done\nwindow 1 week before, 2 weeks after\nbar from start\nshow done\nlater chips 3\npath does not include Kanban\nhide dependencies",
+            &mut o,
+        );
+        assert!(e.is_empty(), "{e:?}");
+        assert_eq!(q, "not done\npath does not include Kanban");
+        assert_eq!(
+            (
+                o.before,
+                o.after,
+                o.bar_from,
+                o.show_done,
+                o.later_chips,
+                o.show_dependencies
+            ),
+            (7, 14, BarFrom::Start, true, 3, false)
+        );
+        let (_, e) = parse_options("window 5 days after", &mut o);
+        assert!(e.is_empty() && o.after == 5 && o.before == 7);
+        let (_, e) = parse_options("window soon\nbar from yesterday", &mut o);
+        assert_eq!(e.len(), 2, "{e:?}");
+    }
+
+    #[test]
+    fn block_matches_the_daily_note_script() {
+        let idx = vault();
+        let c = cfg();
+        let o = run_at(
+            &idx,
+            "path does not include Projects/Chores.md",
+            Some("2026-11-27"),
+            None,
+            &c,
+        );
+        assert!(o.errors.is_empty(), "{:?}", o.errors);
+        assert_eq!((o.from, o.to), (d("2026-11-24"), d("2026-12-18")));
+        // Open tasks due by the window's end, by due date; done, cancelled and undated left out.
+        assert_eq!(
+            names(&o),
+            [
+                "Passport photos",
+                "Draft aims",
+                "Movers",
+                "Inverted",
+                "Rent",
+                "Budget",
+                "Review"
+            ]
+        );
+        let rows: Vec<&Row> = o.lanes.iter().flat_map(|l| &l.rows).collect();
+        let by = |n: &str| *rows.iter().find(|r| r.description.starts_with(n)).unwrap();
+        assert_eq!(
+            (by("Passport").level, by("Passport").days_left),
+            ("over", -17)
+        );
+        assert_eq!(by("Movers").level, "today");
+        assert_eq!((by("Budget").level, by("Budget").days_left), ("week", 5));
+        assert_eq!(by("Rent").level, "week");
+        assert_eq!(by("Review").level, "later");
+        // Bars start at the earliest of start and scheduled, never after the due date.
+        assert_eq!(
+            (by("Budget").from, by("Budget").to),
+            (d("2026-11-24"), d("2026-12-02"))
+        );
+        assert_eq!(by("Inverted").from, d("2026-12-01"));
+        // Later chips, and dependencies.
+        assert_eq!(
+            o.later
+                .iter()
+                .map(|r| r.description.as_str())
+                .collect::<Vec<_>>(),
+            ["Submit #work"]
+        );
+        assert_eq!(o.later_total, 1);
+        assert_eq!(by("Budget").blocked_by, ["Draft aims #work"]);
+        assert!(by("Draft aims").blocked_by.is_empty());
+        assert_eq!(o.edges.len(), 2);
+        assert!(o.edges.iter().any(|e| e.from == "Projects/Grant.md:1"
+            && e.to == "Projects/Grant.md:2"
+            && e.conflict));
+        assert!(o.edges.iter().any(|e| e.from == "Projects/Grant.md:2"
+            && e.to == "Projects/Grant.md:3"
+            && !e.conflict));
+        // The Kanban file is excluded by the query line, not by the timeline.
+        let all = run_at(&idx, "", Some("2026-11-27"), None, &c);
+        assert!(names(&all).contains(&"dishes".to_string()));
+    }
+
+    #[test]
+    fn levels_count_from_the_notes_date() {
+        let idx = vault();
+        let c = cfg();
+        let o = run_at(&idx, "", Some("2026-11-20"), None, &c);
+        let movers = o
+            .lanes
+            .iter()
+            .flat_map(|l| &l.rows)
+            .find(|r| r.description.starts_with("Movers"))
+            .unwrap();
+        assert_eq!((movers.days_left, movers.level), (7, "week"));
+        assert_eq!(o.reference, d("2026-11-20"));
+    }
+
+    #[test]
+    fn view_layers_and_lanes() {
+        let idx = vault();
+        let mut c = cfg();
+        c.plugins.insert(
+            "timeline".into(),
+            serde_json::json!({ "query": "path does not include Kanban", "enabled": true }),
+        );
+        let o = run_at(
+            &idx,
+            "show done\nshow scheduled\nshow recurrences\ngroup by filename",
+            None,
+            Some(("2026-11-16", "2027-02-28")),
+            &c,
+        );
+        assert!(o.errors.is_empty(), "{:?}", o.errors);
+        assert_eq!(
+            o.lanes.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(),
+            ["2026-11-20", "Grant"]
+        );
+        let rows: Vec<&Row> = o.lanes.iter().flat_map(|l| &l.rows).collect();
+        let by = |n: &str| rows.iter().find(|r| r.description.starts_with(n)).copied();
+        // Finished in the range, with how late; scheduled-only as a point; the far deadline is
+        // a row, not a chip; overdue tasks stay while their lateness reaches into the range.
+        let audit = by("Audit").unwrap();
+        assert_eq!((audit.level, audit.done_late), ("done", Some(2)));
+        let insurer = by("Call insurer").unwrap();
+        assert!(insurer.scheduled_only && insurer.from == d("2026-11-30"));
+        assert!(by("Submit").is_some() && o.later.is_empty());
+        assert!(by("Passport").is_some());
+        assert!(by("dishes").is_none());
+        assert_eq!(
+            by("Rent").unwrap().occurrences,
+            [d("2027-01-01"), d("2027-02-01")]
+        );
+        // A range entirely in the future drops old overdue work.
+        let o = run_at(&idx, "", None, Some(("2026-12-20", "2027-01-31")), &c);
+        assert_eq!(names(&o), ["Submit"]);
+    }
+
+    #[test]
+    fn bad_settings_are_reported() {
+        let mut c = cfg();
+        c.plugins.insert(
+            "timeline".into(),
+            serde_json::json!({ "days_after": "lots" }),
+        );
+        let o = run_at(&vault(), "", None, None, &c);
+        assert_eq!(o.errors.len(), 1);
+        assert!(o.errors[0].contains("plugins.timeline"), "{:?}", o.errors);
+    }
+}

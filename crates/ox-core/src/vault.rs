@@ -583,6 +583,17 @@ impl Vault {
         expect: &str,
         f: impl FnOnce(&str) -> Vec<String>,
     ) -> Result<WriteResult> {
+        self.edit_line_at(rel, line, expect, f).map(|(w, _)| w)
+    }
+
+    /// `edit_line`, also returning the zero-based line the edit was made at.
+    pub fn edit_line_at(
+        &self,
+        rel: &str,
+        line: u32,
+        expect: &str,
+        f: impl FnOnce(&str) -> Vec<String>,
+    ) -> Result<(WriteResult, usize)> {
         let r = self.read(rel)?;
         let crlf = r.content.contains("\r\n");
         let mut lines: Vec<String> = r
@@ -610,6 +621,7 @@ impl Vault {
         lines.splice(idx..=idx, replacement);
         let text = lines.join(if crlf { "\r\n" } else { "\n" });
         self.write(rel, &text, Some(&r.hash), false)
+            .map(|w| (w, idx))
     }
 
     /// Validate a vault-relative path and return its absolute form. Hidden paths are refused,

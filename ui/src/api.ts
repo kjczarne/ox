@@ -1,7 +1,7 @@
 // Transport to ox-core: Tauri IPC inside the desktop app, a WebSocket to `ox serve` otherwise.
 // Both speak the same methods (crates/ox-core/src/rpc.rs).
 
-import type { ConfigPayload, FileInfo, GraphData, Hit, MentionFile, NoteMeta, OxEvent, QueryResult, SearchResult, TagCount, TasksResult, VaultInfo } from "./types";
+import type { ConfigPayload, FileInfo, GraphData, Hit, MentionFile, NoteMeta, OxEvent, QueryResult, SearchResult, TagCount, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 export class RpcError extends Error {
   constructor(
@@ -147,6 +147,8 @@ export interface RenameResult {
 export const api = {
   info: (): Promise<VaultInfo> => call("vault.info"),
   config: (): Promise<ConfigPayload> => call("config.get"),
+  /** Change settings in .ox/config.toml (dotted keys; null removes). Returns the new configuration. */
+  configSet: (values: Record<string, unknown>): Promise<ConfigPayload> => call("config.set", { values }),
   files: (): Promise<{ files: FileInfo[]; folders: string[] }> => call("vault.files"),
   read: (path: string): Promise<ReadResult> => call("note.read", { path }),
   write: (path: string, content: string, base_hash?: string | null, force = false): Promise<WriteResult> =>
@@ -177,6 +179,12 @@ export const api = {
   tasksSetDate: (path: string, line: number, raw: string, field: string, date: string | null): Promise<WriteResult> =>
     call("tasks.set_date", { path, line, raw, field, date }),
   tasksUpdate: (path: string, line: number, raw: string, new_raw: string): Promise<WriteResult> => call("tasks.update", { path, line, raw, new_raw }),
+  tasksDeleteLine: (path: string, line: number, raw: string): Promise<WriteResult> => call("tasks.update", { path, line, raw, delete: true }),
+  tasksSetFields: (path: string, line: number, raw: string, fields: TaskFields): Promise<WriteResult & { line: number; lines: string[] }> =>
+    call("tasks.set_fields", { path, line, raw, fields }),
+  tasksPreviewFields: (raw: string, fields: TaskFields): Promise<{ lines: string[] }> => call("tasks.preview_fields", { raw, fields }),
+  timeline: (source: string, path: string | null, range?: { from: string; to: string }): Promise<TimelineResult> =>
+    call("timeline.query", { source, path, ...(range ?? {}) }),
   queryRun: (query: string, path: string | null): Promise<QueryResult> => call("query.run", { query, path }),
   search: (q: string, limit = 100): Promise<SearchResult> => call("search.query", { q, limit }),
   searchReplace: (q: string, find: string, replace: string, regex: boolean, case_sensitive: boolean, dry_run: boolean): Promise<{ files: { path: string; count: number }[]; total: number; written: boolean }> =>

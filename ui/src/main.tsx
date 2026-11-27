@@ -3,6 +3,8 @@ import { api, onEvent } from "./api";
 import { advancePinnedDaily, applyConfigPayload, defaultLayout, focusActive, handleEvent, registerCommands, restoreWorkspace } from "./actions";
 import { flushAll } from "./docs";
 import { installKeymap } from "./keymap";
+import { registerPlugin } from "./plugins";
+import { timelinePlugin } from "./plugins/timeline";
 import { setFiles, setFolders, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
 import "katex/dist/katex.min.css";
@@ -11,6 +13,7 @@ import "./styles.css";
 async function boot() {
   setTheme(theme());
   registerCommands();
+  registerPlugin(timelinePlugin);
   installKeymap();
   onEvent((e) => void handleEvent(e));
 

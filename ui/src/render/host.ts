@@ -14,6 +14,22 @@ export interface Host {
   notify(text: string, kind?: "info" | "warn" | "error"): void;
   /** Note names that exist (lowercase link names), to style unresolved links. */
   exists(name: string): boolean;
+  /** Open the task editor for a task line, optionally with a date field focused. */
+  editTask(task: EditableTask, focus?: "start" | "scheduled" | "due"): void;
+}
+
+/** What the task editor needs: where the line is and its parsed fields. */
+export interface EditableTask {
+  path: string;
+  line: number;
+  raw: string;
+  description: string;
+  status: string;
+  priority: string;
+  start: string | null;
+  scheduled: string | null;
+  due: string | null;
+  recurrence: string | null;
 }
 
 export const host: Host = {
@@ -23,4 +39,5 @@ export const host: Host = {
   prompt: async () => null,
   notify: () => {},
   exists: () => true,
+  editTask: () => {},
 };

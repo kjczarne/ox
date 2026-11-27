@@ -7,6 +7,7 @@ use std::path::Path;
 
 /// Obsidian command IDs with an Ox equivalent. Also used by the vimrc's `obcommand`.
 pub const OBSIDIAN_COMMANDS: &[(&str, &str)] = &[
+    ("app:open-settings", "settings:open"),
     ("app:toggle-left-sidebar", "sidebar:toggle-left"),
     ("app:toggle-right-sidebar", "sidebar:toggle-right"),
     ("app:go-back", "nav:back"),

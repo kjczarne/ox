@@ -147,11 +147,38 @@ struct TaskLineP {
     field: Option<String>,
     date: Option<String>,
     new_raw: Option<String>,
+    /// `tasks.update`: remove the line instead (undoing an edit that added one).
+    #[serde(default)]
+    delete: bool,
 }
 
 #[derive(Deserialize)]
 struct RawP {
     raw: String,
+}
+
+#[derive(Deserialize)]
+struct FieldsP {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    line: u32,
+    raw: String,
+    fields: crate::tasks::FieldEdits,
+}
+
+#[derive(Deserialize)]
+struct TimelineP {
+    #[serde(default)]
+    source: String,
+    path: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ConfigSetP {
+    values: serde_json::Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -242,6 +269,17 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             Ok(info)
         }
         "config.get" => Ok(config_payload(v)),
+        "config.set" => {
+            // Change settings in .ox/config.toml (keeping its comments), then reload.
+            let ConfigSetP { values } = params(p)?;
+            let path = ".ox/config.toml";
+            let current = std::fs::read_to_string(v.root().join(path)).ok();
+            let text = crate::config::with_values(v.root(), current.as_deref(), &values)
+                .map_err(invalid)?;
+            v.write(path, &text, None, true)?;
+            v.reload_config();
+            Ok(config_payload(v))
+        }
         "vault.files" => {
             let idx = v.index();
             let files: Vec<Value> = idx
@@ -466,8 +504,58 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 vec![crate::tasks::set_date_field(l, &field, date, &cfg.tasks)]
             })?)
         }
+        "tasks.set_fields" => {
+            let f: FieldsP = params(p)?;
+            let cfg = v.config();
+            let today = Vault::today();
+            // Check first, so a bad value is reported without touching the file.
+            crate::tasks::set_fields(&f.raw, &f.fields, today, &cfg.tasks).map_err(invalid)?;
+            let mut lines = Vec::new();
+            let (w, at) = v.edit_line_at(&f.path, f.line, &f.raw, |l| {
+                lines = crate::tasks::set_fields(l, &f.fields, today, &cfg.tasks)
+                    .unwrap_or_else(|_| vec![l.to_string()]);
+                lines.clone()
+            })?;
+            let mut j = serde_json::to_value(w).map_err(|e| invalid(e.to_string()))?;
+            j["line"] = json!(at);
+            j["lines"] = json!(lines);
+            Ok(j)
+        }
+        "tasks.preview_fields" => {
+            let f: FieldsP = params(p)?;
+            let lines =
+                crate::tasks::set_fields(&f.raw, &f.fields, Vault::today(), &v.config().tasks)
+                    .map_err(invalid)?;
+            Ok(json!({ "lines": lines }))
+        }
+        "timeline.query" => {
+            let t: TimelineP = params(p)?;
+            let cfg = v.config();
+            let this_date = t.path.as_deref().and_then(|p| v.note_date(p));
+            let range = match (&t.from, &t.to) {
+                (Some(_), Some(_)) => Some((parse_day(&t.from)?, parse_day(&t.to)?)),
+                (None, None) => None,
+                _ => return Err(invalid("give both from and to, or neither")),
+            };
+            let started = Instant::now();
+            let idx = v.index();
+            let ctx = crate::timeline::Ctx {
+                today: Vault::today(),
+                query_path: t.path.as_deref(),
+                this_date,
+                cfg: &cfg,
+                range,
+            };
+            let out = crate::timeline::run(&idx, &t.source, &ctx);
+            let mut j = serde_json::to_value(out).map_err(|e| invalid(e.to_string()))?;
+            j["ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
+            Ok(j)
+        }
         "tasks.update" => {
             let t: TaskLineP = params(p)?;
+            if t.delete {
+                return ok(v.edit_line(&t.path, t.line, &t.raw, |_| vec![])?);
+            }
             let new_raw = t
                 .new_raw
                 .clone()

@@ -86,6 +86,9 @@ import {
 } from "./state";
 import type { ConfigPayload, FileKind, OxEvent } from "./types";
 import { confirmModal, pickFolder, pickFrom, pickHeading, pickTemplate, promptModal, showPalette, showSwitcher } from "./components/modals";
+import { showSettings } from "./components/Settings";
+import { openTaskEditor } from "./components/TaskEditor";
+import { isViewPath, syncPlugins } from "./plugins";
 
 // ---------------------------------------------------------------------------------------------
 // Basics
@@ -115,8 +118,9 @@ export function editorMode(path: string | null, mode?: TabMode): EditorMode {
   return mode === "source" || mode === "reading" ? mode : "live";
 }
 
-export function tabView(path: string | null, mode?: TabMode): "empty" | "editor" | "html" | "image" | "external" {
+export function tabView(path: string | null, mode?: TabMode): "empty" | "editor" | "html" | "image" | "external" | "view" {
   if (!path) return "empty";
+  if (isViewPath(path)) return "view";
   const k = fileKindOf(path);
   if (k === "image") return "image";
   if (k === "pdf") return "external";
@@ -149,8 +153,13 @@ export function focusActive() {
     const leaf = activeLeaf();
     if (!leaf) return;
     const v = currentView();
-    if (v && tabView(activeTab(leaf)?.path ?? null, activeTab(leaf)?.mode) === "editor") v.focus();
-    else document.querySelector<HTMLElement>(`[data-leaf="${leaf.id}"] .pane-body`)?.focus();
+    const kind = tabView(activeTab(leaf)?.path ?? null, activeTab(leaf)?.mode);
+    if (v && kind === "editor") v.focus();
+    else
+      (
+        document.querySelector<HTMLElement>(`[data-leaf="${leaf.id}"] .pane-body [data-autofocus]`) ??
+        document.querySelector<HTMLElement>(`[data-leaf="${leaf.id}"] .pane-body`)
+      )?.focus();
   });
 }
 
@@ -192,7 +201,7 @@ export async function openPath(path: string, opts: OpenOpts = {}) {
     }
   }
   markActive(leafId);
-  pushRecent(path);
+  if (!isViewPath(path)) pushRecent(path);
   const tab = findLeaf(leafId)?.tabs.find((t) => t.id === tabId);
   if (tab && tabView(path, tab.mode) === "editor") {
     try {
@@ -417,6 +426,37 @@ export function applyConfigPayload(p: ConfigPayload, initial = false) {
   if (!initial && prev && JSON.stringify(prev.editor) !== JSON.stringify(p.config.editor)) {
     for (const ed of allEditors()) ed.rebuild();
   }
+  syncPlugins();
+}
+
+// Settings changed from Settings are applied at once; the file watcher's reload that follows
+// should not announce itself.
+let quietConfigUntil = 0;
+
+/** Write settings (dotted keys; null restores the default) and apply the result. */
+export async function saveSettings(values: Record<string, unknown>) {
+  quietConfigUntil = Date.now() + 3000;
+  try {
+    applyConfigPayload(await api.configSet(values));
+  } catch (e) {
+    notify(`Setting not saved: ${(e as Error)?.message ?? e}`, "error");
+  }
+}
+
+/** Open a plugin view (`ox:<id>`), or switch to it if a tab already shows it. */
+export async function openView(id: string, mode: OpenMode = "tab") {
+  const path = `ox:${id}`;
+  for (const l of leaves()) {
+    const i = l.tabs.findIndex((t) => t.path === path);
+    if (i >= 0) {
+      markActive(l.id);
+      selectTab(l.id, i);
+      focusActive();
+      return;
+    }
+  }
+  const cur = activeTab();
+  await openPath(path, { mode: cur?.path ? mode : "current" });
 }
 
 async function reloadConfig(quiet = false) {
@@ -439,23 +479,25 @@ async function openConfigFile(file: "config" | "keymap" | "vimrc") {
 interface SavedTab {
   path: string | null;
   mode?: TabMode;
+  /** A plugin view's own state. */
+  view?: Record<string, unknown>;
 }
 type SavedNode =
   | { type: "leaf"; pinned: boolean; active: number; tabs: SavedTab[] }
   | { type: "split"; dir: "row" | "column"; sizes: number[]; children: SavedNode[] };
 
 function serializeNode(n: LayoutNode): SavedNode {
-  if (n.type === "leaf") return { type: "leaf", pinned: n.pinned, active: n.active, tabs: n.tabs.map((t) => ({ path: t.path, mode: t.mode })) };
+  if (n.type === "leaf") return { type: "leaf", pinned: n.pinned, active: n.active, tabs: n.tabs.map((t) => ({ path: t.path, mode: t.mode, ...(t.view ? { view: t.view } : {}) })) };
   return { type: "split", dir: n.dir, sizes: [...n.sizes], children: n.children.map(serializeNode) };
 }
 
 function exists(path: string | null) {
-  return !!path && (fileMap().has(path) || path.startsWith(".ox/"));
+  return !!path && (fileMap().has(path) || path.startsWith(".ox/") || isViewPath(path));
 }
 
 function deserializeNode(n: SavedNode): LayoutNode | null {
   if (n.type === "leaf") {
-    const tabs = n.tabs.filter((t) => exists(t.path)).map((t) => ({ ...newTab(t.path), mode: t.mode }));
+    const tabs = n.tabs.filter((t) => exists(t.path)).map((t) => ({ ...newTab(t.path), mode: t.mode, view: t.view }));
     const leaf = newLeaf(tabs, n.pinned);
     leaf.active = Math.min(n.active, Math.max(0, tabs.length - 1));
     return leaf;
@@ -571,6 +613,7 @@ export async function handleEvent(e: OxEvent) {
       break;
     case "config":
       await reloadConfig(true);
+      if (e.file === "config" && Date.now() < quietConfigUntil) break;
       notify(`Reloaded ${e.file === "vimrc" ? "vimrc" : e.file === "keymap" ? "keymap" : "configuration"}`);
       break;
     case "resync":
@@ -634,6 +677,7 @@ host.search = (q) => openSearch(q);
 host.prompt = (title, value) => promptModal({ title, value });
 host.notify = (text, kind) => void notify(text, kind);
 host.exists = (name) => linkNames().has(name);
+host.editTask = (t, focus) => openTaskEditor(t, { focus });
 
 /** Follow a link given as text (from rendered previews, task lists, query results). */
 export async function followTarget(target: string, from: string, opts: { markdown?: boolean; mode?: OpenMode; subpath?: string } = {}) {
@@ -967,6 +1011,8 @@ export function registerCommands() {
     { id: "theme:light", title: "Use light theme", run: () => setTheme("light") },
     { id: "theme:dark", title: "Use dark theme", run: () => setTheme("dark") },
 
+    { id: "settings:open", title: "Open settings", run: (section?: string) => showSettings(typeof section === "string" ? section : undefined) },
+    { id: "settings:plugins", title: "Open settings: plugins", run: () => showSettings("plugins") },
     { id: "config:reload", title: "Reload configuration, keymap and vimrc", run: () => reloadConfig() },
     { id: "config:open-config", title: "Edit configuration (.ox/config.toml)", run: () => openConfigFile("config") },
     { id: "config:open-keymap", title: "Edit hotkeys (.ox/keymap.toml)", run: () => openConfigFile("keymap") },

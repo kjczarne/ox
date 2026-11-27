@@ -16,6 +16,7 @@ pub mod switcher;
 pub mod taskquery;
 pub mod tasks;
 pub mod template;
+pub mod timeline;
 pub mod vault;
 pub mod watch;
 

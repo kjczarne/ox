@@ -53,15 +53,17 @@ export function pushRecent(path: string) {
 // Modals: at most one at a time.
 export interface ModalSpec {
   render: () => JSX.Element;
+  /** Extra class on the modal box (e.g. "wide"). */
+  cls?: string;
   /** Element to refocus when the modal closes. */
   restoreFocus?: HTMLElement | null;
   onClose?: () => void;
 }
 export const [modal, setModalSignal] = createSignal<ModalSpec | null>(null);
-export function openModal(render: () => JSX.Element, onClose?: () => void) {
+export function openModal(render: () => JSX.Element, onClose?: () => void, opts: { cls?: string } = {}) {
   const active = document.activeElement as HTMLElement | null;
   modal()?.onClose?.();
-  setModalSignal({ render, restoreFocus: active, onClose });
+  setModalSignal({ render, restoreFocus: active, onClose, cls: opts.cls });
 }
 /** Close the modal; `restore` returns focus to where it was (false when the modal's action
  * moves focus itself, e.g. by opening a note). */
@@ -79,12 +81,14 @@ export interface Notice {
   id: number;
   text: string;
   kind: "info" | "warn" | "error";
+  /** A button on the notice, e.g. Undo. */
+  action?: { label: string; run: () => void };
 }
 let noticeId = 1;
 export const [notices, setNotices] = createSignal<Notice[]>([]);
-export function notify(text: string, kind: Notice["kind"] = "info", ms?: number) {
+export function notify(text: string, kind: Notice["kind"] = "info", ms?: number, action?: Notice["action"]) {
   const id = noticeId++;
-  setNotices((n) => [...n, { id, text, kind }]);
+  setNotices((n) => [...n, { id, text, kind, action }].slice(-6));
   const timeout = ms ?? (kind === "info" ? 3500 : 9000);
   if (timeout > 0) setTimeout(() => dismissNotice(id), timeout);
   return id;

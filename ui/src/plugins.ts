@@ -1,0 +1,211 @@
+// Plugins: optional features that can be switched on and off and configured in Settings →
+// Plugins. A plugin's switch and settings are `[plugins.<id>]` in .ox/config.toml (`enabled`
+// plus the plugin's keys), so they travel with the vault. When on, a plugin can add code-block
+// renderers, commands and views (tabs that are not files, opened as `ox:<view-id>`); switching
+// it off removes them again.
+
+import { createSignal } from "solid-js";
+import { register, unregister, type Command } from "./commands";
+import { refreshBlocks } from "./editor/livepreview";
+import { allEditors } from "./editor/tabeditor";
+import { registerRenderer, unregisterRenderer, type Renderer } from "./render/renderers";
+import { config } from "./state";
+
+export type SettingSpec = { key: string; name: string; desc?: string } & (
+  | { type: "toggle"; default: boolean }
+  | { type: "number"; default: number; min?: number; max?: number; unit?: string }
+  | { type: "text"; default: string; placeholder?: string; multiline?: boolean }
+  | { type: "select"; default: string; options: { value: string; label: string }[] }
+);
+
+export interface ViewContext {
+  /** Saved per tab (in the workspace). */
+  state: Record<string, unknown>;
+  setState(patch: Record<string, unknown>): void;
+  /** True while the view's tab is the active one in the active pane. */
+  isActive(): boolean;
+}
+
+export interface ViewSpec {
+  /** Opened as the path `ox:<id>`. */
+  id: string;
+  title: string;
+  /** Draw into `el`; return a disposer. */
+  mount(el: HTMLElement, ctx: ViewContext): () => void;
+}
+
+export interface PluginContext {
+  id: string;
+  /** Current settings: defaults overlaid with the vault's values. */
+  settings(): Record<string, any>;
+  /** Called after the plugin's settings change (not on enable). Returns an unsubscribe. */
+  onSettingsChange(fn: () => void): () => void;
+  registerRenderer(lang: string, r: Renderer): void;
+  registerCommand(...cmds: Command[]): void;
+  registerView(view: ViewSpec): void;
+  /** Run when the plugin is switched off. */
+  onDisable(fn: () => void): void;
+}
+
+export interface PluginSpec {
+  id: string;
+  name: string;
+  description: string;
+  defaultEnabled: boolean;
+  settings: SettingSpec[];
+  /** Views the plugin adds, so a saved tab can name its plugin while the plugin is off. */
+  views?: { id: string; title: string }[];
+  activate(ctx: PluginContext): void;
+}
+
+interface Active {
+  ctx: PluginContext;
+  disposers: (() => void)[];
+  listeners: Set<() => void>;
+  lastSettings: string;
+}
+
+const specs = new Map<string, PluginSpec>();
+const active = new Map<string, Active>();
+const views = new Map<string, { view: ViewSpec; plugin: string }>();
+/** Bumped when plugins or views change, for reactive readers. */
+const [version, setVersion] = createSignal(0);
+
+export function registerPlugin(spec: PluginSpec) {
+  specs.set(spec.id, spec);
+}
+
+export function allPlugins(): PluginSpec[] {
+  version();
+  return [...specs.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function getPlugin(id: string): PluginSpec | undefined {
+  return specs.get(id);
+}
+
+function rawSettings(id: string): Record<string, unknown> {
+  return (config()?.plugins?.[id] as Record<string, unknown> | undefined) ?? {};
+}
+
+export function pluginEnabled(id: string): boolean {
+  version();
+  const v = rawSettings(id).enabled;
+  return typeof v === "boolean" ? v : (specs.get(id)?.defaultEnabled ?? false);
+}
+
+/** A plugin's settings: its defaults overlaid with values of the right type from the vault. */
+export function pluginSettings(id: string): Record<string, any> {
+  const spec = specs.get(id);
+  const raw = rawSettings(id);
+  const out: Record<string, any> = {};
+  for (const s of spec?.settings ?? []) {
+    const v = raw[s.key];
+    const ok =
+      (s.type === "toggle" && typeof v === "boolean") ||
+      (s.type === "number" && typeof v === "number" && Number.isFinite(v)) ||
+      ((s.type === "text" || s.type === "select") && typeof v === "string");
+    out[s.key] = ok && (s.type !== "select" || s.options.some((o) => o.value === v)) ? v : s.default;
+  }
+  return out;
+}
+
+function activate(spec: PluginSpec) {
+  const a: Active = { disposers: [], listeners: new Set(), lastSettings: JSON.stringify(pluginSettings(spec.id)), ctx: null! };
+  a.ctx = {
+    id: spec.id,
+    settings: () => pluginSettings(spec.id),
+    onSettingsChange: (fn) => {
+      a.listeners.add(fn);
+      return () => a.listeners.delete(fn);
+    },
+    registerRenderer: (lang, r) => {
+      registerRenderer(lang, r);
+      a.disposers.push(() => unregisterRenderer(lang, r));
+    },
+    registerCommand: (...cmds) => {
+      register(...cmds);
+      a.disposers.push(() => unregister(...cmds.map((c) => c.id)));
+    },
+    registerView: (view) => {
+      views.set(view.id, { view, plugin: spec.id });
+      a.disposers.push(() => views.delete(view.id));
+    },
+    onDisable: (fn) => a.disposers.push(fn),
+  };
+  active.set(spec.id, a);
+  try {
+    spec.activate(a.ctx);
+  } catch (e) {
+    console.error(`plugin ${spec.id} failed to start`, e);
+  }
+}
+
+function deactivate(id: string) {
+  const a = active.get(id);
+  if (!a) return;
+  active.delete(id);
+  for (const d of a.disposers.reverse()) {
+    try {
+      d();
+    } catch (e) {
+      console.error(`plugin ${id} failed to stop cleanly`, e);
+    }
+  }
+}
+
+/** Redraw rendered code blocks in open editors (renderers came or went). */
+export function refreshRenderedBlocks() {
+  for (const ed of allEditors()) ed.view.dispatch({ effects: refreshBlocks.of(null) });
+}
+
+/** Match running plugins to the configuration. Called whenever the configuration loads. */
+export function syncPlugins() {
+  let changed = false;
+  for (const spec of specs.values()) {
+    const on = pluginEnabled(spec.id);
+    const a = active.get(spec.id);
+    if (on && !a) {
+      activate(spec);
+      changed = true;
+    } else if (!on && a) {
+      deactivate(spec.id);
+      changed = true;
+    } else if (on && a) {
+      const now = JSON.stringify(pluginSettings(spec.id));
+      if (now !== a.lastSettings) {
+        a.lastSettings = now;
+        for (const f of [...a.listeners]) f();
+      }
+    }
+  }
+  if (changed) {
+    setVersion((v) => v + 1);
+    refreshRenderedBlocks();
+  }
+}
+
+// Views
+
+export const VIEW_PREFIX = "ox:";
+
+export function isViewPath(path: string | null | undefined): path is string {
+  return !!path && path.startsWith(VIEW_PREFIX);
+}
+
+/** The view a path opens, if its plugin is on. */
+export function viewFor(path: string): ViewSpec | undefined {
+  version();
+  return views.get(path.slice(VIEW_PREFIX.length))?.view;
+}
+
+/** The plugin that provides a view, whether or not it is on. */
+export function viewOwner(path: string): PluginSpec | undefined {
+  const id = path.slice(VIEW_PREFIX.length);
+  return [...specs.values()].find((s) => s.views?.some((v) => v.id === id));
+}
+
+export function viewTitle(path: string): string {
+  const id = path.slice(VIEW_PREFIX.length);
+  return viewFor(path)?.title ?? viewOwner(path)?.views?.find((v) => v.id === id)?.title ?? id;
+}

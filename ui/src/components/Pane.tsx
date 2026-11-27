@@ -3,13 +3,15 @@ import { api } from "../api";
 import { acquireDoc, getDoc, releaseDoc, type Doc } from "../docs";
 import { editorFor } from "../editor/tabeditor";
 import { bindingsFor, displayBinding } from "../keymap";
-import { activeLeafId, closeTab, markActive, selectTab, togglePin, type Leaf, type Tab } from "../layout";
+import { activeLeaf, activeLeafId, closeTab, leafOfTab, markActive, selectTab, setTab, togglePin, type Leaf, type Tab } from "../layout";
 import { editorTick } from "../state";
-import { basename, editorMode, focusActive, handleOpenError, runCommand, stem, tabView } from "../actions";
+import { basename, editorMode, focusActive, handleOpenError, runCommand, saveSettings, stem, tabView } from "../actions";
+import { isViewPath, viewFor, viewOwner, viewTitle, type ViewSpec } from "../plugins";
 import { destroyEditor } from "../editor/tabeditor";
 
 function tabTitle(path: string | null) {
   if (!path) return "New tab";
+  if (isViewPath(path)) return viewTitle(path);
   return /\.md$/i.test(path) ? stem(path) : basename(path);
 }
 
@@ -214,6 +216,49 @@ function EmptyView() {
   );
 }
 
+function ViewHost(props: { tab: Tab; view: ViewSpec }) {
+  let el!: HTMLDivElement;
+  onMount(() => {
+    const dispose = props.view.mount(el, {
+      state: { ...(props.tab.view ?? {}) },
+      setState: (patch) => {
+        const l = leafOfTab(props.tab.id);
+        if (l) setTab(l.id, props.tab.id, { view: { ...(props.tab.view ?? {}), ...patch } });
+      },
+      isActive: () => {
+        const l = activeLeaf();
+        return !!l && l.tabs[l.active]?.id === props.tab.id;
+      },
+    });
+    onCleanup(dispose);
+  });
+  return <div class="plugin-view" ref={el} />;
+}
+
+function PluginView(props: { tab: Tab }) {
+  const owner = () => viewOwner(props.tab.path!);
+  return (
+    <Show
+      when={viewFor(props.tab.path!)}
+      keyed
+      fallback={
+        <div class="empty-view">
+          <p>
+            {owner() ? `“${viewTitle(props.tab.path!)}” comes from the ${owner()!.name} plugin, which is off.` : `No plugin provides ${props.tab.path}.`}
+          </p>
+          <Show when={owner()}>
+            <button class="btn" onClick={() => void saveSettings({ [`plugins.${owner()!.id}.enabled`]: true })}>
+              Turn on {owner()!.name}
+            </button>
+          </Show>
+        </div>
+      }
+    >
+      {(v) => <ViewHost tab={props.tab} view={v} />}
+    </Show>
+  );
+}
+
 function TabBody(props: { tab: Tab }) {
   const kind = () => tabView(props.tab.path, props.tab.mode);
   return (
@@ -229,6 +274,9 @@ function TabBody(props: { tab: Tab }) {
       </Match>
       <Match when={kind() === "external"}>
         <ExternalView path={props.tab.path!} />
+      </Match>
+      <Match when={kind() === "view"}>
+        <PluginView tab={props.tab} />
       </Match>
       <Match when={kind() === "empty"}>
         <EmptyView />

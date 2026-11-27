@@ -10,7 +10,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | --- | --- | --- |
 | Editing | CodeMirror 6 with full Vim mode; a vimrc with `map`/`nmap`/`imap`/`vmap`/`noremap`, `exmap` to Ox commands; folding by heading and list; `[[` completion for notes, aliases, `#headings` and `#^blocks` | OX-1, OX-2, OX-4, OX-5 |
 | Live preview | Formatting, links, tags, callouts, KaTeX math, Mermaid, tables, images, embeds and checkboxes render in place; the lines or blocks under the cursor show source. Source view and reading view are one key away | OX-3 |
-| Code-block renderers | `tasks`, `query`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
+| Code-block renderers | `tasks`, `query`, `timeline`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
 | HTML | HTML blocks in Markdown and `.html` notes render in sandboxed iframes, mounted only near the viewport, with heights cached by content hash; scripts only after opt-in. `![[report.html]]` embeds one | OX-8, OX-9, OX-10 |
 | Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf` | OX-4, OX-21 |
 | Navigation | Split panes, tabs, pinned panes, focus by direction, back/forward history, quick switcher, command palette, outline, file tree | OX-12, OX-14 to OX-17, OX-21 |
@@ -19,10 +19,12 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Backlinks, graph, tags | Linked and unlinked mentions; a local graph to depth 3, filtered by tag or folder; a nested tag tree with counts | OX-18, OX-19, OX-31 |
 | Daily notes, templates | Today, previous and next (including notes filed in subfolders); `{{title}}`, `{{date}}`, `{{time}}` with formats and date arithmetic | OX-22, OX-23 |
 | Tasks | Every task is indexed in the Tasks emoji format or the Dataview format your vault uses; `tasks` blocks accept the Tasks query language; complete, reschedule and edit from results; recurring tasks get their next occurrence | OX-24 to OX-27 |
-| Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML (a deadline timeline is written as an example in [docs/deadline-timeline.md](docs/deadline-timeline.md)) | OX-24, OX-28 |
+| Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML | OX-24, OX-28 |
+| Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo | OX-29 |
+| Settings, plugins | A Settings dialog (`Mod+,`) for editor options and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
 | External edits | Clean notes reload; edited notes show a conflict with "keep mine" or "reload" | part of OX-39 |
-| Not yet | Built-in timeline view (OX-29), problems pane (OX-35), extensions (OX-7), "Save as HTML" (OX-11); schemas, MCP server, terminal (M4); Hydrox (M5) | |
+| Not yet | Problems pane (OX-35), plugins from outside Ox (OX-7), "Save as HTML" (OX-11); schemas, MCP server, terminal (M4); Hydrox (M5) | |
 
 Open decisions from the design doc:
 
@@ -108,7 +110,9 @@ A `tasks` block takes the Tasks plugin's query language. A block in a template, 
 
 `filter by function` takes JavaScript in the Tasks plugin; Ox supports only `task.status.symbol === 'x'` and `task.file.folder === query.file.folder` and reports anything else as an error in place. Results sort like the Tasks plugin, by its urgency score.
 
-In results, click a checkbox to complete a task (with its done date; a recurring task gets its next occurrence above it), ✎ to edit the line, and ⏩ to move its due or scheduled date (`tomorrow`, `+3d`, `+1w`, or a date). Changes are written to the task's own note, and every task list updates.
+In results, click a checkbox to complete a task (with its done date; a recurring task gets its next occurrence above it), ✎ to edit it, and ⏩ to move its due or scheduled date (`tomorrow`, `+3d`, `+1w`, or a date). Changes are written to the task's own note, and every task list updates.
+
+The task editor (✎, or a click on a timeline row) has fields for the description, status, priority, recurrence and the start, scheduled and due dates, and shows the exact line it will write. Dates accept `2026-12-01`, `today`, `tomorrow`, `+3d`, `-1d`, `2w` and weekday names (`fri`). Enter saves, Esc cancels.
 
 ## Queries
 
@@ -128,6 +132,57 @@ LIMIT 20
 `TABLE [WITHOUT ID] fields`, `LIST [field]` or `TASK`, then any of `FROM` (`#tag`, `"folder"`, `[[note]]` for notes linking to it, `outgoing([[note]])`, with `and`, `or` and `-`), `WHERE`, `SORT`, `GROUP BY` and `LIMIT`. Fields are frontmatter keys, `key:: value` fields in the note, `file.*` (`name`, `path`, `folder`, `link`, `mtime`, `day`, `tags`, `aliases`, `outlinks`, `inlinks`, `frontmatter`, `size`) and, in `TASK` queries, task fields (`text`, `description`, `status`, `completed`, `checked`, `due`, `scheduled`, `start`, `completion`, `priority`, `tags`, `heading`, `line`, `urgency`, and `[key:: value]` fields on the task). `this` is the note the query is in, and `this.date` is its daily-note date or frontmatter `date`. Functions: `date()`, `dur()`, `contains()`, `icontains()`, `startswith()`, `endswith()`, `lower()`, `upper()`, `length()`, `default()`, `choice()`, `regextest()`, `replace()`, `split()`, `join()`, `round()`, `min()`, `max()`, `sum()`, `sort()`, `reverse()`, `dateformat()`, `link()`, `number()`, `string()`, `typeof()`.
 
 Add a line `VIEW` and JavaScript after it to render the result yourself. The script runs in a sandboxed frame, gets an `ox` object (`ox.tasks`, `ox.rows`, `ox.this`, `ox.open()`, `ox.edit()`, `ox.toggle()`, date and DOM helpers) and returns an element or HTML. [docs/deadline-timeline.md](docs/deadline-timeline.md) has a deadline timeline written this way, as an example.
+
+## Deadline timeline
+
+The deadline timeline plugin (on by default; see [Settings and plugins](#settings-and-plugins)) draws open tasks as bars from their start or scheduled date to their due date. In a note it is a block of a few lines:
+
+````markdown
+```timeline
+not done
+path does not include Projects/Chores.md
+window 3 days before, 3 weeks after
+```
+````
+
+The block is centred on the note's date (a daily note's date, or frontmatter `date`), and counts "days left" from that date; elsewhere it is centred on today. It lists every open task due by the window's end (however late), coloured late, today, soon (3 days), this week (7 days) or later, and shows tasks due after the window as chips underneath. Cancelled tasks never show.
+
+Lines it understands, on top of the Tasks query language (filters, `sort by`, and `group by`, which becomes lanes):
+
+| Line | Effect |
+| --- | --- |
+| `window 3 days before, 3 weeks after` | The days around the centre date (also `window 10 days after`) |
+| `bar from earliest` / `start` / `scheduled` | Where bars start (default: the earlier of start and scheduled) |
+| `show done`, `show scheduled`, `show recurrences` | Finished tasks with how late they were, scheduled-only tasks, the next dates of recurring tasks |
+| `hide dependencies` | No arrows between tasks with `id` and `dependsOn` |
+| `later chips 8` / `hide later` | How many tasks due after the window to list |
+
+On a timeline, click a task to edit it, Ctrl/Cmd-click to open its note at the line, and drag a bar's ends to change its start or due date (or its middle to move both). With the timeline focused: `j`/`k` select, `h`/`l` move the due date a day, `H`/`L` move the start, `Enter` edits, `x` completes, `o` opens, `Esc` returns to the editor. Every change is written at once and shows a notice with Undo; repeated changes to one task share one Undo, which goes back to where it started.
+
+Tasks that wait for an unfinished task (`dependsOn`) are dimmed with ⛔, and an arrow joins each task to the tasks waiting for it; the arrow is red when the waiting task starts before the other is due.
+
+`timeline:open` opens the **Deadlines** tab for looking further ahead: zoom by days, weeks or months, move with `[` and `]` (`t` for today, `+`/`-` to zoom), group into lanes by tag, note, folder or priority, add finished tasks, recurrences and scheduled-only tasks, and filter with text, a `#tag` or a Tasks line (`/` focuses the filter). The tab keeps its settings in the workspace.
+
+## Settings and plugins
+
+`settings:open` (`Mod+,`) opens Settings: editor options, plugins, and the configuration files. Each change is written to `.ox/config.toml` at once, keeping the file's comments, so the file can still be edited by hand. Values that would not load (a word where a number belongs) are refused.
+
+Under **Plugins**, each plugin has a switch and, when on, an Options page. A plugin's switch and settings are a table in `.ox/config.toml`:
+
+```toml
+[plugins.timeline]
+enabled = true
+days_after = 21       # the window after the note's date, unless a block says otherwise
+later_chips = 8
+bar_from = "earliest" # or "start", "scheduled"
+query = "path does not include Archive"  # lines added to every timeline
+drag = true
+arrows = true
+dim_blocked = true
+default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
+```
+
+A switched-off plugin's blocks show as code, its commands leave the palette, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands and views that are not files) is what outside plugins will use.
 
 ## Search, backlinks, graph and tags
 
@@ -218,6 +273,8 @@ nmap <leader>t :today<CR>
 | `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
 | `sidebar:toggle-left` / `sidebar:toggle-right` | Sidebars | |
 | `theme:toggle` / `theme:light` / `theme:dark` | Theme | |
+| `settings:open` / `settings:plugins` | Settings | `Mod+,` |
+| `timeline:open` / `timeline:insert-block` | Deadlines tab; insert a `timeline` block (deadline timeline plugin) | |
 | `config:open-config` / `config:open-keymap` / `config:open-vimrc` / `config:reload` | Configuration | |
 | `keymap:import-obsidian` / `keymap:show-conflicts` | Hotkeys | |
 
@@ -238,10 +295,11 @@ ox rpc METHOD [JSON] [-v VAULT]  call one core method, e.g. ox rpc tasks.query '
 ```text
 crates/ox-core   vault and save path, parsers (Markdown, HTML, YAML, tasks), in-memory index,
                  link resolution and rename rewriting, tasks and the Tasks query language,
-                 the query language, full-text search (SQLite FTS5), link graph, daily notes,
+                 the deadline timeline, the query language, full-text search (SQLite FTS5), link graph, daily notes,
                  templates, hotkey import, file watcher, and the RPC dispatcher every client uses
 crates/ox-cli    the `ox` binary: CLI commands and `ox serve` (WebSocket JSON-RPC + UI)
-ui/              TypeScript + SolidJS + CodeMirror 6 + Vim; live preview, renderers, panes
+ui/              TypeScript + SolidJS + CodeMirror 6 + Vim; live preview, renderers, panes,
+                 settings and plugins (ui/src/plugins.ts, ui/src/plugins/)
 desktop/         Tauri 2 shell: the same UI in a native window, ox-core in-process
 ```
 
@@ -255,11 +313,12 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (50 tests): parser, links, rename, tasks, task queries, queries,
-                       # search, graph, daily notes, templates, hotkeys, config
-cd ui && npm test      # UI (14 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
-                       # inline rendering, tables, date input
-cd ui && npm run e2e   # 38 end-to-end tests in headless Chrome against a throwaway vault
+cargo test             # core (57 tests): parser, links, rename, tasks and task edits, task
+                       # queries, the timeline, queries, search, graph, daily notes, templates,
+                       # hotkeys, config and settings writes
+cd ui && npm test      # UI (20 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # inline rendering, tables, date input, timeline dates and labels
+cd ui && npm run e2e   # 45 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

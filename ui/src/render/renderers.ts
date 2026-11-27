@@ -32,7 +32,11 @@ export function getRenderer(lang: string): Renderer | undefined {
   return renderers.get(lang.toLowerCase());
 }
 
-/** For extensions (OX-7): register a renderer for a code-block language. */
+/** For plugins: register a renderer for a code-block language. */
 export function registerRenderer(lang: string, r: Renderer) {
   renderers.set(lang.toLowerCase(), r);
+}
+
+export function unregisterRenderer(lang: string, r?: Renderer) {
+  if (!r || renderers.get(lang.toLowerCase()) === r) renderers.delete(lang.toLowerCase());
 }

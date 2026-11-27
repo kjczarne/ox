@@ -50,11 +50,8 @@ async function postpone(t: TaskOut) {
   await api.tasksSetDate(t.path, t.line, t.raw, field, date).catch(reportError);
 }
 
-async function edit(t: TaskOut) {
-  const indent = /^[\s>]*/.exec(t.raw)![0];
-  const v = await host.prompt("Edit task", t.raw.slice(indent.length));
-  if (v == null || v === t.raw.slice(indent.length)) return;
-  await api.tasksUpdate(t.path, t.line, t.raw, indent + v).catch(reportError);
+function edit(t: TaskOut) {
+  host.editTask({ ...t, recurrence: t.recurrence ?? null });
 }
 
 export function checkbox(status: string, statusType: string, onToggle: () => void): HTMLElement {

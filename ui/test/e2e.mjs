@@ -68,8 +68,15 @@ put(
 );
 put("Todo.md", `# Todo\n- [ ] pay rent  [due:: ${plus(3)}]\n- [ ] renew passport  [start:: ${TODAY}] [due:: ${plus(30)}]\n`);
 put("Tasks Board.md", `# Board\n\n${fence}tasks\nnot done\ndue on or before in 2 weeks\nsort by due\n${fence}\n`);
-const timeline = /````markdown\n([\s\S]*?)\n````/.exec(readFileSync(join(here, "../../docs/deadline-timeline.md"), "utf8"))[1];
+const timeline = /````markdown\n(```query[\s\S]*?)\n````/.exec(readFileSync(join(here, "../../docs/deadline-timeline.md"), "utf8"))[1];
 put("Timeline.md", `---\ndate: ${TODAY}\n---\n# Timeline\n\n${timeline}\n`);
+// The timeline plugin
+put(
+  "Deadlines/Plan.md",
+  `# Plan\n- [ ] alpha milestone #proj/a  [start:: ${plus(-2)}]  [due:: ${plus(2)}]  [id:: alpha]\n- [ ] beta follow-up #proj/a  [due:: ${plus(6)}]  [dependsOn:: alpha]\n- [ ] overdue thing #proj/b  [due:: ${plus(-4)}]\n- [ ] far deadline #proj/b  [due:: ${plus(40)}]\n`,
+);
+put("Deadlines/Due Dates.md", `# Board\n\n${fence}timeline\npath includes Deadlines/Plan\nwindow 3 days before, 3 weeks after\n${fence}\n`);
+const planLine = (n) => disk("Deadlines/Plan.md").split("\n")[n];
 
 // ---------------------------------------------------------------------------------------------
 // Harness
@@ -574,6 +581,131 @@ await check("named workspaces save and load", async () => {
   await waitFor(async () => (await pickerRows()).includes("writing"), "workspace listed");
   await press("Enter");
   await waitFor(async () => (await count()) === n0, "layout restored");
+});
+
+const tlRows = () => page.$$eval(".pane.active .ox-timeline-block .tl-task .tl-text", (els) => els.map((e) => e.textContent));
+const configToml = () => (existsSync(join(vault, ".ox/config.toml")) ? disk(".ox/config.toml") : "");
+const settingRow = (name) =>
+  page.evaluateHandle((n) => [...document.querySelectorAll(".setting-row")].find((r) => r.querySelector(".setting-name")?.textContent === n), name);
+
+await check("a timeline block draws open tasks by due date, with later ones as chips", async () => {
+  await openNote("due dates", "Due Dates");
+  await waitFor(async () => (await tlRows()).length === 3, "three timeline rows", 8000);
+  const rows = await tlRows();
+  assert(rows.join("|") === "overdue thing|alpha milestone|beta follow-up", `rows: ${rows}`);
+  const chips = await page.$$eval(".pane.active .ox-tl-chip", (els) => els.map((e) => e.textContent));
+  assert(chips.length === 1 && chips[0].includes("far deadline"), `chips: ${chips}`);
+  const late = await page.$eval(".pane.active .tl-task.lv-over .tl-badge", (e) => e.textContent);
+  assert(late === "4d late", `badge: ${late}`);
+  const blocked = await page.$$eval(".pane.active .tl-task.blocked .tl-text", (els) => els.map((e) => e.textContent));
+  assert(blocked.join() === "beta follow-up", `blocked: ${blocked}`);
+  assert(await page.$(".pane.active .tl-deps path"), "dependency arrow drawn");
+});
+
+await check("timeline keys move a due date, and Undo puts it back", async () => {
+  await page.focus(".pane.active .ox-tl-frame");
+  await press("j", "l");
+  await waitFor(() => planLine(1).includes(`[due:: ${plus(3)}]`), "due +1 on disk");
+  assert(planLine(1).includes(`[start:: ${plus(-2)}]`) && planLine(1).includes("[id:: alpha]"), `rest of the line kept: ${planLine(1)}`);
+  await press("l");
+  await waitFor(() => planLine(1).includes(`[due:: ${plus(4)}]`), "due +2 on disk");
+  const undo = await waitFor(() => page.$$(".notice .btn").then((b) => (b.length === 1 ? b[0] : null)), "one Undo notice for both changes");
+  await undo.click();
+  await waitFor(() => planLine(1).includes(`[due:: ${plus(2)}]`), "due restored");
+});
+
+await check("dragging a bar's end moves the due date", async () => {
+  const sel = '.pane.active .tl-task[data-key="Deadlines/Plan.md:1"] .tl-bar';
+  await waitFor(() => page.$eval(sel, (b) => b.title.includes("→") && b.title.includes("5 days")), "alpha drawn as a five-day bar");
+  const box = await (await page.$(sel)).boundingBox();
+  const col = (box.width + 4) / 5;
+  await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 3 + col, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.move(box.x + box.width - 3 + 2 * col + 2, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await waitFor(() => planLine(1).includes(`[due:: ${plus(4)}]`), "due moved two days by dragging");
+  await sleep(200);
+  assert(!(await page.$(".modal")), "a drag does not open the editor");
+});
+
+await check("the task editor changes fields in the line's own format", async () => {
+  await waitFor(async () => (await tlRows()).includes("beta follow-up"), "beta drawn");
+  await page.evaluate(() =>
+    [...document.querySelectorAll(".pane.active .tl-task")].find((r) => r.textContent.includes("beta")).querySelector(".tl-text").click(),
+  );
+  await page.waitForSelector(".task-editor input.date-due");
+  await page.click(".task-editor input.date-due");
+  await type("+3d");
+  await waitFor(() => page.$eval(".task-editor .line-preview", (e, v) => e.textContent.includes(v), `[due:: ${plus(9)}]`), "preview shows the new date");
+  await press("Enter");
+  await waitFor(() => planLine(2) === `- [ ] beta follow-up #proj/a  [due:: ${plus(9)}]  [dependsOn:: alpha]`, `saved (${planLine(2)})`);
+  assert(!(await page.$(".modal")), "editor closed");
+});
+
+await check("Settings: switching the timeline plugin off shows the code; on draws it again", async () => {
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="plugins"]');
+  await page.click('.plugin-row[data-plugin="timeline"] .switch');
+  await waitFor(() => /\[plugins\.timeline\]\s*\nenabled = false/.test(configToml()), "enabled = false written");
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".pane.active .ox-timeline-block")), "block gone");
+  assert((await editorText()).includes("path includes Deadlines/Plan"), "the block's source shows");
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="plugins"]');
+  await page.click('.plugin-row[data-plugin="timeline"] .switch');
+  await waitFor(() => configToml().includes("enabled = true"), "enabled = true written");
+  await press("Escape");
+  await waitFor(async () => (await tlRows()).length === 3, "block drawn again", 6000);
+  await sleep(600);
+  const notices = await page.$$eval(".notice", (n) => n.map((x) => x.textContent));
+  assert(!notices.some((n) => n.includes("Reloaded configuration")), `no reload notice for settings changes: ${notices}`);
+});
+
+await check("plugin options are saved to .ox/config.toml and apply at once", async () => {
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="plugin:timeline"]');
+  const row = await settingRow("Further-out chips");
+  const input = await row.$("input");
+  await input.click();
+  await chord(["Control"], "a");
+  await type("0");
+  await press("Enter");
+  await waitFor(() => configToml().includes("later_chips = 0"), "later_chips written");
+  await waitFor(async () => (await page.$$(".pane.active .ox-tl-chip")).length === 0, "chips gone");
+  const reset = await (await settingRow("Further-out chips")).$(".setting-reset");
+  await reset.click();
+  await waitFor(() => !configToml().includes("later_chips"), "reset removes the key");
+  await waitFor(async () => (await page.$$(".pane.active .ox-tl-chip")).length === 1, "chips back");
+  await press("Escape");
+});
+
+await check("the Deadlines view opens in a tab with lanes, zoom and a filter", async () => {
+  await palette("open deadlines view");
+  await waitTab("Deadlines");
+  await page.waitForSelector(".pane.active .ox-deadlines .tl-task", { timeout: 8000 });
+  const lanes = await page.$$eval(".pane.active .ox-deadlines .tl-lane", (ls) => ls.map((l) => l.textContent));
+  assert(lanes.includes("#proj/a") && lanes.includes("#proj/b"), `lanes: ${lanes}`);
+  const before = await page.$eval(".pane.active .dl-range", (e) => e.textContent);
+  await page.click('.pane.active [data-zoom="month"]');
+  await waitFor(() => page.$eval('.pane.active [data-zoom="month"]', (b) => b.getAttribute("aria-pressed") === "true"), "months");
+  await page.focus(".pane.active .ox-deadlines .ox-tl-frame");
+  await press("]");
+  await waitFor(async () => (await page.$eval(".pane.active .dl-range", (e) => e.textContent)) !== before, "range moved");
+  await press("t");
+  await page.click(".pane.active .dl-filter");
+  await type("#proj/a");
+  await waitFor(
+    () =>
+      page.$$eval(".pane.active .ox-deadlines .tl-task .tl-text", (els) => els.map((e) => e.textContent).sort().join("|") === "alpha milestone|beta follow-up"),
+    "filtered to #proj/a",
+  );
+  await sleep(1800); // the workspace save is debounced
+  const saved = JSON.stringify(JSON.parse(disk(".ox/workspace.json")).layout);
+  assert(saved.includes('"path":"ox:timeline"') && saved.includes('"filter":"#proj/a"'), `view state saved: ${saved.slice(0, 300)}`);
 });
 
 await check("workspace layout survives a reload", async () => {

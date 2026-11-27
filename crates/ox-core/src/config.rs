@@ -14,6 +14,8 @@ pub struct Config {
     pub editor: EditorConfig,
     pub files: FilesConfig,
     pub tasks: TasksConfig,
+    /// Plugin switches and settings: `[plugins.<id>]` with `enabled` and the plugin's keys.
+    pub plugins: std::collections::BTreeMap<String, Value>,
 }
 
 /// Task handling, compatible with the Obsidian Tasks plugin (and imported from its settings).
@@ -381,6 +383,101 @@ pub fn load(root: &Path) -> (Config, Vec<String>) {
     }
 }
 
+/// Write `values` (dotted keys such as `plugins.timeline.days_after` or `editor.vim`) into the
+/// text of `.ox/config.toml`, keeping its comments and layout. A `null` value removes the key,
+/// so the setting falls back to Obsidian's or the default. Returns the new text, or an error if
+/// the result would not load (a wrong type, say), in which case nothing should be written.
+pub fn with_values(
+    root: &Path,
+    current: Option<&str>,
+    values: &serde_json::Map<String, Value>,
+) -> Result<String, String> {
+    use toml_edit::{DocumentMut, Item, Table};
+    let text = current.map(str::to_string).unwrap_or_else(|| {
+        "# Ox vault configuration. Missing keys fall back to Obsidian's settings, then defaults.\n\
+         # Dates use Moment.js tokens (YYYY-MM-DD, dddd, MMMM Do …), as in Obsidian.\n"
+            .to_string()
+    });
+    let mut doc: DocumentMut = text.parse().map_err(|e| format!(".ox/config.toml: {e}"))?;
+    // Comments in a file with no settings yet would end up below the new tables: keep them on top.
+    let mut lead = String::new();
+    if doc.as_table().is_empty() {
+        lead = doc.trailing().as_str().unwrap_or("").trim_end().to_string();
+        if !lead.is_empty() {
+            lead.push_str("\n\n");
+        }
+        doc.set_trailing("");
+    }
+    for (key, value) in values {
+        let parts: Vec<&str> = key.split('.').collect();
+        if parts.len() < 2
+            || parts.iter().any(|p| {
+                p.is_empty()
+                    || !p
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            })
+        {
+            return Err(format!("bad setting name {key:?}"));
+        }
+        let (last, tables) = parts.split_last().unwrap();
+        let mut t: &mut Table = doc.as_table_mut();
+        for (i, name) in tables.iter().enumerate() {
+            let entry = t.entry(name).or_insert_with(|| {
+                let mut nt = Table::new();
+                // `[plugins.timeline]` rather than an empty `[plugins]` header above it.
+                nt.set_implicit(i + 1 < tables.len());
+                Item::Table(nt)
+            });
+            t = entry.as_table_mut().ok_or_else(|| {
+                format!(
+                    "{} is not a table in .ox/config.toml",
+                    parts[..=i].join(".")
+                )
+            })?;
+        }
+        match toml_value(value) {
+            None if value.is_null() => {
+                t.remove(last);
+            }
+            None => return Err(format!("{key}: unsupported value {value}")),
+            Some(v) => {
+                t.insert(last, Item::Value(v));
+            }
+        }
+    }
+    let out = format!("{lead}{doc}");
+    // Refuse anything the loader would reject.
+    let user: toml::Table = toml::from_str(&out).map_err(|e| e.to_string())?;
+    let mut merged = toml::Value::try_from(from_obsidian(root)).map_err(|e| e.to_string())?;
+    merge(&mut merged, toml::Value::Table(user));
+    let cfg = merged.try_into::<Config>().map_err(|e| e.to_string())?;
+    // Plugin tables are free-form here; plugins the core knows check their own keys.
+    if let (_, Some(e)) = crate::timeline::Settings::from_config(&cfg) {
+        return Err(e);
+    }
+    Ok(out)
+}
+
+fn toml_value(v: &Value) -> Option<toml_edit::Value> {
+    Some(match v {
+        Value::Bool(b) => (*b).into(),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => i.into(),
+            None => n.as_f64()?.into(),
+        },
+        Value::String(s) => s.as_str().into(),
+        Value::Array(a) => {
+            let mut arr = toml_edit::Array::new();
+            for x in a {
+                arr.push(toml_value(x)?);
+            }
+            toml_edit::Value::Array(arr)
+        }
+        _ => return None,
+    })
+}
+
 pub fn to_toml(c: &Config) -> String {
     let body = toml::to_string_pretty(c).unwrap_or_default();
     format!(
@@ -438,5 +535,45 @@ mod tests {
         assert_eq!(w.len(), 1);
         assert_eq!(c.daily.folder, "Daily");
         assert!(to_toml(&c).contains("[daily]"));
+    }
+
+    #[test]
+    fn settings_writes_keep_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let set = |cur: Option<&str>, json: &str| {
+            let v: serde_json::Map<String, Value> = serde_json::from_str(json).unwrap();
+            with_values(root, cur, &v)
+        };
+        let text = "# my notes\n[daily]\nformat = \"YYYY-MM-DD\" # keep\n";
+        let out = set(Some(text), r#"{"plugins.timeline.enabled": true, "plugins.timeline.days_after": 14, "editor.vim": false}"#).unwrap();
+        assert!(
+            out.starts_with("# my notes\n[daily]\nformat = \"YYYY-MM-DD\" # keep\n"),
+            "{out}"
+        );
+        assert!(
+            out.contains("[plugins.timeline]\n")
+                && out.contains("\nenabled = true\n")
+                && out.contains("\ndays_after = 14\n"),
+            "{out}"
+        );
+        assert!(!out.contains("[plugins]\n"), "{out}");
+        std::fs::create_dir_all(root.join(".ox")).unwrap();
+        std::fs::write(root.join(".ox/config.toml"), &out).unwrap();
+        let (c, w) = load(root);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(!c.editor.vim);
+        assert_eq!(c.plugins["timeline"]["days_after"], 14);
+        // null removes a key; wrong types and odd names are refused.
+        let out = set(Some(&out), r#"{"plugins.timeline.days_after": null}"#).unwrap();
+        assert!(!out.contains("days_after"), "{out}");
+        assert!(set(Some(&out), r#"{"editor.vim": "yes"}"#).is_err());
+        assert!(set(Some(&out), r#"{"editor": 1}"#).is_err());
+        assert!(set(Some(&out), r#"{"plugins.a b.x": 1}"#).is_err());
+        assert!(set(Some(&out), r#"{"plugins.timeline.days_after": "lots"}"#).is_err());
+        assert!(set(Some(&out), r#"{"plugins.other.anything": "goes"}"#).is_ok());
+        // A missing file gets the usual header.
+        let fresh = set(None, r#"{"plugins.timeline.enabled": false}"#).unwrap();
+        assert!(fresh.starts_with("# Ox vault configuration"), "{fresh}");
     }
 }

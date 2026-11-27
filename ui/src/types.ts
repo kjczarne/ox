@@ -26,6 +26,8 @@ export interface Config {
     statuses: { symbol: string; name: string; next: string; type: string }[];
     presets: Record<string, string>;
   };
+  /** `[plugins.<id>]`: `enabled` and the plugin's settings. */
+  plugins: Record<string, Record<string, unknown>>;
 }
 
 export interface KeymapFile {
@@ -180,4 +182,69 @@ export interface TagCount {
   tag: string;
   count: number;
   direct: number;
+}
+
+/** Field changes for `tasks.set_fields`: absent fields stay; null or "" removes a date. */
+export interface TaskFields {
+  description?: string;
+  status?: string;
+  priority?: string;
+  recurrence?: string;
+  start?: string | null;
+  scheduled?: string | null;
+  due?: string | null;
+}
+
+export interface TimelineRow {
+  key: string;
+  path: string;
+  line: number;
+  raw: string;
+  description: string;
+  status: string;
+  status_type: string;
+  heading: string | null;
+  priority: string;
+  tags: string[];
+  start: string | null;
+  scheduled: string | null;
+  due: string | null;
+  done: string | null;
+  recurrence: string | null;
+  from: string;
+  to: string;
+  scheduled_only: boolean;
+  days_left: number;
+  level: "over" | "today" | "soon" | "week" | "later" | "done";
+  done_late: number | null;
+  occurrences: string[];
+  id: string | null;
+  depends_on: string[];
+  blocked_by: string[];
+}
+
+export interface TimelineResult {
+  from: string;
+  to: string;
+  today: string;
+  reference: string;
+  lanes: { name: string; rows: TimelineRow[] }[];
+  later: TimelineRow[];
+  later_total: number;
+  edges: { from: string; to: string; conflict: boolean }[];
+  total: number;
+  errors: string[];
+  options: {
+    before: number;
+    after: number;
+    bar_from: string;
+    show_done: boolean;
+    show_scheduled: boolean;
+    show_recurrences: boolean;
+    show_dependencies: boolean;
+    later_chips: number;
+    soon_days: number;
+    week_days: number;
+  };
+  ms: number;
 }

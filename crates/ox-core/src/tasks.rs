@@ -625,10 +625,7 @@ pub fn set_date_field(
         return line.to_string();
     };
     let fmt = line_format(&task, cfg);
-    // Remove an existing value in either format.
     let key = dv_key(field);
-    let dv = Regex::new(&format!(r"\s*[\[(]{key}::\s*[^\])]*[\])]")).unwrap();
-    let mut out = dv.replace_all(line, "").into_owned();
     let marks: &[&str] = match field {
         "due" => &["📅", "📆", "🗓"],
         "scheduled" => &["⏳", "⌛"],
@@ -639,6 +636,25 @@ pub fn set_date_field(
             _ => &"❌",
         }),
     };
+    // Change an existing value where it stands, so edits keep the line's layout.
+    if let Some(d) = date {
+        let value = d.format("%Y-%m-%d").to_string();
+        let dv = Regex::new(&format!(r"([\[(]{key}::\s*)[^\])]*?(\s*[\])])")).unwrap();
+        if dv.is_match(line) {
+            return dv
+                .replace(line, format!("${{1}}{value}${{2}}"))
+                .into_owned();
+        }
+        for m in marks {
+            let re = Regex::new(&format!(r"({m}\u{{FE0F}}?\s*)\d{{4}}-\d{{2}}-\d{{2}}")).unwrap();
+            if re.is_match(line) {
+                return re.replace(line, format!("${{1}}{value}")).into_owned();
+            }
+        }
+    }
+    // Remove an existing value in either format.
+    let dv = Regex::new(&format!(r"\s*[\[(]{key}::\s*[^\])]*[\])]")).unwrap();
+    let mut out = dv.replace_all(line, "").into_owned();
     for m in marks {
         let re = Regex::new(&format!(r"\s*{m}\u{{FE0F}}?\s*\d{{4}}-\d{{2}}-\d{{2}}")).unwrap();
         out = re.replace_all(&out, "").into_owned();
@@ -680,6 +696,21 @@ pub fn toggle_line(line: &str, today: NaiveDate, cfg: &TasksConfig) -> Vec<Strin
         return vec![line.to_string()];
     };
     let (_, _, next_symbol) = status_of(cfg, task.status);
+    set_status_line(line, next_symbol, today, cfg)
+}
+
+/// The lines that replace a task line when its status changes to `symbol`, as a click would
+/// change it: done and cancelled dates, and the next occurrence of a recurring task.
+pub fn set_status_line(
+    line: &str,
+    symbol: char,
+    today: NaiveDate,
+    cfg: &TasksConfig,
+) -> Vec<String> {
+    let Some(task) = parse_task_line(line) else {
+        return vec![line.to_string()];
+    };
+    let next_symbol = symbol;
     let (next_type, _, _) = status_of(cfg, next_symbol);
     let mut toggled = set_status(line, next_symbol);
     match next_type {
@@ -746,6 +777,177 @@ pub fn toggle_line(line: &str, today: NaiveDate, cfg: &TasksConfig) -> Vec<Strin
     } else {
         vec![new_line, toggled]
     }
+}
+
+/// Put `addition` at the end of a line, before a trailing block ID.
+fn append_field(line: &str, addition: &str) -> String {
+    let trimmed = line.trim_end();
+    match BLOCK_ID.find(trimmed) {
+        Some(m) => format!(
+            "{}{addition}{}",
+            &trimmed[..m.start()],
+            &trimmed[m.start()..]
+        ),
+        None => format!("{trimmed}{addition}"),
+    }
+}
+
+/// Set or remove a task's priority, keeping its format.
+pub fn set_priority(line: &str, p: Priority, cfg: &TasksConfig) -> String {
+    let Some(task) = parse_task_line(line) else {
+        return line.to_string();
+    };
+    static DV: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s*[\[(]priority::\s*[^\])]*[\])]").unwrap());
+    static EMOJI: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("\\s*[🔺⏫🔼🔽⏬]\u{FE0F}?").unwrap());
+    let out = DV.replace_all(line, "");
+    let out = EMOJI.replace_all(&out, "").trim_end().to_string();
+    if p == Priority::None {
+        return out;
+    }
+    match line_format(&task, cfg) {
+        TaskFormat::Emoji => append_field(&out, &format!(" {}", p.emoji())),
+        _ => append_field(&out, &format!("  [priority:: {}]", p.name())),
+    }
+}
+
+/// Set or remove a task's recurrence rule, keeping its format.
+pub fn set_recurrence(line: &str, rule: Option<&str>, cfg: &TasksConfig) -> String {
+    let Some(task) = parse_task_line(line) else {
+        return line.to_string();
+    };
+    static DV: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s*[\[(]repeat::\s*[^\])]*[\])]").unwrap());
+    static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\s*🔁\u{FE0F}?\s*[^📅📆🗓⏳⌛🛫➕✅❌🔺⏫🔼🔽⏬🆔⛔🏁#^\[]*").unwrap()
+    });
+    let out = DV.replace_all(line, "");
+    // The rule runs up to the next field, so put back the space that preceded that field.
+    let out = EMOJI.replace_all(&out, " ").trim_end().to_string();
+    let Some(rule) = rule.map(str::trim).filter(|r| !r.is_empty()) else {
+        return out;
+    };
+    match line_format(&task, cfg) {
+        TaskFormat::Emoji => append_field(&out, &format!(" 🔁 {rule}")),
+        _ => append_field(&out, &format!("  [repeat:: {rule}]")),
+    }
+}
+
+/// Replace a task's description (the text without its fields), leaving the fields alone.
+pub fn set_description(line: &str, desc: &str) -> String {
+    let Some((prefix_end, status, body)) = split_task_line(line) else {
+        return line.to_string();
+    };
+    let desc = desc.split_whitespace().collect::<Vec<_>>().join(" ");
+    let old = parse_fields(status, body).description;
+    if old == desc {
+        return line.to_string();
+    }
+    let body_at = line.len() - body.len();
+    if !old.is_empty()
+        && let Some(i) = body.find(&old)
+    {
+        let at = body_at + i;
+        return format!("{}{desc}{}", &line[..at], &line[at + old.len()..]);
+    }
+    // The description is interleaved with fields: take its words out, put the new one first.
+    let mut rest = String::new();
+    let mut pos = 0;
+    for word in old.split_whitespace() {
+        if let Some(i) = body[pos..].find(word) {
+            rest.push_str(&body[pos..pos + i]);
+            pos += i + word.len();
+        }
+    }
+    rest.push_str(&body[pos..]);
+    let rest = rest.trim();
+    let sep = if rest.is_empty() { "" } else { " " };
+    format!("{} {desc}{sep}{rest}", &line[..prefix_end])
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+/// Changes to a task's fields. Absent fields stay as they are; for dates, `null` or "" removes
+/// the date. `recurrence: ""` removes the rule; `priority: "none"` removes the priority.
+#[derive(serde::Deserialize, Default, Debug, Clone)]
+pub struct FieldEdits {
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub recurrence: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub start: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub scheduled: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub due: Option<Option<String>>,
+}
+
+/// Apply several field changes to a task line, keeping its format. A status change to done
+/// can add the next occurrence of a recurring task, so this returns one or two lines.
+pub fn set_fields(
+    line: &str,
+    e: &FieldEdits,
+    today: NaiveDate,
+    cfg: &TasksConfig,
+) -> Result<Vec<String>, String> {
+    let Some(task) = parse_task_line(line) else {
+        return Err("not a task line".into());
+    };
+    let mut l = line.to_string();
+    if let Some(d) = &e.description {
+        if d.trim().is_empty() {
+            return Err("the description is empty".into());
+        }
+        l = set_description(&l, d);
+    }
+    if let Some(p) = &e.priority {
+        let p = Priority::parse(p).ok_or_else(|| format!("unknown priority {p:?}"))?;
+        if p != task.priority {
+            l = set_priority(&l, p, cfg);
+        }
+    }
+    if let Some(r) = &e.recurrence {
+        let r = r.trim();
+        if Some(r) != task.recurrence.as_deref().map(str::trim)
+            && !(r.is_empty() && task.recurrence.is_none())
+        {
+            l = set_recurrence(&l, Some(r), cfg);
+        }
+    }
+    for (field, value, current) in [
+        ("start", &e.start, task.start),
+        ("scheduled", &e.scheduled, task.scheduled),
+        ("due", &e.due, task.due),
+    ] {
+        let Some(value) = value else { continue };
+        let date = match value.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(s) => Some(parse_date(s).ok_or_else(|| format!("not a date for {field}: {s:?}"))?),
+        };
+        if date != current {
+            l = set_date_field(&l, field, date, cfg);
+        }
+    }
+    if let Some(s) = &e.status {
+        let mut chars = s.chars();
+        let (Some(c), None) = (chars.next(), chars.next()) else {
+            return Err(format!("a status is one character, not {s:?}"));
+        };
+        if c != task.status {
+            return Ok(set_status_line(&l, c, today, cfg));
+        }
+    }
+    Ok(vec![l])
 }
 
 #[cfg(test)]
@@ -970,5 +1172,81 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(urgency(&t, today), 6.95);
+    }
+
+    #[test]
+    fn set_fields_keeps_the_format() {
+        let today = d("2026-11-27");
+        let c = cfg("dataview");
+        let edits = |json: &str| -> FieldEdits { serde_json::from_str(json).unwrap() };
+        // Dataview: change due, add start, raise priority; other text untouched.
+        let line = "  - [ ] Budget justification #work/grant  [scheduled:: 2026-11-24]  [due:: 2026-12-02] ^b1";
+        let out = set_fields(
+            line,
+            &edits(r#"{"due":"2026-12-04","start":"2026-11-23","priority":"high"}"#),
+            today,
+            &c,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            vec![
+                "  - [ ] Budget justification #work/grant  [scheduled:: 2026-11-24]  [due:: 2026-12-04]  [priority:: high]  [start:: 2026-11-23] ^b1"
+            ]
+        );
+        let t = parse_task_line(&out[0]).unwrap();
+        assert_eq!(
+            (t.due, t.start, t.priority),
+            (Some(d("2026-12-04")), Some(d("2026-11-23")), Priority::High)
+        );
+        // Removing a date with null, and nothing else changes.
+        let out = set_fields(
+            line,
+            &edits(r#"{"scheduled":null,"due":"2026-12-02"}"#),
+            today,
+            &c,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            vec!["  - [ ] Budget justification #work/grant  [due:: 2026-12-02] ^b1"]
+        );
+        // Emoji lines stay emoji.
+        let line = "- [ ] Pay rent 🔁 every month 📅 2026-12-01";
+        let out = set_fields(line, &edits(r#"{"due":"2026-12-03","priority":"highest","recurrence":"every month on the 1st"}"#), today, &c).unwrap();
+        let t = parse_task_line(&out[0]).unwrap();
+        assert_eq!(t.description, "Pay rent");
+        assert_eq!(t.due, Some(d("2026-12-03")));
+        assert_eq!(t.priority, Priority::Highest);
+        assert_eq!(t.recurrence.as_deref(), Some("every month on the 1st"));
+        assert!(!out[0].contains("[due::"), "{}", out[0]);
+        // Description edits leave the fields alone.
+        let line = "- [ ] Book movers #todo/later/moving  [due:: 2026-11-27]";
+        let out = set_fields(
+            line,
+            &edits(r#"{"description":"Book the movers #todo/later/moving"}"#),
+            today,
+            &c,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            vec!["- [ ] Book the movers #todo/later/moving  [due:: 2026-11-27]"]
+        );
+        // Completing a recurring task adds the next occurrence.
+        let line = "- [ ] Pay rent  [due:: 2026-12-01]  [repeat:: every month]";
+        let out = set_fields(line, &edits(r#"{"status":"x"}"#), today, &c).unwrap();
+        assert_eq!(out.len(), 2);
+        assert!(
+            out[0].contains("[due:: 2027-01-01]") && out[0].starts_with("- [ ]"),
+            "{out:?}"
+        );
+        assert!(
+            out[1].starts_with("- [x]") && out[1].contains("[completion:: 2026-11-27]"),
+            "{out:?}"
+        );
+        // Bad input is refused.
+        assert!(set_fields(line, &edits(r#"{"due":"soon"}"#), today, &c).is_err());
+        assert!(set_fields("plain text", &edits("{}"), today, &c).is_err());
     }
 }

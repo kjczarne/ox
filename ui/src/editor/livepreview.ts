@@ -779,6 +779,9 @@ function buildBlocks(state: EditorState): DecorationSet {
   return Decoration.set(decos, true);
 }
 
+/** Rebuild rendered blocks, e.g. after a plugin adds or removes a code-block renderer. */
+export const refreshBlocks = StateEffect.define<null>();
+
 const blockField = StateField.define<DecorationSet>({
   create: buildBlocks,
   update(deco, tr) {
@@ -786,7 +789,7 @@ const blockField = StateField.define<DecorationSet>({
       tr.docChanged ||
       tr.selection ||
       tr.reconfigured ||
-      tr.effects.some((e) => e.is(focusEffect)) ||
+      tr.effects.some((e) => e.is(focusEffect) || e.is(refreshBlocks)) ||
       syntaxTree(tr.state) !== syntaxTree(tr.startState)
     ) {
       return buildBlocks(tr.state);

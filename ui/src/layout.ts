@@ -11,6 +11,8 @@ export interface Tab {
   fwd: string[];
   /** Markdown: live preview (default), source or reading. HTML: rendered (default) or source. */
   mode?: "rendered" | "source" | "live" | "reading";
+  /** A plugin view's own state (zoom, filters…), saved with the workspace. */
+  view?: Record<string, unknown>;
 }
 
 export interface Leaf {
@@ -129,6 +131,7 @@ export function navigateTab(leafId: string, tabId: string, path: string, record 
     }
     tab.path = path;
     tab.mode = undefined;
+    tab.view = undefined;
   });
 }
 
