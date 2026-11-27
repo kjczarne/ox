@@ -1,0 +1,270 @@
+# Ox
+
+A keyboard-first editor for a folder of Markdown and HTML notes, built to replace Obsidian for daily work and to be the editor client for Hydrox repositories. The goals, requirements and milestones are in [DESIGN_DOC.md](DESIGN_DOC.md).
+
+This version covers milestones **M1** (editor and navigation), **M2** (rendering) and **M3** (daily work). It opens an existing Obsidian vault in place, without migrating anything.
+
+## Status against the design doc
+
+| Area | In this version | Requirements |
+| --- | --- | --- |
+| Editing | CodeMirror 6 with full Vim mode; a vimrc with `map`/`nmap`/`imap`/`vmap`/`noremap`, `exmap` to Ox commands; folding by heading and list; `[[` completion for notes, aliases, `#headings` and `#^blocks` | OX-1, OX-2, OX-4, OX-5 |
+| Live preview | Formatting, links, tags, callouts, KaTeX math, Mermaid, tables, images, embeds and checkboxes render in place; the lines or blocks under the cursor show source. Source view and reading view are one key away | OX-3 |
+| Code-block renderers | `tasks`, `query`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
+| HTML | HTML blocks in Markdown and `.html` notes render in sandboxed iframes, mounted only near the viewport, with heights cached by content hash; scripts only after opt-in. `![[report.html]]` embeds one | OX-8, OX-9, OX-10 |
+| Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf` | OX-4, OX-21 |
+| Navigation | Split panes, tabs, pinned panes, focus by direction, back/forward history, quick switcher, command palette, outline, file tree | OX-12, OX-14 to OX-17, OX-21 |
+| Workspaces | Save, load and delete named layouts; the default layout pins today's daily note on the left | OX-13 |
+| Hotkeys | Every action is a command with a stable ID; `.ox/keymap.toml`; Obsidian's `hotkeys.json` is imported automatically; conflicts are reported | OX-16 |
+| Backlinks, graph, tags | Linked and unlinked mentions; a local graph to depth 3, filtered by tag or folder; a nested tag tree with counts | OX-18, OX-19, OX-31 |
+| Daily notes, templates | Today, previous and next (including notes filed in subfolders); `{{title}}`, `{{date}}`, `{{time}}` with formats and date arithmetic | OX-22, OX-23 |
+| Tasks | Every task is indexed in the Tasks emoji format or the Dataview format your vault uses; `tasks` blocks accept the Tasks query language; complete, reschedule and edit from results; recurring tasks get their next occurrence | OX-24 to OX-27 |
+| Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML (a deadline timeline is written as an example in [docs/deadline-timeline.md](docs/deadline-timeline.md)) | OX-24, OX-28 |
+| Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
+| External edits | Clean notes reload; edited notes show a conflict with "keep mine" or "reload" | part of OX-39 |
+| Not yet | Built-in timeline view (OX-29), problems pane (OX-35), extensions (OX-7), "Save as HTML" (OX-11); schemas, MCP server, terminal (M4); Hydrox (M5) | |
+
+Open decisions from the design doc:
+
+- **Fork ZenNotes or build:** this version is built from scratch. ZenNotes was not evaluated.
+- **Tauri or Electron:** the Tauri 2 shell builds and runs on Fedora 45 (WebKitGTK 2.54). The M0 measurement below (50 large HTML blocks in one note) passes in Chromium; it has not yet been repeated inside WebKitGTK. `ox` also opens the same UI in a Chromium app window, so Electron remains a drop-in fallback.
+
+Measured on a real vault of several thousand notes (release build): cold index 30 ms (target under 5 s); first full-text index build 0.2 s, later starts 4 ms; quick switcher 2 to 6 ms (target under 50 ms); search about 10 ms; each `tasks` block about 1 ms. A note with 50 large HTML blocks over 1,500 lines scrolls at 60 fps with at most 2 frames mounted, and typing in it takes 9 ms per keystroke at the median and under 13 ms at worst (target under 16 ms). These are headless-Chrome numbers without a GPU.
+
+## Quick start
+
+Requirements: Rust 1.85 or newer, Node 22.6 or newer, and Chrome or Chromium (for the app window and the end-to-end tests).
+
+```sh
+make                         # builds ui/ and a release `ox` with the UI embedded
+target/release/ox ~/notes    # opens the vault in an app window
+```
+
+`ox VAULT` serves the editor on `127.0.0.1` and opens it with `google-chrome --app` (or another Chromium, or the default browser). The first run indexes the vault, builds the full-text index in `.ox/index.sqlite` in the background, reads the Obsidian settings it understands, and creates `.ox/workspace.json` for the layout. If the vault uses daily notes, today's note is created from its template and pinned on the left.
+
+### Desktop app (Tauri)
+
+The desktop shell in [desktop/](desktop/) runs the same UI in a native window with `ox-core` in-process. On Fedora it needs the WebKitGTK development packages:
+
+```sh
+sudo dnf install webkit2gtk4.1-devel libsoup3-devel javascriptcoregtk4.1-devel gtk3-devel
+make desktop
+desktop/target/release/ox-desktop ~/notes
+```
+
+On Debian or Ubuntu, install `libwebkit2gtk-4.1-dev` instead. In a browser app window, Ctrl+W, Ctrl+T and Ctrl+N are kept by the browser, so use `:q` or the palette there. The desktop app has no such limit.
+
+## Using an Obsidian vault
+
+Ox reads these Obsidian settings and never writes to `.obsidian/`:
+
+| Obsidian file | Used for |
+| --- | --- |
+| `.obsidian/daily-notes.json`, periodic-notes plugin settings | Daily note folder, format and template |
+| `.obsidian/templates.json` | Templates folder, date and time formats |
+| `.obsidian/app.json` | Vim mode, line numbers, tab size, readable line length, new note location |
+| `.obsidian/hotkeys.json` | Hotkeys, until `.ox/keymap.toml` exists |
+| `.obsidian.vimrc` (or the vimrc plugin's file name) | Vim mappings, until `.ox/vimrc` exists |
+| `.obsidian/plugins/obsidian-tasks-plugin/data.json` | Task format (Dataview or emoji), custom statuses and what clicking them does, presets, done and cancelled dates, global filter and query |
+
+Ox's own files live in `.ox/`, which is hidden from the file tree and the switcher:
+
+| File | Purpose |
+| --- | --- |
+| `.ox/config.toml` | Settings. Keys you set override the Obsidian-derived defaults. |
+| `.ox/keymap.toml` | Hotkeys: `"command:id" = ["Chord", …]` |
+| `.ox/vimrc` | Vim mappings |
+| `.ox/workspace.json` | Pane layout, open tabs, sidebars, theme, named workspaces |
+| `.ox/index.sqlite` | Full-text index. A cache: delete it any time, or run `ox index --rebuild`. Exclude it from sync. |
+| `.ox/templates/` | Extra templates, in addition to the configured templates folder |
+
+`ox init VAULT` writes `config.toml` and `keymap.toml` from the current settings, so you can edit them. The palette commands "Edit configuration", "Edit hotkeys" and "Edit vimrc" create and open the same files. Changes take effect when you save.
+
+Ox only writes notes you edit, task lines you change from a query, notes whose links a rename updates, and notes a search-and-replace changes. Saving an unchanged note writes nothing. Deleting moves files to the vault's `.trash/` folder.
+
+## Views
+
+Markdown notes open in **live preview**: markup is hidden and the result shows, except on the lines your selection touches (and only while the editor has focus), so you edit the source exactly where you are. Clicking a rendered link follows it (Ctrl+click opens a new tab); clicking a tag searches for it; clicking a checkbox completes the task. Rendered blocks (diagrams, task lists, queries, tables, HTML, embeds) show an `</>` button on hover that moves the cursor into their source.
+
+`view:toggle-source` (Ctrl+E) switches between live preview and plain Markdown; `view:toggle-reading` switches to **reading view**, where everything renders and the note is read-only. Your Obsidian hotkeys for "Toggle reading view" and "Toggle source mode" are imported for these.
+
+**HTML** follows the design's four rules. Every HTML block, and every embedded or opened `.html` note, renders in its own `<iframe sandbox>`. Frames mount only near the viewport and unmount (leaving a placeholder of the same height) when you scroll away. Heights are cached by content hash, so nothing re-renders while you type elsewhere. The block under the cursor shows its source. Scripts are off unless the HTML contains `<!-- ox:scripts -->` or the note's frontmatter has `scripts: true`. A frame without scripts cannot run any code. A frame with scripts runs in an opaque origin and can reach neither the vault, the app nor the session token.
+
+**Embeds:** `![[note]]`, `![[note#heading]]` and `![[note#^block]]` show the note or section (nested up to three levels); `![[image.png|300]]` shows an image at that width; `![[report.html]]` shows the report in a frame.
+
+## Tasks
+
+A task is any list item with a checkbox: `- [ ] text`, `1. [/] text`, also inside callouts. Fields are read in both formats: Dataview (`[due:: 2026-12-01]`, `[scheduled:: …]`, `[start:: …]`, `[completion:: …]`, `[cancelled:: …]`, `[priority:: high]`, `[repeat:: every week]`) and emoji (`📅 ⏳ 🛫 ➕ ✅ ❌ 🔁 🔺⏫🔼🔽⏬`). Edits keep the format a line already uses; new fields use the format set in the Tasks plugin (yours is Dataview).
+
+A `tasks` block takes the Tasks plugin's query language. A block in a template, where `{{date}}` is still a placeholder, does not parse until the template is filled in (the Tasks plugin rejects it too). Supported:
+
+| Kind | Statements |
+| --- | --- |
+| Status | `done`, `not done`, `status.type is …`, `is recurring`, `is blocked`, `is blocking`, `exclude sub-items` |
+| Dates | `due`/`scheduled`/`starts`/`done`/`created`/`cancelled`/`happens` with `on`, `before`, `after`, `on or before`, `on or after`, `in`; `has … date`, `no … date`. Dates: `2026-11-27`, ranges, `today`, `tomorrow`, `in 2 weeks`, `3 days ago`, `next week`, `this month`, `next monday`, and `this.date` (the note's own date) |
+| Text | `path`, `filename`, `folder`, `root`, `description`, `heading`, `status.name`, `recurrence` with `includes`, `does not include`, `regex matches`; `tags include …` (parent tags include their children); `priority is above medium` |
+| Logic | `(a) AND (b)`, `OR`, `XOR`, `NOT`, nested |
+| Output | `sort by …` and `group by …` (with `reverse`), `limit`, `limit groups`, `show tree`, `hide …`/`show …`, `short mode`, `explain`, `preset name`, `{{query.file.path}}` and the other placeholders |
+
+`filter by function` takes JavaScript in the Tasks plugin; Ox supports only `task.status.symbol === 'x'` and `task.file.folder === query.file.folder` and reports anything else as an error in place. Results sort like the Tasks plugin, by its urgency score.
+
+In results, click a checkbox to complete a task (with its done date; a recurring task gets its next occurrence above it), ✎ to edit the line, and ⏩ to move its due or scheduled date (`tomorrow`, `+3d`, `+1w`, or a date). Changes are written to the task's own note, and every task list updates.
+
+## Queries
+
+A `query` block runs a Dataview-like query over the index:
+
+````markdown
+```query
+TABLE status, due, length(file.inlinks) AS "Backlinks"
+FROM #project AND "Projects" AND -[[Archive]]
+WHERE status != "done" AND due <= this.date + dur(2 weeks)
+SORT due ASC
+GROUP BY file.folder
+LIMIT 20
+```
+````
+
+`TABLE [WITHOUT ID] fields`, `LIST [field]` or `TASK`, then any of `FROM` (`#tag`, `"folder"`, `[[note]]` for notes linking to it, `outgoing([[note]])`, with `and`, `or` and `-`), `WHERE`, `SORT`, `GROUP BY` and `LIMIT`. Fields are frontmatter keys, `key:: value` fields in the note, `file.*` (`name`, `path`, `folder`, `link`, `mtime`, `day`, `tags`, `aliases`, `outlinks`, `inlinks`, `frontmatter`, `size`) and, in `TASK` queries, task fields (`text`, `description`, `status`, `completed`, `checked`, `due`, `scheduled`, `start`, `completion`, `priority`, `tags`, `heading`, `line`, `urgency`, and `[key:: value]` fields on the task). `this` is the note the query is in, and `this.date` is its daily-note date or frontmatter `date`. Functions: `date()`, `dur()`, `contains()`, `icontains()`, `startswith()`, `endswith()`, `lower()`, `upper()`, `length()`, `default()`, `choice()`, `regextest()`, `replace()`, `split()`, `join()`, `round()`, `min()`, `max()`, `sum()`, `sort()`, `reverse()`, `dateformat()`, `link()`, `number()`, `string()`, `typeof()`.
+
+Add a line `VIEW` and JavaScript after it to render the result yourself. The script runs in a sandboxed frame, gets an `ox` object (`ox.tasks`, `ox.rows`, `ox.this`, `ox.open()`, `ox.edit()`, `ox.toggle()`, date and DOM helpers) and returns an element or HTML. [docs/deadline-timeline.md](docs/deadline-timeline.md) has a deadline timeline written this way, as an example.
+
+## Search, backlinks, graph and tags
+
+**Search** (Ctrl+Shift+F, left sidebar) matches text anywhere in a word, like Obsidian, and ranks results by the full-text index. Combine words, `"phrases"`, `-excluded`, `tag:#todo` (includes child tags), `path:Projects`, `file:alpha`, `kind:html` and `field=value` (frontmatter or `key::` fields). Results show the matching lines; click one to open the note there. **Replace** replaces text (literally or by regex) in every note the search found, after a preview and a confirmation.
+
+The right sidebar has **Outline**, **Backlinks** (linked mentions with the linking line; unlinked mentions on demand), **Graph** (the note's neighbourhood to depth 3, filtered by tag or folder, optionally with missing notes; click a node to open it, drag to arrange, scroll to zoom) and **Tags** (the tag tree with note counts; click a tag to search for it).
+
+## Workspaces
+
+`workspace:save` saves the current layout under a name; `workspace:load` switches to a saved one (first updating the one you leave, as Obsidian's "save and load" does); `workspace:delete` removes one. Your Obsidian workspace hotkeys are imported for these. On startup, a pinned daily note moves forward to today.
+
+## Keyboard
+
+Every action is a command. The palette (Ctrl+P) lists each command with its ID and hotkey, recently used first.
+
+**Quick switcher** (Ctrl+O): type part of a name, path or alias. `note#heading` searches the headings of matching notes, and `#heading` searches headings everywhere. Enter opens the note; Ctrl+Enter opens it in a new tab; Shift+Enter opens it in a split; Alt+Enter creates a note with the typed name.
+
+**Pinned panes:** pin a pane (the pin icon, or `pane:toggle-pin`) and the switcher, links and the file tree never replace its note. They open in another pane instead, and Ox splits one off if needed. Daily note commands run in a pinned daily-note pane move that pane to the other day.
+
+**Vim:** everything `@replit/codemirror-vim` supports (motions, operators, text objects, registers, marks, macros, visual block, `:s`, `/`), plus:
+
+| Keys | Action |
+| --- | --- |
+| `gf` | Follow the link under the cursor |
+| `gt` / `gT` | Next / previous tab |
+| `za` `zc` `zo` `zM` `zR` | Toggle, close and open the fold; fold all; unfold all |
+| `Ctrl-w` `h` `j` `k` `l` / `v` `s` / `q` / `w` / `o` | Focus a pane / split / close / next pane / close other panes |
+| `:w` `:wa` `:q` `:wq` `:x` | Save, save all, close the tab |
+| `:e name` | Open a note by name (creates it if missing); `:e` alone reloads |
+| `:sp` `:vs` `:tabnew` `:bn` `:bp` | Splits and tabs |
+| `:ox command:id` | Run any Ox command |
+
+**File tree** (Ctrl+Shift+E): `j`/`k` move; `h`/`l` collapse and expand; Enter or `o` opens; `s` opens in a split; `t` opens in a tab; `n` creates a note and `N` a folder; `r` renames; `m` moves; `d` moves to trash; `y` copies the path; `/` filters; Esc returns to the editor. You can also drag files onto folders.
+
+### vimrc
+
+```vim
+" .ox/vimrc
+let mapleader = " "
+set clipboard=unnamedplus
+nmap j gj
+nmap k gk
+exmap today daily:today          " run an Ox command
+exmap back obcommand app:go-back " or an Obsidian command ID that Ox maps
+nmap <leader>t :today<CR>
+```
+
+### keymap.toml
+
+```toml
+[bindings]
+"daily:prev" = ["Ctrl+Alt+S"]
+"pane:focus-left" = ["Alt+H"]
+"switcher:open" = ["Mod+O", "Mod+K Mod+O"]  # a two-chord sequence
+"tab:close" = []                            # remove a default
+```
+
+`Mod` is Ctrl on Linux and Windows and Cmd on macOS. Obsidian hotkeys recorded as Ctrl+Mod on a Mac collapse to plain Ctrl elsewhere. When that collides with another binding, the binding written for the current platform wins. Real conflicts appear when Ox starts and under `keymap:show-conflicts`.
+
+### Commands
+
+| ID | Command | Default |
+| --- | --- | --- |
+| `palette:open` | Open command palette | `Mod+P`, `F1` |
+| `switcher:open` | Quick switcher | `Mod+O` |
+| `search:open` | Search in all notes (with the selected text) | `Mod+Shift+F` |
+| `outline:jump` | Jump to heading in this note | `Mod+Shift+O` |
+| `outline:focus` / `backlinks:focus` / `graph:focus` / `tags:focus` | Right sidebar panes | |
+| `filetree:focus` | Focus file tree | `Mod+Shift+E` |
+| `view:toggle-source` / `view:toggle-reading` | Live preview ↔ source; live preview ↔ reading | `Mod+E` |
+| `file:new` / `file:new-folder` | New note / folder | `Mod+N` |
+| `file:rename` / `file:move` | Rename / move, updating links | `F2` |
+| `file:delete` | Move to `.trash/` | |
+| `file:save` / `file:save-all` | Save | `Mod+S` |
+| `file:reload` / `file:keep-mine` | Resolve a conflict with the version on disk | |
+| `file:copy-path` / `file:reveal` / `file:open-external` | Path, file tree, default app | |
+| `pane:split-right` / `pane:split-down` | Split | `Mod+\`, `Mod+Shift+\` |
+| `pane:focus-left` / `-right` / `-up` / `-down` / `-next` | Move focus between panes | |
+| `pane:close` / `pane:close-others` / `pane:toggle-pin` | Panes | |
+| `tab:new` / `tab:close` / `tab:close-others` | Tabs | `Mod+T`, `Mod+W` |
+| `tab:next` / `tab:prev` | Cycle tabs | `Ctrl+Tab`, `Ctrl+Shift+Tab` |
+| `nav:back` / `nav:forward` | History of the current tab | `Mod+Alt+←`, `Mod+Alt+→` |
+| `editor:follow-link` / `-tab` / `-split` | Follow the link under the cursor | `Alt+Enter`, `Mod+Alt+Enter` |
+| `editor:insert-wikilink` / `editor:go-to-line` | Editing | |
+| `fold:toggle` / `fold:all` / `fold:unfold-all` | Folding | |
+| `daily:today` / `daily:prev` / `daily:next` | Daily notes | |
+| `template:insert` | Insert a template at the cursor | |
+| `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
+| `sidebar:toggle-left` / `sidebar:toggle-right` | Sidebars | |
+| `theme:toggle` / `theme:light` / `theme:dark` | Theme | |
+| `config:open-config` / `config:open-keymap` / `config:open-vimrc` / `config:reload` | Configuration | |
+| `keymap:import-obsidian` / `keymap:show-conflicts` | Hotkeys | |
+
+## Command line
+
+```text
+ox [VAULT]                     open the vault in an app window (same as serve --open)
+ox serve [VAULT] [--port 7700] [--open] [--token T] [--ui-dir DIR]
+ox index [VAULT] [--rebuild] [--json] [--unresolved]   index statistics; rebuild .ox/index.sqlite
+ox search QUERY [-v VAULT]     full-text search with filters, with timing
+ox find QUERY [-v VAULT]       search like the quick switcher, with timing
+ox init [VAULT] [--force]      write .ox/config.toml and .ox/keymap.toml
+ox rpc METHOD [JSON] [-v VAULT]  call one core method, e.g. ox rpc tasks.query '{"query":"not done"}'
+```
+
+## Architecture
+
+```text
+crates/ox-core   vault and save path, parsers (Markdown, HTML, YAML, tasks), in-memory index,
+                 link resolution and rename rewriting, tasks and the Tasks query language,
+                 the query language, full-text search (SQLite FTS5), link graph, daily notes,
+                 templates, hotkey import, file watcher, and the RPC dispatcher every client uses
+crates/ox-cli    the `ox` binary: CLI commands and `ox serve` (WebSocket JSON-RPC + UI)
+ui/              TypeScript + SolidJS + CodeMirror 6 + Vim; live preview, renderers, panes
+desktop/         Tauri 2 shell: the same UI in a native window, ox-core in-process
+```
+
+The UI talks to the core through one method table ([crates/ox-core/src/rpc.rs](crates/ox-core/src/rpc.rs)). In the desktop app the transport is a Tauri command; with `ox serve` it is a WebSocket. Either way the editor, the CLI and (later) the MCP server share one save path and one index. Saves carry the hash of the version they were based on, so a file changed on disk is never silently overwritten; task edits from query results also check that the line still reads what was shown.
+
+The metadata index is held in memory and rebuilt on start (about 30 ms for several thousand notes). The full-text index in `.ox/index.sqlite` is a cache kept in step with saves and file-system events; it rebuilds itself if it is missing or damaged, so deleting it changes no results.
+
+`ox serve` listens on 127.0.0.1 only. A random token in the URL fragment is required to open the WebSocket, and connections from other origins are refused. See [Views](#views) for how HTML and query views are sandboxed.
+
+## Development
+
+```sh
+make test              # everything below
+cargo test             # core (50 tests): parser, links, rename, tasks, task queries, queries,
+                       # search, graph, daily notes, templates, hotkeys, config
+cd ui && npm test      # UI (14 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # inline rendering, tables, date input
+cd ui && npm run e2e   # 38 end-to-end tests in headless Chrome against a throwaway vault
+                       # (needs `cargo build` and `npm run build`)
+```
+
+For UI work with hot reload, run `cargo run -- serve VAULT --port 7700 --token dev` and `npm run dev` in `ui/`, then open http://localhost:5173/#token=dev.
+
+## Licence
+
+AGPL-3.0-or-later. See [LICENSE](LICENSE).

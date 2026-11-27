@@ -1,0 +1,611 @@
+//! JSON-RPC surface over a vault. Every transport (the WebSocket server, the Tauri shell, later
+//! MCP) calls `dispatch`, so they all share one save path and one index.
+
+use crate::daily;
+use crate::hotkeys;
+use crate::index::{FileKind, link_name};
+use crate::links;
+use crate::switcher;
+use crate::vault::{Error, Vault};
+use base64::Engine;
+use chrono::NaiveDate;
+use serde::Deserialize;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::time::Instant;
+
+#[derive(Serialize, Debug)]
+pub struct RpcError {
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+impl From<Error> for RpcError {
+    fn from(e: Error) -> Self {
+        let data = match &e {
+            Error::Conflict { disk_hash, .. } => Some(json!({ "disk_hash": disk_hash })),
+            _ => None,
+        };
+        RpcError {
+            code: e.code().to_string(),
+            message: e.to_string(),
+            data,
+        }
+    }
+}
+
+fn invalid(msg: impl Into<String>) -> RpcError {
+    RpcError {
+        code: "invalid".into(),
+        message: msg.into(),
+        data: None,
+    }
+}
+
+fn params<T: DeserializeOwned>(v: Value) -> Result<T, RpcError> {
+    let v = if v.is_null() { json!({}) } else { v };
+    serde_json::from_value(v).map_err(|e| invalid(format!("bad params: {e}")))
+}
+
+#[derive(Deserialize)]
+struct PathP {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct WriteP {
+    path: String,
+    content: String,
+    base_hash: Option<String>,
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize)]
+struct CreateP {
+    path: String,
+    #[serde(default)]
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct RenameP {
+    from: String,
+    to: String,
+}
+
+#[derive(Deserialize)]
+struct SwitchP {
+    #[serde(default)]
+    q: String,
+    limit: Option<usize>,
+    #[serde(default)]
+    recent: Vec<String>,
+    headings: Option<bool>,
+    #[serde(default)]
+    notes_only: bool,
+}
+
+#[derive(Deserialize)]
+struct ResolveP {
+    target: String,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    markdown: bool,
+}
+
+#[derive(Deserialize)]
+struct CompleteP {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    from: String,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct DailyP {
+    date: Option<String>,
+    #[serde(default)]
+    offset: i64,
+}
+
+#[derive(Deserialize)]
+struct AdjacentP {
+    path: Option<String>,
+    dir: i32,
+}
+
+#[derive(Deserialize)]
+struct TemplateP {
+    template: String,
+    #[serde(default)]
+    title: String,
+    date: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WorkspaceP {
+    workspace: Value,
+}
+
+#[derive(Deserialize)]
+struct QueryP {
+    query: String,
+    path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TaskLineP {
+    path: String,
+    line: u32,
+    raw: String,
+    field: Option<String>,
+    date: Option<String>,
+    new_raw: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawP {
+    raw: String,
+}
+
+#[derive(Deserialize)]
+struct SearchP {
+    q: String,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct ReplaceP {
+    q: String,
+    find: String,
+    replace: String,
+    #[serde(default)]
+    regex: bool,
+    #[serde(default)]
+    case_sensitive: bool,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Deserialize)]
+struct GraphP {
+    path: String,
+    depth: Option<u32>,
+    tag: Option<String>,
+    folder: Option<String>,
+    #[serde(default)]
+    unresolved: bool,
+    #[serde(default)]
+    attachments: bool,
+}
+
+#[derive(Deserialize)]
+struct EnsureP {
+    file: String,
+}
+
+#[derive(Deserialize)]
+struct ImportP {
+    #[serde(default)]
+    force: bool,
+}
+
+fn parse_day(s: &Option<String>) -> Result<NaiveDate, RpcError> {
+    match s {
+        Some(s) => NaiveDate::parse_from_str(s, "%Y-%m-%d")
+            .map_err(|e| invalid(format!("bad date {s:?}: {e}"))),
+        None => Ok(Vault::today()),
+    }
+}
+
+fn ok<T: Serialize>(v: T) -> Result<Value, RpcError> {
+    serde_json::to_value(v).map_err(|e| invalid(e.to_string()))
+}
+
+pub fn config_payload(v: &Vault) -> Value {
+    let vimrc = v
+        .vimrc()
+        .map(|(path, text)| json!({ "path": path, "text": text }));
+    json!({
+        "config": v.config(),
+        "warnings": v.config_warnings(),
+        "keymap": hotkeys::load(v.root()),
+        "vimrc": vimrc,
+        "obsidian_commands": hotkeys::OBSIDIAN_COMMANDS.iter().map(|(a, b)| (a.to_string(), json!(b))).collect::<serde_json::Map<_, _>>(),
+    })
+}
+
+pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
+    match method {
+        "vault.info" => {
+            let mut info = config_payload(v);
+            let idx = v.index();
+            let workspace = std::fs::read_to_string(v.root().join(".ox/workspace.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+            let o = info.as_object_mut().unwrap();
+            o.insert("root".into(), json!(v.root()));
+            o.insert("name".into(), json!(v.name()));
+            o.insert("version".into(), json!(env!("CARGO_PKG_VERSION")));
+            o.insert(
+                "today".into(),
+                json!(Vault::today().format("%Y-%m-%d").to_string()),
+            );
+            o.insert("workspace".into(), workspace.unwrap_or(Value::Null));
+            o.insert("stats".into(), json!({ "files": idx.files.len(), "notes": idx.note_count(), "folders": idx.folders.len(), "scan_ms": v.scan_ms }));
+            Ok(info)
+        }
+        "config.get" => Ok(config_payload(v)),
+        "vault.files" => {
+            let idx = v.index();
+            let files: Vec<Value> = idx
+                .files
+                .values()
+                .map(|e| {
+                    let title = e.note.as_ref().and_then(|n| n.title.clone());
+                    json!({ "path": e.path, "kind": e.kind, "size": e.size, "mtime": e.mtime_ms, "title": title })
+                })
+                .collect();
+            Ok(json!({ "files": files, "folders": idx.folders }))
+        }
+        "note.read" => {
+            let PathP { path } = params(p)?;
+            ok(v.read(&path)?)
+        }
+        "note.write" => {
+            let w: WriteP = params(p)?;
+            ok(v.write(&w.path, &w.content, w.base_hash.as_deref(), w.force)?)
+        }
+        "note.create" => {
+            let c: CreateP = params(p)?;
+            ok(v.create(&c.path, &c.content)?)
+        }
+        "note.meta" => {
+            let PathP { path } = params(p)?;
+            let idx = v.index();
+            let e = idx
+                .get(&path)
+                .ok_or_else(|| RpcError::from(Error::NotFound(path.clone())))?;
+            let note = e.note.as_deref();
+            Ok(json!({
+                "path": e.path, "kind": e.kind, "hash": e.hash,
+                "headings": note.map(|n| &n.headings), "blocks": note.map(|n| &n.blocks),
+                "aliases": note.map(|n| &n.aliases), "tags": note.map(|n| &n.tags),
+                "frontmatter": note.and_then(|n| n.frontmatter.as_ref()),
+                "daily_date": daily::date_of(&v.config().daily, &path).map(|d| d.format("%Y-%m-%d").to_string()),
+            }))
+        }
+        "folder.create" => {
+            let PathP { path } = params(p)?;
+            v.create_folder(&path)?;
+            Ok(Value::Null)
+        }
+        "file.rename" => {
+            let r: RenameP = params(p)?;
+            ok(v.rename(&r.from, &r.to)?)
+        }
+        "file.trash" => {
+            let PathP { path } = params(p)?;
+            Ok(json!({ "trashed_to": v.trash(&path)? }))
+        }
+        "file.read_base64" => {
+            let PathP { path } = params(p)?;
+            let bytes = v.read_bytes(&path)?;
+            let mime = match FileKind::from_path(&path) {
+                FileKind::Pdf => "application/pdf".to_string(),
+                _ => {
+                    let ext = path
+                        .rsplit_once('.')
+                        .map(|(_, e)| e.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    match ext.as_str() {
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "gif" => "image/gif",
+                        "svg" => "image/svg+xml",
+                        "webp" => "image/webp",
+                        "bmp" => "image/bmp",
+                        "avif" => "image/avif",
+                        "ico" => "image/x-icon",
+                        _ => "application/octet-stream",
+                    }
+                    .to_string()
+                }
+            };
+            Ok(
+                json!({ "data": base64::engine::general_purpose::STANDARD.encode(bytes), "mime": mime }),
+            )
+        }
+        "file.open_external" => {
+            let PathP { path } = params(p)?;
+            let abs = v.check(&path, false)?;
+            open::that_detached(abs).map_err(|e| RpcError::from(Error::Io(e)))?;
+            Ok(Value::Null)
+        }
+        "switcher.query" => {
+            let s: SwitchP = params(p)?;
+            let started = Instant::now();
+            let idx = v.index();
+            let opts = switcher::Options {
+                limit: s.limit.unwrap_or(50),
+                headings: s.headings.unwrap_or(true),
+                aliases: true,
+                notes_only: s.notes_only,
+                recent: &s.recent,
+            };
+            let hits = switcher::query(&idx, &s.q, &opts);
+            Ok(json!({ "hits": hits, "ms": started.elapsed().as_secs_f64() * 1000.0 }))
+        }
+        "links.resolve" => {
+            let r: ResolveP = params(p)?;
+            let idx = v.index();
+            let path = if r.markdown {
+                links::resolve_markdown(&idx, &r.target, &r.from)
+            } else {
+                idx.resolve(&r.target, &r.from)
+            };
+            Ok(json!({ "path": path }))
+        }
+        "links.complete" => {
+            let c: CompleteP = params(p)?;
+            let idx = v.index();
+            let opts = switcher::Options {
+                limit: c.limit.unwrap_or(30),
+                headings: false,
+                aliases: true,
+                notes_only: false,
+                recent: &[],
+            };
+            let hits = switcher::query(&idx, &c.q, &opts);
+            let out: Vec<Value> = hits
+                .into_iter()
+                .map(|h| {
+                    let link = idx.link_text(&h.path, &c.from);
+                    json!({ "path": h.path, "name": h.name, "kind": h.kind, "file_kind": h.file_kind, "alias": if h.kind == "alias" { h.detail.clone() } else { None }, "link": link, "indices": h.indices })
+                })
+                .collect();
+            Ok(json!(out))
+        }
+        "links.backlinks" => {
+            let PathP { path } = params(p)?;
+            let g = v.link_graph();
+            let idx = v.index();
+            ok(crate::graph::backlinks(v.root(), &idx, &g, &path))
+        }
+        "links.unlinked" => {
+            let PathP { path } = params(p)?;
+            let names: Vec<String> = {
+                let idx = v.index();
+                let mut n = vec![link_name(&path).to_string()];
+                if let Some(note) = idx.get(&path).and_then(|e| e.note.as_ref()) {
+                    n.extend(note.aliases.iter().cloned());
+                }
+                n
+            };
+            // Candidates: notes containing a name (full-text index if ready, else a scan).
+            let mut cands: Vec<String> = Vec::new();
+            for n in names.iter().filter(|n| n.chars().count() >= 3) {
+                let r = v.search(&format!("\"{}\"", n.to_lowercase()), usize::MAX);
+                cands.extend(r.hits.into_iter().map(|h| h.path));
+            }
+            cands.sort();
+            cands.dedup();
+            let idx = v.index();
+            ok(crate::graph::unlinked(v.root(), &idx, &path, &cands))
+        }
+        "graph.local" => {
+            let g: GraphP = params(p)?;
+            let graph = v.link_graph();
+            let idx = v.index();
+            let o = crate::graph::LocalOptions {
+                depth: g.depth.unwrap_or(1).clamp(1, 5),
+                tag: g.tag.as_deref(),
+                folder: g.folder.as_deref(),
+                unresolved: g.unresolved,
+                attachments: g.attachments,
+                max_nodes: 400,
+            };
+            let (nodes, edges) = crate::graph::local(&idx, &graph, &g.path, &o);
+            Ok(json!({ "nodes": nodes, "edges": edges }))
+        }
+        "tags.list" => ok(crate::graph::tag_counts(&v.index())),
+        "tasks.query" => {
+            let q: QueryP = params(p)?;
+            let cfg = v.config();
+            let this_date = q.path.as_deref().and_then(|p| v.note_date(p));
+            let started = Instant::now();
+            let idx = v.index();
+            let ctx = crate::taskquery::Ctx {
+                today: Vault::today(),
+                query_path: q.path.as_deref(),
+                this_date,
+                cfg: &cfg.tasks,
+            };
+            let out = crate::taskquery::run(&idx, &q.query, &ctx);
+            let mut j = serde_json::to_value(out).map_err(|e| invalid(e.to_string()))?;
+            j["ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
+            Ok(j)
+        }
+        "tasks.toggle" => {
+            let t: TaskLineP = params(p)?;
+            let cfg = v.config();
+            let today = Vault::today();
+            ok(v.edit_line(&t.path, t.line, &t.raw, |l| {
+                crate::tasks::toggle_line(l, today, &cfg.tasks)
+            })?)
+        }
+        "tasks.toggle_text" => {
+            let RawP { raw } = params(p)?;
+            Ok(
+                json!({ "lines": crate::tasks::toggle_line(&raw, Vault::today(), &v.config().tasks) }),
+            )
+        }
+        "tasks.set_date" => {
+            let t: TaskLineP = params(p)?;
+            let field = t.field.clone().unwrap_or_else(|| "due".into());
+            if !["due", "scheduled", "start", "created", "done", "cancelled"]
+                .contains(&field.as_str())
+            {
+                return Err(invalid(format!("unknown date field {field}")));
+            }
+            let date = match t.date.as_deref() {
+                None | Some("") => None,
+                Some(d) => Some(
+                    NaiveDate::parse_from_str(d, "%Y-%m-%d")
+                        .map_err(|e| invalid(format!("bad date {d}: {e}")))?,
+                ),
+            };
+            let cfg = v.config();
+            ok(v.edit_line(&t.path, t.line, &t.raw, |l| {
+                vec![crate::tasks::set_date_field(l, &field, date, &cfg.tasks)]
+            })?)
+        }
+        "tasks.update" => {
+            let t: TaskLineP = params(p)?;
+            let new_raw = t
+                .new_raw
+                .clone()
+                .ok_or_else(|| invalid("new_raw is required"))?;
+            ok(v.edit_line(&t.path, t.line, &t.raw, |_| {
+                new_raw.split('\n').map(str::to_string).collect()
+            })?)
+        }
+        "query.run" => {
+            let q: QueryP = params(p)?;
+            let cfg = v.config();
+            let started = Instant::now();
+            let idx = v.index();
+            let ctx = crate::query::Ctx {
+                index: &idx,
+                cfg: &cfg,
+                today: Vault::today(),
+                now: chrono::Local::now().naive_local(),
+                this_path: q.path.as_deref(),
+            };
+            let out = crate::query::run(&q.query, &ctx);
+            let mut j = serde_json::to_value(out).map_err(|e| invalid(e.to_string()))?;
+            j["ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
+            Ok(j)
+        }
+        "search.query" => {
+            let s: SearchP = params(p)?;
+            let started = Instant::now();
+            let r = v.search(&s.q, s.limit.unwrap_or(100));
+            let mut j = serde_json::to_value(r).map_err(|e| invalid(e.to_string()))?;
+            j["ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
+            Ok(j)
+        }
+        "search.replace" => {
+            let r: ReplaceP = params(p)?;
+            let files = v.search_replace(
+                &r.q,
+                &r.find,
+                &r.replace,
+                r.regex,
+                r.case_sensitive,
+                r.dry_run,
+            )?;
+            let total: usize = files.iter().map(|(_, n)| n).sum();
+            Ok(
+                json!({ "files": files.iter().map(|(p, n)| json!({ "path": p, "count": n })).collect::<Vec<_>>(), "total": total, "written": !r.dry_run }),
+            )
+        }
+        "index.status" => {
+            let (ready, docs, error) = v.search_status();
+            let idx = v.index();
+            Ok(
+                json!({ "notes": idx.note_count(), "files": idx.files.len(), "fts_ready": ready, "fts_docs": docs, "fts_error": error, "version": idx.version }),
+            )
+        }
+        "daily.open" => {
+            let d: DailyP = params(p)?;
+            let date = parse_day(&d.date)? + chrono::Duration::days(d.offset);
+            let (path, created) = v.daily_open(date)?;
+            Ok(json!({ "path": path, "created": created }))
+        }
+        "daily.path" => {
+            let d: DailyP = params(p)?;
+            let date = parse_day(&d.date)? + chrono::Duration::days(d.offset);
+            Ok(json!({ "path": daily::path_for(&v.config().daily, date) }))
+        }
+        "daily.adjacent" => {
+            let a: AdjacentP = params(p)?;
+            let cfg = v.config();
+            let idx = v.index();
+            Ok(
+                json!({ "path": daily::adjacent(&idx, &cfg.daily, a.path.as_deref(), a.dir, Vault::today()) }),
+            )
+        }
+        "template.list" => Ok(json!(v.templates())),
+        "template.render" => {
+            let t: TemplateP = params(p)?;
+            let date = parse_day(&t.date)?;
+            let title = if t.title.is_empty() {
+                link_name(&t.template).to_string()
+            } else {
+                t.title
+            };
+            Ok(json!({ "text": v.render_template(&t.template, &title, date)? }))
+        }
+        "keymap.import_obsidian" => {
+            let ImportP { force } = params(p)?;
+            let json = std::fs::read_to_string(v.root().join(".obsidian/hotkeys.json"))
+                .map_err(|_| RpcError::from(Error::NotFound(".obsidian/hotkeys.json".into())))?;
+            let imp = hotkeys::import_obsidian(&json).map_err(invalid)?;
+            if v.root().join(".ox/keymap.toml").exists() && !force {
+                return Err(RpcError::from(Error::Exists(".ox/keymap.toml".into())));
+            }
+            let text = hotkeys::keymap_toml(
+                &imp.bindings,
+                &imp.skipped,
+                &format!(
+                    "Imported from .obsidian/hotkeys.json on {}.",
+                    Vault::today()
+                ),
+            );
+            v.write(".ox/keymap.toml", &text, None, true)?;
+            Ok(
+                json!({ "path": ".ox/keymap.toml", "imported": imp.bindings.len(), "skipped": imp.skipped.iter().map(|(id, _)| id).collect::<Vec<_>>() }),
+            )
+        }
+        "config.ensure" => {
+            // Create .ox/config.toml or .ox/keymap.toml if missing, so they can be edited.
+            let EnsureP { file } = params(p)?;
+            let (path, text) = match file.as_str() {
+                "config" => (".ox/config.toml", crate::config::to_toml(&v.config())),
+                "keymap" => {
+                    let km = hotkeys::load(v.root());
+                    let header = if km.source == "obsidian" { format!("Imported from .obsidian/hotkeys.json on {}.", Vault::today()) } else { String::new() };
+                    let skipped = std::fs::read_to_string(v.root().join(".obsidian/hotkeys.json")).ok().and_then(|j| hotkeys::import_obsidian(&j).ok()).map(|i| i.skipped).unwrap_or_default();
+                    (".ox/keymap.toml", hotkeys::keymap_toml(&km.bindings, &skipped, &header))
+                }
+                "vimrc" => (".ox/vimrc", "\" Ox vimrc: map, nmap, imap, vmap, noremap forms, unmap, let mapleader, set clipboard=unnamedplus,\n\" and exmap <name> <command-id> to run any Ox command (see the command palette for IDs).\n\" Example:\n\"   exmap today daily:today\n\"   nmap <Space>d :today<CR>\n".to_string()),
+                other => return Err(invalid(format!("unknown config file {other}"))),
+            };
+            let created = !v.root().join(path).exists();
+            if created {
+                v.write(path, &text, None, false)?;
+            }
+            Ok(json!({ "path": path, "created": created }))
+        }
+        "workspace.save" => {
+            let WorkspaceP { workspace } = params(p)?;
+            let text = serde_json::to_string_pretty(&workspace)
+                .map_err(|e| invalid(e.to_string()))?
+                + "\n";
+            v.write(".ox/workspace.json", &text, None, true)?;
+            Ok(Value::Null)
+        }
+        _ => Err(RpcError {
+            code: "unknown_method".into(),
+            message: format!("unknown method {method}"),
+            data: None,
+        }),
+    }
+}

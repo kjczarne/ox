@@ -1,0 +1,96 @@
+// Global UI state that is not part of the pane layout.
+
+import { createMemo, createSignal, type JSX } from "solid-js";
+import type { Config, FileInfo, VaultInfo } from "./types";
+
+export const [vault, setVault] = createSignal<VaultInfo | null>(null);
+export const [config, setConfig] = createSignal<Config | null>(null);
+export const [files, setFiles] = createSignal<FileInfo[]>([]);
+export const [folders, setFolders] = createSignal<string[]>([]);
+export const fileMap = createMemo(() => new Map(files().map((f) => [f.path, f])));
+/** Lowercase link names (basename, without .md) of every file. */
+export const linkNames = createMemo(() => new Set(files().map((f) => f.path.slice(f.path.lastIndexOf("/") + 1).replace(/\.md$/i, "").toLowerCase())));
+
+export type LeftTab = "files" | "search";
+export type RightTab = "outline" | "backlinks" | "graph" | "tags";
+export const [leftTab, setLeftTab] = createSignal<LeftTab>("files");
+export const [rightTab, setRightTab] = createSignal<RightTab>("outline");
+export const [searchQuery, setSearchQuery] = createSignal("");
+/** Named workspaces (layouts) saved in .ox/workspace.json. */
+export const [namedWorkspaces, setNamedWorkspaces] = createSignal<Record<string, unknown>>({});
+export const [currentWorkspace, setCurrentWorkspace] = createSignal<string | null>(null);
+
+export type Theme = "light" | "dark";
+export const [theme, setThemeSignal] = createSignal<Theme>(
+  window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+);
+export function setTheme(t: Theme) {
+  setThemeSignal(t);
+  document.documentElement.dataset.theme = t;
+}
+
+export const [leftOpen, setLeftOpen] = createSignal(true);
+export const [rightOpen, setRightOpen] = createSignal(true);
+export const [leftWidth, setLeftWidth] = createSignal(260);
+export const [rightWidth, setRightWidth] = createSignal(260);
+export const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
+
+export const [vimMode, setVimMode] = createSignal("normal");
+export const [pendingKeys, setPendingKeys] = createSignal("");
+export const [connected, setConnected] = createSignal(true);
+export const [cursorInfo, setCursorInfo] = createSignal<{ line: number; col: number; words: number } | null>(null);
+/** Bumped on every editor update so views of editor state (status, tabs) recompute. */
+export const [editorTick, setEditorTick] = createSignal(0);
+/** Bumped shortly after the text stops changing, for derived views that parse the whole note. */
+export const [docTick, setDocTick] = createSignal(0);
+
+/** Recently opened notes, most recent first. */
+export const [recent, setRecent] = createSignal<string[]>([]);
+export function pushRecent(path: string) {
+  setRecent((r) => [path, ...r.filter((p) => p !== path)].slice(0, 50));
+}
+
+// Modals: at most one at a time.
+export interface ModalSpec {
+  render: () => JSX.Element;
+  /** Element to refocus when the modal closes. */
+  restoreFocus?: HTMLElement | null;
+  onClose?: () => void;
+}
+export const [modal, setModalSignal] = createSignal<ModalSpec | null>(null);
+export function openModal(render: () => JSX.Element, onClose?: () => void) {
+  const active = document.activeElement as HTMLElement | null;
+  modal()?.onClose?.();
+  setModalSignal({ render, restoreFocus: active, onClose });
+}
+/** Close the modal; `restore` returns focus to where it was (false when the modal's action
+ * moves focus itself, e.g. by opening a note). */
+export function closeModal(restore = true) {
+  const m = modal();
+  setModalSignal(null);
+  m?.onClose?.();
+  const el = m?.restoreFocus;
+  // Synchronously: a deferred focus could steal focus from a modal opened right after.
+  if (restore && el && document.contains(el) && !modal()) el.focus();
+}
+
+// Notices
+export interface Notice {
+  id: number;
+  text: string;
+  kind: "info" | "warn" | "error";
+}
+let noticeId = 1;
+export const [notices, setNotices] = createSignal<Notice[]>([]);
+export function notify(text: string, kind: Notice["kind"] = "info", ms?: number) {
+  const id = noticeId++;
+  setNotices((n) => [...n, { id, text, kind }]);
+  const timeout = ms ?? (kind === "info" ? 3500 : 9000);
+  if (timeout > 0) setTimeout(() => dismissNotice(id), timeout);
+  return id;
+}
+export function dismissNotice(id: number) {
+  setNotices((n) => n.filter((x) => x.id !== id));
+}
+
+export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);

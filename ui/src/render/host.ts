@@ -1,0 +1,26 @@
+// What rendered content (widgets, panes) can ask the app to do. Filled in by actions.ts, so
+// rendering code does not import the app's command layer.
+
+export type OpenMode = "current" | "tab" | "split-right";
+
+export interface Host {
+  /** Open a vault path, optionally at a zero-based line. */
+  open(path: string, opts?: { line?: number; mode?: OpenMode }): void;
+  /** Follow a link as written in note `from` (wikilink target or Markdown path). */
+  follow(target: string, from: string, opts?: { markdown?: boolean; mode?: OpenMode; subpath?: string }): void;
+  /** Open the search pane with a query. */
+  search(q: string): void;
+  prompt(title: string, value: string): Promise<string | null>;
+  notify(text: string, kind?: "info" | "warn" | "error"): void;
+  /** Note names that exist (lowercase link names), to style unresolved links. */
+  exists(name: string): boolean;
+}
+
+export const host: Host = {
+  open: () => {},
+  follow: () => {},
+  search: () => {},
+  prompt: async () => null,
+  notify: () => {},
+  exists: () => true,
+};

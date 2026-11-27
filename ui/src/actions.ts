@@ -1,0 +1,1013 @@
+// What commands do: opening notes (respecting pinned panes), file operations, daily notes,
+// templates, links, workspace persistence and core events. Every user-facing action is
+// registered as a command at the bottom of this file.
+
+import { foldAll, toggleFold, unfoldAll } from "@codemirror/language";
+import { startCompletion } from "@codemirror/autocomplete";
+import { EditorView } from "@codemirror/view";
+import { api, RpcError } from "./api";
+import { register, runCommand } from "./commands";
+import { flushAll, getDoc, handleFileEvent, moveDocs, openDocs } from "./docs";
+import { linkAt } from "./editor/links";
+import { docKind, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
+import { emitFileEvent, emitIndexChange } from "./bus";
+import { host } from "./render/host";
+import { allEditors, configureEditors, destroyEditor, editorFor, existingEditor, TabEditor, type Target } from "./editor/tabeditor";
+import { applyVimrc } from "./editor/vimrc";
+import { conflicts, setUserBindings } from "./keymap";
+import {
+  activeLeaf,
+  activeLeafId,
+  activeTab,
+  addTab,
+  applyMoves,
+  closeLeaf,
+  closeOtherTabs,
+  closeTab,
+  findLeaf,
+  historyStep,
+  layout,
+  leafOfTab,
+  leaves,
+  markActive,
+  navigateTab,
+  navTarget,
+  neighbour,
+  newLeaf,
+  newTab,
+  replaceLayout,
+  selectTab,
+  setTab,
+  splitLeaf,
+  togglePin,
+  type LayoutNode,
+  type Leaf,
+} from "./layout";
+import {
+  config,
+  currentWorkspace,
+  expanded,
+  leftTab,
+  linkNames,
+  namedWorkspaces,
+  rightTab,
+  setCurrentWorkspace,
+  setLeftTab,
+  setNamedWorkspaces,
+  setRightTab,
+  setSearchQuery,
+  type RightTab,
+  fileMap,
+  leftOpen,
+  leftWidth,
+  modal,
+  notify,
+  pushRecent,
+  recent,
+  rightOpen,
+  rightWidth,
+  setConfig,
+  setConnected,
+  setCursorInfo,
+  setDocTick,
+  setEditorTick,
+  setExpanded,
+  setFiles,
+  setFolders,
+  setLeftOpen,
+  setLeftWidth,
+  setRecent,
+  setRightOpen,
+  setRightWidth,
+  setTheme,
+  setVimMode,
+  theme,
+  vault,
+} from "./state";
+import type { ConfigPayload, FileKind, OxEvent } from "./types";
+import { confirmModal, pickFolder, pickFrom, pickHeading, pickTemplate, promptModal, showPalette, showSwitcher } from "./components/modals";
+
+// ---------------------------------------------------------------------------------------------
+// Basics
+
+export const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+export const dirname = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+export const stem = (p: string) => basename(p).replace(/\.md$/i, "");
+export const joinPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+
+export function fileKindOf(path: string): FileKind {
+  const f = fileMap().get(path);
+  if (f) return f.kind;
+  const ext = path.toLowerCase().split(".").pop() ?? "";
+  if (ext === "md") return "markdown";
+  if (ext === "html" || ext === "htm") return "html";
+  if (["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "avif", "ico"].includes(ext)) return "image";
+  if (ext === "pdf") return "pdf";
+  return "other";
+}
+
+/** How a tab shows its file. */
+export type TabMode = "rendered" | "source" | "live" | "reading";
+
+/** The editor mode for a Markdown or text tab. */
+export function editorMode(path: string | null, mode?: TabMode): EditorMode {
+  if (!path || docKind(path) !== "markdown") return "source";
+  return mode === "source" || mode === "reading" ? mode : "live";
+}
+
+export function tabView(path: string | null, mode?: TabMode): "empty" | "editor" | "html" | "image" | "external" {
+  if (!path) return "empty";
+  const k = fileKindOf(path);
+  if (k === "image") return "image";
+  if (k === "pdf") return "external";
+  if (k === "html") return mode === "source" ? "editor" : "html";
+  return "editor";
+}
+
+export function currentEditor(): TabEditor | undefined {
+  const t = activeTab();
+  return t ? existingEditor(t.id) : undefined;
+}
+
+export function currentView(): EditorView | undefined {
+  const ed = currentEditor();
+  return ed && document.contains(ed.view.dom) ? ed.view : undefined;
+}
+
+export function currentPath(): string | null {
+  return activeTab()?.path ?? null;
+}
+
+export function focusActive() {
+  const before = document.activeElement;
+  requestAnimationFrame(() => {
+    // Never pull focus out of a picker or prompt that opened in the meantime, nor out of an
+    // input or pane the user moved to since (e.g. the search box).
+    if (modal()) return;
+    const now = document.activeElement as HTMLElement | null;
+    if (now && now !== before && now !== document.body && !now.closest(".cm-editor") && (now.matches("input, textarea") || now.closest(".sidebar"))) return;
+    const leaf = activeLeaf();
+    if (!leaf) return;
+    const v = currentView();
+    if (v && tabView(activeTab(leaf)?.path ?? null, activeTab(leaf)?.mode) === "editor") v.focus();
+    else document.querySelector<HTMLElement>(`[data-leaf="${leaf.id}"] .pane-body`)?.focus();
+  });
+}
+
+function destroyTabs(ids: string[]) {
+  for (const id of ids) destroyEditor(id);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Opening notes
+
+export type OpenMode = "current" | "tab" | "split-right" | "split-down";
+
+export interface OpenOpts {
+  mode?: OpenMode;
+  target?: Target;
+  /** Open in this pane, even if it is pinned. */
+  leafId?: string;
+  record?: boolean;
+  focus?: boolean;
+}
+
+export async function openPath(path: string, opts: OpenOpts = {}) {
+  const mode = opts.mode ?? "current";
+  let leafId: string;
+  let tabId: string;
+  if (mode === "split-right" || mode === "split-down") {
+    const base = opts.leafId ?? activeLeaf()!.id;
+    const leaf = splitLeaf(base, mode === "split-right" ? "row" : "column", path);
+    leafId = leaf.id;
+    tabId = leaf.tabs[0].id;
+  } else {
+    leafId = opts.leafId ?? navTarget().leafId;
+    const leaf = findLeaf(leafId)!;
+    const cur = leaf.tabs[leaf.active];
+    if (mode === "tab" || !cur) tabId = addTab(leafId, path).id;
+    else {
+      tabId = cur.id;
+      navigateTab(leafId, cur.id, path, opts.record ?? true);
+    }
+  }
+  markActive(leafId);
+  pushRecent(path);
+  const tab = findLeaf(leafId)?.tabs.find((t) => t.id === tabId);
+  if (tab && tabView(path, tab.mode) === "editor") {
+    try {
+      const ed = editorFor(tabId);
+      ed.mode = editorMode(path, tab.mode);
+      await ed.open(path, opts.target);
+    } catch (e) {
+      handleOpenError(path, e);
+    }
+  }
+  if (opts.focus !== false) focusActive();
+}
+
+export function handleOpenError(path: string, e: unknown) {
+  if (e instanceof RpcError && e.code === "not_text") notify(`${path} is not a text file`, "warn");
+  else if (e instanceof RpcError && e.code === "not_found") notify(`${path} does not exist`, "warn");
+  else notify(`Could not open ${path}: ${(e as Error)?.message ?? e}`, "error");
+}
+
+function newNoteFolder(): string {
+  const cfg = config()!;
+  const loc = cfg.files.new_file_location;
+  if (loc === "root") return "";
+  if (loc === "folder") return cfg.files.new_file_folder;
+  const cur = currentPath();
+  return cur && !cur.startsWith(".") ? dirname(cur) : "";
+}
+
+/** Turn a typed name into a note path: folder rules, `.md` added when there is no extension. */
+export function notePathFor(name: string, folder = newNoteFolder()): string {
+  let n = name.trim().replace(/^\/+/, "");
+  if (!/\.[a-z0-9]{1,6}$/i.test(n)) n += ".md";
+  return n.includes("/") ? n : joinPath(folder, n);
+}
+
+export async function createAndOpen(path: string, opts: OpenOpts = {}, content = "") {
+  if (!fileMap().has(path)) {
+    try {
+      await api.create(path, content);
+      await refreshFiles();
+    } catch (e) {
+      if (!(e instanceof RpcError && e.code === "exists")) throw e;
+    }
+  }
+  await openPath(path, opts);
+}
+
+export async function openByName(name: string, opts: OpenOpts = {}) {
+  const r = await api.resolve(name, currentPath() ?? "");
+  if (r.path) await openPath(r.path, opts);
+  else await createAndOpen(notePathFor(name), opts);
+}
+
+export async function followLinkAt(view: EditorView, pos: number, mode: FollowMode | OpenMode = "current") {
+  const link = linkAt(view.state, pos);
+  if (!link) return false;
+  const from = TabEditor.of(view)?.path ?? currentPath() ?? "";
+  if (link.kind === "url") {
+    window.open(link.target, "_blank", "noopener");
+    return true;
+  }
+  const target: Target | undefined = link.subpath ? { subpath: link.subpath } : undefined;
+  if (!link.target) {
+    if (target) TabEditor.of(view)?.jump(target);
+    return true;
+  }
+  const r = await api.resolve(link.target, from, link.kind === "markdown");
+  const leaf = leafOfTab(TabEditor.of(view)?.tabId ?? "");
+  if (leaf) markActive(leaf.id);
+  if (r.path) await openPath(r.path, { mode, target });
+  else if (link.kind === "wiki") await createAndOpen(notePathFor(link.target, from ? dirname(from) : ""), { mode });
+  else notify(`No file at ${link.target}`, "warn");
+  return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files
+
+let filesTimer: number | undefined;
+export async function refreshFiles() {
+  const f = await api.files();
+  setFiles(f.files);
+  setFolders(f.folders);
+}
+function scheduleFilesRefresh() {
+  clearTimeout(filesTimer);
+  filesTimer = window.setTimeout(() => void refreshFiles(), 120);
+}
+
+export async function newNote() {
+  const folder = newNoteFolder();
+  const name = await promptModal({ title: "New note", value: "", placeholder: folder ? `Name (in ${folder}/), or a path` : "Name, or a path" });
+  if (!name) return;
+  await createAndOpen(notePathFor(name, folder));
+}
+
+export async function newNoteIn(folder: string) {
+  const name = await promptModal({ title: `New note in ${folder || "/"}`, value: "" });
+  if (name) await createAndOpen(notePathFor(name, folder));
+}
+
+export async function newFolder(parent = "") {
+  const name = await promptModal({ title: "New folder", value: parent ? `${parent}/` : "" });
+  if (!name) return;
+  await api.createFolder(name.replace(/^\/+|\/+$/g, ""));
+  await refreshFiles();
+}
+
+export async function renamePath(path: string, to: string) {
+  if (path === to) return;
+  await flushAll();
+  const r = await api.rename(path, to);
+  applyMoves(r.moves);
+  moveDocs(r.moves);
+  setRecent((rs) => rs.map((p) => r.moves.find(([a]) => a === p)?.[1] ?? p));
+  await refreshFiles();
+  const n = r.updated.length;
+  notify(n ? `Renamed. Updated links in ${n} note${n === 1 ? "" : "s"}.` : "Renamed.");
+  if (r.skipped.length) notify(`Not updated (changed during the rename): ${r.skipped.join(", ")}`, "warn");
+}
+
+export async function renameInteractive(path = currentPath()) {
+  if (!path) return;
+  const isFolder = !fileMap().has(path);
+  const ext = isFolder ? "" : (/\.[^./]+$/.exec(path)?.[0] ?? "");
+  const shown = ext === ".md" ? path.slice(0, -3) : path;
+  const nameStart = shown.lastIndexOf("/") + 1;
+  const value = await promptModal({ title: isFolder ? "Rename folder" : "Rename", value: shown, select: [nameStart, shown.length] });
+  if (!value || value === shown) return;
+  let to = value.trim().replace(/^\/+/, "");
+  if (ext === ".md" && !/\.md$/i.test(to)) to += ".md";
+  await renamePath(path, to);
+}
+
+export async function moveInteractive(path = currentPath()) {
+  if (!path) return;
+  const folder = await pickFolder(`Move ${basename(path)} to…`);
+  if (folder == null) return;
+  await renamePath(path, joinPath(folder, basename(path)));
+}
+
+export async function trashPath(path: string) {
+  const isFolder = !fileMap().has(path);
+  if (isFolder && !(await confirmModal(`Move the folder ${path} and everything in it to .trash?`))) return;
+  const under = (p: string | null) => !!p && (p === path || p.startsWith(path + "/"));
+  for (const leaf of leaves()) {
+    for (const t of [...leaf.tabs]) if (under(t.path)) destroyTabs(closeTab(leaf.id, t.id));
+  }
+  const r = await api.trash(path);
+  await refreshFiles();
+  notify(`Moved to ${r.trashed_to}`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Daily notes and templates
+
+function dailyConfigured(): boolean {
+  const d = config()?.daily;
+  return !!d && (!!d.folder || !!d.template);
+}
+
+/** Daily commands act on a pinned daily pane in place; otherwise they navigate normally. */
+async function openDaily(path: string) {
+  const leaf = activeLeaf();
+  const tab = activeTab(leaf);
+  if (leaf?.pinned && tab?.path) {
+    const meta = await api.meta(tab.path).catch(() => null);
+    if (meta?.daily_date) return openPath(path, { leafId: leaf.id });
+  }
+  await openPath(path);
+}
+
+export async function dailyToday() {
+  const r = await api.dailyOpen();
+  if (r.created) await refreshFiles();
+  await openDaily(r.path);
+}
+
+export async function dailyStep(dir: -1 | 1) {
+  const r = await api.dailyAdjacent(currentPath(), dir);
+  if (!r.path) {
+    notify(dir < 0 ? "No earlier daily note" : "No later daily note");
+    return;
+  }
+  await openDaily(r.path);
+}
+
+export async function insertTemplate() {
+  const view = currentView();
+  const path = currentPath();
+  if (!view || !path) {
+    notify("Open a note to insert a template into", "warn");
+    return;
+  }
+  const tpl = await pickTemplate();
+  if (!tpl) return;
+  const { text } = await api.renderTemplate(tpl, stem(path));
+  const sel = view.state.selection.main;
+  view.dispatch({ changes: { from: sel.from, to: sel.to, insert: text }, selection: { anchor: sel.from + text.length } });
+  view.focus();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Config, keymap, vimrc
+
+export function applyConfigPayload(p: ConfigPayload, initial = false) {
+  const prev = config();
+  setConfig(p.config);
+  setUserBindings(p.keymap.bindings);
+  const vr = applyVimrc(p.vimrc?.text ?? null, p.obsidian_commands);
+  const issues = [...p.warnings, ...p.keymap.errors, ...vr.errors];
+  for (const w of issues.slice(0, 5)) notify(w, "warn");
+  if (issues.length > 5) notify(`… and ${issues.length - 5} more configuration problems`, "warn");
+  const c = conflicts();
+  if (c.length) {
+    notify(`Hotkey conflicts: ${c.map((x) => `${x.binding} → ${x.commands.join(", ")}`).join("; ")}`, "warn");
+  }
+  document.documentElement.style.setProperty(
+    "--readable-width",
+    p.config.editor.readable_line_length > 0 ? `calc(${p.config.editor.readable_line_length}ch + 56px)` : "none",
+  );
+  if (!initial && prev && JSON.stringify(prev.editor) !== JSON.stringify(p.config.editor)) {
+    for (const ed of allEditors()) ed.rebuild();
+  }
+}
+
+async function reloadConfig(quiet = false) {
+  applyConfigPayload(await api.config());
+  if (!quiet) notify("Configuration reloaded");
+}
+
+async function openConfigFile(file: "config" | "keymap" | "vimrc") {
+  if (file === "vimrc" && vault()?.vimrc) {
+    const p = (await api.config()).vimrc?.path;
+    if (p) return openPath(p);
+  }
+  const r = await api.ensureConfig(file);
+  await openPath(r.path);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Workspace
+
+interface SavedTab {
+  path: string | null;
+  mode?: TabMode;
+}
+type SavedNode =
+  | { type: "leaf"; pinned: boolean; active: number; tabs: SavedTab[] }
+  | { type: "split"; dir: "row" | "column"; sizes: number[]; children: SavedNode[] };
+
+function serializeNode(n: LayoutNode): SavedNode {
+  if (n.type === "leaf") return { type: "leaf", pinned: n.pinned, active: n.active, tabs: n.tabs.map((t) => ({ path: t.path, mode: t.mode })) };
+  return { type: "split", dir: n.dir, sizes: [...n.sizes], children: n.children.map(serializeNode) };
+}
+
+function exists(path: string | null) {
+  return !!path && (fileMap().has(path) || path.startsWith(".ox/"));
+}
+
+function deserializeNode(n: SavedNode): LayoutNode | null {
+  if (n.type === "leaf") {
+    const tabs = n.tabs.filter((t) => exists(t.path)).map((t) => ({ ...newTab(t.path), mode: t.mode }));
+    const leaf = newLeaf(tabs, n.pinned);
+    leaf.active = Math.min(n.active, Math.max(0, tabs.length - 1));
+    return leaf;
+  }
+  const children = n.children.map(deserializeNode).filter((c): c is LayoutNode => !!c);
+  if (!children.length) return null;
+  if (children.length === 1) return children[0];
+  const sizes = n.children.map((c, i) => (deserializeNode(c) ? n.sizes[i] ?? 1 : null)).filter((s): s is number => s != null);
+  return { type: "split", id: `s${Math.random().toString(36).slice(2)}`, dir: n.dir, children, sizes: sizes.length === children.length ? sizes : children.map(() => 1) };
+}
+
+export function workspaceSnapshot() {
+  const ls = leaves();
+  return {
+    version: 1,
+    layout: serializeNode(layout.root),
+    active: Math.max(0, ls.findIndex((l) => l.id === activeLeafId())),
+    left: { open: leftOpen(), width: leftWidth(), tab: leftTab() },
+    right: { open: rightOpen(), width: rightWidth(), tab: rightTab() },
+    expanded: [...expanded()],
+    recent: recent().slice(0, 30),
+    theme: theme(),
+    named: namedWorkspaces(),
+    current: currentWorkspace(),
+  };
+}
+
+let lastSaved = "";
+let wsTimer: number | undefined;
+export function scheduleSaveWorkspace(snapshot: ReturnType<typeof workspaceSnapshot>) {
+  const json = JSON.stringify(snapshot);
+  if (json === lastSaved) return;
+  clearTimeout(wsTimer);
+  wsTimer = window.setTimeout(() => {
+    lastSaved = json;
+    api.saveWorkspace(snapshot).catch((e) => console.warn("workspace not saved", e));
+  }, 1500);
+}
+
+/** Restore a saved layout. `full` also restores saved workspaces and the current name. */
+export function restoreWorkspace(ws: any, full = true): boolean {
+  if (!ws || ws.version !== 1 || !ws.layout) return false;
+  const root = deserializeNode(ws.layout);
+  if (!root) return false;
+  replaceLayout(root);
+  const ls = leaves();
+  markActive(ls[Math.min(ws.active ?? 0, ls.length - 1)].id);
+  if (ws.left) {
+    setLeftOpen(!!ws.left.open);
+    if (ws.left.width) setLeftWidth(ws.left.width);
+    if (ws.left.tab === "files" || ws.left.tab === "search") setLeftTab(ws.left.tab);
+  }
+  if (ws.right) {
+    setRightOpen(!!ws.right.open);
+    if (ws.right.width) setRightWidth(ws.right.width);
+    if (["outline", "backlinks", "graph", "tags"].includes(ws.right.tab)) setRightTab(ws.right.tab);
+  }
+  if (full && ws.named && typeof ws.named === "object") setNamedWorkspaces(ws.named);
+  if (full && typeof ws.current === "string") setCurrentWorkspace(ws.current);
+  if (Array.isArray(ws.expanded)) setExpanded(new Set<string>(ws.expanded));
+  if (Array.isArray(ws.recent)) setRecent(ws.recent.filter((p: string) => fileMap().has(p)));
+  if (ws.theme === "light" || ws.theme === "dark") setTheme(ws.theme);
+  lastSaved = JSON.stringify(workspaceSnapshot());
+  return true;
+}
+
+/** Today's daily note pinned on the left, an empty pane on the right. */
+export async function defaultLayout() {
+  if (!dailyConfigured() || !config()!.daily.open_on_startup) return;
+  const r = await api.dailyOpen();
+  if (r.created) await refreshFiles();
+  const left = newLeaf([newTab(r.path)], true);
+  const right = newLeaf();
+  replaceLayout({ type: "split", id: "s-root", dir: "row", children: [left, right], sizes: [1, 1.4] });
+  markActive(right.id);
+  pushRecent(r.path);
+}
+
+/** On startup, move a pinned daily note forward to today. */
+export async function advancePinnedDaily() {
+  if (!dailyConfigured() || !config()!.daily.open_on_startup) return;
+  const pinned = leaves().find((l) => l.pinned && activeTab(l)?.path);
+  if (!pinned) return;
+  const tab = activeTab(pinned)!;
+  const meta = await api.meta(tab.path!).catch(() => null);
+  if (!meta?.daily_date || meta.daily_date === vault()!.today) return;
+  const r = await api.dailyOpen();
+  if (r.created) await refreshFiles();
+  navigateTab(pinned.id, tab.id, r.path);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Events from the core
+
+export async function handleEvent(e: OxEvent) {
+  switch (e.type) {
+    case "file":
+      if (e.change !== "modified") scheduleFilesRefresh();
+      await handleFileEvent(e);
+      emitFileEvent(e);
+      break;
+    case "renamed":
+      if (e.moves) {
+        applyMoves(e.moves);
+        moveDocs(e.moves);
+      }
+      scheduleFilesRefresh();
+      emitFileEvent(e);
+      break;
+    case "tree":
+      scheduleFilesRefresh();
+      emitIndexChange();
+      break;
+    case "config":
+      await reloadConfig(true);
+      notify(`Reloaded ${e.file === "vimrc" ? "vimrc" : e.file === "keymap" ? "keymap" : "configuration"}`);
+      break;
+    case "resync":
+      scheduleFilesRefresh();
+      for (const d of openDocs()) if (!d.dirty()) d.reload().catch(() => {});
+      break;
+    case "connection":
+      setConnected(!!e.connected);
+      break;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Editor environment (callbacks from CodeMirror)
+
+const vimModes = new WeakMap<EditorView, string>();
+
+function countWords(view: EditorView): number {
+  const text = view.state.doc.toString();
+  const m = text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu);
+  return m ? m.length : 0;
+}
+let wordTimer: number | undefined;
+let docTimer: number | undefined;
+
+export const editorEnv: EditorEnv = {
+  pathOf: (view) => TabEditor.of(view)?.path ?? null,
+  follow: (view, pos, mode) => void followLinkAt(view, pos, mode),
+  update: (view, u) => {
+    if (!view.hasFocus && !u.docChanged) return;
+    if (u.docChanged || u.selectionSet || u.focusChanged) setEditorTick((n) => n + 1);
+    if (u.docChanged) {
+      clearTimeout(docTimer);
+      docTimer = window.setTimeout(() => setDocTick((n) => n + 1), 150);
+    }
+    if (view.hasFocus && (u.selectionSet || u.docChanged || u.focusChanged)) {
+      const head = view.state.selection.main.head;
+      const line = view.state.doc.lineAt(head);
+      setCursorInfo((c) => ({ line: line.number, col: head - line.from + 1, words: c?.words ?? 0 }));
+      clearTimeout(wordTimer);
+      wordTimer = window.setTimeout(() => setCursorInfo((c) => (c ? { ...c, words: countWords(view) } : c)), 300);
+    }
+  },
+  focus: (view) => {
+    const ed = TabEditor.of(view);
+    const leaf = ed && leafOfTab(ed.tabId);
+    if (leaf && leaf.id !== activeLeafId()) markActive(leaf.id);
+    setVimMode(vimModes.get(view) ?? "normal");
+    setEditorTick((n) => n + 1);
+  },
+  vimMode: (view, mode) => {
+    vimModes.set(view, mode);
+    if (view.hasFocus) setVimMode(mode);
+  },
+};
+configureEditors(editorEnv);
+
+host.open = (path, opts = {}) => void openPath(path, { mode: opts.mode, target: opts.line != null ? { line: opts.line } : undefined });
+host.follow = (target, from, opts = {}) => void followTarget(target, from, opts);
+host.search = (q) => openSearch(q);
+host.prompt = (title, value) => promptModal({ title, value });
+host.notify = (text, kind) => void notify(text, kind);
+host.exists = (name) => linkNames().has(name);
+
+/** Follow a link given as text (from rendered previews, task lists, query results). */
+export async function followTarget(target: string, from: string, opts: { markdown?: boolean; mode?: OpenMode; subpath?: string } = {}) {
+  let t = target;
+  let subpath = opts.subpath;
+  const hashAt = t.indexOf("#");
+  if (hashAt >= 0 && !opts.markdown) {
+    subpath = t.slice(hashAt);
+    t = t.slice(0, hashAt);
+  }
+  if (opts.markdown && hashAt >= 0) {
+    subpath = decodeURIComponent(t.slice(hashAt));
+    t = t.slice(0, hashAt);
+  }
+  if (opts.markdown) t = decodeURIComponent(t);
+  const target_: Target | undefined = subpath ? { subpath } : undefined;
+  if (!t) {
+    const ed = currentEditor();
+    if (ed && target_) ed.jump(target_);
+    return;
+  }
+  const r = await api.resolve(t, from, !!opts.markdown);
+  if (r.path) await openPath(r.path, { mode: opts.mode, target: target_ });
+  else if (!opts.markdown) await createAndOpen(notePathFor(t, from ? dirname(from) : ""), { mode: opts.mode });
+  else notify(`No file at ${t}`, "warn");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Commands
+
+function onActive<T>(fn: (leaf: Leaf) => T): T | undefined {
+  const leaf = activeLeaf();
+  return leaf ? fn(leaf) : undefined;
+}
+
+function focusLeaf(id: string | null) {
+  if (!id) return;
+  markActive(id);
+  focusActive();
+}
+
+function stepTab(dir: 1 | -1) {
+  onActive((l) => {
+    if (l.tabs.length > 1) selectTab(l.id, l.active + dir);
+    focusActive();
+  });
+}
+
+function closeActiveTab() {
+  onActive((l) => {
+    const t = activeTab(l);
+    if (!t) {
+      if (leaves().length > 1) destroyTabs(closeLeaf(l.id));
+      focusActive();
+      return;
+    }
+    destroyTabs(closeTab(l.id, t.id));
+    focusActive();
+  });
+}
+
+async function navStep(dir: -1 | 1) {
+  const l = activeLeaf();
+  const t = activeTab(l);
+  if (!l || !t) return;
+  const path = historyStep(l.id, t.id, dir);
+  if (!path) return;
+  if (tabView(path) === "editor") await editorFor(t.id).open(path).catch((e) => handleOpenError(path, e));
+  focusActive();
+}
+
+export function splitActive(dir: "split-right" | "split-down") {
+  const path = currentPath();
+  if (path) void openPath(path, { mode: dir });
+  else {
+    const leaf = splitLeaf(activeLeaf()!.id, dir === "split-right" ? "row" : "column", null);
+    focusLeaf(leaf.id);
+  }
+}
+
+function withView(fn: (v: EditorView) => void) {
+  const v = currentView();
+  if (v) fn(v);
+  else notify("No editor is focused", "warn");
+}
+
+/** Toggle the active tab between live preview and `target` ("source" or "reading"). */
+function toggleMode(target: "source" | "reading") {
+  onActive((l) => {
+    const t = activeTab(l);
+    if (!t?.path) return;
+    const kind = docKind(t.path);
+    let next: TabMode;
+    if (kind === "html") next = target === "source" && t.mode !== "source" ? "source" : "rendered";
+    else if (kind === "markdown") next = editorMode(t.path, t.mode) === target ? "live" : target;
+    else return;
+    setTab(l.id, t.id, { mode: next });
+    if (kind === "markdown") existingEditor(t.id)?.setMode(editorMode(t.path, next));
+    else if (next === "source") void editorFor(t.id).open(t.path).catch((e) => handleOpenError(t.path!, e)).then(focusActive);
+    focusActive();
+  });
+}
+
+function selectionText(): string {
+  const v = currentView();
+  if (!v) return "";
+  const { from, to } = v.state.selection.main;
+  return v.state.sliceDoc(from, to).split("\n")[0].slice(0, 200);
+}
+
+export function openSearch(q?: string) {
+  setLeftOpen(true);
+  setLeftTab("search");
+  if (q) setSearchQuery(q);
+  // The pane renders synchronously, so focus now: keys typed right away must not be lost.
+  const focus = () => {
+    const input = document.querySelector<HTMLInputElement>(".search-pane .search-input");
+    input?.focus();
+    input?.select();
+    return !!input;
+  };
+  if (!focus()) requestAnimationFrame(focus);
+}
+
+function showRight(tab: RightTab) {
+  setRightOpen(true);
+  setRightTab(tab);
+  if (tab === "outline") requestAnimationFrame(() => document.querySelector<HTMLElement>(".outline input")?.focus());
+}
+
+// Named workspaces
+
+async function saveWorkspaceAs() {
+  const name = await promptModal({ title: "Save workspace as", value: currentWorkspace() ?? "" });
+  if (!name?.trim()) return;
+  const snap = workspaceSnapshot();
+  setNamedWorkspaces((w) => ({ ...w, [name.trim()]: { layout: snap.layout, active: snap.active, left: snap.left, right: snap.right } }));
+  setCurrentWorkspace(name.trim());
+  notify(`Saved workspace "${name.trim()}"`);
+}
+
+async function pickWorkspace(title: string): Promise<string | null> {
+  const names = Object.keys(namedWorkspaces()).sort();
+  if (!names.length) {
+    notify("No saved workspaces yet. Use \"Save workspace as…\" first.");
+    return null;
+  }
+  return pickFrom(title, names);
+}
+
+async function loadWorkspace() {
+  const name = await pickWorkspace("Load workspace");
+  if (!name) return;
+  // Keep the workspace we leave up to date, as Obsidian's "save and load" does.
+  const cur = currentWorkspace();
+  if (cur && cur !== name) {
+    const snap = workspaceSnapshot();
+    setNamedWorkspaces((w) => ({ ...w, [cur]: { layout: snap.layout, active: snap.active, left: snap.left, right: snap.right } }));
+  }
+  const ws = namedWorkspaces()[name] as any;
+  for (const l of leaves()) for (const t of l.tabs) destroyEditor(t.id);
+  if (restoreWorkspace({ version: 1, ...ws, expanded: [...expanded()], recent: recent(), theme: theme() }, false)) {
+    setCurrentWorkspace(name);
+    notify(`Loaded workspace "${name}"`);
+    focusActive();
+  }
+}
+
+async function deleteWorkspace() {
+  const name = await pickWorkspace("Delete workspace");
+  if (!name) return;
+  setNamedWorkspaces((w) => {
+    const n = { ...w };
+    delete n[name];
+    return n;
+  });
+  if (currentWorkspace() === name) setCurrentWorkspace(null);
+  notify(`Deleted workspace "${name}"`);
+}
+
+export function registerCommands() {
+  register(
+    { id: "palette:open", title: "Open command palette", run: () => showPalette() },
+    { id: "switcher:open", title: "Quick switcher: open a note", run: () => showSwitcher() },
+    { id: "outline:jump", title: "Jump to heading in this note", run: () => pickHeading() },
+
+    { id: "file:new", title: "New note", run: newNote },
+    { id: "file:new-folder", title: "New folder", run: () => newFolder(dirname(currentPath() ?? "")) },
+    { id: "file:rename", title: "Rename note", run: () => renameInteractive() },
+    { id: "file:move", title: "Move note to folder", run: () => moveInteractive() },
+    { id: "file:delete", title: "Move note to trash", run: () => currentPath() && trashPath(currentPath()!) },
+    { id: "file:save", title: "Save", run: () => currentPath() && getDoc(currentPath()!)?.save() },
+    { id: "file:save-all", title: "Save all", run: flushAll },
+    { id: "file:reload", title: "Reload from disk (discard unsaved edits)", run: () => currentPath() && getDoc(currentPath()!)?.reload() },
+    { id: "file:keep-mine", title: "Keep my version (overwrite the file on disk)", run: () => currentPath() && getDoc(currentPath()!)?.save(true) },
+    {
+      id: "file:copy-path",
+      title: "Copy file path",
+      run: async () => {
+        const p = currentPath();
+        if (!p) return;
+        await navigator.clipboard.writeText(p);
+        notify(`Copied ${p}`);
+      },
+    },
+    { id: "file:reveal", title: "Reveal in file tree", run: () => currentPath() && revealInTree(currentPath()!) },
+    { id: "file:open-external", title: "Open with default app", run: () => currentPath() && api.openExternal(currentPath()!) },
+    { id: "file:open-by-name", title: "Open note by name", hidden: true, run: (name: string) => name && openByName(name) },
+
+    { id: "pane:split-right", title: "Split right", run: () => splitActive("split-right") },
+    { id: "pane:split-down", title: "Split down", run: () => splitActive("split-down") },
+    {
+      id: "pane:close",
+      title: "Close pane",
+      run: () =>
+        onActive((l) => {
+          destroyTabs(closeLeaf(l.id));
+          focusActive();
+        }),
+    },
+    {
+      id: "pane:close-others",
+      title: "Close other panes",
+      run: () =>
+        onActive((l) => {
+          for (const other of leaves()) if (other.id !== l.id) destroyTabs(closeLeaf(other.id));
+          focusLeaf(l.id);
+        }),
+    },
+    { id: "pane:toggle-pin", title: "Pin or unpin pane", run: () => onActive((l) => togglePin(l.id)) },
+    { id: "pane:focus-left", title: "Focus pane to the left", run: () => focusLeaf(neighbour("left")) },
+    { id: "pane:focus-right", title: "Focus pane to the right", run: () => focusLeaf(neighbour("right")) },
+    { id: "pane:focus-up", title: "Focus pane above", run: () => focusLeaf(neighbour("up")) },
+    { id: "pane:focus-down", title: "Focus pane below", run: () => focusLeaf(neighbour("down")) },
+    {
+      id: "pane:focus-next",
+      title: "Focus next pane",
+      run: () => {
+        const ls = leaves();
+        const i = ls.findIndex((l) => l.id === activeLeafId());
+        focusLeaf(ls[(i + 1) % ls.length].id);
+      },
+    },
+
+    {
+      id: "tab:new",
+      title: "New tab",
+      run: () => {
+        const { leafId } = navTarget();
+        addTab(leafId, null);
+        focusLeaf(leafId);
+      },
+    },
+    { id: "tab:close", title: "Close tab", run: closeActiveTab },
+    {
+      id: "tab:close-others",
+      title: "Close other tabs in this pane",
+      run: () => onActive((l) => destroyTabs(closeOtherTabs(l.id))),
+    },
+    { id: "tab:next", title: "Next tab", run: () => stepTab(1) },
+    { id: "tab:prev", title: "Previous tab", run: () => stepTab(-1) },
+    { id: "nav:back", title: "Navigate back", run: () => navStep(-1) },
+    { id: "nav:forward", title: "Navigate forward", run: () => navStep(1) },
+
+    { id: "sidebar:toggle-left", title: "Toggle left sidebar (files)", run: () => setLeftOpen((o) => !o) },
+    { id: "sidebar:toggle-right", title: "Toggle right sidebar (outline)", run: () => setRightOpen((o) => !o) },
+    {
+      id: "filetree:focus",
+      title: "Focus file tree",
+      run: () => {
+        setLeftOpen(true);
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(".filetree")?.focus());
+      },
+    },
+    {
+      id: "outline:focus",
+      title: "Focus outline",
+      run: () => {
+        setRightOpen(true);
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(".outline input")?.focus());
+      },
+    },
+
+    { id: "editor:follow-link", title: "Follow link under cursor", run: () => withView((v) => void followLinkAt(v, v.state.selection.main.head, "current")) },
+    { id: "editor:follow-link-tab", title: "Follow link under cursor in a new tab", run: () => withView((v) => void followLinkAt(v, v.state.selection.main.head, "tab")) },
+    { id: "editor:follow-link-split", title: "Follow link under cursor in a split", run: () => withView((v) => void followLinkAt(v, v.state.selection.main.head, "split-right")) },
+    {
+      id: "editor:insert-wikilink",
+      title: "Insert wikilink",
+      run: () =>
+        withView((v) => {
+          const { from, to } = v.state.selection.main;
+          const sel = v.state.sliceDoc(from, to);
+          v.dispatch({ changes: { from, to, insert: `[[${sel}]]` }, selection: { anchor: from + 2 + sel.length } });
+          v.focus();
+          startCompletion(v);
+        }),
+    },
+    {
+      id: "editor:go-to-line",
+      title: "Go to line",
+      run: async () => {
+        const ed = currentEditor();
+        if (!ed) return;
+        const v = await promptModal({ title: "Go to line", value: "", placeholder: `1–${ed.view.state.doc.lines}` });
+        const n = parseInt(v ?? "", 10);
+        if (n > 0) ed.jump({ line: n - 1 });
+        focusActive();
+      },
+    },
+    { id: "fold:toggle", title: "Toggle fold", run: () => withView((v) => toggleFold(v)) },
+    { id: "fold:all", title: "Fold all", run: () => withView((v) => foldAll(v)) },
+    { id: "fold:unfold-all", title: "Unfold all", run: () => withView((v) => unfoldAll(v)) },
+    { id: "view:toggle-source", title: "Toggle source view (live preview ↔ Markdown source)", run: () => toggleMode("source") },
+    { id: "view:toggle-reading", title: "Toggle reading view", run: () => toggleMode("reading") },
+
+    { id: "search:open", title: "Search in all notes", run: () => openSearch(selectionText()) },
+    { id: "backlinks:focus", title: "Show backlinks", run: () => showRight("backlinks") },
+    { id: "graph:focus", title: "Show local graph", run: () => showRight("graph") },
+    { id: "tags:focus", title: "Show tags", run: () => showRight("tags") },
+    { id: "workspace:save", title: "Save workspace as…", run: saveWorkspaceAs },
+    { id: "workspace:load", title: "Load workspace", run: loadWorkspace },
+    { id: "workspace:delete", title: "Delete workspace", run: deleteWorkspace },
+
+    { id: "daily:today", title: "Open today's daily note", run: dailyToday },
+    { id: "daily:prev", title: "Previous daily note", run: () => dailyStep(-1) },
+    { id: "daily:next", title: "Next daily note", run: () => dailyStep(1) },
+    { id: "template:insert", title: "Insert template", run: insertTemplate },
+
+    { id: "theme:toggle", title: "Toggle light and dark theme", run: () => setTheme(theme() === "dark" ? "light" : "dark") },
+    { id: "theme:light", title: "Use light theme", run: () => setTheme("light") },
+    { id: "theme:dark", title: "Use dark theme", run: () => setTheme("dark") },
+
+    { id: "config:reload", title: "Reload configuration, keymap and vimrc", run: () => reloadConfig() },
+    { id: "config:open-config", title: "Edit configuration (.ox/config.toml)", run: () => openConfigFile("config") },
+    { id: "config:open-keymap", title: "Edit hotkeys (.ox/keymap.toml)", run: () => openConfigFile("keymap") },
+    { id: "config:open-vimrc", title: "Edit vimrc", run: () => openConfigFile("vimrc") },
+    {
+      id: "keymap:import-obsidian",
+      title: "Import hotkeys from Obsidian",
+      run: async () => {
+        let force = false;
+        try {
+          const r = await api.importObsidianKeymap(false);
+          notify(`Imported ${r.imported} hotkeys into ${r.path}`);
+        } catch (e) {
+          if (!(e instanceof RpcError && e.code === "exists")) throw e;
+          force = await confirmModal(".ox/keymap.toml exists. Replace it with Obsidian's hotkeys?");
+          if (force) {
+            const r = await api.importObsidianKeymap(true);
+            notify(`Imported ${r.imported} hotkeys into ${r.path}`);
+          }
+        }
+      },
+    },
+    {
+      id: "keymap:show-conflicts",
+      title: "Show hotkey conflicts",
+      run: () => {
+        const c = conflicts();
+        notify(c.length ? c.map((x) => `${x.binding}: ${x.commands.join(", ")}`).join("\n") : "No hotkey conflicts", c.length ? "warn" : "info", 10000);
+      },
+    },
+  );
+}
+
+// The file tree registers how to reveal a path.
+let revealHandler: ((path: string) => void) | null = null;
+export function onReveal(h: (path: string) => void) {
+  revealHandler = h;
+}
+export function revealInTree(path: string) {
+  setLeftOpen(true);
+  revealHandler?.(path);
+}
+
+export { runCommand };

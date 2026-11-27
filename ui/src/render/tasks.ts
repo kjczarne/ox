@@ -1,0 +1,217 @@
+// Rendering task lists: `tasks` blocks, TASK queries and query views share these.
+
+import { api, RpcError } from "../api";
+import { onIndexChange } from "../bus";
+import type { ChildOut, TaskOut, TasksResult } from "../types";
+import { host } from "./host";
+import { parseDateInput } from "./dateinput";
+import { escapeHtml, inlineHtml } from "./inline";
+
+const PRIORITY_ICON: Record<string, string> = { highest: "🔺", high: "⏫", medium: "🔼", low: "🔽", lowest: "⏬" };
+const DATE_FIELDS: [keyof TaskOut, string, string][] = [
+  ["start", "🛫", "start date"],
+  ["scheduled", "⏳", "scheduled date"],
+  ["due", "📅", "due date"],
+  ["created", "➕", "created date"],
+  ["done", "✅", "done date"],
+  ["cancelled", "❌", "cancelled date"],
+];
+
+/** Click handling for rendered links, tags and the like inside `root`. */
+export function wireLinks(root: HTMLElement, from: () => string) {
+  root.addEventListener("click", (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>("a.ox-link, a.ox-tag, [data-open-path]");
+    if (!el || el.classList.contains("external")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const mode = e.ctrlKey || e.metaKey ? "tab" : e.altKey ? "split-right" : "current";
+    if (el.dataset.openPath) host.open(el.dataset.openPath, { line: el.dataset.line ? +el.dataset.line : undefined, mode });
+    else if (el.dataset.tag) host.search(`tag:#${el.dataset.tag}`);
+    else if (el.dataset.link) host.follow(el.dataset.link, from(), { mode });
+    else if (el.dataset.mdLink) host.follow(el.dataset.mdLink, from(), { mode, markdown: true });
+  });
+}
+
+function reportError(e: unknown) {
+  if (e instanceof RpcError && e.code === "conflict") host.notify("That task changed since the list was drawn; try again.", "warn");
+  else host.notify(`Task not updated: ${(e as Error)?.message ?? e}`, "error");
+}
+
+async function postpone(t: TaskOut) {
+  const field = t.due ? "due" : t.scheduled ? "scheduled" : "due";
+  const current = (t as any)[field] as string | null;
+  const v = await host.prompt(`Move the ${field} date (YYYY-MM-DD, tomorrow, +3d, +1w)`, current ? "+1d" : "tomorrow");
+  if (v == null) return;
+  const date = parseDateInput(v, current);
+  if (!date) {
+    host.notify(`Not a date: ${v}`, "warn");
+    return;
+  }
+  await api.tasksSetDate(t.path, t.line, t.raw, field, date).catch(reportError);
+}
+
+async function edit(t: TaskOut) {
+  const indent = /^[\s>]*/.exec(t.raw)![0];
+  const v = await host.prompt("Edit task", t.raw.slice(indent.length));
+  if (v == null || v === t.raw.slice(indent.length)) return;
+  await api.tasksUpdate(t.path, t.line, t.raw, indent + v).catch(reportError);
+}
+
+export function checkbox(status: string, statusType: string, onToggle: () => void): HTMLElement {
+  const cb = document.createElement("span");
+  cb.className = "ox-cb";
+  cb.dataset.status = status;
+  cb.dataset.type = statusType;
+  cb.setAttribute("role", "checkbox");
+  cb.setAttribute("aria-checked", String(statusType === "DONE"));
+  cb.title = statusType === "DONE" ? "Done (click to reopen)" : "Click to complete";
+  if (status !== " " && status !== "x" && status !== "X") cb.textContent = status;
+  cb.addEventListener("mousedown", (e) => e.preventDefault());
+  cb.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onToggle();
+  });
+  return cb;
+}
+
+function childItem(c: ChildOut, path: string): HTMLLIElement {
+  const li = document.createElement("li");
+  li.className = "ox-task-child";
+  if (c.status != null) {
+    li.append(checkbox(c.status, c.status_type ?? "TODO", () => api.tasksToggle(path, c.line, c.raw).catch(reportError)));
+  }
+  const span = document.createElement("span");
+  span.className = "ox-task-text";
+  span.innerHTML = inlineHtml(c.status != null ? c.text.replace(/\s*[[(][\w-]+::[^\])]*[\])]/g, "") : c.text);
+  li.append(span);
+  if (c.children.length) {
+    const ul = document.createElement("ul");
+    for (const k of c.children) ul.append(childItem(k, path));
+    li.append(ul);
+  }
+  return li;
+}
+
+/** One task as a list item, with its checkbox, fields, backlink and buttons. */
+export function taskItem(t: TaskOut, hide: Set<string>, opts: { short?: boolean } = {}): HTMLLIElement {
+  const li = document.createElement("li");
+  li.className = `ox-task status-${t.status_type.toLowerCase()}`;
+  li.append(checkbox(t.status, t.status_type, () => api.tasksToggle(t.path, t.line, t.raw).catch(reportError)));
+  const body = document.createElement("span");
+  body.className = "ox-task-text";
+  let html = inlineHtml(t.description);
+  if (!hide.has("priority") && PRIORITY_ICON[t.priority]) html += ` <span class="ox-task-field" title="${t.priority} priority">${PRIORITY_ICON[t.priority]}</span>`;
+  if (!hide.has("recurrence rule") && t.recurrence) html += ` <span class="ox-task-field">🔁 ${escapeHtml(t.recurrence)}</span>`;
+  for (const [field, icon, name] of DATE_FIELDS) {
+    const v = t[field] as string | null;
+    if (v && !hide.has(name)) html += ` <span class="ox-task-field ox-date-${String(field)}" title="${name}">${icon} ${v}</span>`;
+  }
+  body.innerHTML = html;
+  li.append(body);
+  if (!hide.has("backlink") && !opts.short) {
+    const name = t.path.replace(/^.*\//, "").replace(/\.md$/, "");
+    const back = document.createElement("a");
+    back.className = "ox-task-backlink";
+    back.dataset.openPath = t.path;
+    back.dataset.line = String(t.line);
+    back.textContent = t.heading && t.heading !== name ? `${name} › ${t.heading}` : name;
+    li.append(" ", back);
+  }
+  const tools = document.createElement("span");
+  tools.className = "ox-task-tools";
+  if (!hide.has("edit button")) {
+    const b = document.createElement("button");
+    b.className = "ox-icon-btn";
+    b.title = "Edit task";
+    b.textContent = "✎";
+    b.onclick = (e) => {
+      e.stopPropagation();
+      void edit(t);
+    };
+    tools.append(b);
+  }
+  if (!hide.has("postpone button") && t.status_type !== "DONE" && t.status_type !== "CANCELLED") {
+    const b = document.createElement("button");
+    b.className = "ox-icon-btn";
+    b.title = "Postpone";
+    b.textContent = "⏩";
+    b.onclick = (e) => {
+      e.stopPropagation();
+      void postpone(t);
+    };
+    tools.append(b);
+  }
+  li.append(tools);
+  if (t.children.length) {
+    const ul = document.createElement("ul");
+    for (const c of t.children) ul.append(childItem(c, t.path));
+    li.append(ul);
+  }
+  return li;
+}
+
+export function errorBox(errors: string[], title = "Query error"): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "ox-query-error";
+  box.innerHTML = `<strong>${escapeHtml(title)}</strong>` + errors.map((e) => `<div>${escapeHtml(e)}</div>`).join("");
+  return box;
+}
+
+export function drawTasks(el: HTMLElement, r: TasksResult) {
+  el.replaceChildren();
+  if (r.errors.length) {
+    el.append(errorBox(r.errors, "Tasks query error"));
+    return;
+  }
+  const hide = new Set(r.hide);
+  if (r.explain) {
+    const pre = document.createElement("pre");
+    pre.className = "ox-query-explain";
+    pre.textContent = r.explain;
+    el.append(pre);
+  }
+  for (const g of r.groups) {
+    g.names.forEach((n, i) => {
+      if (!n) return;
+      const h = document.createElement(i === 0 ? "h4" : "h5");
+      h.className = "ox-group";
+      h.innerHTML = inlineHtml(n);
+      el.append(h);
+    });
+    const ul = document.createElement("ul");
+    ul.className = "ox-task-list";
+    for (const t of g.tasks) ul.append(taskItem(t, hide, { short: r.short }));
+    el.append(ul);
+  }
+  if (!hide.has("task count")) {
+    const c = document.createElement("div");
+    c.className = "ox-query-count";
+    c.textContent = `${r.total} task${r.total === 1 ? "" : "s"}`;
+    el.append(c);
+  }
+}
+
+/** A live `tasks` block: re-runs when the index changes. Returns a disposer. */
+export function renderTasksBlock(el: HTMLElement, source: string, path: string): () => void {
+  el.classList.add("ox-tasks-block");
+  let seq = 0;
+  let disposed = false;
+  wireLinks(el, () => path);
+  const run = async () => {
+    const my = ++seq;
+    try {
+      const r = await api.tasksQuery(source, path || null);
+      if (!disposed && my === seq) drawTasks(el, r);
+    } catch (e) {
+      if (!disposed) el.replaceChildren(errorBox([(e as Error).message]));
+    }
+  };
+  el.textContent = "Loading tasks…";
+  void run();
+  const off = onIndexChange(run);
+  return () => {
+    disposed = true;
+    off();
+  };
+}

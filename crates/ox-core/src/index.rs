@@ -1,0 +1,446 @@
+//! In-memory index of the vault: every file, parsed note metadata, and name lookup for link
+//! resolution. It is always rebuildable from the files.
+
+use crate::parse::{self, ParsedNote};
+use nucleo_matcher::Utf32String;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum FileKind {
+    Markdown,
+    Html,
+    Image,
+    Pdf,
+    Other,
+}
+
+impl FileKind {
+    pub fn from_path(path: &str) -> Self {
+        let ext = path
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        match ext.as_str() {
+            "md" | "markdown" => FileKind::Markdown,
+            "html" | "htm" => FileKind::Html,
+            "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "avif" | "ico" => {
+                FileKind::Image
+            }
+            "pdf" => FileKind::Pdf,
+            _ => FileKind::Other,
+        }
+    }
+
+    pub fn is_note(self) -> bool {
+        matches!(self, FileKind::Markdown | FileKind::Html)
+    }
+}
+
+pub struct FileEntry {
+    pub path: String,
+    pub kind: FileKind,
+    pub size: u64,
+    pub mtime_ms: i64,
+    /// Content hash (notes only).
+    pub hash: Option<String>,
+    pub note: Option<Arc<ParsedNote>>,
+    pub(crate) name_u32: Utf32String,
+    pub(crate) path_u32: Utf32String,
+    pub(crate) alias_u32: Vec<Utf32String>,
+    pub(crate) heading_u32: Vec<Utf32String>,
+}
+
+impl FileEntry {
+    pub fn new(
+        path: String,
+        size: u64,
+        mtime_ms: i64,
+        hash: Option<String>,
+        note: Option<ParsedNote>,
+    ) -> Self {
+        Self::with_note(path, size, mtime_ms, hash, note.map(Arc::new))
+    }
+
+    pub fn with_note(
+        path: String,
+        size: u64,
+        mtime_ms: i64,
+        hash: Option<String>,
+        note: Option<Arc<ParsedNote>>,
+    ) -> Self {
+        let kind = FileKind::from_path(&path);
+        let name = link_name(&path).to_string();
+        let path_no_ext = path.strip_suffix(".md").unwrap_or(&path);
+        let alias_u32 = note
+            .as_ref()
+            .map(|n| {
+                n.aliases
+                    .iter()
+                    .map(|a| Utf32String::from(a.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let heading_u32 = note
+            .as_ref()
+            .map(|n| {
+                n.headings
+                    .iter()
+                    .map(|h| Utf32String::from(h.text.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        FileEntry {
+            name_u32: Utf32String::from(name.as_str()),
+            path_u32: Utf32String::from(path_no_ext),
+            path,
+            kind,
+            size,
+            mtime_ms,
+            hash,
+            note,
+            alias_u32,
+            heading_u32,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        link_name(&self.path)
+    }
+
+    /// The same entry at another path.
+    pub fn moved_to(self, path: String) -> Self {
+        Self::with_note(path, self.size, self.mtime_ms, self.hash, self.note)
+    }
+}
+
+/// The name a wikilink uses for a file: the basename, without `.md` for Markdown notes.
+pub fn link_name(path: &str) -> &str {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    base.strip_suffix(".md").unwrap_or(base)
+}
+
+pub fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map(|(p, _)| p).unwrap_or("")
+}
+
+/// Join a relative path onto a folder, resolving `.` and `..`. Returns None if it escapes the root.
+pub fn join_normalize(dir: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = if rel.starts_with('/') {
+        vec![]
+    } else {
+        dir.split('/').filter(|s| !s.is_empty()).collect()
+    };
+    for seg in rel.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+pub fn hash_bytes(bytes: &[u8]) -> String {
+    format!("{:016x}", xxhash_rust::xxh3::xxh3_64(bytes))
+}
+
+pub fn parse_file(path: &str, text: &str) -> Option<ParsedNote> {
+    match FileKind::from_path(path) {
+        FileKind::Markdown => Some(parse::parse_markdown(text)),
+        FileKind::Html => Some(parse::parse_html(text)),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+pub struct Index {
+    pub files: BTreeMap<String, FileEntry>,
+    pub folders: BTreeSet<String>,
+    /// Lowercase link name → paths with that name.
+    names: HashMap<String, Vec<String>>,
+    /// Lowercase path → path, for case-insensitive exact matches.
+    lower_paths: HashMap<String, String>,
+    /// Bumped on every change, so derived data (the link graph) knows when to rebuild.
+    pub version: u64,
+}
+
+impl Index {
+    pub fn insert(&mut self, entry: FileEntry) {
+        self.version += 1;
+        let path = entry.path.clone();
+        if self.files.contains_key(&path) {
+            self.remove(&path);
+        }
+        let mut dir = parent(&path);
+        while !dir.is_empty() {
+            if !self.folders.insert(dir.to_string()) {
+                break;
+            }
+            dir = parent(dir);
+        }
+        self.names
+            .entry(link_name(&path).to_lowercase())
+            .or_default()
+            .push(path.clone());
+        self.lower_paths.insert(path.to_lowercase(), path.clone());
+        self.files.insert(path, entry);
+    }
+
+    pub fn remove(&mut self, path: &str) -> Option<FileEntry> {
+        let entry = self.files.remove(path)?;
+        self.version += 1;
+        let key = link_name(path).to_lowercase();
+        if let Some(v) = self.names.get_mut(&key) {
+            v.retain(|p| p != path);
+            if v.is_empty() {
+                self.names.remove(&key);
+            }
+        }
+        self.lower_paths.remove(&path.to_lowercase());
+        Some(entry)
+    }
+
+    pub fn add_folder(&mut self, path: &str) {
+        let mut dir = path;
+        while !dir.is_empty() {
+            if !self.folders.insert(dir.to_string()) {
+                break;
+            }
+            dir = parent(dir);
+        }
+    }
+
+    /// Remove a folder and everything indexed under it.
+    pub fn remove_folder(&mut self, path: &str) -> Vec<String> {
+        let prefix = format!("{path}/");
+        let files: Vec<String> = self
+            .files
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for f in &files {
+            self.remove(f);
+        }
+        self.folders
+            .retain(|f| f != path && !f.starts_with(&prefix));
+        files
+    }
+
+    pub fn files_under<'a>(&'a self, folder: &str) -> impl Iterator<Item = &'a FileEntry> + 'a {
+        let prefix = format!("{folder}/");
+        self.files
+            .range(prefix.clone()..)
+            .take_while(move |(k, _)| k.starts_with(&prefix))
+            .map(|(_, v)| v)
+    }
+
+    pub fn get(&self, path: &str) -> Option<&FileEntry> {
+        self.files.get(path)
+    }
+
+    pub fn paths_named(&self, name: &str) -> &[String] {
+        self.names
+            .get(&name.to_lowercase())
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    fn choose<'a>(
+        &self,
+        cands: impl IntoIterator<Item = &'a String>,
+        from: &str,
+    ) -> Option<String> {
+        let dir = parent(from);
+        cands
+            .into_iter()
+            .min_by_key(|p| (parent(p) != dir, p.len(), p.as_str()))
+            .cloned()
+    }
+
+    fn exact(&self, p: &str) -> Option<String> {
+        if self.files.contains_key(p) {
+            return Some(p.to_string());
+        }
+        let md = format!("{p}.md");
+        if self.files.contains_key(&md) {
+            return Some(md);
+        }
+        self.lower_paths
+            .get(&p.to_lowercase())
+            .or_else(|| self.lower_paths.get(&md.to_lowercase()))
+            .cloned()
+    }
+
+    /// Resolve a link target written in note `from`, Obsidian style: exact vault path, then path
+    /// relative to the note, then by name (closest folder, then shortest path).
+    pub fn resolve(&self, target: &str, from: &str) -> Option<String> {
+        let t = target.trim();
+        if t.is_empty() {
+            return self.files.contains_key(from).then(|| from.to_string());
+        }
+        let abs = t.trim_start_matches('/');
+        if let Some(p) = join_normalize("", abs).and_then(|p| self.exact(&p)) {
+            return Some(p);
+        }
+        if !t.starts_with('/')
+            && let Some(p) = join_normalize(parent(from), t).and_then(|p| self.exact(&p))
+        {
+            return Some(p);
+        }
+        let lower = abs.to_lowercase();
+        let base = lower.rsplit('/').next().unwrap_or(&lower);
+        let base_no_md = base.strip_suffix(".md").unwrap_or(base);
+        let has_dir = lower.contains('/');
+        let suffix_ok = |p: &String| -> bool {
+            if !has_dir {
+                return true;
+            }
+            let pl = p.to_lowercase();
+            let pl_no = pl.strip_suffix(".md").unwrap_or(&pl);
+            let want = lower.strip_suffix(".md").unwrap_or(&lower);
+            pl_no == want || pl_no.ends_with(&format!("/{want}"))
+        };
+        let mut found: Vec<&String> = Vec::new();
+        for key in [base_no_md.to_string(), format!("{base_no_md}.md")] {
+            if let Some(v) = self.names.get(&key) {
+                found.extend(v.iter().filter(|p| suffix_ok(p)));
+            }
+        }
+        // Prefer Markdown notes over other files with the same name.
+        let md: Vec<&String> = found
+            .iter()
+            .copied()
+            .filter(|p| p.ends_with(".md"))
+            .collect();
+        if !md.is_empty() && !base.contains('.') {
+            return self.choose(md, from);
+        }
+        if let Some(p) = self.choose(found, from) {
+            return Some(p);
+        }
+        // `[[report]]` may name `report.html` when there is no `report.md`.
+        if !base.contains('.')
+            && let Some(v) = self.names.get(&format!("{base}.html"))
+        {
+            return self.choose(v.iter().filter(|p| suffix_ok(p)), from);
+        }
+        None
+    }
+
+    /// The shortest wikilink target that resolves to `path` from note `from`.
+    pub fn link_text(&self, path: &str, from: &str) -> String {
+        let name = link_name(path);
+        if self.resolve(name, from).as_deref() == Some(path) {
+            return name.to_string();
+        }
+        path.strip_suffix(".md").unwrap_or(path).to_string()
+    }
+
+    pub fn note_count(&self) -> usize {
+        self.files.values().filter(|f| f.kind.is_note()).count()
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_index(paths: &[&str]) -> Index {
+    let mut idx = Index::default();
+    for p in paths {
+        idx.insert(FileEntry::new(p.to_string(), 0, 0, None, parse_file(p, "")));
+    }
+    idx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolution() {
+        let idx = test_index(&[
+            "Daily/2026-11-26.md",
+            "a/Note.md",
+            "b/Note.md",
+            "Note.md",
+            "x/Only.md",
+            "img/pic.png",
+            "r/report.html",
+            "a/sub/Deep.md",
+            "a/Dup.md",
+            "c/Dup.md",
+        ]);
+        assert_eq!(
+            idx.resolve("2026-11-26", "x/Only.md").as_deref(),
+            Some("Daily/2026-11-26.md")
+        );
+        // Like Obsidian: a vault-root path wins, then the note's own folder, then the shortest path.
+        assert_eq!(
+            idx.resolve("Note", "a/Other.md").as_deref(),
+            Some("Note.md")
+        );
+        assert_eq!(
+            idx.resolve("Dup", "a/Other.md").as_deref(),
+            Some("a/Dup.md")
+        );
+        assert_eq!(
+            idx.resolve("Dup", "c/x/Other.md").as_deref(),
+            Some("a/Dup.md")
+        );
+        assert_eq!(idx.resolve("Note", "x/Only.md").as_deref(), Some("Note.md"));
+        assert_eq!(
+            idx.resolve("b/Note", "x/Only.md").as_deref(),
+            Some("b/Note.md")
+        );
+        assert_eq!(idx.resolve("note", "x/Only.md").as_deref(), Some("Note.md"));
+        assert_eq!(
+            idx.resolve("sub/Deep", "x/Only.md").as_deref(),
+            Some("a/sub/Deep.md")
+        );
+        assert_eq!(
+            idx.resolve("../Note.md", "a/Other.md").as_deref(),
+            Some("Note.md")
+        );
+        assert_eq!(
+            idx.resolve("pic.png", "Note.md").as_deref(),
+            Some("img/pic.png")
+        );
+        assert_eq!(
+            idx.resolve("report.html", "Note.md").as_deref(),
+            Some("r/report.html")
+        );
+        assert_eq!(
+            idx.resolve("report", "Note.md").as_deref(),
+            Some("r/report.html")
+        );
+        assert_eq!(
+            idx.resolve("Only.md", "Note.md").as_deref(),
+            Some("x/Only.md")
+        );
+        assert_eq!(idx.resolve("", "Note.md").as_deref(), Some("Note.md"));
+        assert_eq!(idx.resolve("Missing", "Note.md"), None);
+    }
+
+    #[test]
+    fn link_texts() {
+        let idx = test_index(&["a/Note.md", "b/Note.md", "x/Only.md"]);
+        assert_eq!(idx.link_text("x/Only.md", "a/Note.md"), "Only");
+        assert_eq!(idx.link_text("b/Note.md", "x/Only.md"), "b/Note");
+        assert_eq!(idx.link_text("a/Note.md", "a/X.md"), "Note");
+    }
+
+    #[test]
+    fn folders() {
+        let mut idx = test_index(&["a/b/c.md", "a/d.md", "e.md"]);
+        assert!(idx.folders.contains("a") && idx.folders.contains("a/b"));
+        let removed = idx.remove_folder("a");
+        assert_eq!(removed.len(), 2);
+        assert_eq!(idx.files.len(), 1);
+        assert!(idx.folders.is_empty());
+        assert_eq!(idx.resolve("c", "e.md"), None);
+    }
+}

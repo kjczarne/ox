@@ -1,0 +1,1273 @@
+//! The vault: a folder of notes and the single save path for the editor, the CLI and agents.
+
+use crate::config::{self, Config};
+use crate::daily;
+use crate::graph::{self, LinkGraph};
+use crate::index::{FileEntry, FileKind, Index, hash_bytes, link_name, parent, parse_file};
+use crate::links;
+use crate::search::{self, SearchIndex};
+use crate::template;
+use chrono::{Local, NaiveDate};
+use parking_lot::{Mutex, RwLock};
+use rayon::prelude::*;
+use serde::Serialize;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Instant, UNIX_EPOCH};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("already exists: {0}")]
+    Exists(String),
+    #[error("{path} changed on disk since it was opened")]
+    Conflict { path: String, disk_hash: String },
+    #[error("{0} is not a UTF-8 text file")]
+    NotText(String),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+impl Error {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::Invalid(_) => "invalid",
+            Error::NotFound(_) => "not_found",
+            Error::Exists(_) => "exists",
+            Error::Conflict { .. } => "conflict",
+            Error::NotText(_) => "not_text",
+            Error::Io(_) => "io",
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Change {
+    Created,
+    Modified,
+    Removed,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    /// Written through this core (editor, CLI, agent).
+    Ox,
+    /// Written by something else (Git, Syncthing, another editor).
+    External,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    File {
+        path: String,
+        change: Change,
+        hash: Option<String>,
+        origin: Origin,
+    },
+    Renamed {
+        moves: Vec<(String, String)>,
+    },
+    /// Folders appeared or disappeared.
+    Tree,
+    /// A configuration file changed: "config", "keymap" or "vimrc".
+    Config {
+        file: &'static str,
+    },
+}
+
+#[derive(Serialize, Debug)]
+pub struct ReadResult {
+    pub path: String,
+    pub content: String,
+    pub hash: String,
+    pub kind: FileKind,
+}
+
+#[derive(Serialize, Debug)]
+pub struct WriteResult {
+    pub path: String,
+    pub hash: String,
+    /// False when the file already had exactly this content.
+    pub written: bool,
+    pub created: bool,
+}
+
+#[derive(Serialize, Debug, Default)]
+pub struct RenameResult {
+    pub moves: Vec<(String, String)>,
+    /// Notes whose links were rewritten (new paths).
+    pub updated: Vec<String>,
+    /// Notes that changed on disk mid-rename and were left alone.
+    pub skipped: Vec<String>,
+}
+
+type Listener = Box<dyn Fn(&Event) + Send + Sync>;
+
+pub struct Vault {
+    root: PathBuf,
+    index: RwLock<Index>,
+    config: RwLock<Config>,
+    config_warnings: RwLock<Vec<String>>,
+    listeners: RwLock<Vec<Listener>>,
+    /// Serialises writes, renames and watcher updates.
+    op_lock: Mutex<()>,
+    pub scan_ms: u64,
+    search: Mutex<SearchState>,
+    /// Notes changed since the full-text index last saw them.
+    search_dirty: Mutex<HashSet<String>>,
+    search_started: std::sync::atomic::AtomicBool,
+    graph: Mutex<Option<(u64, Arc<LinkGraph>)>>,
+}
+
+#[derive(Default)]
+struct SearchState {
+    index: Option<SearchIndex>,
+    ready: bool,
+    error: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct SearchResult {
+    pub hits: Vec<search::Hit>,
+    pub total: usize,
+    /// Whether the full-text index answered (otherwise the files were scanned).
+    pub indexed: bool,
+}
+
+pub fn is_hidden(rel: &str) -> bool {
+    rel.split('/').any(|s| s.starts_with('.'))
+}
+
+fn mtime_ms(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn load_entry(rel: &str, abs: &Path) -> Option<FileEntry> {
+    let meta = fs::metadata(abs).ok()?;
+    if FileKind::from_path(rel).is_note() {
+        let bytes = fs::read(abs).ok()?;
+        let hash = hash_bytes(&bytes);
+        let text = String::from_utf8_lossy(&bytes);
+        Some(FileEntry::new(
+            rel.to_string(),
+            meta.len(),
+            mtime_ms(&meta),
+            Some(hash),
+            parse_file(rel, &text),
+        ))
+    } else {
+        Some(FileEntry::new(
+            rel.to_string(),
+            meta.len(),
+            mtime_ms(&meta),
+            None,
+            None,
+        ))
+    }
+}
+
+fn rel_of(root: &Path, abs: &Path) -> Option<String> {
+    let rel = abs.strip_prefix(root).ok()?;
+    let s = rel.to_str()?;
+    if s.is_empty() {
+        return None;
+    }
+    Some(if std::path::MAIN_SEPARATOR == '/' {
+        s.to_string()
+    } else {
+        s.replace(std::path::MAIN_SEPARATOR, "/")
+    })
+}
+
+/// Walk a folder, skipping hidden entries. Returns (folders, files) as vault-relative paths.
+fn walk(root: &Path, start: &Path) -> (Vec<String>, Vec<(String, PathBuf)>) {
+    let mut folders = Vec::new();
+    let mut files = Vec::new();
+    let walker = walkdir::WalkDir::new(start)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+    for entry in walker.flatten() {
+        let Some(rel) = rel_of(root, entry.path()) else {
+            continue;
+        };
+        if is_hidden(&rel) {
+            continue;
+        }
+        if entry.file_type().is_dir() {
+            folders.push(rel);
+        } else if entry.file_type().is_file() {
+            files.push((rel, entry.path().to_path_buf()));
+        }
+    }
+    (folders, files)
+}
+
+fn atomic_write(abs: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = abs
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no parent folder"))?;
+    fs::create_dir_all(dir)?;
+    let name = abs.file_name().and_then(|n| n.to_str()).unwrap_or("note");
+    let tmp = dir.join(format!(".{name}.ox-{}.tmp", std::process::id()));
+    let result = (|| {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        if let Ok(meta) = fs::metadata(abs) {
+            let _ = fs::set_permissions(&tmp, meta.permissions());
+        }
+        fs::rename(&tmp, abs)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+impl Vault {
+    /// Open a vault and build its index.
+    pub fn open(root: impl AsRef<Path>) -> Result<Arc<Vault>> {
+        let root = fs::canonicalize(root.as_ref())
+            .map_err(|e| Error::Invalid(format!("{}: {e}", root.as_ref().display())))?;
+        if !root.is_dir() {
+            return Err(Error::Invalid(format!(
+                "{} is not a folder",
+                root.display()
+            )));
+        }
+        let started = Instant::now();
+        let (config, warnings) = config::load(&root);
+        let (folders, files) = walk(&root, &root);
+        let entries: Vec<FileEntry> = files
+            .par_iter()
+            .filter_map(|(rel, abs)| load_entry(rel, abs))
+            .collect();
+        let mut index = Index::default();
+        for f in &folders {
+            index.add_folder(f);
+        }
+        for e in entries {
+            index.insert(e);
+        }
+        Ok(Arc::new(Vault {
+            root,
+            index: RwLock::new(index),
+            config: RwLock::new(config),
+            config_warnings: RwLock::new(warnings),
+            listeners: RwLock::new(Vec::new()),
+            op_lock: Mutex::new(()),
+            scan_ms: started.elapsed().as_millis() as u64,
+            search: Mutex::new(SearchState::default()),
+            search_dirty: Mutex::new(HashSet::new()),
+            search_started: std::sync::atomic::AtomicBool::new(false),
+            graph: Mutex::new(None),
+        }))
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn name(&self) -> String {
+        self.root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    pub fn index(&self) -> parking_lot::RwLockReadGuard<'_, Index> {
+        self.index.read()
+    }
+
+    pub fn config(&self) -> Config {
+        self.config.read().clone()
+    }
+
+    pub fn config_warnings(&self) -> Vec<String> {
+        self.config_warnings.read().clone()
+    }
+
+    pub fn reload_config(&self) {
+        let (c, w) = config::load(&self.root);
+        *self.config.write() = c;
+        *self.config_warnings.write() = w;
+    }
+
+    pub fn subscribe(&self, f: impl Fn(&Event) + Send + Sync + 'static) {
+        self.listeners.write().push(Box::new(f));
+    }
+
+    fn emit(&self, e: Event) {
+        match &e {
+            Event::File { path, .. } => {
+                self.search_dirty.lock().insert(path.clone());
+            }
+            Event::Renamed { moves } => {
+                let mut d = self.search_dirty.lock();
+                for (a, b) in moves {
+                    d.insert(a.clone());
+                    d.insert(b.clone());
+                }
+            }
+            _ => {}
+        }
+        for l in self.listeners.read().iter() {
+            l(&e);
+        }
+        if matches!(e, Event::File { .. } | Event::Renamed { .. }) {
+            self.flush_search();
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Full-text index (.ox/index.sqlite)
+
+    pub fn search_index_path(&self) -> PathBuf {
+        self.root.join(".ox/index.sqlite")
+    }
+
+    fn note_hashes(&self) -> Vec<(String, String)> {
+        self.index
+            .read()
+            .files
+            .values()
+            .filter(|e| e.kind.is_note())
+            .filter_map(|e| e.hash.clone().map(|h| (e.path.clone(), h)))
+            .collect()
+    }
+
+    fn build_search(&self, st: &mut SearchState) {
+        let started = Instant::now();
+        let notes = self.note_hashes();
+        let read = |p: &str| fs::read_to_string(self.root.join(p)).ok();
+        let attempt = || -> rusqlite::Result<(SearchIndex, usize)> {
+            let mut idx = SearchIndex::open(&self.search_index_path())?;
+            let n = idx.sync(&notes, read)?;
+            Ok((idx, n))
+        };
+        // A damaged index is a cache: delete it and build a new one.
+        let result = attempt().or_else(|e| {
+            eprintln!("ox: rebuilding the full-text index ({e})");
+            self.remove_search_files();
+            attempt()
+        });
+        match result {
+            Ok((idx, n)) => {
+                if n > 0 {
+                    eprintln!(
+                        "ox: full-text index: {n} notes updated in {} ms",
+                        started.elapsed().as_millis()
+                    );
+                }
+                st.index = Some(idx);
+                st.ready = true;
+                st.error = None;
+            }
+            Err(e) => st.error = Some(format!("full-text index unavailable: {e}")),
+        }
+    }
+
+    fn remove_search_files(&self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = fs::remove_file(format!("{}{suffix}", self.search_index_path().display()));
+        }
+    }
+
+    /// Build or refresh the full-text index in the background.
+    pub fn start_search(self: &Arc<Self>) {
+        if self
+            .search_started
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let v = self.clone();
+        std::thread::spawn(move || {
+            {
+                let mut st = v.search.lock();
+                v.build_search(&mut st);
+            }
+            v.flush_search();
+        });
+    }
+
+    /// Build the full-text index now (for one-shot CLI commands).
+    pub fn ensure_search(&self) {
+        self.search_started
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut st = self.search.lock();
+        if !st.ready {
+            self.build_search(&mut st);
+        }
+    }
+
+    /// Delete and rebuild the full-text index.
+    pub fn rebuild_search(&self) -> Result<()> {
+        let mut st = self.search.lock();
+        st.index = None;
+        st.ready = false;
+        self.remove_search_files();
+        self.build_search(&mut st);
+        Ok(())
+    }
+
+    pub fn search_status(&self) -> (bool, usize, Option<String>) {
+        match self.search.try_lock() {
+            Some(st) => (
+                st.ready,
+                st.index.as_ref().map(|i| i.count()).unwrap_or(0),
+                st.error.clone(),
+            ),
+            None => (false, 0, None),
+        }
+    }
+
+    /// Apply pending note changes to the full-text index (skipped while it is being built).
+    fn flush_search(&self) {
+        let Some(mut st) = self.search.try_lock() else {
+            return;
+        };
+        if !st.ready {
+            return;
+        }
+        let dirty: Vec<String> = self.search_dirty.lock().drain().collect();
+        let Some(idx) = st.index.as_mut() else { return };
+        for path in dirty {
+            let hash = self
+                .index
+                .read()
+                .get(&path)
+                .filter(|e| e.kind.is_note())
+                .and_then(|e| e.hash.clone());
+            let r = match hash {
+                Some(h) => match fs::read_to_string(self.root.join(&path)) {
+                    Ok(text) => idx.update(&path, &h, &text),
+                    Err(_) => idx.remove(&path),
+                },
+                None => idx.remove(&path),
+            };
+            if let Err(e) = r {
+                eprintln!("ox: full-text index update failed for {path}: {e}");
+            }
+        }
+    }
+
+    /// Notes matching the query. Text terms match anywhere in a word (as in Obsidian), so the
+    /// notes are scanned; the full-text index, when ready, orders the results by relevance.
+    fn matching_notes(&self, p: &search::Parsed, max_lines: usize) -> (Vec<search::Hit>, bool) {
+        let cands = search::scan_candidates(&self.index.read(), p);
+        let mut hits = search::collect_hits(&self.root, &cands, p, usize::MAX, max_lines);
+        let mut ranked = false;
+        if let Some(expr) = search::fts_expr(p)
+            && let Some(st) = self.search.try_lock()
+            && let (true, Some(idx)) = (st.ready, st.index.as_ref())
+        {
+            match idx.matching(&expr, 10_000) {
+                Ok(order) => {
+                    let pos: HashMap<&str, usize> = order
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (p.as_str(), i))
+                        .collect();
+                    hits.sort_by_key(|h| pos.get(h.path.as_str()).copied().unwrap_or(usize::MAX));
+                    ranked = true;
+                }
+                Err(e) => eprintln!("ox: full-text index query failed: {e}"),
+            }
+        }
+        (hits, ranked)
+    }
+
+    /// Full-text search with filters (`tag:`, `path:`, `file:`, `kind:`, `field=value`).
+    pub fn search(&self, q: &str, limit: usize) -> SearchResult {
+        let p = search::parse_query(q);
+        if p == search::Parsed::default() {
+            return SearchResult {
+                hits: vec![],
+                total: 0,
+                indexed: false,
+            };
+        }
+        let (mut hits, indexed) = self.matching_notes(&p, 20);
+        let total = hits.len();
+        hits.truncate(limit);
+        SearchResult {
+            hits,
+            total,
+            indexed,
+        }
+    }
+
+    /// Replace text in every note the query matches. With `dry_run`, only count.
+    pub fn search_replace(
+        &self,
+        q: &str,
+        find: &str,
+        replacement: &str,
+        is_regex: bool,
+        case_sensitive: bool,
+        dry_run: bool,
+    ) -> Result<Vec<(String, usize)>> {
+        let p = search::parse_query(q);
+        if p == search::Parsed::default() {
+            return Err(Error::Invalid(
+                "search for something first; replace works on the search results".into(),
+            ));
+        }
+        let (hits, _) = self.matching_notes(&p, 0);
+        let mut out = Vec::new();
+        for h in hits {
+            let r = self.read(&h.path)?;
+            let (text, n) =
+                search::replace_all(&r.content, find, replacement, is_regex, case_sensitive)
+                    .map_err(Error::Invalid)?;
+            if n == 0 {
+                continue;
+            }
+            if !dry_run {
+                self.write(&h.path, &text, Some(&r.hash), false)?;
+            }
+            out.push((h.path, n));
+        }
+        Ok(out)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Link graph
+
+    pub fn link_graph(&self) -> Arc<LinkGraph> {
+        let version = self.index.read().version;
+        let mut g = self.graph.lock();
+        if let Some((v, graph)) = g.as_ref()
+            && *v == version
+        {
+            return graph.clone();
+        }
+        let graph = Arc::new(graph::build(&self.index.read()));
+        *g = Some((version, graph.clone()));
+        graph
+    }
+
+    /// The date a note stands for: its daily-note date, else its frontmatter `date`.
+    pub fn note_date(&self, path: &str) -> Option<NaiveDate> {
+        if let Some(d) = daily::date_of(&self.config().daily, path) {
+            return Some(d);
+        }
+        let idx = self.index.read();
+        let fm = idx.get(path)?.note.as_ref()?.frontmatter.as_ref()?;
+        let s = fm.get("date")?.as_str()?;
+        NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok()
+    }
+
+    /// Replace one line of a note, checking it still reads `expect` (searching nearby lines if
+    /// the note shifted). `f` returns the replacement lines.
+    pub fn edit_line(
+        &self,
+        rel: &str,
+        line: u32,
+        expect: &str,
+        f: impl FnOnce(&str) -> Vec<String>,
+    ) -> Result<WriteResult> {
+        let r = self.read(rel)?;
+        let crlf = r.content.contains("\r\n");
+        let mut lines: Vec<String> = r
+            .content
+            .split('\n')
+            .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+            .collect();
+        let expect = expect.trim_end_matches(['\r', '\n']);
+        let at = line as usize;
+        let idx = if lines.get(at).map(String::as_str) == Some(expect) {
+            Some(at)
+        } else {
+            (1..=50usize)
+                .flat_map(|d| [at.checked_sub(d), Some(at + d)])
+                .flatten()
+                .find(|&i| lines.get(i).map(String::as_str) == Some(expect))
+        };
+        let Some(idx) = idx else {
+            return Err(Error::Conflict {
+                path: rel.to_string(),
+                disk_hash: r.hash,
+            });
+        };
+        let replacement = f(expect);
+        lines.splice(idx..=idx, replacement);
+        let text = lines.join(if crlf { "\r\n" } else { "\n" });
+        self.write(rel, &text, Some(&r.hash), false)
+    }
+
+    /// Validate a vault-relative path and return its absolute form. Hidden paths are refused,
+    /// except Ox's own configuration when `config` is true.
+    pub fn check(&self, rel: &str, config: bool) -> Result<PathBuf> {
+        let bad = |why: &str| Err(Error::Invalid(format!("invalid path {rel:?}: {why}")));
+        if rel.is_empty()
+            || rel.contains('\0')
+            || rel.contains('\\')
+            || rel.starts_with('/')
+            || rel.ends_with('/')
+        {
+            return bad("must be a relative path inside the vault");
+        }
+        if rel
+            .split('/')
+            .any(|s| s.is_empty() || s == "." || s == "..")
+        {
+            return bad("empty, '.' or '..' segment");
+        }
+        if is_hidden(rel) && !(config && (rel.starts_with(".ox/") || rel == ".obsidian.vimrc")) {
+            return bad("hidden files are not part of the vault");
+        }
+        Ok(self.root.join(rel))
+    }
+
+    pub fn read(&self, rel: &str) -> Result<ReadResult> {
+        let abs = self.check(rel, true)?;
+        let bytes = fs::read(&abs).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::NotFound(rel.to_string()),
+            _ => Error::Io(e),
+        })?;
+        let hash = hash_bytes(&bytes);
+        let content = String::from_utf8(bytes).map_err(|_| Error::NotText(rel.to_string()))?;
+        Ok(ReadResult {
+            path: rel.to_string(),
+            content,
+            hash,
+            kind: FileKind::from_path(rel),
+        })
+    }
+
+    pub fn read_bytes(&self, rel: &str) -> Result<Vec<u8>> {
+        let abs = self.check(rel, false)?;
+        fs::read(&abs).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::NotFound(rel.to_string()),
+            _ => Error::Io(e),
+        })
+    }
+
+    fn reindex_text(&self, rel: &str, abs: &Path, text: &str, hash: String) {
+        let meta = fs::metadata(abs).ok();
+        let entry = FileEntry::new(
+            rel.to_string(),
+            meta.as_ref().map(|m| m.len()).unwrap_or(text.len() as u64),
+            meta.as_ref().map(mtime_ms).unwrap_or(0),
+            Some(hash),
+            parse_file(rel, text),
+        );
+        self.index.write().insert(entry);
+    }
+
+    /// Write a note. With `base_hash`, refuse (unless `force`) if the file changed on disk since
+    /// that version was read. Writing identical content leaves the file untouched.
+    pub fn write(
+        &self,
+        rel: &str,
+        content: &str,
+        base_hash: Option<&str>,
+        force: bool,
+    ) -> Result<WriteResult> {
+        let abs = self.check(rel, true)?;
+        let _g = self.op_lock.lock();
+        let existing = match fs::read(&abs) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(b) = &existing {
+            let disk_hash = hash_bytes(b);
+            if let Some(base) = base_hash
+                && base != disk_hash
+                && !force
+                && b != content.as_bytes()
+            {
+                return Err(Error::Conflict {
+                    path: rel.to_string(),
+                    disk_hash,
+                });
+            }
+            if b == content.as_bytes() {
+                return Ok(WriteResult {
+                    path: rel.to_string(),
+                    hash: disk_hash,
+                    written: false,
+                    created: false,
+                });
+            }
+        }
+        let new_folder =
+            !parent(rel).is_empty() && !self.index.read().folders.contains(parent(rel));
+        atomic_write(&abs, content.as_bytes())?;
+        let hash = hash_bytes(content.as_bytes());
+        let created = existing.is_none();
+        if !is_hidden(rel) {
+            self.reindex_text(rel, &abs, content, hash.clone());
+            let change = if created {
+                Change::Created
+            } else {
+                Change::Modified
+            };
+            self.emit(Event::File {
+                path: rel.to_string(),
+                change,
+                hash: Some(hash.clone()),
+                origin: Origin::Ox,
+            });
+            if new_folder {
+                self.emit(Event::Tree);
+            }
+        }
+        Ok(WriteResult {
+            path: rel.to_string(),
+            hash,
+            written: true,
+            created,
+        })
+    }
+
+    /// Create a new note; fails if the path exists.
+    pub fn create(&self, rel: &str, content: &str) -> Result<WriteResult> {
+        let abs = self.check(rel, false)?;
+        if abs.exists() {
+            return Err(Error::Exists(rel.to_string()));
+        }
+        self.write(rel, content, None, false)
+    }
+
+    pub fn create_folder(&self, rel: &str) -> Result<()> {
+        let abs = self.check(rel, false)?;
+        if abs.exists() {
+            return Err(Error::Exists(rel.to_string()));
+        }
+        let _g = self.op_lock.lock();
+        fs::create_dir_all(&abs)?;
+        self.index.write().add_folder(rel);
+        self.emit(Event::Tree);
+        Ok(())
+    }
+
+    /// Rename or move a file or folder and rewrite every link to what moved.
+    pub fn rename(&self, from: &str, to: &str) -> Result<RenameResult> {
+        let from_abs = self.check(from, false)?;
+        let to_abs = self.check(to, false)?;
+        if from == to {
+            return Ok(RenameResult::default());
+        }
+        if to.starts_with(&format!("{from}/")) {
+            return Err(Error::Invalid(format!("cannot move {from} into itself")));
+        }
+        let _g = self.op_lock.lock();
+        let meta =
+            fs::symlink_metadata(&from_abs).map_err(|_| Error::NotFound(from.to_string()))?;
+        let case_only = from.to_lowercase() == to.to_lowercase();
+        if to_abs.exists() && !case_only {
+            return Err(Error::Exists(to.to_string()));
+        }
+        let is_dir = meta.is_dir();
+
+        // Phase 1: what moves, and which links point at it (old index).
+        let (moves, pending, old_folders) = {
+            let idx = self.index.read();
+            let moves: HashMap<String, String> = if is_dir {
+                idx.files_under(from)
+                    .map(|e| (e.path.clone(), format!("{to}{}", &e.path[from.len()..])))
+                    .collect()
+            } else {
+                HashMap::from([(from.to_string(), to.to_string())])
+            };
+            let pending = links::collect(&idx, &moves);
+            let prefix = format!("{from}/");
+            let old_folders: Vec<String> = idx
+                .folders
+                .iter()
+                .filter(|f| *f == from || f.starts_with(&prefix))
+                .cloned()
+                .collect();
+            (moves, pending, old_folders)
+        };
+
+        if let Some(p) = to_abs.parent() {
+            fs::create_dir_all(p)?;
+        }
+        fs::rename(&from_abs, &to_abs)?;
+
+        // Phase 2: re-key the index.
+        {
+            let mut idx = self.index.write();
+            for (old, new) in &moves {
+                if let Some(e) = idx.remove(old) {
+                    idx.insert(e.moved_to(new.clone()));
+                }
+            }
+            if is_dir {
+                idx.folders.retain(|f| !old_folders.contains(f));
+                for f in &old_folders {
+                    idx.add_folder(&format!("{to}{}", &f[from.len()..]));
+                }
+            }
+            if !is_dir
+                && !moves.keys().any(|k| idx.files.contains_key(k))
+                && !idx.files.contains_key(to)
+            {
+                // A file the index did not know (e.g. hidden by a race): index it now.
+                if let Some(e) = load_entry(to, &to_abs) {
+                    idx.insert(e);
+                }
+            }
+            idx.add_folder(parent(to));
+        }
+
+        // Phase 3: rewrite links (new index).
+        let edits = links::finish(&self.index.read(), &moves, &pending);
+        let mut result = RenameResult {
+            moves: moves.iter().map(|(a, b)| (a.clone(), b.clone())).collect(),
+            ..Default::default()
+        };
+        result.moves.sort();
+        for (path, edits) in edits {
+            let abs = self.root.join(&path);
+            let Ok(bytes) = fs::read(&abs) else { continue };
+            let indexed = self.index.read().get(&path).and_then(|e| e.hash.clone());
+            if indexed.as_deref() != Some(hash_bytes(&bytes).as_str()) {
+                result.skipped.push(path);
+                continue;
+            }
+            let Ok(text) = String::from_utf8(bytes) else {
+                continue;
+            };
+            let updated = links::apply_edits(&text, &edits);
+            if updated != text {
+                atomic_write(&abs, updated.as_bytes())?;
+                let hash = hash_bytes(updated.as_bytes());
+                self.reindex_text(&path, &abs, &updated, hash);
+                result.updated.push(path);
+            }
+        }
+        self.emit(Event::Renamed {
+            moves: result.moves.clone(),
+        });
+        for p in &result.updated {
+            let hash = self.index.read().get(p).and_then(|e| e.hash.clone());
+            self.emit(Event::File {
+                path: p.clone(),
+                change: Change::Modified,
+                hash,
+                origin: Origin::Ox,
+            });
+        }
+        self.emit(Event::Tree);
+        Ok(result)
+    }
+
+    /// Move a file or folder to the vault's `.trash/` folder. Links to it are left as they are.
+    pub fn trash(&self, rel: &str) -> Result<String> {
+        let abs = self.check(rel, false)?;
+        let _g = self.op_lock.lock();
+        let meta = fs::symlink_metadata(&abs).map_err(|_| Error::NotFound(rel.to_string()))?;
+        let mut dest = format!(".trash/{rel}");
+        let mut n = 1;
+        while self.root.join(&dest).exists() {
+            dest = match rel.rsplit_once('.') {
+                Some((stem, ext)) if !meta.is_dir() && !stem.is_empty() => {
+                    format!(".trash/{stem} {n}.{ext}")
+                }
+                _ => format!(".trash/{rel} {n}"),
+            };
+            n += 1;
+        }
+        let dest_abs = self.root.join(&dest);
+        if let Some(p) = dest_abs.parent() {
+            fs::create_dir_all(p)?;
+        }
+        fs::rename(&abs, &dest_abs)?;
+        let removed = {
+            let mut idx = self.index.write();
+            if meta.is_dir() {
+                idx.remove_folder(rel)
+            } else {
+                idx.remove(rel).map(|e| vec![e.path]).unwrap_or_default()
+            }
+        };
+        for p in removed {
+            self.emit(Event::File {
+                path: p,
+                change: Change::Removed,
+                hash: None,
+                origin: Origin::Ox,
+            });
+        }
+        self.emit(Event::Tree);
+        Ok(dest)
+    }
+
+    /// Update the index from file-system events (absolute paths) and notify listeners.
+    pub fn handle_fs_events(&self, paths: impl IntoIterator<Item = PathBuf>) {
+        let _g = self.op_lock.lock();
+        let mut seen = BTreeSet::new();
+        let mut tree = false;
+        let mut configs: BTreeSet<&'static str> = BTreeSet::new();
+        for abs in paths {
+            let Some(rel) = rel_of(&self.root, &abs) else {
+                continue;
+            };
+            if !seen.insert(rel.clone()) {
+                continue;
+            }
+            if is_hidden(&rel) {
+                match rel.as_str() {
+                    ".ox/config.toml"
+                    | ".obsidian/daily-notes.json"
+                    | ".obsidian/templates.json" => {
+                        self.reload_config();
+                        configs.insert("config");
+                    }
+                    ".ox/keymap.toml" | ".obsidian/hotkeys.json" => {
+                        configs.insert("keymap");
+                    }
+                    ".ox/vimrc" | ".obsidian.vimrc" => {
+                        configs.insert("vimrc");
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            match fs::symlink_metadata(&abs) {
+                Ok(m) if m.is_dir() => {
+                    let known = self.index.read().folders.contains(&rel);
+                    let (folders, files) = walk(&self.root, &abs);
+                    let mut idx_new = Vec::new();
+                    for (frel, fabs) in files {
+                        if self.index.read().get(&frel).is_none()
+                            && let Some(e) = load_entry(&frel, &fabs)
+                        {
+                            idx_new.push(e);
+                        }
+                    }
+                    let mut idx = self.index.write();
+                    for f in folders {
+                        idx.add_folder(&f);
+                    }
+                    let created: Vec<(String, Option<String>)> = idx_new
+                        .iter()
+                        .map(|e| (e.path.clone(), e.hash.clone()))
+                        .collect();
+                    for e in idx_new {
+                        idx.insert(e);
+                    }
+                    drop(idx);
+                    for (path, hash) in created {
+                        self.emit(Event::File {
+                            path,
+                            change: Change::Created,
+                            hash,
+                            origin: Origin::External,
+                        });
+                    }
+                    tree |= !known;
+                }
+                Ok(m) if m.is_file() => {
+                    let (prev_hash, prev_size, prev_mtime, existed) =
+                        match self.index.read().get(&rel) {
+                            Some(e) => (e.hash.clone(), e.size, e.mtime_ms, true),
+                            None => (None, 0, 0, false),
+                        };
+                    let kind = FileKind::from_path(&rel);
+                    if !kind.is_note()
+                        && existed
+                        && prev_size == m.len()
+                        && prev_mtime == mtime_ms(&m)
+                    {
+                        continue;
+                    }
+                    let Some(entry) = load_entry(&rel, &abs) else {
+                        continue;
+                    };
+                    if kind.is_note() && existed && entry.hash == prev_hash {
+                        continue;
+                    }
+                    let hash = entry.hash.clone();
+                    let new_folder = !parent(&rel).is_empty()
+                        && !self.index.read().folders.contains(parent(&rel));
+                    self.index.write().insert(entry);
+                    let change = if existed {
+                        Change::Modified
+                    } else {
+                        Change::Created
+                    };
+                    self.emit(Event::File {
+                        path: rel,
+                        change,
+                        hash,
+                        origin: Origin::External,
+                    });
+                    tree |= new_folder;
+                }
+                _ => {
+                    let removed = {
+                        let mut idx = self.index.write();
+                        if idx.files.contains_key(&rel) {
+                            idx.remove(&rel).map(|e| vec![e.path]).unwrap_or_default()
+                        } else if idx.folders.contains(&rel) {
+                            tree = true;
+                            idx.remove_folder(&rel)
+                        } else {
+                            vec![]
+                        }
+                    };
+                    for p in removed {
+                        self.emit(Event::File {
+                            path: p,
+                            change: Change::Removed,
+                            hash: None,
+                            origin: Origin::External,
+                        });
+                    }
+                }
+            }
+        }
+        if tree {
+            self.emit(Event::Tree);
+        }
+        for file in configs {
+            self.emit(Event::Config { file });
+        }
+    }
+
+    pub fn today() -> NaiveDate {
+        Local::now().date_naive()
+    }
+
+    /// Render a template file for a note titled `title` dated `date`.
+    pub fn render_template(
+        &self,
+        template_path: &str,
+        title: &str,
+        date: NaiveDate,
+    ) -> Result<String> {
+        let text = self.read(template_path)?.content;
+        let cfg = self.config();
+        let ctx = template::Ctx {
+            title,
+            date,
+            now: Local::now().naive_local(),
+            date_format: &cfg.templates.date_format,
+            time_format: &cfg.templates.time_format,
+        };
+        Ok(template::render(&text, &ctx))
+    }
+
+    /// Template notes: `.ox/templates/` and the configured templates folder.
+    pub fn templates(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Ok(rd) = fs::read_dir(self.root.join(".ox/templates")) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.ends_with(".md") && !name.starts_with('.') {
+                    out.push(format!(".ox/templates/{name}"));
+                }
+            }
+        }
+        let folder = self.config().templates.folder;
+        if !folder.is_empty() {
+            out.extend(
+                self.index()
+                    .files_under(&folder)
+                    .filter(|e| e.kind == FileKind::Markdown)
+                    .map(|e| e.path.clone()),
+            );
+        }
+        out.sort();
+        out
+    }
+
+    /// Open (creating from the template if needed) the daily note for `date`.
+    pub fn daily_open(&self, date: NaiveDate) -> Result<(String, bool)> {
+        let cfg = self.config();
+        let path = daily::path_for(&cfg.daily, date);
+        if self.root.join(&path).exists() {
+            return Ok((path, false));
+        }
+        let content = if cfg.daily.template.is_empty() {
+            String::new()
+        } else {
+            match self.render_template(&cfg.daily.template, link_name(&path), date) {
+                Ok(t) => t,
+                Err(Error::NotFound(_)) => String::new(),
+                Err(e) => return Err(e),
+            }
+        };
+        self.create(&path, &content)?;
+        Ok((path, true))
+    }
+
+    /// The vimrc: `.ox/vimrc`, else `.obsidian.vimrc` (or the name the Obsidian plugin uses).
+    pub fn vimrc(&self) -> Option<(String, String)> {
+        let mut names = vec![".ox/vimrc".to_string(), ".obsidian.vimrc".to_string()];
+        if let Ok(t) = fs::read_to_string(
+            self.root
+                .join(".obsidian/plugins/obsidian-vimrc-support/data.json"),
+        ) && let Some(n) = serde_json::from_str::<serde_json::Value>(&t)
+            .ok()
+            .and_then(|v| v.get("vimrcFileName")?.as_str().map(str::to_string))
+        {
+            names.push(n);
+        }
+        names
+            .into_iter()
+            .find_map(|n| fs::read_to_string(self.root.join(&n)).ok().map(|t| (n, t)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    fn vault(files: &[(&str, &str)]) -> (tempfile::TempDir, Arc<Vault>) {
+        let dir = tempfile::tempdir().unwrap();
+        for (p, t) in files {
+            let abs = dir.path().join(p);
+            fs::create_dir_all(abs.parent().unwrap()).unwrap();
+            fs::write(abs, t).unwrap();
+        }
+        let v = Vault::open(dir.path()).unwrap();
+        (dir, v)
+    }
+
+    #[test]
+    fn scan_skips_hidden() {
+        let (_d, v) = vault(&[
+            ("a.md", "# A"),
+            (".obsidian/x.md", ""),
+            ("sub/.hidden.md", ""),
+            ("sub/b.html", "<h1>B</h1>"),
+            ("img.png", "x"),
+        ]);
+        let idx = v.index();
+        let paths: Vec<_> = idx.files.keys().cloned().collect();
+        assert_eq!(paths, vec!["a.md", "img.png", "sub/b.html"]);
+        assert_eq!(idx.note_count(), 2);
+    }
+
+    #[test]
+    fn write_conflicts_and_identical_bytes() {
+        let (d, v) = vault(&[("a.md", "one")]);
+        let r = v.read("a.md").unwrap();
+        let w = v.write("a.md", "one", Some(&r.hash), false).unwrap();
+        assert!(!w.written);
+        let w = v.write("a.md", "two", Some(&r.hash), false).unwrap();
+        assert!(w.written);
+        fs::write(d.path().join("a.md"), "external").unwrap();
+        let e = v.write("a.md", "three", Some(&w.hash), false).unwrap_err();
+        assert_eq!(e.code(), "conflict");
+        v.write("a.md", "three", Some(&w.hash), true).unwrap();
+        assert_eq!(fs::read_to_string(d.path().join("a.md")).unwrap(), "three");
+        assert!(v.check("../x.md", false).is_err());
+        assert!(v.check(".obsidian/app.json", true).is_err());
+        assert!(v.check(".ox/keymap.toml", true).is_ok());
+        assert!(v.write(".git/config", "x", None, false).is_err());
+    }
+
+    #[test]
+    fn rename_rewrites_links_and_emits() {
+        let (d, v) = vault(&[
+            ("A.md", "[[B]] and [b](B.md)"),
+            ("B.md", "[[A]]"),
+            ("dir/C.md", "[[dir/D]] [a](../A.md)"),
+            ("dir/D.md", ""),
+        ]);
+        let events = Arc::new(StdMutex::new(Vec::new()));
+        let ev = events.clone();
+        v.subscribe(move |e| ev.lock().unwrap().push(format!("{e:?}")));
+        let r = v.rename("B.md", "sub/Bee.md").unwrap();
+        assert_eq!(r.updated, vec!["A.md"]);
+        assert_eq!(
+            fs::read_to_string(d.path().join("A.md")).unwrap(),
+            "[[Bee]] and [b](sub/Bee.md)"
+        );
+        assert!(v.index().get("sub/Bee.md").is_some());
+        let r = v.rename("dir", "archive/dir").unwrap();
+        assert_eq!(r.updated, vec!["archive/dir/C.md"]);
+        assert_eq!(
+            fs::read_to_string(d.path().join("archive/dir/C.md")).unwrap(),
+            "[[dir/D]] [a](../../A.md)"
+        );
+        assert!(v.index().folders.contains("archive/dir"));
+        assert!(!v.index().folders.contains("dir"));
+        assert!(events.lock().unwrap().iter().any(|e| e.contains("Renamed")));
+        assert_eq!(v.rename("A.md", "sub/Bee.md").unwrap_err().code(), "exists");
+    }
+
+    #[test]
+    fn trash_and_fs_events() {
+        let (d, v) = vault(&[("A.md", "x"), ("f/B.md", "y")]);
+        let t = v.trash("A.md").unwrap();
+        assert_eq!(t, ".trash/A.md");
+        assert!(d.path().join(".trash/A.md").exists());
+        assert!(v.index().get("A.md").is_none());
+        fs::write(d.path().join("A.md"), "new").unwrap();
+        assert_eq!(v.trash("A.md").unwrap(), ".trash/A 1.md");
+
+        let events = Arc::new(StdMutex::new(Vec::new()));
+        let ev = events.clone();
+        v.subscribe(move |e| ev.lock().unwrap().push(serde_json::to_string(e).unwrap()));
+        fs::write(d.path().join("f/B.md"), "changed [[X]]").unwrap();
+        fs::write(d.path().join("New.md"), "n").unwrap();
+        fs::remove_dir_all(d.path().join("f")).unwrap();
+        v.handle_fs_events([
+            d.path().join("New.md"),
+            d.path().join("f"),
+            d.path().join(".ox/keymap.toml"),
+        ]);
+        let ev = events.lock().unwrap().join("\n");
+        assert!(ev.contains(r#""path":"New.md","change":"created""#), "{ev}");
+        assert!(ev.contains(r#""path":"f/B.md","change":"removed""#), "{ev}");
+        assert!(ev.contains(r#""type":"config","file":"keymap""#), "{ev}");
+        assert!(v.index().get("New.md").is_some());
+        // Our own write produces no external event when the watcher reports it.
+        events.lock().unwrap().clear();
+        v.write("New.md", "mine", None, false).unwrap();
+        v.handle_fs_events([d.path().join("New.md")]);
+        let ev = events.lock().unwrap().join("\n");
+        assert!(
+            ev.contains(r#""origin":"ox""#) && !ev.contains("external"),
+            "{ev}"
+        );
+    }
+
+    #[test]
+    fn daily_from_template() {
+        let (d, v) = vault(&[
+            (
+                ".obsidian/daily-notes.json",
+                r#"{"folder":"Daily","template":"T/Daily"}"#,
+            ),
+            (
+                "T/Daily.md",
+                "# {{title}}\ndate: {{date}}\nprev: [[{{date-1d}}]]",
+            ),
+        ]);
+        let date = NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+        let (p, created) = v.daily_open(date).unwrap();
+        assert_eq!((p.as_str(), created), ("Daily/2026-11-26.md", true));
+        assert_eq!(
+            fs::read_to_string(d.path().join(&p)).unwrap(),
+            "# 2026-11-26\ndate: 2026-11-26\nprev: [[2026-11-25]]"
+        );
+        assert!(!v.daily_open(date).unwrap().1);
+    }
+}

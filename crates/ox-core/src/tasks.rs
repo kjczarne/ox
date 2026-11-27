@@ -1,0 +1,974 @@
+//! Tasks: list items with a checkbox, in the Obsidian Tasks plugin's syntax. Both field
+//! formats are read: emoji (`📅 2026-12-01`) and Dataview (`[due:: 2026-12-01]`). Edits
+//! (toggle, reschedule) write fields back in the format the line already uses.
+
+use crate::config::TasksConfig;
+use chrono::{Datelike, Duration, Months, NaiveDate, Weekday};
+use regex::Regex;
+use serde::{Serialize, Serializer};
+use std::sync::LazyLock;
+
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    Lowest,
+    Low,
+    #[default]
+    None,
+    Medium,
+    High,
+    Highest,
+}
+
+impl Priority {
+    pub fn parse(s: &str) -> Option<Priority> {
+        Some(match s.trim().to_lowercase().as_str() {
+            "highest" => Priority::Highest,
+            "high" => Priority::High,
+            "medium" => Priority::Medium,
+            "none" | "normal" | "" => Priority::None,
+            "low" => Priority::Low,
+            "lowest" => Priority::Lowest,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Priority::Highest => "highest",
+            Priority::High => "high",
+            Priority::Medium => "medium",
+            Priority::None => "none",
+            Priority::Low => "low",
+            Priority::Lowest => "lowest",
+        }
+    }
+
+    pub fn emoji(self) -> &'static str {
+        match self {
+            Priority::Highest => "🔺",
+            Priority::High => "⏫",
+            Priority::Medium => "🔼",
+            Priority::None => "",
+            Priority::Low => "🔽",
+            Priority::Lowest => "⏬",
+        }
+    }
+
+    /// Urgency contribution, as in the Tasks plugin.
+    fn urgency(self) -> f64 {
+        match self {
+            Priority::Highest => 9.0,
+            Priority::High => 6.0,
+            Priority::Medium => 3.9,
+            Priority::None => 1.95,
+            Priority::Low => 0.0,
+            Priority::Lowest => -1.8,
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskFormat {
+    #[default]
+    None,
+    Emoji,
+    Dataview,
+}
+
+fn ser_char<S: Serializer>(c: &char, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&c.to_string())
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Task {
+    #[serde(serialize_with = "ser_char")]
+    pub status: char,
+    pub description: String,
+    pub due: Option<NaiveDate>,
+    pub scheduled: Option<NaiveDate>,
+    pub start: Option<NaiveDate>,
+    pub created: Option<NaiveDate>,
+    pub done: Option<NaiveDate>,
+    pub cancelled: Option<NaiveDate>,
+    pub priority: Priority,
+    pub recurrence: Option<String>,
+    pub tags: Vec<String>,
+    pub id: Option<String>,
+    pub depends_on: Vec<String>,
+    pub block_id: Option<String>,
+    pub format: TaskFormat,
+}
+
+/// A list item that is a task, or sits under one (for `show tree`).
+#[derive(Serialize, Clone, Debug)]
+pub struct ListItem {
+    pub line: u32,
+    pub indent: u32,
+    /// Line of the parent list item.
+    pub parent: Option<u32>,
+    /// The whole line as it is in the file.
+    pub raw: String,
+    /// Text after the list marker (and checkbox).
+    pub text: String,
+    pub heading: Option<String>,
+    pub task: Option<Task>,
+}
+
+static TASK_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(\s*(?:>\s*)*)([-*+]|\d+[.)])(\s+)\[(.)\](?:\s+(.*?))?\s*$").unwrap()
+});
+static LIST_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\s*(?:>\s*)*)([-*+]|\d+[.)])(?:\s+(.*?))?\s*$").unwrap());
+static DV_FIELD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\[(]([A-Za-z][\w-]*)::\s*([^\])]*?)\s*[\])]").unwrap());
+static BLOCK_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s\^([A-Za-z0-9-]+)\s*$").unwrap());
+static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)#([^\s#\[\](),;]+)").unwrap());
+
+const EMOJI_DATES: [(&str, &str); 9] = [
+    ("📅", "due"),
+    ("📆", "due"),
+    ("🗓", "due"),
+    ("⏳", "scheduled"),
+    ("⌛", "scheduled"),
+    ("🛫", "start"),
+    ("➕", "created"),
+    ("✅", "done"),
+    ("❌", "cancelled"),
+];
+const EMOJI_MARKS: &str = "📅📆🗓⏳⌛🛫➕✅❌🔁🔺⏫🔼🔽⏬🆔⛔🏁";
+
+/// Indentation width of a prefix (tabs count as 4 columns).
+fn width(prefix: &str) -> u32 {
+    prefix.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum()
+}
+
+fn parse_date(s: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok()
+}
+
+/// Parse the text after `[c] ` into fields and a description.
+pub fn parse_fields(status: char, body: &str) -> Task {
+    let mut t = Task {
+        status,
+        ..Default::default()
+    };
+    let mut desc = body.to_string();
+    // Dataview inline fields.
+    let mut dv = false;
+    let mut kept = String::new();
+    let mut last = 0;
+    for cap in DV_FIELD.captures_iter(body) {
+        let m = cap.get(0).unwrap();
+        let key = cap[1].to_lowercase();
+        let val = cap[2].trim();
+        let known = match key.as_str() {
+            "due" => parse_date(val).map(|d| t.due = Some(d)).is_some(),
+            "scheduled" => parse_date(val).map(|d| t.scheduled = Some(d)).is_some(),
+            "start" => parse_date(val).map(|d| t.start = Some(d)).is_some(),
+            "created" => parse_date(val).map(|d| t.created = Some(d)).is_some(),
+            "completion" => parse_date(val).map(|d| t.done = Some(d)).is_some(),
+            "cancelled" => parse_date(val).map(|d| t.cancelled = Some(d)).is_some(),
+            "priority" => Priority::parse(val).map(|p| t.priority = p).is_some(),
+            "repeat" => {
+                t.recurrence = Some(val.to_string());
+                true
+            }
+            "id" => {
+                t.id = Some(val.to_string());
+                true
+            }
+            "dependson" => {
+                t.depends_on = val
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                true
+            }
+            "oncompletion" => true,
+            _ => false,
+        };
+        if known {
+            dv = true;
+            kept.push_str(&body[last..m.start()]);
+            last = m.end();
+        }
+    }
+    if dv {
+        kept.push_str(&body[last..]);
+        desc = kept;
+        t.format = TaskFormat::Dataview;
+    }
+    // Emoji fields.
+    if desc.chars().any(|c| EMOJI_MARKS.contains(c)) {
+        let mut emoji = false;
+        for (mark, field) in EMOJI_DATES {
+            let re =
+                Regex::new(&format!(r"{mark}\u{{FE0F}}?\s*(\d{{4}}-\d{{2}}-\d{{2}})")).unwrap();
+            if let Some(cap) = re.captures(&desc.clone()) {
+                let d = parse_date(&cap[1]);
+                match field {
+                    "due" => t.due = d,
+                    "scheduled" => t.scheduled = d,
+                    "start" => t.start = d,
+                    "created" => t.created = d,
+                    "done" => t.done = d,
+                    _ => t.cancelled = d,
+                }
+                desc = re.replace(&desc, "").into_owned();
+                emoji = true;
+            }
+        }
+        for p in [
+            Priority::Highest,
+            Priority::High,
+            Priority::Medium,
+            Priority::Low,
+            Priority::Lowest,
+        ] {
+            if desc.contains(p.emoji()) {
+                t.priority = p;
+                desc = desc.replacen(p.emoji(), "", 1).replace('\u{FE0F}', "");
+                emoji = true;
+            }
+        }
+        static RECUR: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"🔁\u{FE0F}?\s*([^📅📆🗓⏳⌛🛫➕✅❌🔺⏫🔼🔽⏬🆔⛔🏁#^]*)").unwrap()
+        });
+        if let Some(cap) = RECUR.captures(&desc.clone()) {
+            t.recurrence = Some(cap[1].trim().to_string());
+            desc = RECUR.replace(&desc, "").into_owned();
+            emoji = true;
+        }
+        static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"🆔\s*([\w-]+)").unwrap());
+        if let Some(cap) = ID.captures(&desc.clone()) {
+            t.id = Some(cap[1].to_string());
+            desc = ID.replace(&desc, "").into_owned();
+            emoji = true;
+        }
+        static DEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"⛔\s*([\w,-]+)").unwrap());
+        if let Some(cap) = DEP.captures(&desc.clone()) {
+            t.depends_on = cap[1].split(',').map(str::to_string).collect();
+            desc = DEP.replace(&desc, "").into_owned();
+            emoji = true;
+        }
+        static ONC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"🏁\s*\w+").unwrap());
+        desc = ONC.replace(&desc, "").into_owned();
+        if emoji && t.format == TaskFormat::None {
+            t.format = TaskFormat::Emoji;
+        }
+    }
+    if let Some(cap) = BLOCK_ID.captures(&desc.clone()) {
+        t.block_id = Some(cap[1].to_string());
+        desc = BLOCK_ID.replace(&desc, "").into_owned();
+    }
+    for cap in TAG.captures_iter(&desc) {
+        let tag = cap[1].trim_end_matches(['.', ',', ':', '!', '?']);
+        if !tag.is_empty() && !tag.chars().all(|c| c.is_ascii_digit()) {
+            t.tags.push(tag.to_string());
+        }
+    }
+    t.description = desc.split_whitespace().collect::<Vec<_>>().join(" ");
+    t
+}
+
+/// Parse one line as a task. Returns (prefix up to and including `[c]`, status, body).
+pub fn split_task_line(line: &str) -> Option<(usize, char, &str)> {
+    let cap = TASK_LINE.captures(line)?;
+    let status = cap[4].chars().next()?;
+    let prefix_end = cap.get(4).unwrap().end() + 1;
+    let body = cap.get(5).map(|m| m.as_str()).unwrap_or("");
+    Some((prefix_end, status, body))
+}
+
+pub fn parse_task_line(line: &str) -> Option<Task> {
+    let (_, status, body) = split_task_line(line)?;
+    Some(parse_fields(status, body))
+}
+
+/// Tracks list structure while the Markdown parser walks lines.
+#[derive(Default)]
+pub struct ListTracker {
+    stack: Vec<(u32, u32, bool)>, // (indent, line, task-or-under-task)
+    heading: Option<String>,
+    pub items: Vec<ListItem>,
+}
+
+impl ListTracker {
+    pub fn heading(&mut self, text: &str) {
+        self.heading = Some(text.to_string());
+        self.stack.clear();
+    }
+
+    pub fn line(&mut self, n: u32, line: &str) {
+        if line.trim().is_empty() {
+            return;
+        }
+        if let Some(cap) = LIST_LINE.captures(line) {
+            let indent = width(&cap[1].replace('>', ""));
+            while self.stack.last().is_some_and(|&(i, _, _)| i >= indent) {
+                self.stack.pop();
+            }
+            let parent = self.stack.last().map(|&(_, l, _)| l);
+            let under_task = self.stack.last().is_some_and(|&(_, _, t)| t);
+            let task = split_task_line(line).map(|(_, s, body)| parse_fields(s, body));
+            let is_task = task.is_some();
+            if is_task || under_task {
+                let text = match split_task_line(line) {
+                    Some((_, _, body)) => body.to_string(),
+                    None => cap
+                        .get(3)
+                        .map(|m| m.as_str().to_string())
+                        .unwrap_or_default(),
+                };
+                self.items.push(ListItem {
+                    line: n,
+                    indent,
+                    parent,
+                    raw: line.to_string(),
+                    text,
+                    heading: self.heading.clone(),
+                    task,
+                });
+            }
+            self.stack.push((indent, n, is_task || under_task));
+        } else {
+            let indent = width(&line[..line.len() - line.trim_start().len()]);
+            if indent == 0 && !line.trim_start().starts_with('>') {
+                self.stack.clear();
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Statuses
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum StatusType {
+    Todo,
+    InProgress,
+    Done,
+    Cancelled,
+    NonTask,
+}
+
+impl StatusType {
+    pub fn parse(s: &str) -> StatusType {
+        match s.to_uppercase().replace(' ', "_").as_str() {
+            "DONE" => StatusType::Done,
+            "IN_PROGRESS" => StatusType::InProgress,
+            "CANCELLED" => StatusType::Cancelled,
+            "NON_TASK" => StatusType::NonTask,
+            _ => StatusType::Todo,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            StatusType::Todo => "TODO",
+            StatusType::InProgress => "IN_PROGRESS",
+            StatusType::Done => "DONE",
+            StatusType::Cancelled => "CANCELLED",
+            StatusType::NonTask => "NON_TASK",
+        }
+    }
+
+    pub fn is_done(self) -> bool {
+        matches!(
+            self,
+            StatusType::Done | StatusType::Cancelled | StatusType::NonTask
+        )
+    }
+}
+
+pub fn status_of(cfg: &TasksConfig, symbol: char) -> (StatusType, String, char) {
+    let s = symbol.to_string();
+    if let Some(st) = cfg.statuses.iter().find(|st| st.symbol == s) {
+        let next = st.next.chars().next().unwrap_or('x');
+        return (StatusType::parse(&st.kind), st.name.clone(), next);
+    }
+    match symbol {
+        'x' | 'X' => (StatusType::Done, "Done".into(), ' '),
+        '/' => (StatusType::InProgress, "In Progress".into(), 'x'),
+        '-' => (StatusType::Cancelled, "Cancelled".into(), ' '),
+        ' ' => (StatusType::Todo, "Todo".into(), 'x'),
+        _ => (StatusType::Todo, "Todo".into(), 'x'),
+    }
+}
+
+/// Urgency score, as defined by the Tasks plugin.
+pub fn urgency(t: &Task, today: NaiveDate) -> f64 {
+    let mut u = t.priority.urgency();
+    if let Some(due) = t.due {
+        let overdue = (today - due).num_days() as f64;
+        let factor = if overdue >= 7.0 {
+            1.0
+        } else if overdue >= -14.0 {
+            (overdue + 14.0) * 0.8 / 21.0 + 0.2
+        } else {
+            0.2
+        };
+        u += 12.0 * factor;
+    }
+    if t.scheduled.is_some_and(|s| s <= today) {
+        u += 5.0;
+    }
+    if t.start.is_some_and(|s| s > today) {
+        u -= 3.0;
+    }
+    (u * 1000.0).round() / 1000.0
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recurrence
+
+const WEEKDAYS: [(&str, Weekday); 7] = [
+    ("monday", Weekday::Mon),
+    ("tuesday", Weekday::Tue),
+    ("wednesday", Weekday::Wed),
+    ("thursday", Weekday::Thu),
+    ("friday", Weekday::Fri),
+    ("saturday", Weekday::Sat),
+    ("sunday", Weekday::Sun),
+];
+
+fn weekday(s: &str) -> Option<Weekday> {
+    let s = s.trim().trim_end_matches(',').to_lowercase();
+    WEEKDAYS
+        .iter()
+        .find(|(n, _)| *n == s || (s.len() >= 3 && n.starts_with(&s)))
+        .map(|(_, w)| *w)
+}
+
+fn number(s: &str) -> Option<u32> {
+    const WORDS: [&str; 13] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "eleven", "twelve",
+    ];
+    s.parse()
+        .ok()
+        .or_else(|| WORDS.iter().position(|w| *w == s).map(|p| p as u32))
+        .or_else(|| (s == "a" || s == "an").then_some(1))
+}
+
+fn ordinal(s: &str) -> Option<i32> {
+    let s = s.to_lowercase();
+    Some(match s.as_str() {
+        "first" => 1,
+        "second" => 2,
+        "third" => 3,
+        "fourth" => 4,
+        "fifth" => 5,
+        "last" => -1,
+        _ => s
+            .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+            .parse()
+            .ok()?,
+    })
+}
+
+fn last_day(y: i32, m: u32) -> u32 {
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    NaiveDate::from_ymd_opt(ny, nm, 1)
+        .unwrap()
+        .pred_opt()
+        .unwrap()
+        .day()
+}
+
+fn nth_weekday(y: i32, m: u32, n: i32, wd: Weekday) -> Option<NaiveDate> {
+    if n > 0 {
+        NaiveDate::from_weekday_of_month_opt(y, m, wd, n as u8)
+    } else {
+        let mut d = NaiveDate::from_ymd_opt(y, m, last_day(y, m))?;
+        while d.weekday() != wd {
+            d = d.pred_opt()?;
+        }
+        Some(d)
+    }
+}
+
+/// The next date of a recurrence rule after `reference` (e.g. "every 2 weeks on Monday",
+/// "every month on the last Friday", "every weekday").
+pub fn next_date(rule: &str, reference: NaiveDate) -> Option<NaiveDate> {
+    let rule = rule.trim().to_lowercase().replace(" when done", "");
+    let words: Vec<&str> = rule.split_whitespace().collect();
+    if words.first() != Some(&"every") {
+        return None;
+    }
+    let mut i = 1;
+    let mut n = 1u32;
+    if let Some(k) = words
+        .get(i)
+        .and_then(|w| number(w))
+        .filter(|_| words.len() > 2)
+    {
+        n = k.max(1);
+        i += 1;
+    }
+    let unit = *words.get(i)?;
+    let rest: Vec<&str> = words[i + 1..].to_vec();
+    match unit.trim_end_matches(',') {
+        "day" | "days" => reference.checked_add_signed(Duration::days(n as i64)),
+        "weekday" | "weekdays" => {
+            let mut d = reference.succ_opt()?;
+            while matches!(d.weekday(), Weekday::Sat | Weekday::Sun) {
+                d = d.succ_opt()?;
+            }
+            Some(d)
+        }
+        "week" | "weeks" => {
+            let days: Vec<Weekday> = rest.iter().filter_map(|w| weekday(w)).collect();
+            if days.is_empty() {
+                return reference.checked_add_signed(Duration::weeks(n as i64));
+            }
+            let mut d = reference.succ_opt()?;
+            for _ in 0..(7 * n + 7) {
+                if days.contains(&d.weekday()) {
+                    // Crossing into a new week skips n-1 weeks.
+                    if n > 1 && d.iso_week() != reference.iso_week() {
+                        d = d.checked_add_signed(Duration::weeks((n - 1) as i64))?;
+                    }
+                    return Some(d);
+                }
+                d = d.succ_opt()?;
+            }
+            None
+        }
+        "month" | "months" => {
+            let base = NaiveDate::from_ymd_opt(reference.year(), reference.month(), 1)?
+                .checked_add_months(Months::new(n))?;
+            let (y, m) = (base.year(), base.month());
+            // "on the 15th", "on the last", "on the second tuesday", "on the last friday"
+            let on: Vec<&str> = rest
+                .iter()
+                .copied()
+                .filter(|w| *w != "on" && *w != "the")
+                .collect();
+            match (
+                on.first().and_then(|w| ordinal(w)),
+                on.get(1).and_then(|w| weekday(w)),
+            ) {
+                (Some(k), Some(wd)) => nth_weekday(y, m, k, wd),
+                (Some(-1), None) => NaiveDate::from_ymd_opt(y, m, last_day(y, m)),
+                (Some(k), None) => NaiveDate::from_ymd_opt(y, m, (k as u32).min(last_day(y, m))),
+                _ => reference.checked_add_months(Months::new(n)),
+            }
+        }
+        "year" | "years" => reference.checked_add_months(Months::new(12 * n)),
+        _ => {
+            // "every monday", "every monday and thursday"
+            let days: Vec<Weekday> = words[1..].iter().filter_map(|w| weekday(w)).collect();
+            if days.is_empty() {
+                return None;
+            }
+            let mut d = reference.succ_opt()?;
+            for _ in 0..7 {
+                if days.contains(&d.weekday()) {
+                    return Some(d);
+                }
+                d = d.succ_opt()?;
+            }
+            None
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Edits
+
+fn line_format(task: &Task, cfg: &TasksConfig) -> TaskFormat {
+    match task.format {
+        TaskFormat::None => {
+            if cfg.format == "emoji" {
+                TaskFormat::Emoji
+            } else {
+                TaskFormat::Dataview
+            }
+        }
+        f => f,
+    }
+}
+
+fn dv_key(field: &str) -> &str {
+    match field {
+        "done" => "completion",
+        f => f,
+    }
+}
+
+fn emoji_for(field: &str) -> &'static str {
+    match field {
+        "due" => "📅",
+        "scheduled" => "⏳",
+        "start" => "🛫",
+        "created" => "➕",
+        "done" => "✅",
+        "cancelled" => "❌",
+        _ => "",
+    }
+}
+
+/// Set, replace or remove a date field on a task line, keeping its format.
+pub fn set_date_field(
+    line: &str,
+    field: &str,
+    date: Option<NaiveDate>,
+    cfg: &TasksConfig,
+) -> String {
+    let Some(task) = parse_task_line(line) else {
+        return line.to_string();
+    };
+    let fmt = line_format(&task, cfg);
+    // Remove an existing value in either format.
+    let key = dv_key(field);
+    let dv = Regex::new(&format!(r"\s*[\[(]{key}::\s*[^\])]*[\])]")).unwrap();
+    let mut out = dv.replace_all(line, "").into_owned();
+    let marks: &[&str] = match field {
+        "due" => &["📅", "📆", "🗓"],
+        "scheduled" => &["⏳", "⌛"],
+        f => std::slice::from_ref(match f {
+            "start" => &"🛫",
+            "created" => &"➕",
+            "done" => &"✅",
+            _ => &"❌",
+        }),
+    };
+    for m in marks {
+        let re = Regex::new(&format!(r"\s*{m}\u{{FE0F}}?\s*\d{{4}}-\d{{2}}-\d{{2}}")).unwrap();
+        out = re.replace_all(&out, "").into_owned();
+    }
+    let Some(d) = date else {
+        return out.trim_end().to_string();
+    };
+    let value = d.format("%Y-%m-%d").to_string();
+    let addition = match fmt {
+        TaskFormat::Emoji => format!(" {} {value}", emoji_for(field)),
+        _ => format!("  [{key}:: {value}]"),
+    };
+    // Keep a trailing block ID last.
+    let trimmed = out.trim_end().to_string();
+    match BLOCK_ID.find(&trimmed) {
+        Some(m) => format!(
+            "{}{addition}{}",
+            &trimmed[..m.start()],
+            &trimmed[m.start()..]
+        ),
+        None => format!("{trimmed}{addition}"),
+    }
+}
+
+fn set_status(line: &str, symbol: char) -> String {
+    match split_task_line(line) {
+        Some((prefix_end, _, _)) => {
+            let open = line[..prefix_end].rfind('[').unwrap();
+            format!("{}[{}]{}", &line[..open], symbol, &line[prefix_end..])
+        }
+        None => line.to_string(),
+    }
+}
+
+/// The lines that replace a task line when its checkbox is clicked: the toggled task, and for
+/// a recurring task that gets done, its next occurrence (above it, unless configured below).
+pub fn toggle_line(line: &str, today: NaiveDate, cfg: &TasksConfig) -> Vec<String> {
+    let Some(task) = parse_task_line(line) else {
+        return vec![line.to_string()];
+    };
+    let (_, _, next_symbol) = status_of(cfg, task.status);
+    let (next_type, _, _) = status_of(cfg, next_symbol);
+    let mut toggled = set_status(line, next_symbol);
+    match next_type {
+        StatusType::Done => {
+            if cfg.set_done_date {
+                toggled = set_date_field(&toggled, "done", Some(today), cfg);
+            }
+        }
+        StatusType::Cancelled => {
+            if cfg.set_cancelled_date {
+                toggled = set_date_field(&toggled, "cancelled", Some(today), cfg);
+            }
+        }
+        _ => {
+            toggled = set_date_field(&toggled, "done", None, cfg);
+            toggled = set_date_field(&toggled, "cancelled", None, cfg);
+        }
+    }
+    if next_type != StatusType::Done {
+        return vec![toggled];
+    }
+    let Some(rule) = task.recurrence.as_deref() else {
+        return vec![toggled];
+    };
+    let when_done = rule.to_lowercase().contains("when done");
+    let reference = if when_done {
+        Some(today)
+    } else {
+        task.due.or(task.scheduled).or(task.start)
+    };
+    let Some(reference) = reference else {
+        return vec![toggled];
+    };
+    let Some(next) = next_date(rule, reference) else {
+        return vec![toggled];
+    };
+    let shift = next - reference;
+    let mut new_line = set_status(line, ' ');
+    new_line = set_date_field(&new_line, "done", None, cfg);
+    new_line = set_date_field(&new_line, "cancelled", None, cfg);
+    for (field, d) in [
+        ("due", task.due),
+        ("scheduled", task.scheduled),
+        ("start", task.start),
+    ] {
+        if let Some(d) = d {
+            let base = if when_done && Some(d) == task.due.or(task.scheduled).or(task.start) {
+                today
+            } else {
+                d
+            };
+            new_line = set_date_field(&new_line, field, base.checked_add_signed(shift), cfg);
+        }
+    }
+    if cfg.set_created_date {
+        new_line = set_date_field(&new_line, "created", Some(today), cfg);
+    }
+    // A block ID must stay unique: the new occurrence does not inherit it.
+    if let Some(m) = BLOCK_ID.find(&new_line.clone()) {
+        new_line.replace_range(m.start()..m.end(), "");
+    }
+    if cfg.recurrence_on_next_line {
+        vec![toggled, new_line]
+    } else {
+        vec![new_line, toggled]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(format: &str) -> TasksConfig {
+        TasksConfig {
+            format: format.into(),
+            ..Default::default()
+        }
+    }
+    fn d(s: &str) -> NaiveDate {
+        parse_date(s).unwrap()
+    }
+
+    #[test]
+    fn parses_dataview_tasks() {
+        let t = parse_task_line("- [ ] [[Passport Renewal]] #todo/later/travel  [start:: 2026-11-09]  [scheduled:: 2026-11-02]  [due:: 2026-11-30] [project:: x] ^abc").unwrap();
+        assert_eq!(t.status, ' ');
+        assert_eq!(
+            (t.start, t.scheduled, t.due),
+            (
+                Some(d("2026-11-09")),
+                Some(d("2026-11-02")),
+                Some(d("2026-11-30"))
+            )
+        );
+        assert_eq!(
+            t.description,
+            "[[Passport Renewal]] #todo/later/travel [project:: x]"
+        );
+        assert_eq!(t.tags, vec!["todo/later/travel"]);
+        assert_eq!(t.block_id.as_deref(), Some("abc"));
+        assert_eq!(t.format, TaskFormat::Dataview);
+        let t =
+            parse_task_line("  * [x] thing  [completion:: 2025-07-21] [priority:: high]").unwrap();
+        assert_eq!(
+            (t.status, t.done, t.priority),
+            ('x', Some(d("2025-07-21")), Priority::High)
+        );
+    }
+
+    #[test]
+    fn parses_emoji_tasks() {
+        let t = parse_task_line(
+            "- [ ] Pay rent ⏫ 🔁 every month on the 1st 📅 2026-12-01 ⏳ 2026-11-28 #home",
+        )
+        .unwrap();
+        assert_eq!(t.priority, Priority::High);
+        assert_eq!(t.recurrence.as_deref(), Some("every month on the 1st"));
+        assert_eq!(
+            (t.due, t.scheduled),
+            (Some(d("2026-12-01")), Some(d("2026-11-28")))
+        );
+        assert_eq!(t.description, "Pay rent #home");
+        assert_eq!(t.format, TaskFormat::Emoji);
+        assert!(parse_task_line("- [] not a task").is_none());
+        assert!(parse_task_line("text - [ ] no").is_none());
+        assert_eq!(parse_task_line("1. [/] numbered").unwrap().status, '/');
+        assert_eq!(
+            parse_task_line("> - [ ] in a callout").unwrap().description,
+            "in a callout"
+        );
+    }
+
+    #[test]
+    fn list_tree() {
+        let mut lt = ListTracker::default();
+        let lines = [
+            "# H",
+            "- [ ] parent",
+            "    - child note",
+            "    - [ ] child task",
+            "        - grandchild",
+            "- plain",
+            "    - not stored",
+            "text",
+            "- [x] other",
+        ];
+        for (i, l) in lines.iter().enumerate() {
+            if let Some(h) = l.strip_prefix("# ") {
+                lt.heading(h);
+            } else {
+                lt.line(i as u32, l);
+            }
+        }
+        let got: Vec<_> = lt
+            .items
+            .iter()
+            .map(|i| (i.line, i.parent, i.task.is_some()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (1, None, true),
+                (2, Some(1), false),
+                (3, Some(1), true),
+                (4, Some(3), false),
+                (8, None, true)
+            ]
+        );
+        assert_eq!(lt.items[0].heading.as_deref(), Some("H"));
+    }
+
+    #[test]
+    fn recurrence_rules() {
+        let r = d("2026-11-26"); // a Thursday
+        assert_eq!(next_date("every day", r), Some(d("2026-11-27")));
+        assert_eq!(next_date("every 3 days", r), Some(d("2026-11-29")));
+        assert_eq!(
+            next_date("every weekday", r.succ_opt().unwrap()),
+            Some(d("2026-11-30"))
+        );
+        assert_eq!(next_date("every week", r), Some(d("2026-12-03")));
+        assert_eq!(next_date("every week on Monday", r), Some(d("2026-11-30")));
+        assert_eq!(
+            next_date("every monday and thursday", r),
+            Some(d("2026-11-30"))
+        );
+        assert_eq!(
+            next_date("every 2 weeks on Monday", r),
+            Some(d("2026-12-07"))
+        );
+        assert_eq!(
+            next_date("every month", d("2026-01-31")),
+            Some(d("2026-02-28"))
+        );
+        assert_eq!(
+            next_date("every month on the 1st", r),
+            Some(d("2026-12-01"))
+        );
+        assert_eq!(
+            next_date("every month on the last", r),
+            Some(d("2026-12-31"))
+        );
+        assert_eq!(
+            next_date("every month on the last friday", r),
+            Some(d("2026-12-25"))
+        );
+        assert_eq!(
+            next_date("every month on the second tuesday", r),
+            Some(d("2026-12-08"))
+        );
+        assert_eq!(next_date("every year", r), Some(d("2027-11-26")));
+        assert_eq!(
+            next_date("every two weeks when done", r),
+            Some(d("2026-12-10"))
+        );
+        assert_eq!(next_date("sometimes", r), None);
+    }
+
+    #[test]
+    fn toggles_with_dates_and_recurrence() {
+        let today = d("2026-11-26");
+        let c = cfg("dataview");
+        assert_eq!(
+            toggle_line("- [ ] a  [due:: 2026-11-20] ^id1", today, &c),
+            vec!["- [x] a  [due:: 2026-11-20]  [completion:: 2026-11-26] ^id1"]
+        );
+        assert_eq!(
+            toggle_line("- [x] a  [completion:: 2026-11-26]", today, &c),
+            vec!["- [ ] a"]
+        );
+        assert_eq!(
+            toggle_line(
+                "- [ ] pay ⏫ 🔁 every week 📅 2026-11-20",
+                today,
+                &cfg("dataview")
+            ),
+            vec![
+                "- [ ] pay ⏫ 🔁 every week 📅 2026-11-27",
+                "- [x] pay ⏫ 🔁 every week 📅 2026-11-20 ✅ 2026-11-26"
+            ]
+        );
+        assert_eq!(
+            toggle_line(
+                "- [ ] water  [repeat:: every 3 days when done]  [scheduled:: 2026-11-01]",
+                today,
+                &c
+            ),
+            vec![
+                "- [ ] water  [repeat:: every 3 days when done]  [scheduled:: 2026-11-29]",
+                "- [x] water  [repeat:: every 3 days when done]  [scheduled:: 2026-11-01]  [completion:: 2026-11-26]"
+            ]
+        );
+        // A plain task uses the configured format.
+        assert_eq!(
+            toggle_line("- [ ] plain", today, &cfg("emoji")),
+            vec!["- [x] plain ✅ 2026-11-26"]
+        );
+        assert_eq!(
+            toggle_line("- [/] doing", today, &c),
+            vec!["- [x] doing  [completion:: 2026-11-26]"]
+        );
+        assert_eq!(
+            set_date_field("- [ ] a ^b", "due", Some(today), &c),
+            "- [ ] a  [due:: 2026-11-26] ^b"
+        );
+        assert_eq!(
+            set_date_field("- [ ] a 📅 2026-01-01", "due", Some(today), &c),
+            "- [ ] a 📅 2026-11-26"
+        );
+        assert_eq!(
+            set_date_field("- [ ] a  [due:: 2026-01-01] x", "due", None, &c),
+            "- [ ] a x"
+        );
+    }
+
+    #[test]
+    fn urgency_matches_tasks() {
+        let today = d("2026-11-26");
+        let t = Task {
+            due: Some(today),
+            priority: Priority::High,
+            ..Default::default()
+        };
+        // due today: 12 * (14 * 0.8 / 21 + 0.2) = 8.8, plus high 6.0
+        assert_eq!(urgency(&t, today), 14.8);
+        let t = Task {
+            scheduled: Some(today),
+            ..Default::default()
+        };
+        assert_eq!(urgency(&t, today), 6.95);
+    }
+}

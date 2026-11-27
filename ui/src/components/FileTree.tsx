@@ -1,0 +1,317 @@
+// File tree: keyboard first (j/k, h/l, Enter, n/N new, r rename, m move, d trash, y copy
+// path, / filter), with mouse, a context menu and drag-to-move.
+
+import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { rank } from "../fuzzy";
+import { expanded, files, folders, notify, setExpanded } from "../state";
+import type { FileInfo } from "../types";
+import { basename, currentPath, dirname, focusActive, joinPath, moveInteractive, newFolder, newNoteIn, onReveal, openPath, renameInteractive, renamePath, stem, trashPath } from "../actions";
+import { Highlighted } from "./modals";
+
+interface Row {
+  path: string;
+  name: string;
+  depth: number;
+  folder: boolean;
+  kind?: FileInfo["kind"];
+  idx?: number[];
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export function FileTree() {
+  const [cursor, setCursor] = createSignal<string | null>(null);
+  const [filter, setFilter] = createSignal("");
+  const [menu, setMenu] = createSignal<{ x: number; y: number; path: string; folder: boolean } | null>(null);
+  const [dropTarget, setDropTarget] = createSignal<string | null>(null);
+  let el!: HTMLDivElement;
+  let filterInput!: HTMLInputElement;
+
+  const tree = createMemo(() => {
+    const children = new Map<string, { folders: string[]; files: FileInfo[] }>();
+    const get = (p: string) => {
+      let c = children.get(p);
+      if (!c) children.set(p, (c = { folders: [], files: [] }));
+      return c;
+    };
+    get("");
+    for (const f of folders()) get(dirname(f)).folders.push(f);
+    for (const f of files()) get(dirname(f.path)).files.push(f);
+    for (const c of children.values()) {
+      c.folders.sort((a, b) => collator.compare(basename(a), basename(b)));
+      c.files.sort((a, b) => collator.compare(basename(a.path), basename(b.path)));
+    }
+    return children;
+  });
+
+  const rows = createMemo<Row[]>(() => {
+    const q = filter().trim();
+    if (q) {
+      return rank(files(), q, (f) => f.path)
+        .slice(0, 300)
+        .map((r) => ({ path: r.item.path, name: r.item.path, depth: 0, folder: false, kind: r.item.kind, idx: r.indices }));
+    }
+    const out: Row[] = [];
+    const open = expanded();
+    const walk = (dir: string, depth: number) => {
+      const c = tree().get(dir);
+      if (!c) return;
+      for (const f of c.folders) {
+        out.push({ path: f, name: basename(f), depth, folder: true });
+        if (open.has(f)) walk(f, depth + 1);
+      }
+      for (const f of c.files) out.push({ path: f.path, name: f.kind === "markdown" ? stem(f.path) : basename(f.path), depth, folder: false, kind: f.kind });
+    };
+    walk("", 0);
+    return out;
+  });
+
+  const toggle = (p: string, open?: boolean) =>
+    setExpanded((s) => {
+      const n = new Set(s);
+      if (open ?? !n.has(p)) n.add(p);
+      else n.delete(p);
+      return n;
+    });
+
+  const scrollToCursor = () => requestAnimationFrame(() => el.querySelector(".tree-row.cursor")?.scrollIntoView({ block: "nearest" }));
+
+  onMount(() =>
+    onReveal((path) => {
+      setFilter("");
+      const parts = path.split("/");
+      setExpanded((s) => {
+        const n = new Set(s);
+        for (let i = 1; i < parts.length; i++) n.add(parts.slice(0, i).join("/"));
+        return n;
+      });
+      setCursor(path);
+      scrollToCursor();
+      el.focus();
+    }),
+  );
+
+  const activate = (r: Row, mode: "current" | "tab" | "split-right" = "current") => {
+    if (r.folder) toggle(r.path);
+    else void openPath(r.path, { mode });
+  };
+
+  const folderOf = (r: Row | undefined) => (!r ? "" : r.folder ? r.path : dirname(r.path));
+
+  let lastG = 0;
+  const onKey = (e: KeyboardEvent) => {
+    if (e.target === filterInput) {
+      if (e.key === "Escape") {
+        setFilter("");
+        el.focus();
+      } else if (e.key === "ArrowDown" || e.key === "Enter") {
+        e.preventDefault();
+        setCursor(rows()[0]?.path ?? null);
+        if (e.key === "Enter" && rows()[0]) activate(rows()[0]);
+        else el.focus();
+      }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      if (e.key === "Enter") {
+        const r = rows().find((x) => x.path === cursor());
+        if (r) activate(r, e.altKey ? "split-right" : "tab");
+        e.preventDefault();
+      }
+      return;
+    }
+    const list = rows();
+    let i = list.findIndex((r) => r.path === cursor());
+    const r = list[i];
+    const go = (n: number) => {
+      i = Math.max(0, Math.min(list.length - 1, n));
+      setCursor(list[i]?.path ?? null);
+      scrollToCursor();
+    };
+    const handled = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    switch (e.key) {
+      case "j":
+      case "ArrowDown":
+        handled();
+        go(i + 1);
+        break;
+      case "k":
+      case "ArrowUp":
+        handled();
+        go(i - 1);
+        break;
+      case "g":
+        handled();
+        if (Date.now() - lastG < 500) go(0);
+        lastG = Date.now();
+        break;
+      case "G":
+        handled();
+        go(list.length - 1);
+        break;
+      case "l":
+      case "ArrowRight":
+        handled();
+        if (r?.folder) {
+          if (!expanded().has(r.path)) toggle(r.path, true);
+          else go(i + 1);
+        } else if (r) activate(r);
+        break;
+      case "h":
+      case "ArrowLeft":
+        handled();
+        if (r?.folder && expanded().has(r.path)) toggle(r.path, false);
+        else if (r) {
+          const parent = dirname(r.path);
+          if (parent) setCursor(parent);
+          scrollToCursor();
+        }
+        break;
+      case "Enter":
+      case "o":
+        handled();
+        if (r) activate(r);
+        break;
+      case "s":
+        handled();
+        if (r && !r.folder) activate(r, "split-right");
+        break;
+      case "t":
+        handled();
+        if (r && !r.folder) activate(r, "tab");
+        break;
+      case "n":
+        handled();
+        void newNoteIn(folderOf(r));
+        break;
+      case "N":
+        handled();
+        void newFolder(folderOf(r));
+        break;
+      case "r":
+      case "F2":
+        handled();
+        if (r) void renameInteractive(r.path);
+        break;
+      case "m":
+        handled();
+        if (r) void moveInteractive(r.path);
+        break;
+      case "d":
+      case "Delete":
+        handled();
+        if (r) void trashPath(r.path);
+        break;
+      case "y":
+        handled();
+        if (r) navigator.clipboard.writeText(r.path).then(() => notify(`Copied ${r.path}`));
+        break;
+      case "/":
+        handled();
+        filterInput.focus();
+        break;
+      case "Escape":
+        handled();
+        focusActive();
+        break;
+    }
+  };
+
+  const onDrop = async (e: DragEvent, folder: string) => {
+    e.preventDefault();
+    setDropTarget(null);
+    const src = e.dataTransfer?.getData("text/x-ox-path");
+    if (!src || src === folder || folder.startsWith(src + "/")) return;
+    if (dirname(src) === folder) return;
+    await renamePath(src, joinPath(folder, basename(src)));
+  };
+
+  const menuAction = (fn: () => void) => () => {
+    setMenu(null);
+    fn();
+  };
+
+  return (
+    <div
+      class="filetree"
+      ref={el}
+      tabIndex={0}
+      onKeyDown={onKey}
+      onFocus={() => {
+        if (!cursor()) setCursor(currentPath() ?? rows()[0]?.path ?? null);
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (e.target === el) setDropTarget("");
+      }}
+      onDrop={(e) => e.target === el && onDrop(e, "")}
+      onClick={() => setMenu(null)}
+    >
+      <div class="tree-filter">
+        <input ref={filterInput} placeholder="Filter files  /" value={filter()} spellcheck={false} onInput={(e) => setFilter(e.currentTarget.value)} />
+      </div>
+      <For each={rows()}>
+        {(r) => (
+          <div
+            class="tree-row"
+            classList={{ folder: r.folder, cursor: cursor() === r.path, current: currentPath() === r.path, drop: dropTarget() === r.path, [`kind-${r.kind}`]: !!r.kind }}
+            style={{ "padding-left": `${8 + r.depth * 14}px` }}
+            draggable={true}
+            onDragStart={(e) => e.dataTransfer?.setData("text/x-ox-path", r.path)}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDropTarget(r.folder ? r.path : dirname(r.path));
+            }}
+            onDrop={(e) => {
+              e.stopPropagation();
+              void onDrop(e, r.folder ? r.path : dirname(r.path));
+            }}
+            onMouseDown={(e) => {
+              setCursor(r.path);
+              if (e.button === 1 && !r.folder) {
+                e.preventDefault();
+                activate(r, "tab");
+              }
+            }}
+            onClick={(e) => activate(r, e.ctrlKey || e.metaKey ? "tab" : "current")}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setCursor(r.path);
+              setMenu({ x: e.clientX, y: e.clientY, path: r.path, folder: r.folder });
+            }}
+          >
+            <span class="tree-icon">{r.folder ? (expanded().has(r.path) ? "▾" : "▸") : ""}</span>
+            <span class="tree-name">
+              <Highlighted text={r.name} indices={r.idx} />
+            </span>
+            <Show when={r.kind && r.kind !== "markdown"}>
+              <span class="tree-ext">{r.path.split(".").pop()}</span>
+            </Show>
+          </div>
+        )}
+      </For>
+      <Show when={menu()}>
+        {(m) => (
+          <div class="context-menu" style={{ left: `${m().x}px`, top: `${m().y}px` }} onMouseDown={(e) => e.stopPropagation()}>
+            <Show when={!m().folder}>
+              <button onClick={menuAction(() => openPath(m().path, { mode: "tab" }))}>Open in new tab</button>
+              <button onClick={menuAction(() => openPath(m().path, { mode: "split-right" }))}>Open in split</button>
+            </Show>
+            <button onClick={menuAction(() => newNoteIn(m().folder ? m().path : dirname(m().path)))}>New note here</button>
+            <button onClick={menuAction(() => newFolder(m().folder ? m().path : dirname(m().path)))}>New folder here</button>
+            <button onClick={menuAction(() => renameInteractive(m().path))}>Rename…</button>
+            <button onClick={menuAction(() => moveInteractive(m().path))}>Move to…</button>
+            <button onClick={menuAction(() => navigator.clipboard.writeText(m().path))}>Copy path</button>
+            <button class="danger" onClick={menuAction(() => trashPath(m().path))}>
+              Move to trash
+            </button>
+          </div>
+        )}
+      </Show>
+    </div>
+  );
+}

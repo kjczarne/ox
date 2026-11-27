@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The Ox window: core APIs and events. Ox's own `rpc` command is always allowed.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

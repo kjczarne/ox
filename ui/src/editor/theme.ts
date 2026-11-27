@@ -1,0 +1,76 @@
+// Editor look. Colours come from CSS variables (styles.css) so light and dark switch without
+// reconfiguring editors.
+
+import { HighlightStyle } from "@codemirror/language";
+import { EditorView } from "@codemirror/view";
+import { tags as t } from "@lezer/highlight";
+import { oxTags } from "./mdext";
+
+export const oxTheme = EditorView.theme({
+  "&": { height: "100%", color: "var(--text)", backgroundColor: "var(--bg)", fontSize: "var(--editor-font-size)" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: "var(--font-text)", lineHeight: "1.6", overflow: "auto" },
+  ".cm-content": { padding: "24px 0 40vh", caretColor: "var(--accent)", maxWidth: "var(--readable-width)", margin: "0 auto" },
+  ".cm-line": { padding: "0 28px" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--selection) !important" },
+  ".cm-fat-cursor": { background: "var(--accent) !important", color: "var(--bg) !important" },
+  "&:not(.cm-focused) .cm-fat-cursor": { background: "none !important", outline: "1px solid var(--faint) !important", color: "transparent !important" },
+  ".cm-activeLine": { backgroundColor: "transparent" },
+  "&.cm-focused .cm-activeLine": { backgroundColor: "var(--active-line)" },
+  ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--faint)", border: "none" },
+  ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--muted)" },
+  ".cm-foldGutter .cm-gutterElement": { padding: "0 4px", cursor: "pointer", color: "var(--faint)" },
+  ".cm-foldPlaceholder": { background: "var(--bg-alt)", border: "1px solid var(--border)", color: "var(--muted)", padding: "0 6px", borderRadius: "4px" },
+  ".cm-matchingBracket": { backgroundColor: "var(--selection)", outline: "none" },
+  ".cm-selectionMatch": { backgroundColor: "var(--search-match)" },
+  ".cm-searchMatch": { backgroundColor: "var(--search-match)", outline: "1px solid var(--search-outline)" },
+  ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "var(--search-current)" },
+  ".cm-panels": { backgroundColor: "var(--bg-alt)", color: "var(--text)", fontFamily: "var(--font-ui)", fontSize: "13px" },
+  ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
+  ".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--border)" },
+  ".cm-panel input, .cm-panel button": { fontFamily: "var(--font-ui)", fontSize: "13px" },
+  ".cm-vim-panel": { padding: "2px 8px", fontFamily: "var(--font-mono)" },
+  ".cm-vim-panel input": { fontFamily: "var(--font-mono)", color: "var(--text)", background: "transparent" },
+  ".cm-tooltip": { background: "var(--bg-elevated)", border: "1px solid var(--border)", borderRadius: "6px", boxShadow: "var(--shadow)", color: "var(--text)" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--font-ui)", fontSize: "13px", maxHeight: "18em" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { padding: "3px 10px", lineHeight: "1.5" },
+  ".cm-tooltip-autocomplete ul li[aria-selected]": { background: "var(--accent-soft)", color: "var(--text)" },
+  ".cm-completionDetail": { color: "var(--faint)", fontStyle: "normal", marginLeft: "1em" },
+  ".cm-completionMatchedText": { textDecoration: "none", color: "var(--accent)", fontWeight: "600" },
+  ".cm-completionIcon": { display: "none" },
+});
+
+export const oxHighlight = HighlightStyle.define([
+  { tag: t.heading1, class: "cm-h cm-h1" },
+  { tag: t.heading2, class: "cm-h cm-h2" },
+  { tag: t.heading3, class: "cm-h cm-h3" },
+  { tag: t.heading4, class: "cm-h cm-h4" },
+  { tag: t.heading5, class: "cm-h cm-h5" },
+  { tag: t.heading6, class: "cm-h cm-h6" },
+  { tag: t.strong, fontWeight: "700" },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.strikethrough, textDecoration: "line-through", color: "var(--muted)" },
+  { tag: [t.link, oxTags.wikilink], color: "var(--link)" },
+  { tag: oxTags.embed, color: "var(--link)", fontStyle: "italic" },
+  { tag: t.url, color: "var(--muted)" },
+  { tag: oxTags.tag, class: "cm-hashtag" },
+  { tag: oxTags.highlight, backgroundColor: "var(--highlight)" },
+  { tag: oxTags.math, fontFamily: "var(--font-mono)", color: "var(--math)" },
+  { tag: [t.processingInstruction, oxTags.mark], color: "var(--faint)" },
+  { tag: t.monospace, class: "cm-inline-code" },
+  { tag: t.quote, color: "var(--muted)" },
+  { tag: t.contentSeparator, color: "var(--faint)" },
+  { tag: t.comment, color: "var(--faint)", fontStyle: "italic" },
+  { tag: t.meta, color: "var(--faint)" },
+  // Code and frontmatter
+  { tag: [t.keyword, t.modifier, t.controlKeyword, t.operatorKeyword], color: "var(--code-keyword)" },
+  { tag: [t.string, t.special(t.string), t.regexp], color: "var(--code-string)" },
+  { tag: [t.number, t.bool, t.null, t.atom], color: "var(--code-number)" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: "var(--code-function)" },
+  { tag: [t.typeName, t.className, t.namespace], color: "var(--code-type)" },
+  { tag: [t.propertyName, t.definition(t.propertyName), t.attributeName], color: "var(--code-property)" },
+  { tag: [t.tagName, t.angleBracket], color: "var(--code-tag)" },
+  { tag: [t.operator, t.punctuation, t.separator, t.bracket], color: "var(--muted)" },
+  { tag: t.invalid, color: "var(--danger)" },
+]);

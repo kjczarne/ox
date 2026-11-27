@@ -1,0 +1,188 @@
+// Transport to ox-core: Tauri IPC inside the desktop app, a WebSocket to `ox serve` otherwise.
+// Both speak the same methods (crates/ox-core/src/rpc.rs).
+
+import type { ConfigPayload, FileInfo, GraphData, Hit, MentionFile, NoteMeta, OxEvent, QueryResult, SearchResult, TagCount, TasksResult, VaultInfo } from "./types";
+
+export class RpcError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+    public data?: any,
+  ) {
+    super(message);
+  }
+}
+
+type Handler = (e: OxEvent) => void;
+
+interface Transport {
+  call(method: string, params?: unknown): Promise<any>;
+  onEvent(h: Handler): void;
+}
+
+class WsTransport implements Transport {
+  private ws: WebSocket | null = null;
+  private nextId = 1;
+  private pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void }>();
+  private queue: string[] = [];
+  private handlers: Handler[] = [];
+  private everConnected = false;
+  private retry = 250;
+
+  constructor(private url: string) {
+    this.connect();
+  }
+
+  private emit(e: OxEvent) {
+    for (const h of this.handlers) h(e);
+  }
+
+  private connect() {
+    const ws = new WebSocket(this.url);
+    this.ws = ws;
+    ws.onopen = () => {
+      this.retry = 250;
+      for (const m of this.queue.splice(0)) ws.send(m);
+      if (this.everConnected) this.emit({ type: "resync" });
+      this.everConnected = true;
+      this.emit({ type: "connection", connected: true });
+    };
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(m.data);
+      if (msg.event) {
+        this.emit(msg.event);
+        return;
+      }
+      const p = this.pending.get(msg.id);
+      if (!p) return;
+      this.pending.delete(msg.id);
+      if (msg.error) p.reject(new RpcError(msg.error.code, msg.error.message, msg.error.data));
+      else p.resolve(msg.result);
+    };
+    ws.onclose = () => {
+      this.ws = null;
+      for (const [, p] of this.pending) p.reject(new RpcError("disconnected", "Lost the connection to ox"));
+      this.pending.clear();
+      this.emit({ type: "connection", connected: false });
+      setTimeout(() => this.connect(), this.retry);
+      this.retry = Math.min(this.retry * 2, 5000);
+    };
+  }
+
+  call(method: string, params?: unknown): Promise<any> {
+    const id = this.nextId++;
+    const msg = JSON.stringify({ id, method, params: params ?? {} });
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(msg);
+      else this.queue.push(msg);
+    });
+  }
+
+  onEvent(h: Handler) {
+    this.handlers.push(h);
+  }
+}
+
+class TauriTransport implements Transport {
+  async call(method: string, params?: unknown): Promise<any> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    try {
+      return await invoke("rpc", { method, params: params ?? {} });
+    } catch (e: any) {
+      throw new RpcError(e?.code ?? "error", e?.message ?? String(e), e?.data);
+    }
+  }
+
+  onEvent(h: Handler) {
+    import("@tauri-apps/api/event").then(({ listen }) => listen<OxEvent>("ox-event", (e) => h(e.payload)));
+  }
+}
+
+function tokenFromLocation(): string {
+  const m = /token=([^&]+)/.exec(location.hash);
+  if (m) {
+    try {
+      sessionStorage.setItem("ox-token", m[1]);
+    } catch {}
+    history.replaceState(null, "", location.pathname + location.search);
+    return m[1];
+  }
+  try {
+    return sessionStorage.getItem("ox-token") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function createTransport(): Transport {
+  if ((window as any).__TAURI_INTERNALS__) return new TauriTransport();
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  return new WsTransport(`${proto}://${location.host}/ws?token=${encodeURIComponent(tokenFromLocation())}`);
+}
+
+const transport = createTransport();
+
+export const call = (method: string, params?: unknown) => transport.call(method, params);
+export const onEvent = (h: Handler) => transport.onEvent(h);
+
+export interface ReadResult {
+  path: string;
+  content: string;
+  hash: string;
+  kind: string;
+}
+export interface WriteResult {
+  path: string;
+  hash: string;
+  written: boolean;
+  created: boolean;
+}
+export interface RenameResult {
+  moves: [string, string][];
+  updated: string[];
+  skipped: string[];
+}
+
+export const api = {
+  info: (): Promise<VaultInfo> => call("vault.info"),
+  config: (): Promise<ConfigPayload> => call("config.get"),
+  files: (): Promise<{ files: FileInfo[]; folders: string[] }> => call("vault.files"),
+  read: (path: string): Promise<ReadResult> => call("note.read", { path }),
+  write: (path: string, content: string, base_hash?: string | null, force = false): Promise<WriteResult> =>
+    call("note.write", { path, content, base_hash, force }),
+  create: (path: string, content = ""): Promise<WriteResult> => call("note.create", { path, content }),
+  meta: (path: string): Promise<NoteMeta> => call("note.meta", { path }),
+  createFolder: (path: string): Promise<void> => call("folder.create", { path }),
+  rename: (from: string, to: string): Promise<RenameResult> => call("file.rename", { from, to }),
+  trash: (path: string): Promise<{ trashed_to: string }> => call("file.trash", { path }),
+  readBase64: (path: string): Promise<{ data: string; mime: string }> => call("file.read_base64", { path }),
+  openExternal: (path: string): Promise<void> => call("file.open_external", { path }),
+  switcher: (q: string, opts: { recent?: string[]; limit?: number; headings?: boolean; notes_only?: boolean } = {}): Promise<{ hits: Hit[]; ms: number }> =>
+    call("switcher.query", { q, ...opts }),
+  resolve: (target: string, from: string, markdown = false): Promise<{ path: string | null }> => call("links.resolve", { target, from, markdown }),
+  complete: (q: string, from: string): Promise<{ path: string; name: string; kind: string; alias: string | null; link: string; indices: number[] }[]> =>
+    call("links.complete", { q, from }),
+  dailyOpen: (date?: string, offset = 0): Promise<{ path: string; created: boolean }> => call("daily.open", { date, offset }),
+  dailyPath: (date?: string, offset = 0): Promise<{ path: string }> => call("daily.path", { date, offset }),
+  dailyAdjacent: (path: string | null, dir: number): Promise<{ path: string | null }> => call("daily.adjacent", { path, dir }),
+  templates: (): Promise<string[]> => call("template.list"),
+  renderTemplate: (template: string, title: string): Promise<{ text: string }> => call("template.render", { template, title }),
+  importObsidianKeymap: (force = false): Promise<{ path: string; imported: number; skipped: string[] }> => call("keymap.import_obsidian", { force }),
+  saveWorkspace: (workspace: unknown): Promise<void> => call("workspace.save", { workspace }),
+  ensureConfig: (file: "config" | "keymap" | "vimrc"): Promise<{ path: string; created: boolean }> => call("config.ensure", { file }),
+  tasksQuery: (query: string, path: string | null): Promise<TasksResult> => call("tasks.query", { query, path }),
+  tasksToggle: (path: string, line: number, raw: string): Promise<WriteResult> => call("tasks.toggle", { path, line, raw }),
+  tasksToggleText: (raw: string): Promise<{ lines: string[] }> => call("tasks.toggle_text", { raw }),
+  tasksSetDate: (path: string, line: number, raw: string, field: string, date: string | null): Promise<WriteResult> =>
+    call("tasks.set_date", { path, line, raw, field, date }),
+  tasksUpdate: (path: string, line: number, raw: string, new_raw: string): Promise<WriteResult> => call("tasks.update", { path, line, raw, new_raw }),
+  queryRun: (query: string, path: string | null): Promise<QueryResult> => call("query.run", { query, path }),
+  search: (q: string, limit = 100): Promise<SearchResult> => call("search.query", { q, limit }),
+  searchReplace: (q: string, find: string, replace: string, regex: boolean, case_sensitive: boolean, dry_run: boolean): Promise<{ files: { path: string; count: number }[]; total: number; written: boolean }> =>
+    call("search.replace", { q, find, replace, regex, case_sensitive, dry_run }),
+  backlinks: (path: string): Promise<MentionFile[]> => call("links.backlinks", { path }),
+  unlinked: (path: string): Promise<MentionFile[]> => call("links.unlinked", { path }),
+  graph: (path: string, opts: { depth: number; tag?: string; folder?: string; unresolved?: boolean }): Promise<GraphData> => call("graph.local", { path, ...opts }),
+  tags: (): Promise<TagCount[]> => call("tags.list"),
+};

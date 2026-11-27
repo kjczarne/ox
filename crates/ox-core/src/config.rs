@@ -1,0 +1,442 @@
+//! Vault configuration: `.ox/config.toml`, with defaults taken from Obsidian's settings the
+//! first time (Ox only ever reads `.obsidian/`).
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::Path;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+#[derive(Default)]
+pub struct Config {
+    pub daily: DailyConfig,
+    pub templates: TemplatesConfig,
+    pub editor: EditorConfig,
+    pub files: FilesConfig,
+    pub tasks: TasksConfig,
+}
+
+/// Task handling, compatible with the Obsidian Tasks plugin (and imported from its settings).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct TasksConfig {
+    /// Field syntax for tasks that have none yet: "dataview" (`[due:: …]`) or "emoji" (`📅 …`).
+    pub format: String,
+    pub set_done_date: bool,
+    pub set_cancelled_date: bool,
+    pub set_created_date: bool,
+    /// Put the next occurrence of a recurring task below the completed one (default: above).
+    pub recurrence_on_next_line: bool,
+    /// Only checkbox items containing this text are tasks ("" = all of them).
+    pub global_filter: String,
+    /// Query lines added to every `tasks` block.
+    pub global_query: String,
+    pub statuses: Vec<StatusConfig>,
+    /// Named query snippets for `preset <name>`.
+    pub presets: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StatusConfig {
+    pub symbol: String,
+    pub name: String,
+    /// Symbol the checkbox changes to when clicked.
+    pub next: String,
+    /// TODO, IN_PROGRESS, DONE, CANCELLED or NON_TASK.
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+impl Default for TasksConfig {
+    fn default() -> Self {
+        let st = |symbol: &str, name: &str, next: &str, kind: &str| StatusConfig {
+            symbol: symbol.into(),
+            name: name.into(),
+            next: next.into(),
+            kind: kind.into(),
+        };
+        let presets = [
+            ("this_file", "path includes {{query.file.path}}"),
+            ("this_folder", "folder includes {{query.file.folder}}"),
+            (
+                "this_folder_only",
+                "filter by function task.file.folder === query.file.folder",
+            ),
+            ("this_root", "root includes {{query.file.root}}"),
+            (
+                "hide_date_fields",
+                "hide due date\nhide scheduled date\nhide start date\nhide created date\nhide done date\nhide cancelled date",
+            ),
+            (
+                "hide_non_date_fields",
+                "hide id\nhide depends on\nhide recurrence rule\nhide on completion\nhide priority",
+            ),
+            (
+                "hide_query_elements",
+                "hide postpone button\nhide edit button\nhide backlinks",
+            ),
+            (
+                "hide_everything",
+                "preset hide_date_fields\npreset hide_non_date_fields\npreset hide_query_elements\nhide tags",
+            ),
+        ];
+        Self {
+            format: "emoji".into(),
+            set_done_date: true,
+            set_cancelled_date: true,
+            set_created_date: false,
+            recurrence_on_next_line: false,
+            global_filter: String::new(),
+            global_query: String::new(),
+            statuses: vec![
+                st(" ", "Todo", "x", "TODO"),
+                st("x", "Done", " ", "DONE"),
+                st("X", "Done", " ", "DONE"),
+                st("/", "In Progress", "x", "IN_PROGRESS"),
+                st("-", "Cancelled", " ", "CANCELLED"),
+            ],
+            presets: presets
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct DailyConfig {
+    /// Folder for daily notes, relative to the vault root ("" = root).
+    pub folder: String,
+    /// Moment.js-style file name format; may contain `/` for subfolders.
+    pub format: String,
+    /// Template note used for new daily notes ("" = none).
+    pub template: String,
+    /// On startup, show today's note in the pinned pane.
+    pub open_on_startup: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct TemplatesConfig {
+    pub folder: String,
+    pub date_format: String,
+    pub time_format: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct EditorConfig {
+    pub vim: bool,
+    pub line_numbers: bool,
+    pub tab_size: u32,
+    pub line_wrap: bool,
+    /// Milliseconds after the last edit before saving; 0 disables autosave.
+    pub autosave_ms: u32,
+    /// Maximum text width in characters (0 = full pane width).
+    pub readable_line_length: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct FilesConfig {
+    /// Where new notes go: "current" (folder of the active note), "root" or "folder".
+    pub new_file_location: String,
+    pub new_file_folder: String,
+}
+
+impl Default for DailyConfig {
+    fn default() -> Self {
+        Self {
+            folder: String::new(),
+            format: "YYYY-MM-DD".into(),
+            template: String::new(),
+            open_on_startup: true,
+        }
+    }
+}
+
+impl Default for TemplatesConfig {
+    fn default() -> Self {
+        Self {
+            folder: String::new(),
+            date_format: "YYYY-MM-DD".into(),
+            time_format: "HH:mm".into(),
+        }
+    }
+}
+
+impl Default for EditorConfig {
+    fn default() -> Self {
+        Self {
+            vim: true,
+            line_numbers: false,
+            tab_size: 4,
+            line_wrap: true,
+            autosave_ms: 1000,
+            readable_line_length: 0,
+        }
+    }
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        Self {
+            new_file_location: "current".into(),
+            new_file_folder: String::new(),
+        }
+    }
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn note_path(s: &str) -> String {
+    let s = s.trim().trim_start_matches('/');
+    if s.is_empty() || s.ends_with(".md") {
+        s.to_string()
+    } else {
+        format!("{s}.md")
+    }
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// Defaults overlaid with whatever Obsidian settings exist in the vault.
+pub fn from_obsidian(root: &Path) -> Config {
+    let mut c = Config::default();
+    let ob = root.join(".obsidian");
+    if let Some(d) = read_json(&ob.join("daily-notes.json")) {
+        if let Some(f) = str_of(&d, "folder") {
+            c.daily.folder = f.trim_matches('/').to_string();
+        }
+        if let Some(f) = str_of(&d, "format") {
+            c.daily.format = f.to_string();
+        }
+        if let Some(t) = str_of(&d, "template") {
+            c.daily.template = note_path(t);
+        }
+    }
+    if let Some(p) = read_json(&ob.join("plugins/periodic-notes/data.json"))
+        && let Some(d) = p
+            .get("daily")
+            .filter(|d| d.get("enabled").and_then(Value::as_bool).unwrap_or(false))
+    {
+        if let Some(f) = str_of(d, "folder") {
+            c.daily.folder = f.trim_matches('/').to_string();
+        }
+        if let Some(f) = str_of(d, "format") {
+            c.daily.format = f.to_string();
+        }
+        if let Some(t) = str_of(d, "template") {
+            c.daily.template = note_path(t);
+        }
+    }
+    if let Some(t) = read_json(&ob.join("templates.json")) {
+        if let Some(f) = str_of(&t, "folder") {
+            c.templates.folder = f.trim_matches('/').to_string();
+        }
+        if let Some(f) = str_of(&t, "dateFormat") {
+            c.templates.date_format = f.to_string();
+        }
+        if let Some(f) = str_of(&t, "timeFormat") {
+            c.templates.time_format = f.to_string();
+        }
+    }
+    if let Some(a) = read_json(&ob.join("app.json")) {
+        if let Some(v) = a.get("vimMode").and_then(Value::as_bool) {
+            c.editor.vim = v;
+        }
+        if let Some(v) = a.get("showLineNumber").and_then(Value::as_bool) {
+            c.editor.line_numbers = v;
+        }
+        if let Some(v) = a.get("tabSize").and_then(Value::as_u64) {
+            c.editor.tab_size = v as u32;
+        }
+        if let Some(v) = a.get("readableLineLength").and_then(Value::as_bool) {
+            c.editor.readable_line_length = if v { 80 } else { 0 };
+        }
+        if let Some(v) = str_of(&a, "newFileLocation") {
+            c.files.new_file_location = v.to_string();
+        }
+        if let Some(v) = str_of(&a, "newFileFolderPath") {
+            c.files.new_file_folder = v.trim_matches('/').to_string();
+        }
+    }
+    if let Some(t) = read_json(&ob.join("plugins/obsidian-tasks-plugin/data.json")) {
+        import_tasks(&mut c.tasks, &t);
+    }
+    c
+}
+
+fn import_tasks(c: &mut TasksConfig, t: &Value) {
+    if let Some(f) = str_of(t, "taskFormat") {
+        c.format = if f == "dataview" {
+            "dataview".into()
+        } else {
+            "emoji".into()
+        };
+    }
+    let flag = |k: &str| t.get(k).and_then(Value::as_bool);
+    if let Some(v) = flag("setDoneDate") {
+        c.set_done_date = v;
+    }
+    if let Some(v) = flag("setCancelledDate") {
+        c.set_cancelled_date = v;
+    }
+    if let Some(v) = flag("setCreatedDate") {
+        c.set_created_date = v;
+    }
+    if let Some(v) = flag("recurrenceOnNextLine") {
+        c.recurrence_on_next_line = v;
+    }
+    if let Some(v) = t.get("globalFilter").and_then(Value::as_str) {
+        c.global_filter = v.to_string();
+    }
+    if let Some(v) = t.get("globalQuery").and_then(Value::as_str) {
+        c.global_query = v.to_string();
+    }
+    if let Some(ss) = t.get("statusSettings") {
+        let mut statuses: Vec<StatusConfig> = Vec::new();
+        for key in ["coreStatuses", "customStatuses"] {
+            for s in ss.get(key).and_then(Value::as_array).into_iter().flatten() {
+                let Some(symbol) = s.get("symbol").and_then(Value::as_str) else {
+                    continue;
+                };
+                if statuses.iter().any(|x| x.symbol == symbol) {
+                    continue;
+                }
+                statuses.push(StatusConfig {
+                    symbol: symbol.to_string(),
+                    name: s
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    next: s
+                        .get("nextStatusSymbol")
+                        .and_then(Value::as_str)
+                        .unwrap_or("x")
+                        .to_string(),
+                    kind: s
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("TODO")
+                        .to_string(),
+                });
+            }
+        }
+        if !statuses.is_empty() {
+            c.statuses = statuses;
+        }
+    }
+    if let Some(p) = t.get("presets").and_then(Value::as_object) {
+        for (k, v) in p {
+            if let Some(v) = v.as_str() {
+                c.presets.insert(k.clone(), v.to_string());
+            }
+        }
+    }
+}
+
+fn merge(base: &mut toml::Value, over: toml::Value) {
+    match (base, over) {
+        (toml::Value::Table(b), toml::Value::Table(o)) => {
+            for (k, v) in o {
+                match b.get_mut(&k) {
+                    Some(existing) => merge(existing, v),
+                    None => {
+                        b.insert(k, v);
+                    }
+                }
+            }
+        }
+        (b, o) => *b = o,
+    }
+}
+
+/// Load the effective configuration. Errors in `.ox/config.toml` are returned as warnings and
+/// the rest of the configuration still loads.
+pub fn load(root: &Path) -> (Config, Vec<String>) {
+    let base = from_obsidian(root);
+    let path = root.join(".ox/config.toml");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return (base, vec![]);
+    };
+    let user: toml::Value = match toml::from_str::<toml::Table>(&text) {
+        Ok(t) => toml::Value::Table(t),
+        Err(e) => return (base, vec![format!(".ox/config.toml: {e}")]),
+    };
+    let mut merged = match toml::Value::try_from(&base) {
+        Ok(v) => v,
+        Err(e) => return (base, vec![format!("internal: {e}")]),
+    };
+    merge(&mut merged, user);
+    match merged.try_into::<Config>() {
+        Ok(c) => (c, vec![]),
+        Err(e) => (base, vec![format!(".ox/config.toml: {e}")]),
+    }
+}
+
+pub fn to_toml(c: &Config) -> String {
+    let body = toml::to_string_pretty(c).unwrap_or_default();
+    format!(
+        "# Ox vault configuration. Missing keys fall back to Obsidian's settings, then defaults.\n\
+         # Dates use Moment.js tokens (YYYY-MM-DD, dddd, MMMM Do …), as in Obsidian.\n\n{body}"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn obsidian_then_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".obsidian")).unwrap();
+        std::fs::write(
+            root.join(".obsidian/daily-notes.json"),
+            r#"{"folder":"Daily","template":"Templates/Daily"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(".obsidian/templates.json"),
+            r#"{"folder":"Templates"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(".obsidian/app.json"),
+            r#"{"vimMode":true,"showLineNumber":true,"tabSize":2}"#,
+        )
+        .unwrap();
+        let (c, w) = load(root);
+        assert!(w.is_empty());
+        assert_eq!(c.daily.folder, "Daily");
+        assert_eq!(c.daily.template, "Templates/Daily.md");
+        assert_eq!(c.templates.folder, "Templates");
+        assert!(c.editor.line_numbers);
+        assert_eq!(c.editor.tab_size, 2);
+
+        std::fs::create_dir_all(root.join(".ox")).unwrap();
+        std::fs::write(
+            root.join(".ox/config.toml"),
+            "[daily]\nformat = \"YYYY/MM/DD\"\n[editor]\nline_numbers = false\n",
+        )
+        .unwrap();
+        let (c, w) = load(root);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.daily.folder, "Daily");
+        assert_eq!(c.daily.format, "YYYY/MM/DD");
+        assert!(!c.editor.line_numbers);
+
+        std::fs::write(root.join(".ox/config.toml"), "[daily\n").unwrap();
+        let (c, w) = load(root);
+        assert_eq!(w.len(), 1);
+        assert_eq!(c.daily.folder, "Daily");
+        assert!(to_toml(&c).contains("[daily]"));
+    }
+}

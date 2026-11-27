@@ -1,0 +1,308 @@
+// Pane layout: a tree of splits whose leaves are panes holding tabs. A pinned pane is never
+// the target of navigation; notes opened from it go to another pane.
+
+import { createSignal } from "solid-js";
+import { createStore, produce } from "solid-js/store";
+
+export interface Tab {
+  id: string;
+  path: string | null;
+  back: string[];
+  fwd: string[];
+  /** Markdown: live preview (default), source or reading. HTML: rendered (default) or source. */
+  mode?: "rendered" | "source" | "live" | "reading";
+}
+
+export interface Leaf {
+  type: "leaf";
+  id: string;
+  tabs: Tab[];
+  active: number;
+  pinned: boolean;
+}
+
+export interface Split {
+  type: "split";
+  id: string;
+  dir: "row" | "column";
+  children: LayoutNode[];
+  sizes: number[];
+}
+
+export type LayoutNode = Leaf | Split;
+
+let counter = 0;
+export const uid = (prefix: string) => `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}`;
+
+export function newTab(path: string | null = null): Tab {
+  return { id: uid("t"), path, back: [], fwd: [] };
+}
+
+export function newLeaf(tabs: Tab[] = [], pinned = false): Leaf {
+  return { type: "leaf", id: uid("l"), tabs, active: Math.max(0, tabs.length - 1), pinned };
+}
+
+export const [layout, setLayout] = createStore<{ root: LayoutNode }>({ root: newLeaf() });
+export const [activeLeafId, setActiveLeafId] = createSignal<string>("");
+let lastUnpinned = "";
+
+export function leaves(node: LayoutNode = layout.root): Leaf[] {
+  return node.type === "leaf" ? [node] : node.children.flatMap((c) => leaves(c));
+}
+
+export function findLeaf(id: string, node: LayoutNode = layout.root): Leaf | undefined {
+  return leaves(node).find((l) => l.id === id);
+}
+
+export function leafOfTab(tabId: string): Leaf | undefined {
+  return leaves().find((l) => l.tabs.some((t) => t.id === tabId));
+}
+
+function findIn(node: LayoutNode, id: string): LayoutNode | undefined {
+  if (node.id === id) return node;
+  if (node.type === "split") for (const c of node.children) {
+    const f = findIn(c, id);
+    if (f) return f;
+  }
+  return undefined;
+}
+
+function parentOf(node: LayoutNode, id: string): { parent: Split; index: number } | null {
+  if (node.type !== "split") return null;
+  const index = node.children.findIndex((c) => c.id === id);
+  if (index >= 0) return { parent: node, index };
+  for (const c of node.children) {
+    const r = parentOf(c, id);
+    if (r) return r;
+  }
+  return null;
+}
+
+export function activeLeaf(): Leaf | undefined {
+  return findLeaf(activeLeafId()) ?? leaves()[0];
+}
+
+export function activeTab(leaf = activeLeaf()): Tab | undefined {
+  return leaf?.tabs[leaf.active];
+}
+
+export function markActive(leafId: string) {
+  setActiveLeafId(leafId);
+  const l = findLeaf(leafId);
+  if (l && !l.pinned) lastUnpinned = leafId;
+}
+
+/** The pane that navigation should open notes in. */
+export function navTarget(): { leafId: string; created: boolean } {
+  const act = activeLeaf();
+  if (act && !act.pinned) return { leafId: act.id, created: false };
+  const last = findLeaf(lastUnpinned);
+  if (last && !last.pinned) return { leafId: last.id, created: false };
+  const any = leaves().find((l) => !l.pinned);
+  if (any) return { leafId: any.id, created: false };
+  const leaf = splitLeaf(act!.id, "row", null);
+  return { leafId: leaf.id, created: true };
+}
+
+function mutate(fn: (root: { root: LayoutNode }) => void) {
+  setLayout(produce(fn));
+}
+
+export function setTab(leafId: string, tabId: string, patch: Partial<Tab>) {
+  mutate((s) => {
+    const leaf = findIn(s.root, leafId) as Leaf | undefined;
+    const tab = leaf?.tabs.find((t) => t.id === tabId);
+    if (tab) Object.assign(tab, patch);
+  });
+}
+
+/** Point a tab at a new path, recording history. */
+export function navigateTab(leafId: string, tabId: string, path: string, record = true) {
+  mutate((s) => {
+    const leaf = findIn(s.root, leafId) as Leaf | undefined;
+    const tab = leaf?.tabs.find((t) => t.id === tabId);
+    if (!tab || tab.path === path) return;
+    if (record && tab.path) {
+      tab.back.push(tab.path);
+      if (tab.back.length > 100) tab.back.shift();
+      tab.fwd = [];
+    }
+    tab.path = path;
+    tab.mode = undefined;
+  });
+}
+
+export function historyStep(leafId: string, tabId: string, dir: -1 | 1): string | null {
+  let target: string | null = null;
+  mutate((s) => {
+    const leaf = findIn(s.root, leafId) as Leaf | undefined;
+    const tab = leaf?.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const from = dir < 0 ? tab.back : tab.fwd;
+    const to = dir < 0 ? tab.fwd : tab.back;
+    const next = from.pop();
+    if (!next) return;
+    if (tab.path) to.push(tab.path);
+    tab.path = next;
+    tab.mode = undefined;
+    target = next;
+  });
+  return target;
+}
+
+export function addTab(leafId: string, path: string | null, index?: number): Tab {
+  const tab = newTab(path);
+  mutate((s) => {
+    const leaf = findIn(s.root, leafId) as Leaf | undefined;
+    if (!leaf) return;
+    const at = index ?? leaf.active + 1;
+    leaf.tabs.splice(Math.min(at, leaf.tabs.length), 0, tab);
+    leaf.active = leaf.tabs.findIndex((t) => t.id === tab.id);
+  });
+  return tab;
+}
+
+export function selectTab(leafId: string, index: number) {
+  mutate((s) => {
+    const leaf = findIn(s.root, leafId) as Leaf | undefined;
+    if (leaf && leaf.tabs.length) leaf.active = ((index % leaf.tabs.length) + leaf.tabs.length) % leaf.tabs.length;
+  });
+}
+
+/** Remove a tab; an emptied pane closes unless it is the last one. Returns removed tab IDs. */
+export function closeTab(leafId: string, tabId: string): string[] {
+  const leaf = findLeaf(leafId);
+  if (!leaf) return [];
+  if (leaf.tabs.length <= 1 && leaves().length > 1) {
+    return closeLeaf(leafId);
+  }
+  mutate((s) => {
+    const l = findIn(s.root, leafId) as Leaf;
+    const i = l.tabs.findIndex((t) => t.id === tabId);
+    if (i < 0) return;
+    l.tabs.splice(i, 1);
+    if (l.active >= l.tabs.length) l.active = Math.max(0, l.tabs.length - 1);
+    else if (i < l.active) l.active--;
+  });
+  return [tabId];
+}
+
+export function closeOtherTabs(leafId: string): string[] {
+  const leaf = findLeaf(leafId);
+  if (!leaf) return [];
+  const keep = leaf.tabs[leaf.active]?.id;
+  const removed = leaf.tabs.filter((t) => t.id !== keep).map((t) => t.id);
+  mutate((s) => {
+    const l = findIn(s.root, leafId) as Leaf;
+    l.tabs = l.tabs.filter((t) => t.id === keep);
+    l.active = 0;
+  });
+  return removed;
+}
+
+/** Split a pane, putting a new pane (with `path`, if given) after it. */
+export function splitLeaf(leafId: string, dir: "row" | "column", path: string | null): Leaf {
+  const fresh = newLeaf(path ? [newTab(path)] : []);
+  mutate((s) => {
+    const target = findIn(s.root, leafId);
+    if (!target) return;
+    const p = parentOf(s.root, leafId);
+    if (p && p.parent.dir === dir) {
+      const share = p.parent.sizes[p.index] / 2;
+      p.parent.sizes[p.index] = share;
+      p.parent.children.splice(p.index + 1, 0, fresh);
+      p.parent.sizes.splice(p.index + 1, 0, share);
+      return;
+    }
+    const split: Split = { type: "split", id: uid("s"), dir, children: [target, fresh], sizes: [1, 1] };
+    if (!p) s.root = split;
+    else p.parent.children[p.index] = split;
+  });
+  return findLeaf(fresh.id)!;
+}
+
+/** Close a pane and every tab in it. Returns the removed tab IDs. */
+export function closeLeaf(leafId: string): string[] {
+  const leaf = findLeaf(leafId);
+  if (!leaf) return [];
+  const removed = leaf.tabs.map((t) => t.id);
+  if (leaves().length <= 1) {
+    mutate((s) => {
+      const l = s.root as Leaf;
+      l.tabs = [];
+      l.active = 0;
+      l.pinned = false;
+    });
+    return removed;
+  }
+  mutate((s) => {
+    const p = parentOf(s.root, leafId);
+    if (!p) return;
+    p.parent.children.splice(p.index, 1);
+    p.parent.sizes.splice(p.index, 1);
+    if (p.parent.children.length === 1) {
+      const only = p.parent.children[0];
+      const gp = parentOf(s.root, p.parent.id);
+      if (!gp) s.root = only;
+      else gp.parent.children[gp.index] = only;
+    }
+  });
+  if (activeLeafId() === leafId) markActive(leaves()[0].id);
+  return removed;
+}
+
+export function togglePin(leafId: string) {
+  mutate((s) => {
+    const l = findIn(s.root, leafId) as Leaf | undefined;
+    if (l) l.pinned = !l.pinned;
+  });
+  const l = findLeaf(leafId);
+  if (l && !l.pinned) lastUnpinned = l.id;
+}
+
+export function setSizes(splitId: string, sizes: number[]) {
+  mutate((s) => {
+    const sp = findIn(s.root, splitId) as Split | undefined;
+    if (sp) sp.sizes = sizes;
+  });
+}
+
+export function replaceLayout(root: LayoutNode) {
+  setLayout({ root });
+  markActive(leaves()[0].id);
+}
+
+/** Rewrite tab paths after files moved. */
+export function applyMoves(moves: [string, string][]) {
+  const map = new Map(moves);
+  mutate((s) => {
+    for (const leaf of leaves(s.root)) {
+      for (const tab of leaf.tabs) {
+        if (tab.path && map.has(tab.path)) tab.path = map.get(tab.path)!;
+        tab.back = tab.back.map((p) => map.get(p) ?? p);
+        tab.fwd = tab.fwd.map((p) => map.get(p) ?? p);
+      }
+    }
+  });
+}
+
+/** Geometric neighbour of the active pane in a direction, using on-screen positions. */
+export function neighbour(dir: "left" | "right" | "up" | "down"): string | null {
+  const cur = document.querySelector(`[data-leaf="${activeLeafId()}"]`)?.getBoundingClientRect();
+  if (!cur) return null;
+  let best: { id: string; d: number } | null = null;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-leaf]")) {
+    const id = el.dataset.leaf!;
+    if (id === activeLeafId()) continue;
+    const r = el.getBoundingClientRect();
+    const overlapV = Math.min(r.bottom, cur.bottom) - Math.max(r.top, cur.top);
+    const overlapH = Math.min(r.right, cur.right) - Math.max(r.left, cur.left);
+    let d: number | null = null;
+    if (dir === "left" && r.right <= cur.left + 2 && overlapV > 0) d = cur.left - r.right;
+    if (dir === "right" && r.left >= cur.right - 2 && overlapV > 0) d = r.left - cur.right;
+    if (dir === "up" && r.bottom <= cur.top + 2 && overlapH > 0) d = cur.top - r.bottom;
+    if (dir === "down" && r.top >= cur.bottom - 2 && overlapH > 0) d = r.top - cur.bottom;
+    if (d !== null && (!best || d < best.d)) best = { id, d };
+  }
+  return best?.id ?? null;
+}

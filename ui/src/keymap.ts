@@ -1,0 +1,129 @@
+// Hotkeys: defaults, `.ox/keymap.toml` overrides, chord sequences and conflict reporting.
+// Parsing and resolution live in chords.ts.
+
+import { completionStatus } from "@codemirror/autocomplete";
+import { EditorView } from "@codemirror/view";
+import { runCommand } from "./commands";
+import { eventChord, resolveBindings } from "./chords";
+import { closeModal, isMac, modal, setPendingKeys } from "./state";
+
+export { eventChord, normBinding, normChord } from "./chords";
+
+export const DEFAULT_BINDINGS: Record<string, string[]> = {
+  "palette:open": ["Mod+P", "F1"],
+  "switcher:open": ["Mod+O"],
+  "file:new": ["Mod+N"],
+  "file:save": ["Mod+S"],
+  "file:rename": ["F2"],
+  "tab:new": ["Mod+T"],
+  "tab:close": ["Mod+W"],
+  "tab:next": ["Ctrl+Tab", "Ctrl+PageDown"],
+  "tab:prev": ["Ctrl+Shift+Tab", "Ctrl+PageUp"],
+  "nav:back": ["Mod+Alt+ArrowLeft"],
+  "nav:forward": ["Mod+Alt+ArrowRight"],
+  "pane:split-right": ["Mod+\\"],
+  "pane:split-down": ["Mod+Shift+\\"],
+  "editor:follow-link": ["Alt+Enter"],
+  "editor:follow-link-split": ["Mod+Alt+Enter"],
+  "outline:jump": ["Mod+Shift+O"],
+  "filetree:focus": ["Mod+Shift+E"],
+  "search:open": ["Mod+Shift+F"],
+  "view:toggle-source": ["Mod+E"],
+};
+
+/** Display form for a binding. */
+export function displayBinding(b: string): string {
+  if (!isMac) return b;
+  return b.replace(/Meta\+/g, "⌘").replace(/Ctrl\+/g, "⌃").replace(/Alt\+/g, "⌥").replace(/Shift\+/g, "⇧");
+}
+
+// Effective bindings: command → normalised bindings; binding → commands.
+let byCommand = new Map<string, string[]>();
+let byBinding = new Map<string, string[]>();
+let prefixes = new Set<string>();
+
+export function setUserBindings(user: Record<string, string[]>) {
+  ({ byCommand, byBinding, prefixes } = resolveBindings(DEFAULT_BINDINGS, user, isMac));
+}
+
+export function bindingsFor(id: string): string[] {
+  return byCommand.get(id) ?? [];
+}
+
+/** Bindings that more than one command claims. */
+export function conflicts(): { binding: string; commands: string[] }[] {
+  return [...byBinding.entries()].filter(([, ids]) => ids.length > 1).map(([binding, commands]) => ({ binding, commands }));
+}
+
+let pending = "";
+let pendingTimer: number | undefined;
+
+function setPending(p: string) {
+  pending = p;
+  setPendingKeys(p);
+  clearTimeout(pendingTimer);
+  if (p) pendingTimer = window.setTimeout(() => setPending(""), 1500);
+}
+
+function isEditable(el: Element | null): boolean {
+  if (!el) return false;
+  if (el.closest(".cm-editor")) return true;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || (el as HTMLElement).isContentEditable;
+}
+
+const COMPLETION_KEYS = new Set(["Ctrl+N", "Ctrl+P", "Ctrl+J", "Ctrl+K", "Ctrl+Y"]);
+
+function handleKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return;
+  if (modal()) {
+    // The modal handles its own keys; Escape closes it even if focus wandered off.
+    if (e.key === "Escape" && !(e.target as Element | null)?.closest?.(".modal")) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeModal();
+    }
+    return;
+  }
+  const chord = eventChord(e);
+  if (!chord) return;
+  const hasMod = e.ctrlKey || e.altKey || e.metaKey;
+  const fnKey = /^F\d{1,2}$/.test(chord.split("+").pop()!);
+  const target = e.target as Element | null;
+  if (!pending && !hasMod && !fnKey && isEditable(target)) return;
+  if (COMPLETION_KEYS.has(chord) && target?.closest(".cm-editor")) {
+    const view = EditorView.findFromDOM(target.closest(".cm-editor") as HTMLElement);
+    if (view && completionStatus(view.state) === "active") return;
+  }
+  const candidate = pending ? `${pending} ${chord}` : chord;
+  const ids = byBinding.get(candidate);
+  if (ids?.length) {
+    e.preventDefault();
+    e.stopPropagation();
+    setPending("");
+    runCommand(ids[0]);
+    return;
+  }
+  if (prefixes.has(candidate)) {
+    e.preventDefault();
+    e.stopPropagation();
+    setPending(candidate);
+    return;
+  }
+  if (pending) {
+    setPending("");
+    // A fresh chord may still start a new sequence or be a binding of its own.
+    if (candidate !== chord) {
+      const own = byBinding.get(chord);
+      if (own?.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        runCommand(own[0]);
+      }
+    }
+  }
+}
+
+export function installKeymap() {
+  window.addEventListener("keydown", handleKeydown, true);
+}

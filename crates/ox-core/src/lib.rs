@@ -1,0 +1,22 @@
+//! Ox core: vault access, parsing, the index, link maintenance and the RPC surface shared by
+//! the desktop app, `ox serve` and (later) the MCP server.
+
+pub mod config;
+pub mod daily;
+pub mod dates;
+pub mod graph;
+pub mod hotkeys;
+pub mod index;
+pub mod links;
+pub mod parse;
+pub mod query;
+pub mod rpc;
+pub mod search;
+pub mod switcher;
+pub mod taskquery;
+pub mod tasks;
+pub mod template;
+pub mod vault;
+pub mod watch;
+
+pub use vault::{Event, Vault};

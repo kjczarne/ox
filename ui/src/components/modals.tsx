@@ -1,0 +1,400 @@
+// Modal pickers and prompts: command palette, quick switcher, heading jump, folder and template
+// pickers, text prompts and confirmations. All keyboard driven.
+
+import { createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { api } from "../api";
+import { allCommands, recentCommandIds, runCommand } from "../commands";
+import { headingsOf } from "../editor/outline";
+import { rank } from "../fuzzy";
+import { bindingsFor, displayBinding } from "../keymap";
+import { closeModal, folders, isMac, notify, openModal, recent } from "../state";
+import type { Hit } from "../types";
+import { createAndOpen, currentEditor, focusActive, notePathFor, openPath, type OpenMode } from "../actions";
+
+export function Highlighted(props: { text: string; indices?: number[] }) {
+  const parts = () => {
+    const idx = new Set(props.indices ?? []);
+    const chars = [...props.text];
+    const out: { t: string; m: boolean }[] = [];
+    chars.forEach((c, i) => {
+      const m = idx.has(i);
+      if (out.length && out[out.length - 1].m === m) out[out.length - 1].t += c;
+      else out.push({ t: c, m });
+    });
+    return out;
+  };
+  return <For each={parts()}>{(p) => (p.m ? <mark>{p.t}</mark> : <>{p.t}</>)}</For>;
+}
+
+export interface Row {
+  label: string;
+  labelIdx?: number[];
+  detail?: string;
+  detailIdx?: number[];
+  hint?: string;
+  icon?: string;
+}
+
+export type How = "current" | "tab" | "split" | "create";
+
+interface PickerProps<T> {
+  placeholder: string;
+  source: (q: string) => Promise<T[]> | T[];
+  row: (item: T) => Row;
+  onPick: (item: T | null, how: How, query: string) => void;
+  footer?: JSX.Element;
+  empty?: (q: string) => string;
+  /** Allow picking with no matching item (e.g. create a note from the query). */
+  allowNone?: boolean;
+  initial?: string;
+}
+
+export function Picker<T>(props: PickerProps<T>) {
+  const [items, setItems] = createSignal<T[]>([]);
+  const [sel, setSel] = createSignal(0);
+  const [q, setQ] = createSignal(props.initial ?? "");
+  let input!: HTMLInputElement;
+  let list!: HTMLDivElement;
+  let req = 0;
+
+  const load = async (query: string) => {
+    const my = ++req;
+    const r = await props.source(query);
+    if (my !== req) return;
+    setItems(r);
+    setSel(0);
+  };
+
+  onMount(() => {
+    input.focus();
+    input.select();
+    void load(q());
+  });
+
+  const move = (d: number) => {
+    const n = items().length;
+    if (!n) return;
+    setSel((s) => (s + d + n) % n);
+    list.querySelector(`[data-i="${sel()}"]`)?.scrollIntoView({ block: "nearest" });
+  };
+
+  const pick = (how: How) => {
+    const item = items()[sel()] ?? null;
+    if (!item && !props.allowNone) return;
+    props.onPick(how === "create" ? null : item, item ? how : "create", q());
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    const mod = isMac ? e.metaKey : e.ctrlKey;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeModal();
+    } else if (e.key === "ArrowDown" || (e.ctrlKey && (e.key === "n" || e.key === "j"))) {
+      e.preventDefault();
+      move(1);
+    } else if (e.key === "ArrowUp" || (e.ctrlKey && (e.key === "p" || e.key === "k"))) {
+      e.preventDefault();
+      move(-1);
+    } else if (e.key === "PageDown") {
+      e.preventDefault();
+      move(8);
+    } else if (e.key === "PageUp") {
+      e.preventDefault();
+      move(-8);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (e.altKey && props.allowNone) pick("create");
+      else if (mod) pick("tab");
+      else if (e.shiftKey) pick("split");
+      else pick("current");
+    }
+    e.stopPropagation();
+  };
+
+  return (
+    <div class="picker" onKeyDown={onKey}>
+      <input
+        ref={input}
+        class="picker-input"
+        placeholder={props.placeholder}
+        value={q()}
+        spellcheck={false}
+        onInput={(e) => {
+          setQ(e.currentTarget.value);
+          void load(e.currentTarget.value);
+        }}
+      />
+      <div class="picker-list" ref={list}>
+        <For each={items()}>
+          {(item, i) => {
+            const r = props.row(item);
+            return (
+              <div
+                class="picker-row"
+                classList={{ selected: i() === sel() }}
+                data-i={i()}
+                onMouseMove={() => setSel(i())}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setSel(i());
+                  pick(e.ctrlKey || e.metaKey ? "tab" : "current");
+                }}
+              >
+                <Show when={r.icon}>
+                  <span class="picker-icon">{r.icon}</span>
+                </Show>
+                <span class="picker-label">
+                  <Highlighted text={r.label} indices={r.labelIdx} />
+                </span>
+                <Show when={r.detail}>
+                  <span class="picker-detail">
+                    <Highlighted text={r.detail!} indices={r.detailIdx} />
+                  </span>
+                </Show>
+                <Show when={r.hint}>
+                  <span class="picker-hint">{r.hint}</span>
+                </Show>
+              </div>
+            );
+          }}
+        </For>
+        <Show when={!items().length}>
+          <div class="picker-empty">{props.empty?.(q()) ?? "No matches"}</div>
+        </Show>
+      </div>
+      <Show when={props.footer}>
+        <div class="picker-footer">{props.footer}</div>
+      </Show>
+    </div>
+  );
+}
+
+const modKey = isMac ? "⌘" : "Ctrl";
+
+function howToMode(how: How): OpenMode {
+  return how === "tab" ? "tab" : how === "split" ? "split-right" : "current";
+}
+
+export function showSwitcher(initial = "") {
+  openModal(() => (
+    <Picker<Hit>
+      placeholder="Find a note by name, alias or heading (note#heading, #heading)"
+      initial={initial}
+      allowNone
+      source={async (q) => (await api.switcher(q, { recent: recent(), limit: 60 })).hits}
+      row={(h) => {
+        const folder = h.path.includes("/") ? h.path.slice(0, h.path.lastIndexOf("/")) : "";
+        if (h.kind === "heading") return { label: h.detail ?? "", labelIdx: h.indices, detail: `${h.name} ${"#".repeat(h.level ?? 1)}`, icon: "#" };
+        if (h.kind === "alias") return { label: h.detail ?? "", labelIdx: h.indices, detail: `→ ${h.name}`, icon: "↪" };
+        if (h.path_indices?.length) {
+          const shown = h.path.replace(/\.md$/, "");
+          return { label: shown, labelIdx: h.path_indices, icon: h.file_kind === "html" ? "◇" : h.file_kind === "markdown" ? "" : "▫" };
+        }
+        return { label: h.name, labelIdx: h.indices, detail: folder, icon: h.file_kind === "html" ? "◇" : h.file_kind === "markdown" ? "" : "▫" };
+      }}
+      empty={(q) => (q.trim() ? `No match. Enter creates “${q.trim()}”.` : "No notes")}
+      onPick={(h, how, q) => {
+        closeModal(false);
+        if (!h) {
+          if (q.trim()) void createAndOpen(notePathFor(q.split("#")[0]), { mode: howToMode(how === "create" ? "current" : how) });
+          return;
+        }
+        void openPath(h.path, { mode: howToMode(how), target: h.kind === "heading" ? { line: h.line } : undefined });
+      }}
+      footer={
+        <>
+          <span>↵ open</span>
+          <span>{modKey}+↵ new tab</span>
+          <span>⇧+↵ split</span>
+          <span>Alt+↵ create</span>
+        </>
+      }
+    />
+  ));
+}
+
+export function showPalette() {
+  openModal(() => (
+    <Picker
+      placeholder="Run a command"
+      source={(q) => {
+        const recentIds = recentCommandIds();
+        const boost = (id: string) => {
+          const i = recentIds.indexOf(id);
+          return i < 0 ? 0 : (q.trim() ? 40 : 1000) - i;
+        };
+        const ranked = rank(allCommands(), q, (c) => `${c.title}  ${c.id}`, (c) => boost(c.id));
+        if (!q.trim()) ranked.sort((a, b) => boost(b.item.id) - boost(a.item.id) || a.item.title.localeCompare(b.item.title));
+        return ranked.map((r) => ({ cmd: r.item, idx: r.indices }));
+      }}
+      row={({ cmd, idx }) => {
+        const titleIdx = idx.filter((i) => i < cmd.title.length);
+        const idIdx = idx.filter((i) => i >= cmd.title.length + 2).map((i) => i - cmd.title.length - 2);
+        const keys = bindingsFor(cmd.id);
+        return { label: cmd.title, labelIdx: titleIdx, detail: cmd.id, detailIdx: idIdx, hint: keys.length ? displayBinding(keys[0]) : undefined };
+      }}
+      onPick={(item) => {
+        closeModal(true);
+        if (item) setTimeout(() => void runCommand(item.cmd.id), 0);
+      }}
+    />
+  ));
+}
+
+export function pickHeading() {
+  const ed = currentEditor();
+  if (!ed) {
+    notify("Open a note first", "warn");
+    return;
+  }
+  const hs = headingsOf(ed.view.state, ed.kind);
+  openModal(() => (
+    <Picker
+      placeholder="Jump to heading"
+      source={(q) => rank(hs, q, (h) => h.text).map((r) => ({ h: r.item, idx: r.indices }))}
+      row={({ h, idx }) => ({ label: `${" ".repeat(Math.max(0, h.level - 1))}${h.text}`, labelIdx: idx.map((i) => i + Math.max(0, h.level - 1)), hint: "H" + h.level })}
+      empty={() => "No headings"}
+      onPick={(item) => {
+        closeModal(false);
+        if (item) ed.jump({ line: item.h.line });
+        focusActive();
+      }}
+    />
+  ));
+}
+
+export function pickFolder(title: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const all = ["", ...folders()];
+    openModal(
+      () => (
+        <Picker
+          placeholder={title}
+          source={(q) => rank(all, q, (f) => f || "/").map((r) => ({ f: r.item, idx: r.indices }))}
+          row={({ f, idx }) => ({ label: f || "/", labelIdx: f ? idx : [], icon: "▸" })}
+          onPick={(item) => {
+            resolve(item ? item.f : null);
+            closeModal();
+          }}
+        />
+      ),
+      () => resolve(null),
+    );
+  });
+}
+
+/** Pick one string from a list (fuzzy). */
+export function pickFrom(title: string, items: string[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    openModal(
+      () => (
+        <Picker
+          placeholder={title}
+          source={(q) => rank(items, q, (x) => x).map((r) => ({ x: r.item, idx: r.indices }))}
+          row={({ x, idx }) => ({ label: x, labelIdx: idx })}
+          onPick={(item) => {
+            resolve(item ? item.x : null);
+            closeModal();
+          }}
+        />
+      ),
+      () => resolve(null),
+    );
+  });
+}
+
+export function pickTemplate(): Promise<string | null> {
+  return new Promise((resolve) => {
+    openModal(
+      () => (
+        <Picker
+          placeholder="Insert template"
+          source={async (q) => rank(await api.templates(), q, (p) => p.replace(/^.*\//, "").replace(/\.md$/, "")).map((r) => ({ p: r.item, idx: r.indices }))}
+          row={({ p, idx }) => ({ label: p.replace(/^.*\//, "").replace(/\.md$/, ""), labelIdx: idx, detail: p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "" })}
+          empty={() => "No templates (set templates.folder in .ox/config.toml, or add .ox/templates/)"}
+          onPick={(item) => {
+            resolve(item ? item.p : null);
+            closeModal();
+          }}
+        />
+      ),
+      () => resolve(null),
+    );
+  });
+}
+
+export function promptModal(opts: { title: string; value: string; placeholder?: string; select?: [number, number] }): Promise<string | null> {
+  return new Promise((resolve) => {
+    openModal(() => {
+      let input!: HTMLInputElement;
+      onMount(() => {
+        input.focus();
+        if (opts.select) input.setSelectionRange(opts.select[0], opts.select[1]);
+        else input.select();
+      });
+      const done = (v: string | null) => {
+        resolve(v);
+        closeModal(v === null);
+      };
+      return (
+        <div class="prompt">
+          <div class="prompt-title">{opts.title}</div>
+          <input
+            ref={input}
+            class="picker-input"
+            value={opts.value}
+            placeholder={opts.placeholder}
+            spellcheck={false}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") {
+                e.preventDefault();
+                done(e.currentTarget.value);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                done(null);
+              }
+            }}
+          />
+          <div class="picker-footer">
+            <span>↵ confirm</span>
+            <span>Esc cancel</span>
+          </div>
+        </div>
+      );
+    }, () => resolve(null));
+  });
+}
+
+export function confirmModal(message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    openModal(() => {
+      let yes!: HTMLButtonElement;
+      onMount(() => yes.focus());
+      const done = (v: boolean) => {
+        resolve(v);
+        closeModal();
+      };
+      return (
+        <div
+          class="prompt"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Escape" || e.key === "n") done(false);
+            if (e.key === "y") done(true);
+          }}
+        >
+          <div class="prompt-title">{message}</div>
+          <div class="prompt-buttons">
+            <button ref={yes} class="btn primary" onClick={() => done(true)}>
+              Yes <kbd>y</kbd>
+            </button>
+            <button class="btn" onClick={() => done(false)}>
+              No <kbd>n</kbd>
+            </button>
+          </div>
+        </div>
+      );
+    }, () => resolve(false));
+  });
+}
