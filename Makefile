@@ -1,6 +1,6 @@
 # Common tasks. `make` builds the UI and a release `ox` with the UI embedded.
 
-.PHONY: all ui ox desktop test test-rust test-ui e2e dev docs docs-serve clean
+.PHONY: all ui ox desktop test test-rust test-ui e2e dev docs docs-serve icons clean
 
 all: ox
 
@@ -48,6 +48,15 @@ docs: $(MDBOOK)
 # The guide with live reload at http://localhost:3000
 docs-serve: $(MDBOOK)
 	$(MDBOOK) serve docs --open
+
+# The favicon and app icons, from the logo in assets/logo (needs ImageMagick with SVG support).
+icons:
+	cp assets/logo/ox-icon.svg ui/public/ox.svg
+	cp assets/logo/ox-icon.svg docs/theme/favicon.svg
+	magick -background none -density 1200 assets/logo/ox-icon.svg -resize 32x32 PNG32:desktop/icons/32x32.png
+	magick -background none -density 1200 assets/logo/ox-icon.svg -resize 128x128 PNG32:desktop/icons/128x128.png
+	magick -background none -density 1200 assets/logo/ox-icon.svg -resize 512x512 PNG32:desktop/icons/icon.png
+	magick -background none -density 1200 assets/logo/ox-icon.svg -resize 64x64 PNG32:docs/theme/favicon.png
 
 # UI development with hot reload: run both, then open http://localhost:5173/#token=dev
 dev:

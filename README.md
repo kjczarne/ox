@@ -1,3 +1,5 @@
+<img src="assets/logo/ox-mark.svg" alt="The Ox logo: an aurochs head" width="96">
+
 # Ox
 
 A keyboard-first editor for a folder of Markdown and HTML notes, built to replace Obsidian for daily work and to be the editor client for Hydrox repositories. The goals, requirements and milestones are in [DESIGN_DOC.md](DESIGN_DOC.md).
