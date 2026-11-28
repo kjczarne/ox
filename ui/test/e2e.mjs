@@ -84,6 +84,18 @@ put(
   ".ox/schemas/project.yaml",
   "type: object\nrequired: [status, owner]\nproperties:\n  status:\n    description: Where the project stands\n    enum: [planned, active, done]\n  owner:\n    type: string\n    description: Who runs it\n  budget: {type: number}\n",
 );
+// Databases (Obsidian Bases) and a Kanban board
+put("Books/Dune.md", "---\nauthor: Frank Herbert\nyear: 1965\nrating: 5\nread: true\n---\n# Dune\n");
+put("Books/Emma.md", "---\nauthor: Jane Austen\nyear: 1815\nrating: 4\nread: false\n---\n# Emma\n");
+put("Books/Ubik.md", "---\nauthor: Philip K. Dick\nyear: 1969\nrating: 4\nread: true\n---\n# Ubik\n");
+put(
+  "Books/Books.base",
+  'filters:\n  and:\n    - file.inFolder("Books")\n    - file.ext == "md"\nformulas:\n  age: 2026 - year\nproperties:\n  note.author:\n    displayName: Author\nviews:\n  - type: table\n    name: Table\n    order: [file.name, author, year, formula.age, read]\n    sort:\n      - property: year\n        direction: DESC\n  - type: cards\n    name: Cards\n    order: [file.name, author]\n',
+);
+put("Reading.md", `# Reading\n\n${fence}base\nfilters: 'file.inFolder("Books") && rating >= 5'\nviews:\n  - type: table\n    name: Best\n    order: [file.name, rating]\n${fence}\n\n![[Books.base#Cards]]\n`);
+const BOARD = `---\n\nkanban-plugin: board\n\n---\n\n## To Do\n\n- [ ] Draft the plan  [due:: ${plus(3)}]\n- [ ] Ask Ann\n\n\n## Doing\n\n\n\n## Done\n\n**Complete**\n- [x] Kick-off  [completion:: ${plus(-2)}]\n\n\n\n\n%% kanban:settings\n${fence}\n{"kanban-plugin":"board","list-collapse":[false,false,false]}\n${fence}\n%%`;
+put("Boards/Plan Board.md", BOARD);
+
 // A pretend Ollama for the agent chat: it reads a note with a tool, then answers; asked to
 // write, it calls write_note (which Ox asks the user about).
 const ollamaCalls = [];
@@ -118,7 +130,7 @@ put(
 );
 put("Templates/Person.md", "---\ntags: [person]\n---\n# {{title}}\n\nMet on {{date}}.\n");
 put("Templates/Standup.md", "## Standup with {{prompt:Who?|the team}}\n- {{cursor}}\n");
-put("Export Me.md", "# Export Me\n\nSee [[Gamma]] and ==this==.\n\n> [!note] Box\n> Inside\n\nMaths $x^2$ here.\n");
+put("Export Me.md", "# Export Me\n\nSee [[Gamma]] and ==this==.\n\n> [!note] Box\n> Inside\n\nMaths $x^2$ here.\n\n```timeline\npath includes Deadlines/Plan\n```\n\n```tasks\nnot done\npath includes Todo\n```\n");
 put("Checks.md", "---\nkind: project\nstatus: paused\n---\n# Checks\n\nSee #nonsense/x here.\n");
 
 // ---------------------------------------------------------------------------------------------
@@ -481,6 +493,20 @@ await check("tabs: new tab, cycle and close", async () => {
   await chord(["Control"], "Tab");
   await chord(["Control"], "w");
   await waitFor(async () => (await count()) === n0, "tab closed");
+});
+
+await check("in the pinned pane, Ctrl+T opens a new tab there and Ctrl+Alt+D opens today in it", async () => {
+  const pinned = (await state()).panes.find((p) => p.pinned).id;
+  await page.$eval(`[data-leaf="${pinned}"] .tabbar`, (el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+  await waitFor(async () => (await state()).active?.id === pinned, "pinned pane active");
+  const count = () => page.$$eval(`[data-leaf="${pinned}"] .tab`, (t) => t.length);
+  const n0 = await count();
+  await chord(["Control"], "t");
+  await waitFor(async () => (await count()) === n0 + 1 && (await state()).active.id === pinned, "new tab in the pinned pane");
+  await chord(["Control", "Alt"], "d");
+  await waitFor(async () => (await state()).active.id === pinned && (await activeTab()) === TODAY && (await count()) === n0 + 1, "today in that new tab");
+  await chord(["Control"], "w");
+  await waitFor(async () => (await count()) === n0, "closed again");
 });
 
 await check("move to trash closes the tab and keeps the file in .trash", async () => {
@@ -1058,6 +1084,8 @@ await check("templates: a new note from a template asks its question and puts th
   await palette("new note from template");
   await waitFor(async () => (await pickerRows()).includes("Standup"), "template listed");
   await type("standup");
+  // The list filters as results arrive: pick only once Standup is first.
+  await waitFor(async () => (await pickerRows())[0] === "Standup", "Standup first");
   await press("Enter");
   await page.waitForSelector(".prompt input");
   await type("Standup Notes");
@@ -1093,10 +1121,16 @@ await check("export: GitHub-flavored Markdown, HTML with typeset maths, and PDF"
   await waitFor(() => existsSync(join(exportDir, "Export Me.md")), "Markdown written", 8000);
   const md = readFileSync(join(exportDir, "Export Me.md"), "utf8");
   assert(md.includes("See [Gamma](Gamma.md) and <mark>this</mark>.") && md.includes("> [!NOTE]\n> **Box**\n> Inside"), md);
+  assert(md.includes("- [ ] alpha milestone #proj/a") && md.includes("[Todo](Todo.md)") && !md.includes("ox-block") && !md.includes("\n\n\n"), `query blocks as lists: ${md}`);
   await palette("export note as html");
   await waitFor(() => existsSync(join(exportDir, "Export Me.html")), "HTML written", 8000);
   const html = readFileSync(join(exportDir, "Export Me.html"), "utf8");
   assert(html.includes("<math") && html.includes('class="callout callout-note"') && html.includes("<title>Export Me</title>"), html.slice(0, 400));
+  // The timeline and tasks blocks are drawn as in the note, with the styles they need.
+  assert(html.includes('class="ox-render ox-render-timeline') && html.includes("ox-tl-frame") && html.includes("tl-bar"), "timeline drawn");
+  assert(html.includes('class="ox-render ox-render-tasks') && html.includes("ox-task-list"), "tasks drawn");
+  assert(/<style id="ox-drawn">[\s\S]*\.tl-bar/.test(html), "timeline styles copied");
+  assert(!html.includes("data-source=") && !html.includes("<button"), "nothing left to click");
   await palette("export note…");
   await page.waitForSelector(".export-dialog");
   await page.click('.export-format input[value="pdf"]');
@@ -1228,6 +1262,150 @@ await check("a file dragged from the tree onto a pane's right half opens in a ne
   await waitFor(async () => (await state()).panes.length === panes + 1 && (await activeTab()) === name, `${name} opened in a new pane`);
   await palette("close pane");
   await waitFor(async () => (await state()).panes.length === panes, "closed again");
+});
+
+await check("a database (.base file) opens as a table, sorted as the base says, and switches to cards", async () => {
+  // Room to work: close the terminal an earlier check left open.
+  await page.evaluate(() => [...document.querySelectorAll(".tab")].find((t) => t.textContent.includes("Terminal"))?.querySelector(".tab-close")?.click());
+  await waitFor(async () => !(await state()).panes.some((p) => p.tab === "Terminal"), "terminal closed");
+  await focusUnpinned();
+  await chord(["Control"], "o");
+  await type("Books.base");
+  await waitFor(async () => ((await pickerRows())[0] ?? "").endsWith("Books.base"), "the base first in the switcher");
+  await press("Enter");
+  await waitTab("Books.base");
+  await page.waitForSelector(".pane.active .db-table tbody tr");
+  const heads = await page.$$eval(".pane.active .db-table th", (els) => els.map((e) => e.firstChild.textContent.trim()));
+  assert(await page.$eval(".pane.active .db-table th:nth-child(3) .db-sort", (e) => e.textContent.includes("↓")), "the base's sort is shown");
+  assert(JSON.stringify(heads) === JSON.stringify(["file name", "Author", "year", "age", "read"]), JSON.stringify(heads));
+  const names = () => page.$$eval(".pane.active .db-table tbody tr td:first-child", (els) => els.map((e) => e.textContent));
+  assert(JSON.stringify(await names()) === '["Ubik","Dune","Emma"]', "sorted by year, newest first");
+  const dune = await page.$$eval(".pane.active .db-table tbody tr", (rows) => rows.find((r) => r.textContent.includes("Dune")).children[3].textContent);
+  assert(dune.trim() === "61", `formula: ${dune}`);
+  await page.$eval(".pane.active .db-table th:first-child", (th) => th.click());
+  await waitFor(async () => JSON.stringify(await names()) === '["Dune","Emma","Ubik"]', "sorted by a click on the column");
+  await waitFor(() => disk("Books/Books.base").includes("    sort:\n      - property: file.name\n        direction: ASC\n"), "the sort saved in the base");
+  // Group by a column, saved too, then no grouping again.
+  await page.select(".pane.active .db-group-by select", "author");
+  await waitFor(() => page.$$eval(".pane.active .db-group", (g) => g.length === 3), "three groups");
+  assert(disk("Books/Books.base").includes("    groupBy:\n      property: author\n      direction: ASC\n"), "groupBy saved");
+  await page.select(".pane.active .db-group-by select", "");
+  await waitFor(async () => !disk("Books/Books.base").includes("groupBy") && !(await page.$(".pane.active .db-group")), "grouping removed");
+  // Edit a number, and tick a checkbox: both go into the notes' frontmatter.
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll(".pane.active .db-table tbody tr")].find((r) => r.textContent.includes("Dune"));
+    row.children[2].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
+  await page.waitForSelector(".pane.active .db-cell-input");
+  await page.$eval(".pane.active .db-cell-input", (i) => i.select());
+  await type("1966");
+  await press("Enter");
+  await waitFor(() => disk("Books/Dune.md").includes("\nyear: 1966\n") && disk("Books/Dune.md").includes("author: Frank Herbert\n"), "year written, the rest kept", 5000);
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll(".pane.active .db-table tbody tr")].find((r) => r.textContent.includes("Emma"));
+    row.querySelector("input[type=checkbox]").click();
+  });
+  await waitFor(() => disk("Books/Emma.md").includes("read: true"), "checkbox written", 5000);
+  // The middle button on a title: a new tab.
+  const tabs = await page.$$eval(".pane.active .tab", (t) => t.length);
+  await page.evaluate(() => {
+    const a = [...document.querySelectorAll(".pane.active .db-title-link")].find((x) => x.textContent === "Ubik");
+    a.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 1 }));
+    a.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+  });
+  await waitTab("Ubik");
+  assert((await page.$$eval(".pane.active .tab", (t) => t.length)) === tabs + 1, "in a new tab");
+  await chord(["Control"], "w");
+  // Closing a tab shows its right-hand neighbour: go back to the base.
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .tab")].find((t) => t.textContent.includes("Books.base")).dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+  await waitTab("Books.base");
+  await page.type(".pane.active .db-filter", "austen");
+  await waitFor(async () => JSON.stringify(await names()) === '["Emma"]', "filtered");
+  await page.$eval(".pane.active .db-filter", (el) => {
+    el.value = "";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .db-views button")].find((b) => b.textContent === "Cards").click());
+  await waitFor(() => page.$$eval(".pane.active .db-card", (els) => els.length === 3), "three cards");
+  await chord(["Control"], "e");
+  await waitFor(() => page.evaluate(() => !!document.querySelector(".pane.active .cm-content")?.textContent.includes("views:")), "the base's YAML");
+  await chord(["Control"], "e");
+  await page.waitForSelector(".pane.active .db-view");
+});
+
+await check("a base block and an embedded base are drawn inside a note", async () => {
+  await openNote("Reading", "Reading");
+  await waitFor(() => page.$$eval(".pane.active .ox-base-block .db-table tbody tr", (rows) => rows.length === 1 && rows[0].textContent.includes("Dune")), "the block's one row");
+  await waitFor(() => page.$$eval(".pane.active .cm-ox-embed .db-card", (els) => els.length === 3), "the embed's cards view");
+  // A sort chosen in a block is written into the block.
+  await page.$eval(".pane.active .ox-base-block .db-table th:nth-child(2)", (th) => th.click());
+  await waitFor(() => /```base\n[\s\S]*    sort:\n      - property: rating\n        direction: ASC\n```/.test(disk("Reading.md")), "sort saved in the block", 5000);
+});
+
+await check("the middle button on a link in a note opens it in a new tab", async () => {
+  await openNote("Export Me", "Export Me");
+  // Links show as links on lines away from the cursor.
+  await editorFocused();
+  await press("Escape");
+  await type("gg");
+  await page.waitForSelector(".pane.active .cm-ox-link");
+  const tabs = await page.$$eval(".pane.active .tab", (t) => t.length);
+  await page.$eval(".pane.active .cm-ox-link", (a) => a.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 1 })));
+  await waitFor(async () => (await page.$$eval(".pane.active .tab", (t) => t.length)) === tabs + 1 && (await activeTab()) === "Gamma", "a new tab with the linked note");
+  await chord(["Control"], "w");
+});
+
+await check("a Kanban board: opens as a board, adds a card, completes a card moved to Done, and sets a due date", async () => {
+  await openNote("Plan Board", "Plan Board");
+  await page.waitForSelector(".pane.active .kb-board .kb-card");
+  const lanes = await page.$$eval(".pane.active .kb-lane-title", (els) => els.map((e) => e.textContent));
+  assert(JSON.stringify(lanes) === '["To Do","Doing","Done"]', JSON.stringify(lanes));
+  await sleep(300);
+  assert(disk("Boards/Plan Board.md") === BOARD, "opening a board does not rewrite it");
+  // Add a card to Doing.
+  await page.evaluate(() => document.querySelectorAll(".pane.active .kb-lane")[1].querySelector(".kb-add").click());
+  await page.waitForSelector(".pane.active .kb-new");
+  await type("Write tests");
+  await press("Enter");
+  await waitFor(() => disk("Boards/Plan Board.md").includes("## Doing\n\n- [ ] Write tests\n"), "card added", 5000);
+  // Drag the first card into Done: it is ticked, with today's completion date.
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    const card = document.querySelector(".pane.active .kb-lane .kb-card");
+    card.dispatchEvent(new DragEvent("dragstart", { dataTransfer: dt, bubbles: true }));
+    const done = document.querySelectorAll(".pane.active .kb-lane")[2].querySelector(".kb-cards");
+    const r = done.getBoundingClientRect();
+    const at = { clientX: r.left + 20, clientY: r.bottom - 4 };
+    done.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+    done.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+    card.dispatchEvent(new DragEvent("dragend", { dataTransfer: dt, bubbles: true }));
+  });
+  await waitFor(() => new RegExp(`\\*\\*Complete\\*\\*\\n- \\[x\\] Kick-off[^\\n]*\\n- \\[x\\] Draft the plan  \\[due:: ${plus(3)}\\][^\\n]*${TODAY}`).test(disk("Boards/Plan Board.md")), "moved and completed", 5000);
+  // A due date for the new card, from its menu.
+  await page.evaluate(() => {
+    const card = [...document.querySelectorAll(".pane.active .kb-card")].find((c) => c.textContent.includes("Write tests"));
+    card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }));
+  });
+  await page.waitForSelector(".kb-menu");
+  await page.evaluate(() => [...document.querySelectorAll(".kb-menu button")].find((b) => b.textContent.startsWith("Set due date")).click());
+  await page.waitForSelector(".prompt input");
+  await type(plus(5));
+  await press("Enter");
+  await waitFor(() => disk("Boards/Plan Board.md").includes(`- [ ] Write tests 📅 ${plus(5)}`), "due date written", 5000);
+  await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".pane.active .kb-due")].some((c) => c.textContent.includes("in 5d"))), "due chip");
+});
+
+await check("the board on the timeline: one lane per list, and Ctrl+click on a bar comes back to the card", async () => {
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .kb-head .btn")].find((b) => b.textContent.trim() === "Timeline").click());
+  await waitTab("Deadlines");
+  await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".pane.active .tl-task")].some((r) => r.textContent.includes("Write tests") && r.querySelector(".tl-board-lane")?.textContent === "Doing")), "card with its list");
+  const lane = await page.$eval(".pane.active .dl-lanes", (s) => s.value).catch(() => "");
+  assert(lane === "column", `lanes by list: ${lane}`);
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll(".pane.active .tl-task")].find((r) => r.textContent.includes("Write tests"));
+    row.querySelector(".tl-label").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+  });
+  await waitFor(() => page.evaluate(() => !!document.querySelector(".kb-card.flash")?.textContent.includes("Write tests")), "the card shown on the board", 5000);
 });
 
 await check("workspace layout survives a reload", async () => {

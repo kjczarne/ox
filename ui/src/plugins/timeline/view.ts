@@ -19,6 +19,7 @@ const LANES: [string, string, string][] = [
   ["note", "Note", "group by filename"],
   ["folder", "Folder", "group by folder"],
   ["priority", "Priority", "group by priority"],
+  ["column", "Board list", "group by heading"],
   ["none", "None", ""],
 ];
 const LAYERS: [string, string, string][] = [

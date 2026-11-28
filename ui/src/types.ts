@@ -6,6 +6,22 @@ export interface FileInfo {
   size: number;
   mtime: number;
   title?: string | null;
+  /** A plugin shows the file as something other than text: "kanban" boards, "base" databases. */
+  view?: string | null;
+}
+
+/** One view of a database (an Obsidian base). */
+export interface BaseResult {
+  views: { name: string; type: string }[];
+  view: number;
+  type: "table" | "cards";
+  /** `key`: the property as the view names it; `edit`: how its cells are edited (none: read-only). */
+  columns: { id: string; key: string; name: string; width: number | null; edit: "text" | "number" | "checkbox" | "date" | "datetime" | "list" | null }[];
+  groups: { key: unknown; rows: { path: string; cells: unknown[]; image?: string }[] }[];
+  total: number;
+  errors: string[];
+  options: Record<string, any>;
+  ms: number;
 }
 
 export interface Config {
@@ -250,6 +266,8 @@ export interface TimelineRow {
   key: string;
   path: string;
   line: number;
+  /** For a card on a Kanban board: its column. */
+  board_lane?: string | null;
   raw: string;
   description: string;
   status: string;

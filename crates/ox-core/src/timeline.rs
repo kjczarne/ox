@@ -228,6 +228,8 @@ pub struct Row {
     pub depends_on: Vec<String>,
     /// Open tasks this one waits for (their descriptions).
     pub blocked_by: Vec<String>,
+    /// For a card on a Kanban board: the column it is in.
+    pub board_lane: Option<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -333,6 +335,7 @@ fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
         status: t.status.clone(),
         status_type: t.status_type,
         heading: t.heading.clone(),
+        board_lane: None,
         priority: task.priority,
         tags: task.tags.clone(),
         start: task.start,
@@ -363,6 +366,16 @@ fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
 }
 
 /// Build a timeline from a block's source (or the view's filter lines).
+/// Whether a note is a Kanban board (frontmatter `kanban-plugin`).
+pub fn is_board(index: &Index, path: &str) -> bool {
+    index
+        .files
+        .get(path)
+        .and_then(|e| e.note.as_ref())
+        .and_then(|n| n.frontmatter.as_ref())
+        .is_some_and(|fm| fm.get("kanban-plugin").is_some())
+}
+
 pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
     let (settings, settings_error) = Settings::from_config(ctx.cfg);
     let mut opts = Options::from_settings(&settings);
@@ -464,6 +477,9 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
                 .iter()
                 .filter_map(|id| open_ids.get(id.as_str()).map(|d| d.to_string()))
                 .collect();
+            if is_board(index, &r.path) {
+                r.board_lane = r.heading.clone();
+            }
             let keep = if done {
                 in_window(r.from, r.to) || r.done.is_some_and(|d| in_window(d, d))
             } else if ctx.range.is_none() {

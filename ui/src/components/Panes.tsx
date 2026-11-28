@@ -45,18 +45,33 @@ function Highlit(props: { text: string; ranges: [number, number][] }) {
   return <For each={parts()}>{(p) => (p.m ? <mark>{p.t}</mark> : <>{p.t}</>)}</For>;
 }
 
+/** Ctrl/Cmd+click or the middle button: a new tab. */
+const modeOf = (e: MouseEvent) => (e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : "current");
+const noAutoscroll = (e: MouseEvent) => e.button === 1 && e.preventDefault();
+
 function MentionList(props: { files: MentionFile[] }) {
   return (
     <For each={props.files}>
       {(f) => (
         <div class="pane-file">
-          <div class="pane-file-name" title={f.path} onClick={(e) => host.open(f.path, { mode: e.ctrlKey || e.metaKey ? "tab" : "current" })}>
+          <div
+            class="pane-file-name"
+            title={`${f.path} · middle-click or Ctrl+click for a new tab`}
+            onClick={(e) => host.open(f.path, { mode: modeOf(e) })}
+            onAuxClick={(e) => e.button === 1 && host.open(f.path, { mode: "tab" })}
+            onMouseDown={noAutoscroll}
+          >
             <span>{name(f.path)}</span>
             <span class="pane-file-folder">{folder(f.path)}</span>
           </div>
           <For each={f.items}>
             {(m: LineMatch) => (
-              <div class="pane-line" onClick={(e) => host.open(f.path, { line: m.line, mode: e.ctrlKey || e.metaKey ? "tab" : "current" })}>
+              <div
+                class="pane-line"
+                onClick={(e) => host.open(f.path, { line: m.line, mode: modeOf(e) })}
+                onAuxClick={(e) => e.button === 1 && host.open(f.path, { line: m.line, mode: "tab" })}
+                onMouseDown={noAutoscroll}
+              >
                 <Highlit text={m.text.trim() ? m.text : " "} ranges={m.ranges} />
               </div>
             )}
@@ -177,7 +192,7 @@ export function SearchPane() {
                   {p().reduce((a, f) => a + f.count, 0)} replacements in {p().length} notes
                   <For each={p().slice(0, 30)}>
                     {(f) => (
-                      <div class="pane-line" onClick={() => host.open(f.path)}>
+                      <div class="pane-line" onClick={(e) => host.open(f.path, { mode: modeOf(e) })} onAuxClick={(e) => e.button === 1 && host.open(f.path, { mode: "tab" })} onMouseDown={noAutoscroll}>
                         {f.path} <span class="pane-file-folder">×{f.count}</span>
                       </div>
                     )}
@@ -345,6 +360,12 @@ export function GraphPane() {
   };
   const onDown = (e: PointerEvent, node?: GNode) => {
     e.stopPropagation();
+    // The middle button on a note opens it in a new tab.
+    if (e.button === 1) {
+      e.preventDefault();
+      if (node?.exists) host.open(node.id, { mode: "tab" });
+      return;
+    }
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     drag = { node, sx: e.clientX, sy: e.clientY, vx: view().x, vy: view().y, moved: false };
     if (node) {

@@ -66,7 +66,7 @@ function Calendar(props: { ctx: PluginContext }) {
 
   const pick = async (date: string, e: MouseEvent) => {
     const existing = notes().get(date);
-    const mode = e.ctrlKey || e.metaKey ? "tab" : "current";
+    const mode = e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : "current";
     const leafId = activeLeaf()?.id;
     if (existing) {
       await openPath(existing.path, { leafId, mode });
@@ -131,6 +131,8 @@ function Calendar(props: { ctx: PluginContext }) {
                     }}
                     title={notes().has(d) ? notes().get(d)!.path : `${dayDate(d)}: no daily note yet`}
                     onClick={(e) => void pick(d, e)}
+                    onAuxClick={(e) => e.button === 1 && void pick(d, e)}
+                    onMouseDown={(e) => e.button === 1 && e.preventDefault()}
                   >
                     <span class="cal-num">{+d.slice(8)}</span>
                     <span class="cal-dots">

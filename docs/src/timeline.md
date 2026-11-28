@@ -44,7 +44,7 @@ Apart from the lines below, a timeline block takes the [Tasks query language](ta
 
 - **Days, Weeks, Months:** zoom (also `+` and `-`).
 - **‹ Today ›:** move through time (also `[`, `]` and `t`).
-- **Lanes:** group by tag, note, folder or priority.
+- **Lanes:** group by tag, note, folder, priority, or board list (a [Kanban board](kanban.md)'s lists; the same as `group by heading`).
 - **Finished, Recurrences, Scheduled only, Dependencies:** extra layers.
 - **Filter:** text, a `#tag`, or a Tasks line such as `path includes Projects` (`/` focuses it).
 
@@ -52,7 +52,7 @@ The tab remembers its settings, and the workspace keeps it open across restarts.
 
 ## Changing tasks on the timeline
 
-- **Click** a task to edit it; **Ctrl+click** opens its note at the task.
+- **Click** a task to edit it; **Ctrl+click** opens its note at the task, and **middle-click** opens it there in a new tab.
 - **Drag** a bar's right end to change the due date, its left end to change the start (or scheduled) date, or its middle to move both.
 
 With the timeline focused (click it, or Tab to it):
@@ -68,6 +68,10 @@ With the timeline focused (click it, or Tab to it):
 | Esc | Back to the editor (in a block) |
 
 Every change is written at once and shows a notice with **Undo**. Several changes to one task in a row share one Undo, which goes back to where you started.
+
+## Kanban boards
+
+Cards on [Kanban boards](kanban.md) are tasks, so cards with dates are on the timeline like any task. A card's bar shows the list it is in on its board (To Do, Doing…). A board's **Timeline** button (or `kanban:timeline`) opens the Deadlines tab beside it, showing only that board's open cards, one lane per list; **Ctrl+click** a bar there to go back to the card on the board.
 
 ## Dependencies
 

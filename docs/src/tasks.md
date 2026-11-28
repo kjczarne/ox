@@ -22,6 +22,8 @@ Ox reads task fields in both formats the Obsidian Tasks plugin writes:
 | Recurrence | `[repeat:: every week]` | `🔁 every week` |
 | ID, depends on | `[id:: a1]`, `[dependsOn:: a1]` | `🆔 a1`, `⛔ a1` |
 
+On [Kanban boards](kanban.md), a card's date written the Kanban plugin's way, `@{2026-12-01}`, counts as its due date when it has none of the above, and changing the due date changes it where it is.
+
 When Ox changes a task, it keeps the format the line already uses. New fields use the format set in the Tasks plugin (or `[tasks] format`).
 
 Statuses beyond `[ ]` and `[x]` (such as `[/]` in progress or `[-]` cancelled) come from the Tasks plugin's settings, including what each one becomes when clicked; you can also set them in the [configuration](config.md#tasks).

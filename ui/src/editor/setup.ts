@@ -96,11 +96,20 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
     EditorView.domEventHandlers({
       focus: (_e, view) => env.focus(view),
       mousedown: (e, view) => {
-        if (e.button !== 0 || !(e.ctrlKey || e.metaKey)) return false;
+        // Ctrl/Cmd+click follows a link; the middle button opens it in a new tab.
+        const middle = e.button === 1;
+        if (!middle && (e.button !== 0 || !(e.ctrlKey || e.metaKey))) return false;
         const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
         if (pos == null || !linkAt(view.state, pos)) return false;
         e.preventDefault();
-        env.follow(view, pos, e.altKey ? "split-right" : e.shiftKey ? "tab" : "current");
+        env.follow(view, pos, middle || e.shiftKey ? "tab" : e.altKey ? "split-right" : "current");
+        return true;
+      },
+      auxclick: (e, view) => {
+        if (e.button !== 1) return false;
+        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+        if (pos == null || !linkAt(view.state, pos)) return false;
+        e.preventDefault();
         return true;
       },
     }),

@@ -66,11 +66,17 @@ function drawResult(el: HTMLElement, r: QueryResult) {
 
 const THEME_VARS = ["--bg", "--bg-alt", "--bg-elevated", "--bg-hover", "--border", "--text", "--muted", "--faint", "--accent", "--accent-soft", "--link", "--danger", "--warn", "--ok", "--font-ui", "--font-mono", "--code-bg", "--selection"];
 
+/** Colours for frames made while exporting (the light theme's, whatever is on screen). */
+let frameTheme: Record<string, string> | null = null;
+export function setFrameTheme(vars: Record<string, string> | null) {
+  frameTheme = vars;
+}
+
 /** CSS for view frames: Ox's colours, plus Obsidian's variable names so ported scripts work. */
 function themeHead(): string {
   const cs = getComputedStyle(document.documentElement);
-  const vars = THEME_VARS.map((v) => `${v}:${cs.getPropertyValue(v)};`).join("");
-  const scheme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  const vars = THEME_VARS.map((v) => `${v}:${frameTheme?.[v] ?? cs.getPropertyValue(v)};`).join("");
+  const scheme = frameTheme ? "light" : document.documentElement.dataset.theme === "dark" ? "dark" : "light";
   return `<meta charset="utf-8"><style>:root{${vars}color-scheme:${scheme};
 --text-normal:var(--text);--text-muted:var(--muted);--text-faint:var(--faint);--text-accent:var(--accent);
 --background-primary:var(--bg);--background-secondary:var(--bg-alt);--background-modifier-border:var(--border);

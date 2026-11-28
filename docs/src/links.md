@@ -14,7 +14,7 @@ Ox understands the links Obsidian writes:
 | `[text](Projects/Alpha.md)` | A Markdown link, relative to the note |
 | `[[report.html]]` | An HTML note |
 
-In live preview, click a link to follow it, Ctrl+click to open it in a new tab, and Alt+click to open it in a split. In the editor, Alt+Enter or `gf` follows the link under the cursor (`editor:follow-link-tab` and `editor:follow-link-split` for a new tab or split). `nav:back` and `nav:forward` (Ctrl+Alt+← and →) move through the tab's history.
+In live preview, click a link to follow it, middle-click or Ctrl+click to open it in a new tab, and Alt+click to open it in a split. In source mode, Ctrl+click follows a link and middle-click opens it in a new tab. In the editor, Alt+Enter or `gf` follows the link under the cursor (`editor:follow-link-tab` and `editor:follow-link-split` for a new tab or split). `nav:back` and `nav:forward` (Ctrl+Alt+← and →) move through the tab's history.
 
 A link to a note that does not exist is shown differently; following it creates the note, in the folder of the note you came from.
 

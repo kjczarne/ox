@@ -2,6 +2,7 @@
 //! the desktop app, `ox serve` and (later) the MCP server.
 
 pub mod agent;
+pub mod bases;
 pub mod config;
 pub mod daily;
 pub mod dates;
@@ -27,5 +28,6 @@ pub mod term;
 pub mod timeline;
 pub mod vault;
 pub mod watch;
+pub mod yamlw;
 
 pub use vault::{Event, Vault};

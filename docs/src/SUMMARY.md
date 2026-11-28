@@ -29,6 +29,8 @@
 - [Queries](queries.md)
   - [Example: a timeline from a query](examples/deadline-timeline-query.md)
 - [Deadline timeline](timeline.md)
+- [Kanban boards](kanban.md)
+- [Databases](database.md)
 
 # Structure
 

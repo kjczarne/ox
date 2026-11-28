@@ -20,7 +20,7 @@ Settings → Agents says whether Ollama answers and which models it has. If Olla
 
 Type a question and press Enter (Shift+Enter for a new line). With each question, Ox sends the name of the note you have open and the selected lines, and, unless you untick **note text**, the first 8,000 characters of the note. So "summarise this" or "what does the selected paragraph assume?" work without naming the note.
 
-The answer streams in. Each tool the agent uses shows as a line you can open to see what it got back; a model that thinks before answering shows that too, folded. Links to notes in the answer, like `[[Grant Proposal]]`, open the note (Ctrl+click for a new tab).
+The answer streams in. Each tool the agent uses shows as a line you can open to see what it got back; a model that thinks before answering shows that too, folded. Links to notes in the answer, like `[[Grant Proposal]]`, open the note (middle-click or Ctrl+click for a new tab).
 
 **Stop** ends an answer early; **New** starts a new conversation. The conversation lasts until you start a new one or reload Ox.
 

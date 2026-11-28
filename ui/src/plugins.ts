@@ -37,6 +37,21 @@ export interface ViewSpec {
   mount(el: HTMLElement, ctx: ViewContext): () => void;
 }
 
+export interface FileViewContext extends ViewContext {
+  /** The file shown. */
+  path: string;
+  /** Called with a line to show when the file is opened at one (a task's line, say). */
+  onTarget(fn: (line: number) => void): void;
+}
+
+/** A plugin's way of showing whole files: Kanban boards, databases. */
+export interface FileViewSpec {
+  /** Files whose `view` hint (from the core) is this: "kanban", "base". */
+  hint: string;
+  title: string;
+  mount(el: HTMLElement, ctx: FileViewContext): () => void;
+}
+
 export interface PluginContext {
   id: string;
   /** Current settings: defaults overlaid with the vault's values. */
@@ -48,6 +63,8 @@ export interface PluginContext {
   registerView(view: ViewSpec): void;
   /** A sidebar panel (a tab in a sidebar section); `home` is where it first appears. */
   registerPanel(panel: PanelSpec): void;
+  /** Show files of a kind as something other than text (Ctrl+E still shows their source). */
+  registerFileView(view: FileViewSpec): void;
   /** Run when the plugin is switched off. */
   onDisable(fn: () => void): void;
 }
@@ -73,6 +90,7 @@ interface Active {
 const specs = new Map<string, PluginSpec>();
 const active = new Map<string, Active>();
 const views = new Map<string, { view: ViewSpec; plugin: string }>();
+const fileViews = new Map<string, FileViewSpec>();
 /** Bumped when plugins or views change, for reactive readers. */
 const [version, setVersion] = createSignal(0);
 
@@ -140,6 +158,14 @@ function activate(spec: PluginSpec) {
       registerPanel(panel);
       a.disposers.push(() => unregisterPanel(panel.id));
     },
+    registerFileView: (view) => {
+      fileViews.set(view.hint, view);
+      setVersion((v) => v + 1);
+      a.disposers.push(() => {
+        fileViews.delete(view.hint);
+        setVersion((v) => v + 1);
+      });
+    },
     onDisable: (fn) => a.disposers.push(fn),
   };
   active.set(spec.id, a);
@@ -195,6 +221,33 @@ export function syncPlugins() {
 }
 
 // Views
+
+// Lines to show in file views (opening a board at a card), by tab: the view takes them when it
+// mounts, or at once if it is showing.
+const targetFns = new Map<string, (line: number) => void>();
+const pendingTargets = new Map<string, number>();
+
+export function showFileViewLine(tabId: string, line: number) {
+  const fn = targetFns.get(tabId);
+  if (fn) fn(line);
+  else pendingTargets.set(tabId, line);
+}
+
+export function onFileViewLine(tabId: string, fn: (line: number) => void): () => void {
+  targetFns.set(tabId, fn);
+  const pending = pendingTargets.get(tabId);
+  pendingTargets.delete(tabId);
+  if (pending != null) queueMicrotask(() => fn(pending));
+  return () => {
+    if (targetFns.get(tabId) === fn) targetFns.delete(tabId);
+  };
+}
+
+/** The plugin view for a file, if a plugin that is on shows files of its kind. */
+export function fileViewFor(hint: string | null | undefined): FileViewSpec | undefined {
+  version();
+  return hint ? fileViews.get(hint) : undefined;
+}
 
 export const VIEW_PREFIX = "ox:";
 

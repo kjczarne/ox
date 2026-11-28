@@ -391,7 +391,16 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 .values()
                 .map(|e| {
                     let title = e.note.as_ref().and_then(|n| n.title.clone());
-                    json!({ "path": e.path, "kind": e.kind, "size": e.size, "mtime": e.mtime_ms, "title": title })
+                    // Files a plugin shows as something other than text: Kanban boards and
+                    // databases (Obsidian Bases).
+                    let view = if e.path.to_ascii_lowercase().ends_with(".base") {
+                        Some("base")
+                    } else if crate::timeline::is_board(&idx, &e.path) {
+                        Some("kanban")
+                    } else {
+                        None
+                    };
+                    json!({ "path": e.path, "kind": e.kind, "size": e.size, "mtime": e.mtime_ms, "title": title, "view": view })
                 })
                 .collect();
             Ok(json!({ "files": files, "folders": idx.folders }))
@@ -840,6 +849,89 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let d: DailyP = params(p)?;
             let date = parse_day(&d.date)? + chrono::Duration::days(d.offset);
             Ok(json!({ "path": daily::path_for(&v.config().daily, date) }))
+        }
+        "base.query" => {
+            // A view of a database (an Obsidian base): from a `.base` file or a `base` block.
+            #[derive(Deserialize)]
+            struct BaseP {
+                path: Option<String>,
+                source: Option<String>,
+                /// The note a base is embedded in (else the base file itself).
+                this: Option<String>,
+                view: Option<String>,
+            }
+            let b: BaseP = params(p)?;
+            let source = match (&b.source, &b.path) {
+                (Some(s), _) => s.clone(),
+                (None, Some(path)) => v.read(path)?.content,
+                (None, None) => return Err(invalid("base.query needs a path or a source")),
+            };
+            let this = b.this.clone().or_else(|| b.path.clone());
+            let started = Instant::now();
+            let idx = v.index();
+            let out =
+                crate::bases::run(&idx, v.root(), &source, this.as_deref(), b.view.as_deref());
+            let mut j = serde_json::to_value(out).map_err(|e| invalid(e.to_string()))?;
+            j["ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
+            Ok(j)
+        }
+        "base.update" => {
+            // Change one view's keys (sort, groupBy…) in a `.base` file, or return a block's new YAML.
+            #[derive(Deserialize)]
+            struct UpdateP {
+                path: Option<String>,
+                source: Option<String>,
+                view: Option<String>,
+                set: serde_json::Map<String, Value>,
+            }
+            let u: UpdateP = params(p)?;
+            match (&u.path, &u.source) {
+                (Some(path), _) => {
+                    let cur = v.read(path)?;
+                    let next = crate::bases::update_view(&cur.content, u.view.as_deref(), &u.set)
+                        .map_err(invalid)?;
+                    if next != cur.content {
+                        v.write(path, &next, Some(&cur.hash), false)?;
+                    }
+                    Ok(json!({ "source": next }))
+                }
+                (None, Some(src)) => Ok(json!({
+                    "source": crate::bases::update_view(src, u.view.as_deref(), &u.set).map_err(invalid)?
+                })),
+                (None, None) => Err(invalid("base.update needs a path or a source")),
+            }
+        }
+        "note.set_property" => {
+            // One frontmatter property of a note (a database cell); null empties it.
+            #[derive(Deserialize)]
+            struct PropP {
+                path: String,
+                key: String,
+                value: Value,
+                #[serde(default)]
+                remove: bool,
+            }
+            let q: PropP = params(p)?;
+            let cur = v.read(&q.path)?;
+            let value = (!q.remove).then(|| crate::yamlw::from_json(&q.value));
+            let next = crate::yamlw::set_property(&cur.content, &q.key, value.as_ref());
+            if next == cur.content {
+                return Ok(json!({ "written": false }));
+            }
+            let w = v.write(&q.path, &next, Some(&cur.hash), false)?;
+            Ok(json!({ "written": true, "hash": w.hash }))
+        }
+        "base.properties" => {
+            #[derive(Deserialize)]
+            struct FolderP {
+                #[serde(default)]
+                folder: String,
+            }
+            let f: FolderP = params(p)?;
+            Ok(json!(crate::bases::properties_in(
+                &v.index(),
+                f.folder.trim_matches('/')
+            )))
         }
         "markdown.html" => {
             // Markdown to HTML; raw HTML in it is shown as text.

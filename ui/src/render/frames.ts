@@ -50,11 +50,39 @@ function listen() {
       rememberHeight(f.dataset.key!, h);
     }
     if (d.action) f.dispatchEvent(new CustomEvent("ox-frame-action", { detail: d }));
+    if (typeof d.snapshot === "string") f.dispatchEvent(new CustomEvent("ox-frame-snapshot", { detail: d.snapshot }));
   });
 }
 
 const HEIGHT_REPORTER = (id: string) =>
   `<script>(function(){var id=${JSON.stringify(id)};function r(){parent.postMessage({oxFrame:id,height:Math.ceil(document.documentElement.getBoundingClientRect().height)},"*")}addEventListener("load",r);if(window.ResizeObserver)new ResizeObserver(r).observe(document.documentElement);r()})()</script>`;
+
+/** Lets the editor copy what a script frame shows (for exports). */
+const SNAPSHOT_REPLIER = (id: string) =>
+  `<script>(function(){var id=${JSON.stringify(id)};addEventListener("message",function(e){if(e.source===parent&&e.data&&e.data.oxSnapshot===id)parent.postMessage({oxFrame:id,snapshot:document.documentElement.outerHTML},"*")})})()</script>`;
+
+/** The document a frame shows now, as HTML (null if it does not answer). */
+export function snapshotFrame(f: HTMLIFrameElement, timeout = 3000): Promise<string | null> {
+  const id = f.dataset.frameId;
+  if (!id) {
+    try {
+      return Promise.resolve(f.contentDocument?.documentElement.outerHTML ?? null);
+    } catch {
+      return Promise.resolve(null);
+    }
+  }
+  return new Promise((resolve) => {
+    const done = (v: string | null) => {
+      clearTimeout(timer);
+      f.removeEventListener("ox-frame-snapshot", on);
+      resolve(v);
+    };
+    const on = (e: Event) => done((e as CustomEvent).detail as string);
+    const timer = setTimeout(() => done(null), timeout);
+    f.addEventListener("ox-frame-snapshot", on);
+    f.contentWindow?.postMessage({ oxSnapshot: id }, "*");
+  });
+}
 
 function withBase(html: string, extraHead = ""): string {
   const head = `<base target="_blank">${extraHead}`;
@@ -95,7 +123,7 @@ export function createFrame(html: string, opts: FrameOpts): HTMLIFrameElement {
   let doc = withBase(html, opts.head ?? "");
   if (scripts) {
     frames.set(id, f);
-    const tail = (opts.tail?.(id) ?? "") + (opts.autoHeight ? HEIGHT_REPORTER(id) : "");
+    const tail = (opts.tail?.(id) ?? "") + (opts.autoHeight ? HEIGHT_REPORTER(id) : "") + SNAPSHOT_REPLIER(id);
     doc = /<\/body>/i.test(doc) ? doc.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${tail}</body>`) : doc + tail;
     f.dataset.frameId = id;
   } else if (opts.autoHeight) {

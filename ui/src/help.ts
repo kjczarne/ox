@@ -36,7 +36,7 @@ export const HELP: Record<string, string> = {
   "pane:focus-up": "Moves to the pane above.",
   "pane:focus-down": "Moves to the pane below.",
   "pane:focus-next": "Moves to the next pane, in order.",
-  "tab:new": "Opens an empty tab in the pane where notes open.",
+  "tab:new": "Opens an empty tab in the active pane, pinned or not. The next note you open goes into it.",
   "tab:close": "Closes the active tab.",
   "tab:close-others": "Closes the other tabs in the active pane.",
   "tab:move-left": "Moves the active tab one place to the left in its tab bar. With the mouse, drag the tab along the tab bar.",
@@ -77,7 +77,7 @@ export const HELP: Record<string, string> = {
   "frontmatter:insert-required": "Adds the frontmatter keys the note's schema requires and the note lacks, with empty values to fill in.",
 
   // Daily notes
-  "daily:today": "Opens today's daily note, creating it from the daily template if it does not exist. If the active pane is a pinned daily note, it changes to today in place.",
+  "daily:today": "Opens today's daily note in the active pane, creating it from the daily template if it does not exist. In a pinned pane showing a daily note (or an empty tab) it changes in place; in a pinned pane showing another note, it opens in a new tab there.",
   "daily:prev": "Opens the daily note before the one shown (or before today).",
   "daily:next": "Opens the daily note after the one shown.",
 
@@ -125,9 +125,13 @@ export const HELP: Record<string, string> = {
   "calendar:show": "Shows the Calendar panel. Days with a daily note have dots; click a day to open its note in the active tab (Ctrl+click for a new tab).",
   "template:insert": "Picks a template (from the templates folder or `.ox/templates/`) and inserts it at the cursor, replacing any selection.\n\nPlaceholders: `{{title}}`, `{{date}}`, `{{time}}`, `{{date:YYYY-MM-DD}}`, `{{date+1d}}`, `{{yesterday}}`, `{{tomorrow}}`, `{{folder}}`, `{{path}}`, `{{selection}}`, `{{clipboard}}`, `{{prompt:Question|default}}` (asks you), and `{{cursor}}` (where the cursor goes).",
   "template:new-note": "Picks a template, asks for a name and creates a note from the template, with the cursor at `{{cursor}}` if the template has one.",
+  "database:new": "Creates a database (a `.base` file, as in Obsidian Bases) for the open note's folder: a table and a cards view of its notes, with the properties they use most as columns. In a view, click a column's name to sort and use Group to group (both are saved in the base), and double-click a cell to change that property in its note. Change the filters and columns with Edit (or Ctrl+E), which shows its YAML.",
+  "database:insert-block": "Inserts a `base` block at the cursor: a table of the notes in this note's folder, shown inside the note. Its YAML is a base's: `filters`, `formulas`, `properties` and `views`.",
+  "kanban:new": "Creates a Kanban board (in the Obsidian Kanban plugin's format) with To Do, In Progress and Done lists, and opens it. Cards are tasks: give one a due date and it appears on the deadline timeline.",
+  "kanban:timeline": "Opens the deadline timeline beside the board, showing the board's cards with dates, one lane per list. Ctrl+click a bar there to come back to its card.",
   "export:note": "Exports the open note: GitHub-Flavored Markdown, CommonMark, HTML or PDF, to your Downloads folder (or the folder in the Export plugin's options).\n\nLinks become relative links, embedded notes are copied in, callouts become alerts or quotes, and task and query blocks become lists of their results.",
   "export:gfm": "Exports the open note as GitHub-Flavored Markdown with the Export plugin's options, without asking.",
   "export:commonmark": "Exports the open note as CommonMark with the Export plugin's options, without asking.",
-  "export:html": "Exports the open note as one self-contained HTML file, with images, maths and diagrams inside it.",
+  "export:html": "Exports the open note as one self-contained HTML file, with images, maths and diagrams inside it. Task, query and timeline blocks are drawn as they look in the note (as pictures: nothing in them can be clicked).",
   "export:pdf": "Exports the open note as a PDF, printed by Chrome or Chromium. Without either, the print dialog opens so you can choose Save as PDF.",
 };

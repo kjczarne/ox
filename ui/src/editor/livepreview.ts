@@ -398,6 +398,14 @@ class EmbedWidget extends BlockWidget {
         const box = document.createElement("div");
         el.append(box);
         cleanup.push(lazyFrame(box, () => createFrame(html, { scripts: optsIntoScripts(html), autoHeight: true }), hash(html)));
+      } else if (/\.base$/i.test(path) && getRenderer("base")) {
+        // A database: its first view, or the one named after # (`![[Data.base#Cards]]`).
+        const text = (await api.read(path)).content;
+        if (disposed) return;
+        const box = document.createElement("div");
+        el.append(box);
+        const d = getRenderer("base")!(box, text, { path: this.path, view: subpath?.replace(/^#/, "") || undefined, file: path });
+        if (typeof d === "function") cleanup.push(d);
       } else if (/\.md$/i.test(path)) {
         if (this.depth >= 3 || path === this.path) {
           head.append(" (not embedded again)");
@@ -799,14 +807,20 @@ const blockField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
-/** Clicks on rendered links and tags (not on revealed source). */
+/** Clicks on rendered links and tags (not on revealed source). The middle button, or Ctrl/Cmd,
+ * opens a new tab; Alt opens to the right. */
 const clicks = EditorView.domEventHandlers({
+  auxclick(e) {
+    if (e.button !== 1 || !(e.target as HTMLElement).closest(".cm-ox-link, .cm-ox-tag")) return false;
+    e.preventDefault();
+    return true;
+  },
   mousedown(e, view) {
-    if (e.button !== 0) return false;
+    if (e.button !== 0 && e.button !== 1) return false;
     const el = (e.target as HTMLElement).closest<HTMLElement>(".cm-ox-link, .cm-ox-tag");
     if (!el) return false;
     const from = view.state.facet(notePath);
-    const mode = e.ctrlKey || e.metaKey ? "tab" : e.altKey ? "split-right" : "current";
+    const mode = e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : e.altKey ? "split-right" : "current";
     if (el.classList.contains("cm-ox-tag")) {
       e.preventDefault();
       host.search(`tag:#${el.dataset.tag}`);

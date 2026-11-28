@@ -150,6 +150,16 @@ Each plugin has a table with `enabled` and its options.
 | `confirm_create` | `true` | Ask before creating a daily note for a day that has none |
 | `words_per_dot` | `250` | One dot per so many words (up to five); `0` shows one dot for any note |
 
+**`[plugins.kanban]`** ([Kanban boards](kanban.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `lane_width` | `272` | The width of a list, in pixels |
+| `show_archive` | `false` | Show archived cards as a last list |
+
+**`[plugins.database]`** ([Databases](database.md)) has only `enabled` (default `true`).
+
 **`[plugins.templates]`** ([Templates](daily.md#templates))
 
 | Key | Default | Meaning |

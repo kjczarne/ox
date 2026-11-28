@@ -6,7 +6,7 @@ Markdown notes open in **live preview**: formatting, links, tags, callouts, math
 
 In live preview:
 
-- clicking a link follows it, and Ctrl+click opens it in a new tab,
+- clicking a link follows it, and middle-click or Ctrl+click opens it in a new tab,
 - clicking a tag searches for it,
 - clicking a checkbox completes the task.
 

@@ -9,6 +9,10 @@ import { renderTasksBlock } from "./tasks";
 export interface RenderContext {
   /** The note the block is in. */
   path: string;
+  /** For an embedded file shown by a renderer (`![[Data.base#Cards]]`): the part named after #. */
+  view?: string;
+  /** For an embedded file: the file itself (else the block is written in the note). */
+  file?: string;
 }
 
 /** Render into `el`; may return a disposer. */

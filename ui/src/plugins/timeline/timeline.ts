@@ -69,12 +69,15 @@ export class Timeline {
       this.later.className = "ox-tl-later";
       root.append(this.later);
       this.later.addEventListener("click", (e) => this.onClick(e));
+      this.later.addEventListener("auxclick", (e) => this.onAuxClick(e));
       this.later.addEventListener("keydown", (e) => {
         const chip = (e.target as HTMLElement).closest<HTMLElement>(".ox-tl-chip");
         if (chip && e.key === "Enter") this.edit(chip.dataset.key!);
       });
     }
     this.frame.addEventListener("click", (e) => this.onClick(e));
+    this.frame.addEventListener("auxclick", (e) => this.onAuxClick(e));
+    this.frame.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
     this.frame.addEventListener("keydown", (e) => this.onKey(e));
     this.frame.addEventListener("pointerdown", (e) => this.onPointerDown(e));
     this.frame.addEventListener("focus", () => {
@@ -287,7 +290,7 @@ export class Timeline {
     const blocked = row.blocked_by.length > 0;
     const tip = [labelText(row.description), row.path.replace(/\.md$/, ""), blocked ? `Waiting for: ${row.blocked_by.map(labelText).join(", ")}` : ""].filter(Boolean).join("\n");
     const cls = ["tl-row", "tl-task", `lv-${row.level}`, blocked ? "blocked" : "", row.status_type === "IN_PROGRESS" ? "in-progress" : ""].filter(Boolean).join(" ");
-    return `<div class="${cls}" data-key="${escapeHtml(row.key)}" role="row" style="height:${RH}px"><div class="tl-label" ${title(tip)}>${blocked ? '<span class="tl-blocked" aria-label="blocked">⛔</span>' : ""}<span class="tl-text">${escapeHtml(labelText(row.description) || row.description)}</span><span class="tl-badge">${escapeHtml(badge(row))}</span></div><div class="tl-track">${marks}</div></div>`;
+    return `<div class="${cls}" data-key="${escapeHtml(row.key)}" role="row" style="height:${RH}px"><div class="tl-label" ${title(tip)}>${blocked ? '<span class="tl-blocked" aria-label="blocked">⛔</span>' : ""}<span class="tl-text">${escapeHtml(labelText(row.description) || row.description)}</span>${row.board_lane ? `<span class="tl-board-lane" title="On the board ${escapeHtml(row.path.replace(/\.md$/, ""))}, in ${escapeHtml(row.board_lane)}">${escapeHtml(row.board_lane)}</span>` : ""}<span class="tl-badge">${escapeHtml(badge(row))}</span></div><div class="tl-track">${marks}</div></div>`;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -308,9 +311,18 @@ export class Timeline {
     }
   }
 
-  private open(key: string) {
+  private open(key: string, mode: OpenMode = this.opts.openMode) {
     const row = this.rows.get(key);
-    if (row) host.open(row.path, { line: row.line, mode: this.opts.openMode });
+    if (row) host.open(row.path, { line: row.line, mode });
+  }
+
+  /** The middle button on a task or chip: its note in a new tab. */
+  private onAuxClick(e: MouseEvent) {
+    if (e.button !== 1) return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>(".tl-task, .ox-tl-chip");
+    if (!el?.dataset.key) return;
+    e.preventDefault();
+    this.open(el.dataset.key, "tab");
   }
 
   private edit(key: string, focus?: "start" | "due") {

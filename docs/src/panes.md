@@ -27,6 +27,18 @@ A tab keeps its note, history and unsaved edits when it moves, and a pane left w
 
 From the keyboard, `tab:move-left` and `tab:move-right` change the order, and `tab:split-right` and `tab:split-down` move the active tab into a new pane beside or below. Unlike `pane:split-right`, which shows the note twice, these move it.
 
+### Opening in a new tab
+
+Wherever a click opens a note, a **middle-click** opens it in a new tab in the same pane instead, and so does Ctrl+click in most places:
+
+- links in live preview, reading view and source mode, and in rendered task lists and queries;
+- the file tree (which also has **Open in new tab** in its right-click menu), search results, linked mentions and the local graph;
+- rows in the quick switcher and other pickers (Ctrl+Enter from the keyboard);
+- note names and cards in [databases](database.md), days on the calendar, bars on the timeline, links in the agent chat;
+- cards on [Kanban boards](kanban.md), which open the note they link to (their ⋯ menu also has **Open in new tab** and **Open to the right**).
+
+Alt+click opens a link, or a note in a database, in a split instead.
+
 ## Back and forward
 
 Each tab remembers the notes it has shown. Go back and forward with:
@@ -40,6 +52,8 @@ The commands are `nav:back` and `nav:forward`. Obsidian's "Navigate back" and "N
 ## Pinned panes
 
 Pin a pane with the pin icon in its tab bar or `pane:toggle-pin`. Notes you open from a pinned pane (by link, switcher or file tree) go to another pane, splitting one off if there is none, so the pinned note stays put.
+
+A new tab (Ctrl+T) opens in the active pane, pinned or not, and the next note you open fills it there: an empty tab has nothing to keep. Daily notes (`daily:today`, `daily:prev`, `daily:next`) also open in the active pane: in its current tab, or, in a pinned pane showing another note, in a new tab there.
 
 The default layout pins today's daily note on the left. `daily:prev` and `daily:next` in a pinned daily-note pane move that pane to the other day, and when you start Ox on a new day, a pinned daily note moves forward to today.
 

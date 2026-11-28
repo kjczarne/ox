@@ -84,7 +84,7 @@ import type { ConfigPayload, FileKind, OxEvent } from "./types";
 import { confirmModal, pickFolder, pickFrom, pickHeading, promptModal, showCommandHelp, showHelpPicker, showPalette, showSwitcher, showVaultProblems } from "./components/modals";
 import { showSettings } from "./components/Settings";
 import { openTaskEditor } from "./components/TaskEditor";
-import { isViewPath, syncPlugins } from "./plugins";
+import { fileViewFor, isViewPath, showFileViewLine, syncPlugins } from "./plugins";
 import { applyAppearance } from "./appearance";
 import { placeMissing, resetSides, restoreSide, showPanel, sideSnapshot } from "./sidebars";
 
@@ -116,14 +116,21 @@ export function editorMode(path: string | null, mode?: TabMode): EditorMode {
   return mode === "source" || mode === "reading" ? mode : "live";
 }
 
-export function tabView(path: string | null, mode?: TabMode): "empty" | "editor" | "html" | "image" | "external" | "view" {
+export function tabView(path: string | null, mode?: TabMode): "empty" | "editor" | "html" | "image" | "external" | "view" | "fileview" {
   if (!path) return "empty";
   if (isViewPath(path)) return "view";
+  // A board or a database, unless the tab was switched to the file's text.
+  if (!mode && hasFileView(path)) return "fileview";
   const k = fileKindOf(path);
   if (k === "image") return "image";
   if (k === "pdf") return "external";
   if (k === "html") return mode === "source" ? "editor" : "html";
   return "editor";
+}
+
+/** Whether a plugin shows this file as something other than text (a board, a database). */
+export function hasFileView(path: string | null | undefined): boolean {
+  return !!path && !!fileViewFor(fileMap().get(path)?.view);
 }
 
 export function currentEditor(): TabEditor | undefined {
@@ -201,6 +208,7 @@ export async function openPath(path: string, opts: OpenOpts = {}) {
   markActive(leafId);
   if (!isViewPath(path)) pushRecent(path);
   const tab = findLeaf(leafId)?.tabs.find((t) => t.id === tabId);
+  if (tab && tabView(path, tab.mode) === "fileview" && opts.target?.line != null) showFileViewLine(tabId, opts.target.line);
   if (tab && tabView(path, tab.mode) === "editor") {
     try {
       const ed = editorFor(tabId);
@@ -384,14 +392,17 @@ function dailyConfigured(): boolean {
 }
 
 /** Daily commands act on a pinned daily pane in place; otherwise they navigate normally. */
+/** Daily notes open in the active pane, in its current tab. In a pinned pane whose tab shows
+ * some other note, they open in a new tab there, so the pinned note stays. */
 async function openDaily(path: string) {
   const leaf = activeLeaf();
+  if (!leaf) return openPath(path);
   const tab = activeTab(leaf);
-  if (leaf?.pinned && tab?.path) {
+  if (leaf.pinned && tab?.path && tab.path !== path) {
     const meta = await api.meta(tab.path).catch(() => null);
-    if (meta?.daily_date) return openPath(path, { leafId: leaf.id });
+    if (!meta?.daily_date) return openPath(path, { leafId: leaf.id, mode: "tab" });
   }
-  await openPath(path);
+  await openPath(path, { leafId: leaf.id });
 }
 
 export async function dailyToday() {
@@ -463,6 +474,16 @@ export async function openView(id: string, mode: OpenMode = "tab") {
   }
   const cur = activeTab();
   await openPath(path, { mode: cur?.path ? mode : "current" });
+}
+
+/** Open a plugin view in a new tab with a starting state (a filter, say), beside the active pane. */
+export function openViewWith(id: string, state: Record<string, unknown>, where: "split-right" | "tab" = "split-right") {
+  const base = activeLeaf();
+  if (!base) return;
+  const leafId = where === "split-right" && activeTab(base)?.path ? splitLeaf(base.id, "row", null).id : navTarget().leafId;
+  addTab(leafId, `ox:${id}`, undefined, state);
+  markActive(leafId);
+  focusActive();
 }
 
 async function reloadConfig(quiet = false) {
@@ -783,6 +804,14 @@ function toggleMode(target: "source" | "reading") {
   onActive((l) => {
     const t = activeTab(l);
     if (!t?.path) return;
+    // A board or a database: between it and its text.
+    if (hasFileView(t.path)) {
+      const next: TabMode | undefined = t.mode ? undefined : docKind(t.path) === "markdown" ? target : "source";
+      setTab(l.id, t.id, { mode: next });
+      if (next && docKind(t.path) === "markdown") existingEditor(t.id)?.setMode(editorMode(t.path, next));
+      focusActive();
+      return;
+    }
     const kind = docKind(t.path);
     let next: TabMode;
     if (kind === "html") next = target === "source" && t.mode !== "source" ? "source" : "rendered";
@@ -949,9 +978,11 @@ export function registerCommands() {
       id: "tab:new",
       title: "New tab",
       run: () => {
-        const { leafId } = navTarget();
-        addTab(leafId, null);
-        focusLeaf(leafId);
+        // In the active pane, pinned or not.
+        const leaf = activeLeaf() ?? findLeaf(navTarget().leafId);
+        if (!leaf) return;
+        addTab(leaf.id, null);
+        focusLeaf(leaf.id);
       },
     },
     { id: "tab:close", title: "Close tab", run: closeActiveTab },

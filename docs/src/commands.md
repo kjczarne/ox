@@ -80,6 +80,10 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `timeline:open` | Open the Deadlines tab | |
 | `timeline:insert-block` | Insert a deadline timeline block | |
 | `calendar:show` | Show the calendar | |
+| `kanban:new` | New Kanban board | |
+| `kanban:timeline` | Show this board on the timeline | |
+| `database:new` | New database for this folder | |
+| `database:insert-block` | Insert database block | |
 
 ## Export
 
@@ -126,4 +130,4 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `keymap:show-conflicts` | Show hotkey conflicts | |
 | `theme:toggle`, `theme:light`, `theme:dark` | Theme | |
 
-Commands from plugins (calendar, templates, export, agent chat, deadline timeline and terminal) exist while their plugins are on.
+Commands from plugins (calendar, templates, export, agent chat, deadline timeline, Kanban, database and terminal) exist while their plugins are on.

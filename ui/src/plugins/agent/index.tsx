@@ -202,7 +202,7 @@ function ChatPanel(props: { ctx: PluginContext }) {
     if (!a) return;
     e.preventDefault();
     const href = a.getAttribute("href") ?? "";
-    if (href.startsWith("ox-note:")) void followTarget(decodeURIComponent(href.slice(8)), currentPath() ?? "", { mode: e.ctrlKey || e.metaKey ? "tab" : "current" });
+    if (href.startsWith("ox-note:")) void followTarget(decodeURIComponent(href.slice(8)), currentPath() ?? "", { mode: e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : "current" });
     else if (/^https?:/i.test(href)) window.open(href, "_blank", "noopener");
   };
   const note = () => {
@@ -233,7 +233,7 @@ function ChatPanel(props: { ctx: PluginContext }) {
           New
         </button>
       </div>
-      <div class="agent-messages" ref={list} onClick={onClick}>
+      <div class="agent-messages" ref={list} onClick={onClick} onAuxClick={(e) => e.button === 1 && onClick(e)} onMouseDown={(e) => e.button === 1 && (e.target as HTMLElement).closest("a") && e.preventDefault()}>
         <Show when={!items.length}>
           <div class="agent-empty">
             <Show when={modelError()} fallback={<p>Ask about your notes. The agent can search and read them{s().allow_writes ? ", and change them when you allow it" : ""}.</p>}>

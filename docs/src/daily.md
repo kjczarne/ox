@@ -23,7 +23,7 @@ A daily note's date is the date in its file name. Queries in the note can use it
 
 The Calendar panel (below the file tree, by default) shows a month. Days that have a daily note show dots, more of them for longer notes (one per 250 words, up to five); today is in the accent colour, and the day of the note you have open is highlighted. ‹ and › change the month, **Today** comes back to this one, and the column on the left gives ISO week numbers.
 
-Click a day to open its daily note in the active pane, in the tab you are on, just as following a link would; Ctrl+click opens it in a new tab. A day without a note asks first, then creates it from the daily template. If the active pane is a pinned daily note, it moves to that day.
+Click a day to open its daily note in the active pane, in the tab you are on, just as following a link would; middle-click or Ctrl+click opens it in a new tab. A day without a note asks first, then creates it from the daily template. If the active pane is a pinned daily note, it moves to that day.
 
 The calendar is a plugin. Its options: the first day of the week, week numbers, whether to ask before creating a note, and the words per dot; see the [configuration reference](config.md#plugins). `calendar:show` shows it.
 

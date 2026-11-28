@@ -133,8 +133,9 @@ pub fn render(v: &Vault, path: &str, format: Format, opts: &Options) -> Result<R
         });
     }
     let body_html = markdown_to_html(&md);
-    let needs_render =
-        body_html.contains("class=\"math ") || body_html.contains("language-mermaid");
+    let needs_render = body_html.contains("class=\"math ")
+        || body_html.contains("language-mermaid")
+        || body_html.contains("class=\"ox-block\"");
     let show_title = opts.title && !starts_with_heading(&body_html, &title);
     let cfg = v.config();
     Ok(Rendered {
@@ -260,7 +261,20 @@ impl Conv<'_> {
                 let end = j.min(lines.len() - 1);
                 if self.opts.queries && matches!(lang.as_str(), "tasks" | "query" | "timeline") {
                     let body = lines[i + 1..j.min(lines.len())].join("\n");
-                    out.push(self.query_block(&lang, &body, from));
+                    let list = self.query_block(&lang, &body, from);
+                    if self.flavor == Flavor::Html {
+                        // The editor draws the block itself into this placeholder before saving
+                        // (the timeline as a chart, tasks with their fields); the list stays
+                        // for exports made without the editor.
+                        out.push(format!(
+                            "<div class=\"ox-block\" data-lang=\"{lang}\" data-path=\"{}\" data-source=\"{}\">\n\n{}\n\n</div>",
+                            escape_html(from),
+                            base64::engine::general_purpose::STANDARD.encode(body.as_bytes()),
+                            list.trim_matches('\n')
+                        ));
+                    } else {
+                        out.push(list.trim_matches('\n').to_string());
+                    }
                 } else {
                     out.extend(lines[i..=end].iter().map(|l| l.to_string()));
                 }
@@ -568,6 +582,7 @@ impl Conv<'_> {
                         .into_iter()
                         .flatten()
                         .filter_map(Value::as_str)
+                        .filter(|n| !n.trim().is_empty())
                         .collect();
                     if !names.is_empty() {
                         lines.push(String::new());
@@ -589,9 +604,12 @@ impl Conv<'_> {
                     if rows.is_empty() {
                         continue;
                     }
-                    lines.push(String::new());
-                    lines.push(format!("**{}**", lane["name"].as_str().unwrap_or("")));
-                    lines.push(String::new());
+                    // Lanes without a name (no grouping) get no heading.
+                    if let Some(name) = lane["name"].as_str().filter(|n| !n.trim().is_empty()) {
+                        lines.push(String::new());
+                        lines.push(format!("**{name}**"));
+                        lines.push(String::new());
+                    }
                     for row in &rows {
                         lines.push(self.task_line(row, from));
                     }
@@ -1009,6 +1027,7 @@ fn safe_url(u: &str) -> bool {
 const CSS: &str = r#"
 :root { --text: #1f1f24; --muted: #6a6a75; --border: #e1e1e6; --code-bg: #f3f3f6; --accent: #5b4bc4; }
 * { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { margin: 0; color: var(--text); background: #fff; font: 16px/1.6 var(--font-text); }
 main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
 h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.6em 0 0.6em; }
@@ -1039,6 +1058,9 @@ ul:has(> li > input[type=checkbox]) { list-style: none; }
 .callout-example { --c: #8a5cf5; }
 .callout-quote, .callout-cite { --c: #8a8a96; }
 .embed { border-left: 2px solid var(--border); padding-left: 1em; margin: 0 0 1em; }
+.ox-block { margin: 0 0 1.2em; overflow-x: auto; }
+.ox-block .ox-render { font-size: 14px; }
+@media print { .ox-block { overflow: visible; } }
 .math-display { display: block; text-align: center; margin: 1em 0; overflow-x: auto; }
 .footnote-definition { font-size: 0.9em; color: var(--muted); }
 @media print { main { max-width: none; padding: 0; } a { color: inherit; } pre, blockquote, .callout, table, img { break-inside: avoid; } }
@@ -1379,6 +1401,32 @@ mod tests {
             tasks.contains("- [ ] Halfway"),
             "custom status mapped: {tasks}"
         );
+    }
+
+    #[test]
+    fn query_blocks_in_html_leave_a_placeholder_to_draw() {
+        let (_d, v) = vault(&[
+            ("Day.md", "# Day\n\n```timeline\nnot done\n```\n"),
+            ("T.md", "- [ ] Write it 📅 2026-12-01\n"),
+        ]);
+        let r = render(&v, "Day.md", Format::Html, &Options::default()).unwrap();
+        assert!(r.needs_render);
+        let src = base64::engine::general_purpose::STANDARD.encode("not done");
+        assert!(
+            r.text.contains(&format!("<div class=\"ox-block\" data-lang=\"timeline\" data-path=\"Day.md\" data-source=\"{src}\">")),
+            "{}",
+            r.text
+        );
+        assert!(r.text.contains("Write it"), "the list stays as a fallback");
+        assert!(
+            !r.text.contains("<hr"),
+            "a lane without a name is not a heading: {}",
+            r.text
+        );
+        let md = render(&v, "Day.md", Format::Gfm, &Options::default())
+            .unwrap()
+            .text;
+        assert!(!md.contains("ox-block") && !md.contains("****"), "{md}");
     }
 
     #[test]

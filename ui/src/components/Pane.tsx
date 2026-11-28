@@ -5,9 +5,9 @@ import { editorFor } from "../editor/tabeditor";
 import { bindingsFor, displayBinding } from "../keymap";
 import { activeLeaf, activeLeafId, closeTab, findLeaf, leafOfTab, markActive, moveTab, moveTabToSplit, selectTab, setTab, togglePin, type Leaf, type Tab } from "../layout";
 import { draggingPath, draggingTab, endPaneDrag, setDraggingTab, zoneAt, type DropZone } from "../dnd";
-import { editorTick } from "../state";
+import { editorTick, fileMap } from "../state";
 import { basename, editorMode, focusActive, handleOpenError, openPath, runCommand, saveSettings, stem, tabView } from "../actions";
-import { isViewPath, viewFor, viewOwner, viewTitle, type ViewSpec } from "../plugins";
+import { fileViewFor, isViewPath, onFileViewLine, viewFor, viewOwner, viewTitle, type FileViewSpec, type ViewSpec } from "../plugins";
 import { openMergeDialog } from "./MergeDialog";
 import { destroyEditor } from "../editor/tabeditor";
 
@@ -266,6 +266,35 @@ function ViewHost(props: { tab: Tab; view: ViewSpec }) {
   return <div class="plugin-view" ref={el} />;
 }
 
+/** A file shown by a plugin (a board, a database). */
+function FileViewHost(props: { tab: Tab; view: FileViewSpec; path: string }) {
+  let el!: HTMLDivElement;
+  onMount(() => {
+    let offTarget = () => {};
+    const dispose = props.view.mount(el, {
+      tabId: props.tab.id,
+      path: props.path,
+      state: { ...(props.tab.view ?? {}) },
+      setState: (patch) => {
+        const l = leafOfTab(props.tab.id);
+        if (l) setTab(l.id, props.tab.id, { view: { ...(props.tab.view ?? {}), ...patch } });
+      },
+      isActive: () => {
+        const l = activeLeaf();
+        return !!l && l.tabs[l.active]?.id === props.tab.id;
+      },
+      onTarget: (fn) => {
+        offTarget = onFileViewLine(props.tab.id, fn);
+      },
+    });
+    onCleanup(() => {
+      offTarget();
+      dispose();
+    });
+  });
+  return <div class="plugin-view file-view" ref={el} />;
+}
+
 function PluginView(props: { tab: Tab }) {
   const owner = () => viewOwner(props.tab.path!);
   return (
@@ -308,6 +337,13 @@ function TabBody(props: { tab: Tab }) {
       </Match>
       <Match when={kind() === "view"}>
         <PluginView tab={props.tab} />
+      </Match>
+      <Match when={kind() === "fileview" && fileViewFor(fileMap().get(props.tab.path!)?.view)} keyed>
+        {(v) => (
+          <Show when={props.tab.path} keyed>
+            {(p) => <FileViewHost tab={props.tab} view={v} path={p} />}
+          </Show>
+        )}
       </Match>
       <Match when={kind() === "empty"}>
         <EmptyView />

@@ -22,8 +22,10 @@ Plugins are optional features built into Ox. Each can be switched off, which rem
 | --- | --- | --- |
 | Agent chat | A chat panel for an AI agent on a local model in Ollama; see [Agent chat](agent-chat.md) | yes |
 | Calendar | A month calendar in the left sidebar; see [Daily notes](daily.md#the-calendar) | yes |
+| Database | Tables and cards over notes' properties: Obsidian Bases' `.base` files, `base` blocks and embeds; see [Databases](database.md) | yes |
 | Deadline timeline | The `timeline` block and the Deadlines tab; see [Deadline timeline](timeline.md) | yes |
 | Export | Exports to Markdown, HTML and PDF; see [Exporting notes](export.md) | yes |
+| Kanban | Boards in the Obsidian Kanban plugin's format, tied to the deadline timeline; see [Kanban boards](kanban.md) | yes |
 | Templates | Inserting templates, notes from templates and folder templates; see [Templates](daily.md#templates) | yes |
 | Terminal | Terminal tabs and Claude Code beside your notes; see [Terminal](terminal.md) | yes |
 

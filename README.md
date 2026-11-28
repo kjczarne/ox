@@ -27,7 +27,9 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML | OX-24, OX-28 |
 | Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo | OX-29 |
 | Settings, plugins | A Settings dialog (`Mod+,`) for editor options, appearance (fonts, text size, and each theme's colours down to the heading levels) and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
-| Export | A note as GitHub-Flavored Markdown, CommonMark, self-contained HTML (typeset maths, drawn diagrams, embedded images) or PDF (printed by headless Chrome), from the app or `ox export`; Obsidian syntax and query blocks become plain Markdown | OX-11 |
+| Databases | Obsidian Bases: `.base` files, `base` blocks and embeds open as tables and cards, with filters, formulas, sorting and grouping evaluated by the core in Bases' expression language; sorting and grouping from the view are saved into the base, and property cells are edited in place, written to each note's frontmatter | beyond the design doc |
+| Kanban | Boards in the Obsidian Kanban plugin's format (read and written unchanged): drag cards and lists, complete lists, due dates; cards are tasks on the deadline timeline, and a board opens the timeline with one lane per list | beyond the design doc |
+| Export | A note as GitHub-Flavored Markdown, CommonMark, self-contained HTML (typeset maths, drawn diagrams, embedded images, and task, query and timeline blocks drawn as in the note) or PDF (printed by headless Chrome), from the app or `ox export`; Obsidian syntax and query blocks become plain Markdown | OX-11 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
 | Tags and schemas | A tag registry (`.ox/tags.yaml`) for completion and warnings; frontmatter schemas (JSON Schema 2020-12 in YAML) chosen by `kind:` or folder and tag rules; inline diagnostics, key and value completion, hover docs, inserting required keys; a list of every problem in the vault | OX-32 to OX-34, most of OX-35 |
 | Agents | An MCP server with the 12 tools of OX-36, reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes; an agent chat panel on local models in Ollama, using the same tools and asking before it changes a note | OX-36 to OX-38, part of OX-40 |
@@ -94,7 +96,7 @@ Ox only writes notes you edit, task lines you change from a query, notes whose l
 
 ## Views
 
-Markdown notes open in **live preview**: markup is hidden and the result shows, except on the lines your selection touches (and only while the editor has focus), so you edit the source exactly where you are. Clicking a rendered link follows it (Ctrl+click opens a new tab); clicking a tag searches for it; clicking a checkbox completes the task. Rendered blocks (diagrams, task lists, queries, tables, HTML, embeds) show an `</>` button on hover that moves the cursor into their source.
+Markdown notes open in **live preview**: markup is hidden and the result shows, except on the lines your selection touches (and only while the editor has focus), so you edit the source exactly where you are. Clicking a rendered link follows it (middle-click or Ctrl+click opens a new tab, as it does for notes in the file tree, search, backlinks, the graph, databases, the calendar and the timeline); clicking a tag searches for it; clicking a checkbox completes the task. Rendered blocks (diagrams, task lists, queries, tables, HTML, embeds) show an `</>` button on hover that moves the cursor into their source.
 
 `view:toggle-source` (Ctrl+E) switches between live preview and plain Markdown; `view:toggle-reading` switches to **reading view**, where everything renders and the note is read-only. Your Obsidian hotkeys for "Toggle reading view" and "Toggle source mode" are imported for these.
 
@@ -190,7 +192,7 @@ dim_blocked = true
 default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
-Built-in plugins: Agent chat, Calendar, Deadline timeline, Export, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels and views that are not files) is what outside plugins will use.
+Built-in plugins: Agent chat, Calendar, Database, Deadline timeline, Export, Kanban, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels and views that are not files) is what outside plugins will use.
 
 ## Tags and schemas
 
@@ -333,6 +335,8 @@ nmap <leader>t :today<CR>
 | `calendar:show` | The calendar panel (calendar plugin) | |
 | `export:note` / `export:gfm` / `export:commonmark` / `export:html` / `export:pdf` | Export the note (export plugin) | |
 | `agent:show` / `agent:new` / `agent:stop` / `agent:ask-selection` | Agent chat (agent plugin) | |
+| `database:new` / `database:insert-block` | A database for the folder; a `base` block (database plugin) | |
+| `kanban:new` / `kanban:timeline` | A new board; the board on the timeline (Kanban plugin) | |
 | `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
 | `sidebar:toggle-left` / `sidebar:toggle-right` / `sidebar:toggle-both` | Hide or show sidebars (also the buttons at the ends of the status bar) | |
 | `sidebar:show-left` / `-hide-left` / `-show-right` / `-hide-right` / `sidebar:reset` | Sidebars | |
@@ -371,7 +375,7 @@ crates/ox-core   vault and save path, parsers (Markdown, HTML, YAML, tasks), in-
                  link resolution and rename rewriting, tasks and the Tasks query language,
                  the deadline timeline, the query language, full-text search (SQLite FTS5), link graph, daily notes,
                  tag registry, schemas and note checks, the MCP server, terminal sessions, export,
-                 the Ollama agent loop,
+                 the Ollama agent loop, Obsidian Bases (expressions and views),
                  templates, hotkey import, file watcher, and the RPC dispatcher every client uses
 crates/ox-cli    the `ox` binary: CLI commands and `ox serve` (WebSocket JSON-RPC + UI)
 ui/              TypeScript + SolidJS + CodeMirror 6 + Vim; live preview, renderers, panes,
@@ -389,16 +393,18 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (88 tests): parser, links, rename, tasks and task edits, task
+cargo test             # core (98 tests): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
-                       # export, the Ollama agent (against a pretend Ollama)
-cd ui && npm test      # UI (34 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # export, the Ollama agent (against a pretend Ollama), Bases expressions
+                       # and views, writing bases and frontmatter properties, Kanban card dates
+cd ui && npm test      # UI (41 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates,
-                       # appearance, help coverage
-cd ui && npm run e2e   # 68 end-to-end tests in headless Chrome against a throwaway vault
+                       # appearance, help coverage, Kanban boards (read and written unchanged),
+                       # database cells, sorting and cell edits
+cd ui && npm run e2e   # 74 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

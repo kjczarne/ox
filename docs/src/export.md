@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | GitHub-Flavored Markdown | GitHub, GitLab, and most Markdown tools | `Note.md` with tables, task lists, strikethrough, GitHub alerts and `$…$` maths |
 | CommonMark | Tools that follow the strict standard | `Note.md` in plain, portable Markdown |
-| HTML | Reading in a browser, sending by email, publishing | `Note.html`, one self-contained file with images, typeset maths and diagrams in it |
+| HTML | Reading in a browser, sending by email, publishing | `Note.html`, one self-contained file with images, typeset maths, diagrams and drawn task, query and timeline blocks in it |
 | PDF | Printing and sharing | `Note.pdf`, the HTML page printed |
 
 The dialog shows where the file will go and warns when it would replace one. `export:gfm`, `export:commonmark`, `export:html` and `export:pdf` export straight away with the plugin's options.
@@ -24,12 +24,14 @@ Your note stays as it is; the exported file is plain Markdown or HTML that other
 | `==highlight==` | `<mark>highlight</mark>` |
 | `%%comments%%` and block IDs (` ^abc123`) | Removed |
 | Task statuses such as `[/]` or `[-]` | `[ ]` or `[x]`, by the status's type |
-| `tasks`, `query` and `timeline` blocks | Their results as of the export: task lists, tables and lists of deadlines |
+| `tasks`, `query` and `timeline` blocks | Their results as of the export. In HTML and PDF they are drawn as they look in the note: the deadline timeline as its chart, tasks with their dates and links, query tables, and what a query's `VIEW` script draws. In Markdown they become task lists, tables and lists of deadlines. |
 | Maths | Left as `$…$` in Markdown; typeset in HTML and PDF |
 | Mermaid diagrams | Left as code in Markdown (GitHub draws them); drawn in HTML and PDF |
 | Frontmatter | Left out, unless **Keep the frontmatter** is on (Markdown formats) |
 
-Code blocks and inline code are never changed.
+Code blocks and inline code are never changed, except code blocks a plugin draws, which HTML and PDF show drawn.
+
+Drawn blocks are pictures of the block at the moment of export: nothing in them can be clicked, ticked or dragged, and they do not update. They use the light theme's colours, whatever theme Ox is in.
 
 ## Options
 
@@ -51,4 +53,4 @@ The page uses your text and code fonts from [Appearance](settings.md#appearance)
 
 ## From the command line
 
-`ox export` does the same without the app; see [Command line](cli.md#exporting).
+`ox export` does the same without the app; see [Command line](cli.md#exporting). Without the app to draw them, its HTML and PDF show query blocks as lists and tables, as the Markdown formats do.

@@ -94,10 +94,11 @@ export function markActive(leafId: string) {
   if (l && !l.pinned) lastUnpinned = leafId;
 }
 
-/** The pane that navigation should open notes in. */
+/** The pane that navigation should open notes in. A pinned pane keeps its note, but an empty
+ * tab in it (a new tab) takes the next note. */
 export function navTarget(): { leafId: string; created: boolean } {
   const act = activeLeaf();
-  if (act && !act.pinned) return { leafId: act.id, created: false };
+  if (act && (!act.pinned || !activeTab(act)?.path)) return { leafId: act.id, created: false };
   const last = findLeaf(lastUnpinned);
   if (last && !last.pinned) return { leafId: last.id, created: false };
   const any = leaves().find((l) => !l.pinned);
@@ -153,8 +154,9 @@ export function historyStep(leafId: string, tabId: string, dir: -1 | 1): string 
   return target;
 }
 
-export function addTab(leafId: string, path: string | null, index?: number): Tab {
+export function addTab(leafId: string, path: string | null, index?: number, view?: Record<string, unknown>): Tab {
   const tab = newTab(path);
+  if (view) tab.view = view;
   mutate((s) => {
     const leaf = findIn(s.root, leafId) as Leaf | undefined;
     if (!leaf) return;

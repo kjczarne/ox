@@ -9,6 +9,7 @@ import { api, RpcError } from "../../api";
 import { currentPath } from "../../actions";
 import type { PluginContext, PluginSpec } from "../../plugins";
 import { mermaidToSvg } from "../../render/mermaid";
+import { drawBlocks } from "./snapshot";
 import { closeModal, notify, openModal } from "../../state";
 
 export type ExportFormat = "gfm" | "commonmark" | "html" | "pdf";
@@ -16,7 +17,7 @@ export type ExportFormat = "gfm" | "commonmark" | "html" | "pdf";
 export const FORMATS: { id: ExportFormat; name: string; desc: string }[] = [
   { id: "gfm", name: "GitHub-Flavored Markdown", desc: "For GitHub, GitLab and most Markdown tools: tables, task lists, alerts and maths." },
   { id: "commonmark", name: "CommonMark", desc: "Strict, portable Markdown. Callouts become quotes; tables and task lists stay as text." },
-  { id: "html", name: "HTML", desc: "One self-contained web page, with images, maths and diagrams inside it." },
+  { id: "html", name: "HTML", desc: "One self-contained web page, with images, maths, diagrams and drawn task, query and timeline blocks inside it." },
   { id: "pdf", name: "PDF", desc: "The HTML page printed by Chrome or Chromium." },
 ];
 
@@ -27,9 +28,17 @@ export interface ExportOptions {
   title: boolean;
 }
 
-/** Typeset maths (as MathML, which needs no fonts) and draw Mermaid diagrams in an exported page. */
+/** Draw blocks, typeset maths (as MathML, which needs no fonts) and draw Mermaid diagrams in an exported page. */
 export async function typeset(html: string): Promise<string> {
   const doc = new DOMParser().parseFromString(html, "text/html");
+  // Task, query and timeline blocks (and plugins' blocks) as they look in the note.
+  const css = await drawBlocks(doc);
+  if (css) {
+    const style = doc.createElement("style");
+    style.id = "ox-drawn";
+    style.textContent = css;
+    doc.head.prepend(style);
+  }
   for (const el of doc.querySelectorAll<HTMLElement>("span.math")) {
     const display = el.classList.contains("math-display");
     el.innerHTML = katex.renderToString(el.textContent ?? "", { displayMode: display, throwOnError: false, strict: "ignore", output: "mathml" });
@@ -146,7 +155,7 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
       </div>
       <div class="export-options">
         {box("embeds", "Copy embedded notes in", "![[Note]] on its own line becomes that note's text.")}
-        {box("queries", "Query results instead of queries", "tasks, query and timeline blocks become lists and tables as of now.")}
+        {box("queries", "Query results instead of queries", md() ? "tasks, query and timeline blocks become lists and tables as of now." : "tasks, query and timeline blocks drawn as they look in the note now.")}
         {box("frontmatter", "Keep the frontmatter", "The YAML block at the top.", md())}
         {box("title", "Note name as the title", "A heading with the note's name at the top.", !md())}
       </div>
@@ -199,7 +208,7 @@ export const exportPlugin: PluginSpec = {
       options: FORMATS.map((f) => ({ value: f.id, label: f.name })),
     },
     { key: "embeds", type: "toggle", name: "Copy embedded notes in", desc: "![[Note]] on its own line becomes that note's text (three levels deep at most).", default: true },
-    { key: "queries", type: "toggle", name: "Query results instead of queries", desc: "tasks, query and timeline blocks become lists and tables of their results.", default: true },
+    { key: "queries", type: "toggle", name: "Query results instead of queries", desc: "tasks, query and timeline blocks become their results: drawn as in the note in HTML and PDF, lists and tables in Markdown.", default: true },
     { key: "frontmatter", type: "toggle", name: "Keep the frontmatter", desc: "In Markdown exports.", default: false },
     { key: "title", type: "toggle", name: "Note name as the title", desc: "In HTML and PDF exports.", default: true },
   ],

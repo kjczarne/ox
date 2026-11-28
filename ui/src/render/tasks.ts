@@ -19,17 +19,25 @@ const DATE_FIELDS: [keyof TaskOut, string, string][] = [
 
 /** Click handling for rendered links, tags and the like inside `root`. */
 export function wireLinks(root: HTMLElement, from: () => string) {
-  root.addEventListener("click", (e) => {
+  // The middle button opens a new tab (and must not scroll or paste).
+  root.addEventListener("mousedown", (e) => {
+    if (e.button === 1 && (e.target as HTMLElement).closest("a.ox-link, [data-open-path]")) e.preventDefault();
+  });
+  root.addEventListener("auxclick", (e) => {
+    if (e.button === 1) follow(e);
+  });
+  root.addEventListener("click", (e) => follow(e));
+  const follow = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("a.ox-link, a.ox-tag, [data-open-path]");
     if (!el || el.classList.contains("external")) return;
     e.preventDefault();
     e.stopPropagation();
-    const mode = e.ctrlKey || e.metaKey ? "tab" : e.altKey ? "split-right" : "current";
+    const mode = e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : e.altKey ? "split-right" : "current";
     if (el.dataset.openPath) host.open(el.dataset.openPath, { line: el.dataset.line ? +el.dataset.line : undefined, mode });
     else if (el.dataset.tag) host.search(`tag:#${el.dataset.tag}`);
     else if (el.dataset.link) host.follow(el.dataset.link, from(), { mode });
     else if (el.dataset.mdLink) host.follow(el.dataset.mdLink, from(), { mode, markdown: true });
-  });
+  };
 }
 
 function reportError(e: unknown) {

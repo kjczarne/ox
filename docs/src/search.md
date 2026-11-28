@@ -1,6 +1,6 @@
 # Search and replace
 
-Ctrl+Shift+F (`search:open`) opens search in the left sidebar, with the selected text if there is any. Results update as you type and show the matching lines; click a line to open the note there.
+Ctrl+Shift+F (`search:open`) opens search in the left sidebar, with the selected text if there is any. Results update as you type and show the matching lines; click a line to open the note there, or middle-click (or Ctrl+click) it for a new tab.
 
 Words match anywhere in a word (`ggle` finds "toggle"), and all words must appear. Ranking comes from the full-text index in `.ox/index.sqlite`, which Ox keeps up to date as notes change.
 

@@ -138,7 +138,7 @@ export function Picker<T>(props: PickerProps<T>) {
                 onMouseDown={(e) => {
                   e.preventDefault();
                   setSel(i());
-                  pick(e.ctrlKey || e.metaKey ? "tab" : "current");
+                  pick(e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : "current");
                 }}
               >
                 <Show when={r.icon}>

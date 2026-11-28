@@ -261,6 +261,21 @@ pub fn parse_fields(status: char, body: &str) -> Task {
             t.format = TaskFormat::Emoji;
         }
     }
+    // The Kanban plugin's card date, `@{2026-12-01}` (and time, `@@{10:00}`): a due date
+    // when the card has none of its own.
+    static KANBAN_DATE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:^|\s)@\{(\d{4}-\d{2}-\d{2})\}").unwrap());
+    static KANBAN_TIME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:^|\s)@@\{\d{1,2}:\d{2}\}").unwrap());
+    if desc.contains("@{") {
+        if let Some(cap) = KANBAN_DATE.captures(&desc.clone()) {
+            if t.due.is_none() {
+                t.due = parse_date(&cap[1]);
+            }
+            desc = KANBAN_DATE.replace(&desc, " ").into_owned();
+        }
+        desc = KANBAN_TIME.replace(&desc, " ").into_owned();
+    }
     if let Some(cap) = BLOCK_ID.captures(&desc.clone()) {
         t.block_id = Some(cap[1].to_string());
         desc = BLOCK_ID.replace(&desc, "").into_owned();
@@ -636,6 +651,17 @@ pub fn set_date_field(
             _ => &"❌",
         }),
     };
+    // A Kanban card's `@{date}` is its due date: change or remove it where it is.
+    static KANBAN_DUE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(\s?)@\{\d{4}-\d{2}-\d{2}\}").unwrap());
+    if field == "due" && KANBAN_DUE.is_match(line) {
+        return match date {
+            Some(d) => KANBAN_DUE
+                .replace(line, format!("${{1}}@{{{}}}", d.format("%Y-%m-%d")))
+                .into_owned(),
+            None => KANBAN_DUE.replace(line, "").trim_end().to_string(),
+        };
+    }
     // Change an existing value where it stands, so edits keep the line's layout.
     if let Some(d) = date {
         let value = d.format("%Y-%m-%d").to_string();
@@ -953,6 +979,28 @@ pub fn set_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kanban_card_dates() {
+        let t = parse_task_line("- [ ] Ship the poster @{2026-12-01} @@{14:30} #conf").unwrap();
+        assert_eq!(t.due, NaiveDate::from_ymd_opt(2026, 12, 1));
+        assert_eq!(t.description, "Ship the poster #conf");
+        // A Tasks due date wins over the card date.
+        let t = parse_task_line("- [ ] A @{2026-12-01} 📅 2026-12-05").unwrap();
+        assert_eq!(t.due, NaiveDate::from_ymd_opt(2026, 12, 5));
+        let cfg = TasksConfig::default();
+        let line = "- [ ] Ship the poster @{2026-12-01} #conf";
+        assert_eq!(
+            set_date_field(line, "due", NaiveDate::from_ymd_opt(2026, 12, 3), &cfg),
+            "- [ ] Ship the poster @{2026-12-03} #conf"
+        );
+        assert_eq!(
+            set_date_field(line, "due", None, &cfg),
+            "- [ ] Ship the poster #conf"
+        );
+        // Not an e-mail address or a mention.
+        assert_eq!(parse_task_line("- [ ] mail a@{x}").unwrap().due, None);
+    }
 
     fn cfg(format: &str) -> TasksConfig {
         TasksConfig {

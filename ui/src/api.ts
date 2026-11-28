@@ -1,7 +1,7 @@
 // Transport to ox-core: Tauri IPC inside the desktop app, a WebSocket to `ox serve` otherwise.
 // Both speak the same methods (crates/ox-core/src/rpc.rs).
 
-import type { ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, OxEvent, QueryResult, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { BaseResult, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, OxEvent, QueryResult, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 export class RpcError extends Error {
   constructor(
@@ -210,6 +210,10 @@ export const api = {
   exportTarget: (path: string, format: string, folder: string): Promise<{ target: string; exists: boolean; browser: string | null }> => call("export.target", { path, format, folder }),
   exportSave: (path: string, format: string, folder: string, content: string): Promise<{ path: string }> => call("export.save", { path, format, folder, content }),
   exportOpen: (path: string, folder = false): Promise<void> => call("export.open", { path, folder }),
+  baseQuery: (q: { path?: string; source?: string; this?: string; view?: string }): Promise<BaseResult> => call("base.query", q),
+  baseUpdate: (q: { path?: string; source?: string; view?: string; set: Record<string, unknown> }): Promise<{ source: string }> => call("base.update", q),
+  setProperty: (path: string, key: string, value: unknown): Promise<{ written: boolean }> => call("note.set_property", { path, key, value }),
+  baseProperties: (folder: string): Promise<string[]> => call("base.properties", { folder }),
   markdownHtml: (text: string): Promise<{ html: string }> => call("markdown.html", { text }),
   agentModels: (url: string): Promise<{ models: string[] }> => call("agent.models", { url }),
   agentChat: (req: { url: string; model: string; messages: unknown[]; context: string; allow_writes: boolean; num_ctx: number; temperature?: number }): Promise<{ run: number }> =>

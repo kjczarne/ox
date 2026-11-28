@@ -47,10 +47,13 @@ export class Doc {
     [this.version, this.setVersion] = createSignal(0);
   }
 
+  /** Text changed without an editor (a board view), not saved yet. */
+  private local: string | null = null;
+
   /** Current text with the file's own line endings. */
   text(): string {
     const v = this.views.values().next().value as EditorView | undefined;
-    if (!v) return this.saved;
+    if (!v) return this.local ?? this.saved;
     return v.state.doc.sliceString(0, v.state.doc.length, this.crlf ? "\r\n" : "\n");
   }
 
@@ -58,6 +61,29 @@ export class Doc {
   editorText(): string {
     const v = this.views.values().next().value as EditorView | undefined;
     return v ? v.state.doc.toString() : this.saved.replace(/\r\n/g, "\n");
+  }
+
+  /**
+   * Replace the whole text from outside an editor (a view that edits the file, such as a Kanban
+   * board) and save it at once. Open editors of the note follow.
+   */
+  setText(next: string) {
+    const text = next.replace(/\r\n/g, "\n");
+    for (const v of this.views) {
+      const cur = v.state.doc.toString();
+      if (cur === text) continue;
+      // Only the part that differs, so cursors elsewhere stay where they are.
+      let a = 0;
+      const max = Math.min(cur.length, text.length);
+      while (a < max && cur.charCodeAt(a) === text.charCodeAt(a)) a++;
+      let b = 0;
+      while (b < max - a && cur.charCodeAt(cur.length - 1 - b) === text.charCodeAt(text.length - 1 - b)) b++;
+      v.dispatch({ changes: { from: a, to: cur.length - b, insert: text.slice(a, text.length - b) }, annotations: remoteChange.of(true) });
+    }
+    this.local = this.crlf ? text.replace(/\n/g, "\r\n") : text;
+    this.setDirty(true);
+    this.setVersion((n) => n + 1);
+    void this.save();
   }
 
   localChange(from: EditorView, tr: Transaction) {
@@ -115,6 +141,7 @@ export class Doc {
 
   /** Replace the content with what is on disk, keeping cursors where possible. */
   applyDisk(content: string, hash: string) {
+    this.local = null;
     const next = content.replace(/\r\n/g, "\n");
     for (const v of this.views) {
       const cur = v.state.doc.toString();
