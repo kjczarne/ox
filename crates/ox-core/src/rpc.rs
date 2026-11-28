@@ -56,6 +56,13 @@ struct PathP {
 }
 
 #[derive(Deserialize)]
+struct DepthP {
+    path: Option<String>,
+    text: Option<String>,
+    depth: Option<u32>,
+}
+
+#[derive(Deserialize)]
 struct KernelSelectP {
     path: String,
     name: String,
@@ -1121,6 +1128,21 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 changed
             })?;
             ok(w)
+        }
+        "depth.render" => {
+            // 3DMD: a note (or text) at a depth, and the depths it uses.
+            let DepthP { path, text, depth } = params(p)?;
+            let text = match (text, path) {
+                (Some(t), _) => t,
+                (None, Some(path)) => v.read(&path)?.content,
+                (None, None) => return Err(invalid("give a path or a text")),
+            };
+            let body = crate::parse::find_frontmatter(&text)
+                .map(|(_, _, b, _)| &text[b..])
+                .unwrap_or(&text);
+            let levels = crate::depth::parse(body).levels();
+            let rendered = depth.map(|d| crate::depth::render_text(&text, d));
+            ok(json!({ "levels": levels, "text": rendered }))
         }
         "markdown.html" => {
             // Markdown to HTML; raw HTML in it is shown as text.

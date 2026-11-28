@@ -31,6 +31,11 @@ pub const OBSIDIAN_COMMANDS: &[(&str, &str)] = &[
     ("editor:focus-bottom", "pane:focus-down"),
     ("editor:toggle-fold", "fold:toggle"),
     ("editor:toggle-checklist-status", "editor:toggle-checkbox"),
+    // The 3DMD plugin.
+    ("threedmd:depth-set", "depth:set"),
+    ("threedmd:depth-increase", "depth:deeper"),
+    ("threedmd:depth-decrease", "depth:shallower"),
+    ("threedmd:depth-reset", "depth:all"),
     ("editor:fold-all", "fold:all"),
     ("editor:unfold-all", "fold:unfold-all"),
     ("editor:insert-wikilink", "editor:insert-wikilink"),

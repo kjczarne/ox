@@ -9,17 +9,18 @@ updated: 2026-11-28
 status: proposed
 ---
 
-# Ox Proposals: Templates, Citations, 3DMD
+# Ox Proposals: Templates, Citations, 3DMD, ipywidgets
 
-Three features proposed after M4 and the first round of UI changes, kept here to pick up later. None is built yet. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. Requirement IDs are not assigned yet; they would follow OX-46 in [the design document](DESIGN_DOC.md).
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposal 4 was shelved from the notebooks plan. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. Requirement IDs are not assigned yet; they would follow OX-46 in [the design document](DESIGN_DOC.md).
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
 | 1 | A stronger template engine (MiniJinja) | 1–2 days | How a template opts in; which Ox functions to offer |
 | 2 | Citations and Zotero | about a week | Default citation style; Zotero live features or file only |
-| 3 | 3DMD (depth-tagged Markdown) | 3–5 days | Depth per tab or per note; `.3dmd` files as notes |
+| 3 | 3DMD (depth-tagged Markdown) | built 2026-11-28 | — (now OX-47–51 in the design doc) |
+| 4 | ipywidgets in notebooks | about a week | Widgets in Ox's page or in sandboxed frames; which widget packages; saving widget state |
 
-A fourth, runnable notebooks (paired `.md` + `.ipynb` reports and `.ipynb` files as notes), is agreed and planned in its own file: [NOTEBOOKS.md](NOTEBOOKS.md).
+Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here.
 
 ## 1. A stronger template engine
 
@@ -171,6 +172,18 @@ Steps 1–3 take about 3–4 days, steps 4–5 about 2 days, and the Zotero loca
 
 ## 3. 3DMD support
 
+**Status: implemented** on 2026-11-28, and added to [the design document](DESIGN_DOC.md) as OX-47–51.
+
+- **Decisions,** taken from the recommendations below:
+  - depth is per tab only;
+  - `.3dmd` files are notes;
+  - coherence is left to the author, plus the repair command.
+- **Different from the plan:**
+  - The editor hides deeper content behind "⋯ N lines deeper" markers, rather than dimming it as the Obsidian plugin does.
+  - `depth:set` has Alt+D as its default key, as the user had it in Obsidian.
+  - Two places where the reference implementation departs from the spec follow the spec: a tag inside a span, and inline tags inside a tagged block. These should be fixed in the reference too.
+  - The golden tests use 22 inputs (both examples, the spec's examples, the tests' inputs and edge cases) rendered by the reference at depths 1–6.
+
 ### 3.1 Today
 
 [3DMD](https://github.com/kjczarne/3dmd) (spec v0.1, `docs/SPEC.md`) adds a depth axis to Markdown:
@@ -226,3 +239,56 @@ Steps 1–2 take about 2 days, steps 3–4 about 2 days, plus half a day for tes
 
 - Hiding text interacts with Ox's own live preview: folding, embeds and HTML-block widgets, and showing source near the cursor. Hidden ranges must use the same decoration rules so the editor never hides the line being edited.
 - The spec is at v0.1; keep the Rust renderer's tests tied to the reference implementation's outputs so the two stay in step as the spec changes.
+
+## 4. ipywidgets in notebooks
+
+Shelved on 2026-11-28 from step 4 of [the notebooks plan](NOTEBOOKS.md), after steps 1–3 (notebooks as notes, kernels, paired notes) were built.
+
+### 4.1 Today
+
+- **What a widget shows as.** A cell whose output is a widget (`application/vnd.jupyter.widget-view+json`) shows the note "An interactive widget: it shows when the notebook runs." (`ui/src/render/outputs.ts`). Sliders, dropdowns and `interact` do nothing.
+- **Plotly works without widgets.** Plotly figures shown the usual way (`fig.show()`, a figure as a cell's last line) draw through Plotly's own MIME type. Only `go.FigureWidget`, which is an ipywidget, is affected.
+- **Comm messages are ignored.** The kernel session (`crates/ox-core/src/kernel.rs`) reads every broadcast from the kernel but drops `comm_open`, `comm_msg` and `comm_close`. Nothing goes from the editor back to the kernel except run, interrupt, restart and shutdown.
+- **Something to build on.**
+  - Each notebook has one session task holding the shell, iopub and control channels, with a command queue from the RPC side (`Cmd`).
+  - Outputs travel to the editor as `kernel` events.
+  - Notebooks are written through `Vault::update_notebook`, which keeps unknown metadata, so `metadata.widgets` would survive as it is.
+
+### 4.2 Proposal
+
+- **The channel.** The core relays Jupyter's comm messages both ways.
+  - The kernel's `comm_open`, `comm_msg` and `comm_close` go out as `kernel` events with `kind: "comm"`.
+  - A `kernel.comm` RPC sends the editor's messages back on the shell channel, and answers `comm_info_request`.
+  - Binary buffers travel base64-encoded.
+- **The widget manager.** `@jupyter-widgets/html-manager` with `@jupyter-widgets/controls`, one manager per open notebook, loaded in its own chunk the first time a notebook shows a widget.
+  - It registers the `jupyter.widget` comm target.
+  - It renders each widget-view output into its output area.
+- **Where widget code runs.** Settle this first, in a spike of about a day.
+  - **In Ox's page**, as in JupyterLab, with only the bundled packages: the standard controls, Output, and Plotly's `FigureWidget`. Views in different outputs stay in step easily. A widget from any other package shows as unsupported, and the HTML and HTMLMath widgets' content is sanitised.
+  - **In a sandboxed frame per output**, with messages relayed through the editor. Widget code is kept away from Ox, but linked widgets in different outputs need the relay to keep them in step.
+- **Saved state.**
+  - On save, the manager's state is written to `metadata.widgets` (`application/vnd.jupyter.widget-state+json`) as JupyterLab writes it. For a paired note, it goes in the sidecar.
+  - With no kernel running, widgets render from that saved state. They can be looked at but are not live, as nbconvert shows them.
+- **Export.** HTML export embeds the saved widget state and the html-manager. PDF snapshots the rendered widgets through the frame snapshots export already uses.
+
+### 4.3 Steps
+
+1. **Spike:** page or frames, measured with sliders linked across two outputs, plus a check of the bundle size. About a day.
+2. **The comm relay** in `kernel.rs`, the `kernel.comm` RPC, and core tests with the stand-in kernel (canned `comm_open` and `comm_msg`). 1–2 days.
+3. **The manager** in the UI: the comm target, rendering views in output areas, and cleaning up when an output area or notebook closes. 2 days.
+4. **Saved state:** writing it on save, rendering from it with no kernel, and export. 1–2 days.
+5. **Guide and e2e:** a slider driving a printed value in the stand-in kernel, plus a check by hand against real ipykernel with ipywidgets 8.
+
+### 4.4 Decisions
+
+- **Page or frames**, from the spike's numbers. The recommendation is the page, with the bundled packages only.
+- **Other widget packages** (ipyleaflet, bqplot, ipydatagrid). JupyterLab loads them from a CDN; Ox could do so too, only in frames, or not at all (recommended to start).
+- **Saving widget state** on every save (as JupyterLab's "Save widget state automatically" does), or only on request. State can be large, such as the data behind a FigureWidget.
+
+### 4.5 Risks
+
+- **Security.** In the page, widget code and HTML widgets run with Ox's access to the vault and the API token. Hence the allowlist and the sanitising.
+- **Versions.** ipywidgets 7 and 8 speak different protocol versions, and the bundled manager must match the kernels the user has.
+- **Size.** The html-manager and the controls add roughly 1–2 MB, so they must load in their own chunk.
+- **Linked views** must stay in step across outputs and across views of the same notebook in split panes.
+

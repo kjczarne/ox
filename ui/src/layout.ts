@@ -13,6 +13,8 @@ export interface Tab {
   mode?: "rendered" | "source" | "live" | "reading";
   /** A plugin view's own state (zoom, filters…), saved with the workspace. */
   view?: Record<string, unknown>;
+  /** 3DMD: the depth a note is shown at in this tab (absent, or for another note: all of it). */
+  depth?: { path: string; depth: number } | null;
 }
 
 export interface Leaf {

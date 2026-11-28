@@ -6,6 +6,7 @@ pub mod bases;
 pub mod config;
 pub mod daily;
 pub mod dates;
+pub mod depth;
 pub mod export;
 pub mod graph;
 pub mod hotkeys;

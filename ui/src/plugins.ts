@@ -4,6 +4,7 @@
 // renderers, commands and views (tabs that are not files, opened as `ox:<view-id>`); switching
 // it off removes them again.
 
+import { addEditorExtension, pluginExtensions, pluginSlot, removeEditorExtension, type EditorExtensionFactory } from "./editor/pluginext";
 import { createSignal } from "solid-js";
 import { register, unregister, type Command } from "./commands";
 import { refreshBlocks } from "./editor/livepreview";
@@ -65,8 +66,19 @@ export interface PluginContext {
   registerPanel(panel: PanelSpec): void;
   /** Show files of a kind as something other than text (Ctrl+E still shows their source). */
   registerFileView(view: FileViewSpec): void;
+  /** A CodeMirror extension for every editor (made per editor, from its path and tab). It is
+   * removed from the editors when the plugin is switched off. */
+  registerEditorExtension(f: EditorExtensionFactory): void;
+  /** An item in the status bar, shown while `render` returns something (it may read signals). */
+  registerStatusItem(item: StatusItem): void;
   /** Run when the plugin is switched off. */
   onDisable(fn: () => void): void;
+}
+
+export interface StatusItem {
+  id: string;
+  render(): { text: string; title?: string } | null;
+  onClick?(): void;
 }
 
 export interface PluginSpec {
@@ -166,6 +178,18 @@ function activate(spec: PluginSpec) {
         setVersion((v) => v + 1);
       });
     },
+    registerEditorExtension: (f) => {
+      addEditorExtension(spec.id, f);
+      refreshEditorExtensions();
+      a.disposers.push(() => {
+        removeEditorExtension(spec.id, f);
+        refreshEditorExtensions();
+      });
+    },
+    registerStatusItem: (item) => {
+      setStatusItems((s) => [...s.filter((x) => x.id !== item.id), item]);
+      a.disposers.push(() => setStatusItems((s) => s.filter((x) => x !== item)));
+    },
     onDisable: (fn) => a.disposers.push(fn),
   };
   active.set(spec.id, a);
@@ -186,6 +210,17 @@ function deactivate(id: string) {
     } catch (e) {
       console.error(`plugin ${id} failed to stop cleanly`, e);
     }
+  }
+}
+
+const [statusItems, setStatusItems] = createSignal<StatusItem[]>([]);
+/** Plugins' status bar items. */
+export { statusItems };
+
+/** Give every open editor the plugins' editor extensions as they are now. */
+export function refreshEditorExtensions() {
+  for (const ed of allEditors()) {
+    if (ed.path) ed.view.dispatch({ effects: pluginSlot.reconfigure(pluginExtensions({ path: ed.path, tabId: ed.tabId })) });
   }
 }
 

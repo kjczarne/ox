@@ -27,7 +27,7 @@ Then start Claude Code in the vault, for example with `terminal:claude` in Ox, a
 | Tool | Does |
 | --- | --- |
 | `search` | Full-text search, with the [search filters](search.md) |
-| `read_note` | Reads a note (or a range of lines), with its hash |
+| `read_note` | Reads a note (or a range of lines), with its hash; `depth` reads a note with [depth tags](depth.md) at that level of detail |
 | `list_notes` | Lists notes, by folder, tag or a fuzzy name |
 | `outline` | A note's headings |
 | `backlinks` | Notes linking to a note, and optionally unlinked mentions |

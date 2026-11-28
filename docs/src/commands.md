@@ -86,6 +86,15 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `database:new` | New database for this folder | |
 | `database:insert-block` | Insert database block | |
 
+## Depth (3DMD)
+
+| ID | Title | Default keys |
+| --- | --- | --- |
+| `depth:set` | Show the note at a depth | Alt+D |
+| `depth:deeper`, `depth:shallower` | Show more or less detail | |
+| `depth:all` | Show all of the note | |
+| `depth:repair` | Render at this depth into a new note and smooth it with the agent | |
+
 ## Notebooks
 
 | ID | Title | Default keys |

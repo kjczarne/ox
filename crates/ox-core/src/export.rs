@@ -71,6 +71,9 @@ pub struct Options {
     pub queries: bool,
     /// Start HTML and PDF with the note's name as a title.
     pub title: bool,
+    /// 3DMD: the depth to render at (depth.rs). Without one, a note with depth tags is exported
+    /// whole, with its tags removed.
+    pub depth: Option<u32>,
 }
 
 impl Default for Options {
@@ -80,7 +83,17 @@ impl Default for Options {
             embeds: true,
             queries: true,
             title: true,
+            depth: None,
         }
+    }
+}
+
+/// A note's text at the export's depth (3DMD), or as it is if it has no depth tags.
+fn at_depth(text: String, opts: &Options) -> String {
+    match opts.depth {
+        Some(d) => crate::depth::render_text(&text, d),
+        None if crate::depth::has_tags(&text) => crate::depth::render_text(&text, u32::MAX),
+        None => text,
     }
 }
 
@@ -94,7 +107,7 @@ pub struct Rendered {
 }
 
 pub fn render(v: &Vault, path: &str, format: Format, opts: &Options) -> Result<Rendered> {
-    let content = v.read(path)?.content.replace("\r\n", "\n");
+    let content = at_depth(v.read(path)?.content.replace("\r\n", "\n"), opts);
     let title = title_of(v, path);
     let flavor = match format {
         Format::Gfm => Flavor::Gfm,
@@ -480,7 +493,10 @@ impl Conv<'_> {
         if kind != FileKind::Markdown || self.depth >= 3 {
             return None;
         }
-        let text = self.v.read(&path).ok()?.content.replace("\r\n", "\n");
+        let text = at_depth(
+            self.v.read(&path).ok()?.content.replace("\r\n", "\n"),
+            self.opts,
+        );
         let (_, body) = split_frontmatter(&text);
         let part = match p.sub {
             Some(s) => section(body, s)?,
@@ -1436,6 +1452,76 @@ mod tests {
             .unwrap()
             .text;
         assert!(!md.contains("ox-block") && !md.contains("****"), "{md}");
+    }
+
+    #[test]
+    fn notes_at_a_depth() {
+        let note = "# Survey\n\nThree candidates passed.{d1} Two were close calls.{d3}\n\n{d2}\nBatch details.\n\n```python\nprint('{d2} stays in code')\n```\n";
+        let (_d, v) = vault(&[("Survey.3dmd", note), ("Index.md", "See [[Survey]].\n")]);
+        assert_eq!(
+            v.index().resolve("Survey", "Index.md").as_deref(),
+            Some("Survey.3dmd")
+        );
+        let at = |depth| {
+            render(
+                &v,
+                "Survey.3dmd",
+                Format::Gfm,
+                &Options {
+                    depth,
+                    ..Options::default()
+                },
+            )
+            .unwrap()
+            .text
+        };
+        let one = at(Some(1));
+        assert!(
+            one.contains("Three candidates passed.")
+                && !one.contains("close calls")
+                && !one.contains("Batch details"),
+            "{one}"
+        );
+        assert!(
+            !one.contains("{d1}") && !one.contains("{d3}"),
+            "no tags outside code: {one}"
+        );
+        assert!(
+            one.contains("print('{d2} stays in code')"),
+            "code untouched: {one}"
+        );
+        let all = at(None);
+        assert!(
+            all.contains("Two were close calls.")
+                && all.contains("Batch details.")
+                && !all.contains("{d1}"),
+            "{all}"
+        );
+        // Agents read at a depth.
+        let read = crate::mcp::call_tool_text(
+            &v,
+            "read_note",
+            &serde_json::json!({ "path": "Survey.3dmd", "depth": 2 }),
+        )
+        .unwrap();
+        assert!(
+            read.contains("Batch details.") && !read.contains("close calls"),
+            "{read}"
+        );
+        // Search snippets read without the tags.
+        let s = v.search("close", 10);
+        assert_eq!(
+            s.hits[0].matches[0].text,
+            "Three candidates passed. Two were close calls."
+        );
+        let r = crate::rpc::dispatch(
+            &v,
+            "depth.render",
+            serde_json::json!({ "path": "Survey.3dmd", "depth": 2 }),
+        )
+        .unwrap();
+        assert_eq!(r["levels"], serde_json::json!([1, 2, 3]));
+        assert!(r["text"].as_str().unwrap().contains("Batch details."));
     }
 
     #[test]

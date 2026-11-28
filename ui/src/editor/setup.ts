@@ -14,6 +14,7 @@ import { getDoc } from "../docs";
 import { fileMap } from "../state";
 import { codeBlocks } from "./codeblocks";
 import { notebookExtension } from "./notebook";
+import { pluginExtensions, pluginSlot } from "./pluginext";
 import { livePreview } from "./livepreview";
 import { wikilinkSource } from "./complete";
 import { linkAt } from "./links";
@@ -40,7 +41,7 @@ export function markdownLike(kind: DocKind): boolean {
 
 export function docKind(path: string): DocKind {
   const ext = path.toLowerCase().split(".").pop() ?? "";
-  if (ext === "md" || ext === "markdown") return "markdown";
+  if (ext === "md" || ext === "markdown" || ext === "3dmd") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
   if (ext === "ipynb") return "notebook";
   return "text";
@@ -75,10 +76,10 @@ export function previewExtension(path: string, mode: EditorMode): Extension {
   return mode === "source" ? [] : livePreview(mode, path);
 }
 
-export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode: EditorMode = "live"): Extension[] {
+export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode: EditorMode = "live", tabId: string | null = null): Extension[] {
   const kind = docKind(path);
   const ed = cfg.editor;
-  const ext: Extension[] = [];
+  const ext: Extension[] = [pluginSlot.of(pluginExtensions({ path, tabId }))];
   if (ed.vim) ext.push(vim({ status: false }), vimModeTracker(env));
   if (ed.line_numbers) ext.push(lineNumbers(), highlightActiveLineGutter());
   ext.push(

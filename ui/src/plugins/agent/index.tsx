@@ -321,6 +321,13 @@ function focusInput() {
   requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".agent-box")?.focus());
 }
 
+/** Put a message in the chat's box for the user to send (other plugins' commands start
+ * conversations this way, leaving the user in control). */
+export function draftAgentMessage(text: string) {
+  setDraft(text);
+  focusInput();
+}
+
 export const agentPlugin: PluginSpec = {
   id: "agent",
   name: "Agent chat",

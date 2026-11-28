@@ -1,0 +1,381 @@
+{
+ "consecutive_tags": {
+  "levels": [
+   2,
+   3
+  ],
+  "render": {
+   "1": "Three.",
+   "2": "One.\n\nThree.",
+   "3": "One.\n\nTwo.\n\nThree.",
+   "4": "One.\n\nTwo.\n\nThree.",
+   "5": "One.\n\nTwo.\n\nThree.",
+   "6": "One.\n\nTwo.\n\nThree."
+  },
+  "source": "{d2}\nOne.\n{d3}\nTwo.\n\nThree.\n"
+ },
+ "crlf": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "Intro.",
+   "2": "Intro.\n\nDeep line.",
+   "3": "Intro.\n\nDeep line.",
+   "4": "Intro.\n\nDeep line.",
+   "5": "Intro.\n\nDeep line.",
+   "6": "Intro.\n\nDeep line."
+  },
+  "source": "Intro.\r\n\r\n{d2}\r\nDeep line.\r\n"
+ },
+ "empty_after_filter": {
+  "levels": [
+   4
+  ],
+  "render": {
+   "1": "Stays.",
+   "2": "Stays.",
+   "3": "Stays.",
+   "4": "only deep\n\nStays.",
+   "5": "only deep\n\nStays.",
+   "6": "only deep\n\nStays."
+  },
+  "source": "{sd4}only deep{e}\n\nStays.\n"
+ },
+ "fence_in_span": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "Before.\n\nAfter.",
+   "2": "Before.\n\nText.\n\n```python\nx = 1\n```\n\nMore text.\n\nAfter.",
+   "3": "Before.\n\nText.\n\n```python\nx = 1\n```\n\nMore text.\n\nAfter.",
+   "4": "Before.\n\nText.\n\n```python\nx = 1\n```\n\nMore text.\n\nAfter.",
+   "5": "Before.\n\nText.\n\n```python\nx = 1\n```\n\nMore text.\n\nAfter.",
+   "6": "Before.\n\nText.\n\n```python\nx = 1\n```\n\nMore text.\n\nAfter."
+  },
+  "source": "Before.\n\n{sd2}\nText.\n\n```python\nx = 1\n```\n\nMore text.\n{e}\n\nAfter.\n"
+ },
+ "fence_untouched": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "# Code\n\n```python\n{d2}\nx = 1  # {d3}\n```",
+   "2": "# Code\n\n```python\n{d2}\nx = 1  # {d3}\n```\n\nAfter.",
+   "3": "# Code\n\n```python\n{d2}\nx = 1  # {d3}\n```\n\nAfter.",
+   "4": "# Code\n\n```python\n{d2}\nx = 1  # {d3}\n```\n\nAfter.",
+   "5": "# Code\n\n```python\n{d2}\nx = 1  # {d3}\n```\n\nAfter.",
+   "6": "# Code\n\n```python\n{d2}\nx = 1  # {d3}\n```\n\nAfter."
+  },
+  "source": "# Code\n\n```python\n{d2}\nx = 1  # {d3}\n```\n\nAfter.{d2}\n"
+ },
+ "heading_tagged": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "# H\n\nText.",
+   "2": "# H\n\n## Sub\n\nText.",
+   "3": "# H\n\n## Sub\n\nText.",
+   "4": "# H\n\n## Sub\n\nText.",
+   "5": "# H\n\n## Sub\n\nText.",
+   "6": "# H\n\n## Sub\n\nText."
+  },
+  "source": "# H\n\n{d2}\n## Sub\n\nText.\n"
+ },
+ "inline_in_tagged": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "Plain.",
+   "2": "Tagged block with inline{d3} tag.\n\nPlain.",
+   "3": "Tagged block with inline{d3} tag.\n\nPlain.",
+   "4": "Tagged block with inline{d3} tag.\n\nPlain.",
+   "5": "Tagged block with inline{d3} tag.\n\nPlain.",
+   "6": "Tagged block with inline{d3} tag.\n\nPlain."
+  },
+  "source": "{d2}\nTagged block with inline{d3} tag.\n\nPlain.\n"
+ },
+ "inline_no_close": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "Start",
+   "2": "Start open to the end.\n\nNext para.",
+   "3": "Start open to the end.\n\nNext para.",
+   "4": "Start open to the end.\n\nNext para.",
+   "5": "Start open to the end.\n\nNext para.",
+   "6": "Start open to the end.\n\nNext para."
+  },
+  "source": "Start {sd2}open to the end.\n\nNext para.\n"
+ },
+ "list_inline": {
+  "levels": [
+   1,
+   3
+  ],
+  "render": {
+   "1": "- item one",
+   "2": "- item one",
+   "3": "- item one\n- item two",
+   "4": "- item one\n- item two",
+   "5": "- item one\n- item two",
+   "6": "- item one\n- item two"
+  },
+  "source": "- item one{d1}\n- item two{d3}\n"
+ },
+ "long_forms": {
+  "levels": [
+   2,
+   3
+  ],
+  "render": {
+   "1": "more.",
+   "2": "Long.\n\nmore.",
+   "3": "Long.\n\nText more.",
+   "4": "Long.\n\nText more.",
+   "5": "Long.\n\nText more.",
+   "6": "Long.\n\nText more."
+  },
+  "source": "{start depth=2}\nLong.\n{end}\n\nText{depth=3} more.\n"
+ },
+ "nested_inline": {
+  "levels": [
+   2,
+   3
+  ],
+  "render": {
+   "1": "A  done.",
+   "2": "A outer  back to 2 done.",
+   "3": "A outer inner back to 2 done.",
+   "4": "A outer inner back to 2 done.",
+   "5": "A outer inner back to 2 done.",
+   "6": "A outer inner back to 2 done."
+  },
+  "source": "A {sd2}outer {sd3}inner{e} back to 2{e} done.\n"
+ },
+ "spaces_around_tags": {
+  "levels": [
+   2,
+   3
+  ],
+  "render": {
+   "1": "",
+   "2": "Indented tag.",
+   "3": "Indented tag.\n\nTab span.",
+   "4": "Indented tag.\n\nTab span.",
+   "5": "Indented tag.\n\nTab span.",
+   "6": "Indented tag.\n\nTab span."
+  },
+  "source": "  {d2}  \nIndented tag.\n\n\t{sd3}\t\nTab span.\n  {e}\n"
+ },
+ "span_no_end": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "Before.",
+   "2": "Before.\n\nInside.\n\nAlso inside.",
+   "3": "Before.\n\nInside.\n\nAlso inside.",
+   "4": "Before.\n\nInside.\n\nAlso inside.",
+   "5": "Before.\n\nInside.\n\nAlso inside.",
+   "6": "Before.\n\nInside.\n\nAlso inside."
+  },
+  "source": "Before.\n\n{sd2}\nInside.\n\nAlso inside."
+ },
+ "spec_block": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "",
+   "2": "Periods ranged from 1.0–5.7 d across all three confirmed variable star candidates.\n\nEquivalent shortform for the same depth.",
+   "3": "Periods ranged from 1.0–5.7 d across all three confirmed variable star candidates.\n\nEquivalent shortform for the same depth.",
+   "4": "Periods ranged from 1.0–5.7 d across all three confirmed variable star candidates.\n\nEquivalent shortform for the same depth.",
+   "5": "Periods ranged from 1.0–5.7 d across all three confirmed variable star candidates.\n\nEquivalent shortform for the same depth.",
+   "6": "Periods ranged from 1.0–5.7 d across all three confirmed variable star candidates.\n\nEquivalent shortform for the same depth."
+  },
+  "source": "{depth=2}\nPeriods ranged from 1.0–5.7 d across all three confirmed variable star candidates.\n\n{d2}\nEquivalent shortform for the same depth.\n"
+ },
+ "spec_inline_cross": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "The survey covers 4,200 targets.\n\nFurther follow-up planned.",
+   "2": "The survey covers 4,200 targets. Of these, three passed the FAP\nthreshold.\n\nLST-07 had period 3.4 d; LST-11 had period 1.9 d. Further follow-up planned.",
+   "3": "The survey covers 4,200 targets. Of these, three passed the FAP\nthreshold.\n\nLST-07 had period 3.4 d; LST-11 had period 1.9 d. Further follow-up planned.",
+   "4": "The survey covers 4,200 targets. Of these, three passed the FAP\nthreshold.\n\nLST-07 had period 3.4 d; LST-11 had period 1.9 d. Further follow-up planned.",
+   "5": "The survey covers 4,200 targets. Of these, three passed the FAP\nthreshold.\n\nLST-07 had period 3.4 d; LST-11 had period 1.9 d. Further follow-up planned.",
+   "6": "The survey covers 4,200 targets. Of these, three passed the FAP\nthreshold.\n\nLST-07 had period 3.4 d; LST-11 had period 1.9 d. Further follow-up planned."
+  },
+  "source": "The survey covers 4,200 targets. {sd2}Of these, three passed the FAP\nthreshold.\n\nLST-07 had period 3.4 d; LST-11 had period 1.9 d.{e} Further follow-up planned.\n"
+ },
+ "spec_inline_span": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "The survey covers 4,200 targets.",
+   "2": "The survey covers 4,200 targets. Of these, three passed the FAP threshold.",
+   "3": "The survey covers 4,200 targets. Of these, three passed the FAP threshold.",
+   "4": "The survey covers 4,200 targets. Of these, three passed the FAP threshold.",
+   "5": "The survey covers 4,200 targets. Of these, three passed the FAP threshold.",
+   "6": "The survey covers 4,200 targets. Of these, three passed the FAP threshold."
+  },
+  "source": "The survey covers 4,200 targets. {sd2}Of these, three passed the FAP threshold.{e}\n"
+ },
+ "spec_inline_tags": {
+  "levels": [
+   1,
+   2,
+   3
+  ],
+  "render": {
+   "1": "We found three transit candidates.\n\nWe found three transit candidates.",
+   "2": "We found three transit candidates, all with periods under 10 d.\n\nWe found three transit candidates, all with periods under 10 d.",
+   "3": "We found three transit candidates, all with periods under 10 d, of which\nLST-07 showed a secondary eclipse depth requiring follow-up.\n\nWe found three transit candidates, all with periods under 10 d, of which\nLST-07 showed a secondary eclipse depth requiring follow-up.",
+   "4": "We found three transit candidates, all with periods under 10 d, of which\nLST-07 showed a secondary eclipse depth requiring follow-up.\n\nWe found three transit candidates, all with periods under 10 d, of which\nLST-07 showed a secondary eclipse depth requiring follow-up.",
+   "5": "We found three transit candidates, all with periods under 10 d, of which\nLST-07 showed a secondary eclipse depth requiring follow-up.\n\nWe found three transit candidates, all with periods under 10 d, of which\nLST-07 showed a secondary eclipse depth requiring follow-up.",
+   "6": "We found three transit candidates, all with periods under 10 d, of which\nLST-07 showed a secondary eclipse depth requiring follow-up.\n\nWe found three transit candidates, all with periods under 10 d, of which\nLST-07 showed a secondary eclipse depth requiring follow-up."
+  },
+  "source": "We found three transit candidates{depth=1}, all with periods under 10 d{depth=2}, of which\nLST-07 showed a secondary eclipse depth requiring follow-up{depth=3}.\n\nWe found three transit candidates{d1}, all with periods under 10 d{d2}, of which\nLST-07 showed a secondary eclipse depth requiring follow-up{d3}.\n"
+ },
+ "spec_span": {
+  "levels": [
+   2,
+   3
+  ],
+  "render": {
+   "1": "",
+   "2": "All these paragraphs belong to depth 2.\n\nNo need to repeat the tag.\n\nEven this one.",
+   "3": "All these paragraphs belong to depth 2.\n\nNo need to repeat the tag.\n\nEven this one.\n\nShortform span at depth 3.\n\nAlso depth 3.",
+   "4": "All these paragraphs belong to depth 2.\n\nNo need to repeat the tag.\n\nEven this one.\n\nShortform span at depth 3.\n\nAlso depth 3.",
+   "5": "All these paragraphs belong to depth 2.\n\nNo need to repeat the tag.\n\nEven this one.\n\nShortform span at depth 3.\n\nAlso depth 3.",
+   "6": "All these paragraphs belong to depth 2.\n\nNo need to repeat the tag.\n\nEven this one.\n\nShortform span at depth 3.\n\nAlso depth 3."
+  },
+  "source": "{start depth=2}\nAll these paragraphs belong to depth 2.\n\nNo need to repeat the tag.\n\nEven this one.\n{end}\n\n{sd3}\nShortform span at depth 3.\n\nAlso depth 3.\n{e}\n"
+ },
+ "standalone_e": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "Plain \nback to plain.",
+   "2": "Plain deep\n\nback to plain.",
+   "3": "Plain deep\n\nback to plain.",
+   "4": "Plain deep\n\nback to plain.",
+   "5": "Plain deep\n\nback to plain.",
+   "6": "Plain deep\n\nback to plain."
+  },
+  "source": "Plain {sd2}deep\n{e}\nback to plain.\n"
+ },
+ "stellar_survey": {
+  "levels": [
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "render": {
+   "1": "# Photometric Survey — Batch 2024-NOV\n\n## Overview\n\nThree variable star candidates passed all photometric quality thresholds.\n\n## Results\n\nLST-07, LST-11, and LST-14 were selected for spectroscopic follow-up.\n\n## Period–Luminosity Analysis\n\n## Next Steps\n\nAdvance LST-07, LST-11, LST-14 to spectroscopic follow-up.\n\n## Raw Observing Notes\n\n2024-11-04 23:50 UTC — LST-14 anomalous: secondary period at 11.44 d\nvisible in L–S residuals after removal of primary 5.72 d signal. Not\nflagged by current pipeline. May indicate ellipsoidal variation of a\nbinary companion. Need to add second-harmonic test to scoring pipeline —\nGH issue #88 opened.\n\n2024-11-05 09:30 UTC — Confirmed LST-07 alias concern with @nightshift.\nPeriod-folding pipeline was not validated on data with gaps > 1 d; treat\nthe 1.002 d classification as provisional until independent photometry\nconfirms.",
+   "2": "# Photometric Survey — Batch 2024-NOV\n\n## Overview\n\nThree variable star candidates passed all photometric quality thresholds.\n\nBatch 2024-NOV comprised 18 lightcurves extracted from the LSST DR3 pipeline\nand pre-filtered by signal-to-noise and period-folding quality cuts. Three\ncandidates (LST-07, LST-11, LST-14) passed all thresholds and advance to\nspectroscopic follow-up.\n\n## Results\n\nLST-07, LST-11, and LST-14 were selected for spectroscopic follow-up.\n\nKey metrics are summarised below. LST-07 is flagged for its period falling\nnear the 1-day alias boundary; all others show comfortable margins against\nrejection criteria.\n\n## Period–Luminosity Analysis\n\n## Next Steps\n\nAdvance LST-07, LST-11, LST-14 to spectroscopic follow-up.\n\n- Schedule 2×30 min HARPS-N observations for LST-11 and LST-14.\n- Obtain independent photometry for LST-07 to rule out the 1-day alias.\n- Submit LST-11 and LST-14 as ZTF phase-II targets for long-baseline coverage.\n\n## Raw Observing Notes\n\n2024-11-04 23:50 UTC — LST-14 anomalous: secondary period at 11.44 d\nvisible in L–S residuals after removal of primary 5.72 d signal. Not\nflagged by current pipeline. May indicate ellipsoidal variation of a\nbinary companion. Need to add second-harmonic test to scoring pipeline —\nGH issue #88 opened.\n\n2024-11-05 09:30 UTC — Confirmed LST-07 alias concern with @nightshift.\nPeriod-folding pipeline was not validated on data with gaps > 1 d; treat\nthe 1.002 d classification as provisional until independent photometry\nconfirms.",
+   "3": "# Photometric Survey — Batch 2024-NOV\n\n## Overview\n\nThree variable star candidates passed all photometric quality thresholds.\n\nBatch 2024-NOV comprised 18 lightcurves extracted from the LSST DR3 pipeline\nand pre-filtered by signal-to-noise and period-folding quality cuts. Three\ncandidates (LST-07, LST-11, LST-14) passed all thresholds and advance to\nspectroscopic follow-up.\n\nLightcurves were assessed against five criteria: period significance\n(FAP < 0.01 by Lomb–Scargle), photometric amplitude (> 0.05 mag), lightcurve\nphase coverage (> 60%), colour index B−V (0.4–1.2), and source contamination\nfrom objects within 5 arcsec (< 5% flux contribution). Candidates failing any\nsingle criterion were excluded.\n\n## Results\n\nLST-07, LST-11, and LST-14 were selected for spectroscopic follow-up.\n\nKey metrics are summarised below. LST-07 is flagged for its period falling\nnear the 1-day alias boundary; all others show comfortable margins against\nrejection criteria.\n\n| Candidate | Period (d) | Amplitude (mag) | B−V  | Coverage | Pass?      |\n|-----------|------------|-----------------|------|----------|------------|\n| LST-07    | 1.002      | 0.12            | 0.71 | 74%      | ✅          |\n| LST-08    | 0.83       | 0.03            | 0.55 | 81%      | ❌ amp     |\n| LST-11    | 3.14       | 0.28            | 0.88 | 92%      | ✅          |\n| LST-12    | 2.61       | 0.19            | 1.45 | 67%      | ❌ B−V     |\n| LST-14    | 5.72       | 0.33            | 0.94 | 88%      | ✅          |\n\n## Period–Luminosity Analysis\n\nPeriod–luminosity feature importance across all 18 candidates ranked:\namplitude (0.41) > B−V colour (0.24) > period (0.19) >\nphase coverage (0.10) > contamination index (0.06).\n\n## Next Steps\n\nAdvance LST-07, LST-11, LST-14 to spectroscopic follow-up.\n\n- Schedule 2×30 min HARPS-N observations for LST-11 and LST-14.\n- Obtain independent photometry for LST-07 to rule out the 1-day alias.\n- Submit LST-11 and LST-14 as ZTF phase-II targets for long-baseline coverage.\n\n- HARPS-N: slit 1 arcsec, R ≈ 115 000, wavelength range 383–693 nm;\n  target S/N ≥ 50 per resolution element at 550 nm.\n- LST-07 photometry: 3 nights on Las Cumbres Observatory 1 m network,\n  120 s cadence, Sloan i′ filter, 6 arcsec aperture.\n- ZTF proposal: g + r bands, 40 epochs over a 90 d baseline.\n\n## Raw Observing Notes\n\n2024-11-04 23:50 UTC — LST-14 anomalous: secondary period at 11.44 d\nvisible in L–S residuals after removal of primary 5.72 d signal. Not\nflagged by current pipeline. May indicate ellipsoidal variation of a\nbinary companion. Need to add second-harmonic test to scoring pipeline —\nGH issue #88 opened.\n\n2024-11-05 09:30 UTC — Confirmed LST-07 alias concern with @nightshift.\nPeriod-folding pipeline was not validated on data with gaps > 1 d; treat\nthe 1.002 d classification as provisional until independent photometry\nconfirms.",
+   "4": "# Photometric Survey — Batch 2024-NOV\n\n## Overview\n\nThree variable star candidates passed all photometric quality thresholds.\n\nBatch 2024-NOV comprised 18 lightcurves extracted from the LSST DR3 pipeline\nand pre-filtered by signal-to-noise and period-folding quality cuts. Three\ncandidates (LST-07, LST-11, LST-14) passed all thresholds and advance to\nspectroscopic follow-up.\n\nLightcurves were assessed against five criteria: period significance\n(FAP < 0.01 by Lomb–Scargle), photometric amplitude (> 0.05 mag), lightcurve\nphase coverage (> 60%), colour index B−V (0.4–1.2), and source contamination\nfrom objects within 5 arcsec (< 5% flux contribution). Candidates failing any\nsingle criterion were excluded.\n\n## Results\n\nLST-07, LST-11, and LST-14 were selected for spectroscopic follow-up.\n\nKey metrics are summarised below. LST-07 is flagged for its period falling\nnear the 1-day alias boundary; all others show comfortable margins against\nrejection criteria.\n\n| Candidate | Period (d) | Amplitude (mag) | B−V  | Coverage | Pass?      |\n|-----------|------------|-----------------|------|----------|------------|\n| LST-07    | 1.002      | 0.12            | 0.71 | 74%      | ✅          |\n| LST-08    | 0.83       | 0.03            | 0.55 | 81%      | ❌ amp     |\n| LST-11    | 3.14       | 0.28            | 0.88 | 92%      | ✅          |\n| LST-12    | 2.61       | 0.19            | 1.45 | 67%      | ❌ B−V     |\n| LST-14    | 5.72       | 0.33            | 0.94 | 88%      | ✅          |\n\nLST-08 failed on amplitude (0.03 mag < 0.05 mag threshold). The Lomb–Scargle\npower spectrum for LST-12 shows a dominant peak at 2.61 d with a secondary\nalias at 1.31 d; the B−V excess (1.45) suggests contamination from a red\nbackground source inside the photometric aperture. LST-07 at 1.002 d is\nwithin spec but the proximity to the 1-day systematic alias warrants\nindependent confirmation via phase-folding on Gaia DR3 photometry.\n\n## Period–Luminosity Analysis\n\nPeriod–luminosity feature importance across all 18 candidates ranked:\namplitude (0.41) > B−V colour (0.24) > period (0.19) >\nphase coverage (0.10) > contamination index (0.06).\n\nFull Lomb–Scargle periodograms and phase-folded lightcurves are archived at\n`results/ls_batch2024_NOV/`. Notable interaction: amplitude and period show\npositive covariance for candidates with P > 3 d — longer periods amplify\nintrinsic amplitude in this magnitude range. This trend was absent in\nBatch 2024-OCT and may reflect the galactic-latitude coverage of this\nparticular pointing sequence.\n\n## Next Steps\n\nAdvance LST-07, LST-11, LST-14 to spectroscopic follow-up.\n\n- Schedule 2×30 min HARPS-N observations for LST-11 and LST-14.\n- Obtain independent photometry for LST-07 to rule out the 1-day alias.\n- Submit LST-11 and LST-14 as ZTF phase-II targets for long-baseline coverage.\n\n- HARPS-N: slit 1 arcsec, R ≈ 115 000, wavelength range 383–693 nm;\n  target S/N ≥ 50 per resolution element at 550 nm.\n- LST-07 photometry: 3 nights on Las Cumbres Observatory 1 m network,\n  120 s cadence, Sloan i′ filter, 6 arcsec aperture.\n- ZTF proposal: g + r bands, 40 epochs over a 90 d baseline.\n\nHARPS-N scheduling constraint: LST-11 and LST-14 both at Dec > +20°,\nobservable Oct–Mar; optimal window closes 2025-01-15 to avoid lunar\ncontamination above 30% illumination. Radial-velocity precision goal:\n50 m/s (sufficient to detect a 2 M_Jup companion at P = 3 d). Data\nreduction: SERVAL pipeline, wavelength calibration via ThAr lamp and\nFabry–Pérot etalon simultaneous reference.\n\n## Raw Observing Notes\n\n2024-11-04 23:50 UTC — LST-14 anomalous: secondary period at 11.44 d\nvisible in L–S residuals after removal of primary 5.72 d signal. Not\nflagged by current pipeline. May indicate ellipsoidal variation of a\nbinary companion. Need to add second-harmonic test to scoring pipeline —\nGH issue #88 opened.\n\n2024-11-05 09:30 UTC — Confirmed LST-07 alias concern with @nightshift.\nPeriod-folding pipeline was not validated on data with gaps > 1 d; treat\nthe 1.002 d classification as provisional until independent photometry\nconfirms.",
+   "5": "# Photometric Survey — Batch 2024-NOV\n\n## Overview\n\nThree variable star candidates passed all photometric quality thresholds.\n\nBatch 2024-NOV comprised 18 lightcurves extracted from the LSST DR3 pipeline\nand pre-filtered by signal-to-noise and period-folding quality cuts. Three\ncandidates (LST-07, LST-11, LST-14) passed all thresholds and advance to\nspectroscopic follow-up.\n\nLightcurves were assessed against five criteria: period significance\n(FAP < 0.01 by Lomb–Scargle), photometric amplitude (> 0.05 mag), lightcurve\nphase coverage (> 60%), colour index B−V (0.4–1.2), and source contamination\nfrom objects within 5 arcsec (< 5% flux contribution). Candidates failing any\nsingle criterion were excluded.\n\n## Results\n\nLST-07, LST-11, and LST-14 were selected for spectroscopic follow-up.\n\nKey metrics are summarised below. LST-07 is flagged for its period falling\nnear the 1-day alias boundary; all others show comfortable margins against\nrejection criteria.\n\n| Candidate | Period (d) | Amplitude (mag) | B−V  | Coverage | Pass?      |\n|-----------|------------|-----------------|------|----------|------------|\n| LST-07    | 1.002      | 0.12            | 0.71 | 74%      | ✅          |\n| LST-08    | 0.83       | 0.03            | 0.55 | 81%      | ❌ amp     |\n| LST-11    | 3.14       | 0.28            | 0.88 | 92%      | ✅          |\n| LST-12    | 2.61       | 0.19            | 1.45 | 67%      | ❌ B−V     |\n| LST-14    | 5.72       | 0.33            | 0.94 | 88%      | ✅          |\n\nLST-08 failed on amplitude (0.03 mag < 0.05 mag threshold). The Lomb–Scargle\npower spectrum for LST-12 shows a dominant peak at 2.61 d with a secondary\nalias at 1.31 d; the B−V excess (1.45) suggests contamination from a red\nbackground source inside the photometric aperture. LST-07 at 1.002 d is\nwithin spec but the proximity to the 1-day systematic alias warrants\nindependent confirmation via phase-folding on Gaia DR3 photometry.\n\n## Period–Luminosity Analysis\n\nPeriod–luminosity feature importance across all 18 candidates ranked:\namplitude (0.41) > B−V colour (0.24) > period (0.19) >\nphase coverage (0.10) > contamination index (0.06).\n\nFull Lomb–Scargle periodograms and phase-folded lightcurves are archived at\n`results/ls_batch2024_NOV/`. Notable interaction: amplitude and period show\npositive covariance for candidates with P > 3 d — longer periods amplify\nintrinsic amplitude in this magnitude range. This trend was absent in\nBatch 2024-OCT and may reflect the galactic-latitude coverage of this\nparticular pointing sequence.\n\n## Next Steps\n\nAdvance LST-07, LST-11, LST-14 to spectroscopic follow-up.\n\n- Schedule 2×30 min HARPS-N observations for LST-11 and LST-14.\n- Obtain independent photometry for LST-07 to rule out the 1-day alias.\n- Submit LST-11 and LST-14 as ZTF phase-II targets for long-baseline coverage.\n\n- HARPS-N: slit 1 arcsec, R ≈ 115 000, wavelength range 383–693 nm;\n  target S/N ≥ 50 per resolution element at 550 nm.\n- LST-07 photometry: 3 nights on Las Cumbres Observatory 1 m network,\n  120 s cadence, Sloan i′ filter, 6 arcsec aperture.\n- ZTF proposal: g + r bands, 40 epochs over a 90 d baseline.\n\nHARPS-N scheduling constraint: LST-11 and LST-14 both at Dec > +20°,\nobservable Oct–Mar; optimal window closes 2025-01-15 to avoid lunar\ncontamination above 30% illumination. Radial-velocity precision goal:\n50 m/s (sufficient to detect a 2 M_Jup companion at P = 3 d). Data\nreduction: SERVAL pipeline, wavelength calibration via ThAr lamp and\nFabry–Pérot etalon simultaneous reference.\n\n## Raw Observing Notes\n\n2024-11-04 22:15 UTC — Lomb–Scargle re-run at two FAP thresholds (0.01\nand 0.001). LST-12 passes at 0.01 but not 0.001; flagged as marginal.\nJira ticket #1147 opened for pipeline review of aperture contamination\ncorrection.\n\n2024-11-04 23:50 UTC — LST-14 anomalous: secondary period at 11.44 d\nvisible in L–S residuals after removal of primary 5.72 d signal. Not\nflagged by current pipeline. May indicate ellipsoidal variation of a\nbinary companion. Need to add second-harmonic test to scoring pipeline —\nGH issue #88 opened.\n\n2024-11-05 09:30 UTC — Confirmed LST-07 alias concern with @nightshift.\nPeriod-folding pipeline was not validated on data with gaps > 1 d; treat\nthe 1.002 d classification as provisional until independent photometry\nconfirms.",
+   "6": "# Photometric Survey — Batch 2024-NOV\n\n## Overview\n\nThree variable star candidates passed all photometric quality thresholds.\n\nBatch 2024-NOV comprised 18 lightcurves extracted from the LSST DR3 pipeline\nand pre-filtered by signal-to-noise and period-folding quality cuts. Three\ncandidates (LST-07, LST-11, LST-14) passed all thresholds and advance to\nspectroscopic follow-up.\n\nLightcurves were assessed against five criteria: period significance\n(FAP < 0.01 by Lomb–Scargle), photometric amplitude (> 0.05 mag), lightcurve\nphase coverage (> 60%), colour index B−V (0.4–1.2), and source contamination\nfrom objects within 5 arcsec (< 5% flux contribution). Candidates failing any\nsingle criterion were excluded.\n\n## Results\n\nLST-07, LST-11, and LST-14 were selected for spectroscopic follow-up.\n\nKey metrics are summarised below. LST-07 is flagged for its period falling\nnear the 1-day alias boundary; all others show comfortable margins against\nrejection criteria.\n\n| Candidate | Period (d) | Amplitude (mag) | B−V  | Coverage | Pass?      |\n|-----------|------------|-----------------|------|----------|------------|\n| LST-07    | 1.002      | 0.12            | 0.71 | 74%      | ✅          |\n| LST-08    | 0.83       | 0.03            | 0.55 | 81%      | ❌ amp     |\n| LST-11    | 3.14       | 0.28            | 0.88 | 92%      | ✅          |\n| LST-12    | 2.61       | 0.19            | 1.45 | 67%      | ❌ B−V     |\n| LST-14    | 5.72       | 0.33            | 0.94 | 88%      | ✅          |\n\nLST-08 failed on amplitude (0.03 mag < 0.05 mag threshold). The Lomb–Scargle\npower spectrum for LST-12 shows a dominant peak at 2.61 d with a secondary\nalias at 1.31 d; the B−V excess (1.45) suggests contamination from a red\nbackground source inside the photometric aperture. LST-07 at 1.002 d is\nwithin spec but the proximity to the 1-day systematic alias warrants\nindependent confirmation via phase-folding on Gaia DR3 photometry.\n\n## Period–Luminosity Analysis\n\nPeriod–luminosity feature importance across all 18 candidates ranked:\namplitude (0.41) > B−V colour (0.24) > period (0.19) >\nphase coverage (0.10) > contamination index (0.06).\n\nFull Lomb–Scargle periodograms and phase-folded lightcurves are archived at\n`results/ls_batch2024_NOV/`. Notable interaction: amplitude and period show\npositive covariance for candidates with P > 3 d — longer periods amplify\nintrinsic amplitude in this magnitude range. This trend was absent in\nBatch 2024-OCT and may reflect the galactic-latitude coverage of this\nparticular pointing sequence.\n\n## Next Steps\n\nAdvance LST-07, LST-11, LST-14 to spectroscopic follow-up.\n\n- Schedule 2×30 min HARPS-N observations for LST-11 and LST-14.\n- Obtain independent photometry for LST-07 to rule out the 1-day alias.\n- Submit LST-11 and LST-14 as ZTF phase-II targets for long-baseline coverage.\n\n- HARPS-N: slit 1 arcsec, R ≈ 115 000, wavelength range 383–693 nm;\n  target S/N ≥ 50 per resolution element at 550 nm.\n- LST-07 photometry: 3 nights on Las Cumbres Observatory 1 m network,\n  120 s cadence, Sloan i′ filter, 6 arcsec aperture.\n- ZTF proposal: g + r bands, 40 epochs over a 90 d baseline.\n\nHARPS-N scheduling constraint: LST-11 and LST-14 both at Dec > +20°,\nobservable Oct–Mar; optimal window closes 2025-01-15 to avoid lunar\ncontamination above 30% illumination. Radial-velocity precision goal:\n50 m/s (sufficient to detect a 2 M_Jup companion at P = 3 d). Data\nreduction: SERVAL pipeline, wavelength calibration via ThAr lamp and\nFabry–Pérot etalon simultaneous reference.\n\n## Raw Observing Notes\n\n2024-11-04 22:15 UTC — Lomb–Scargle re-run at two FAP thresholds (0.01\nand 0.001). LST-12 passes at 0.01 but not 0.001; flagged as marginal.\nJira ticket #1147 opened for pipeline review of aperture contamination\ncorrection.\n\n2024-11-04 23:50 UTC — LST-14 anomalous: secondary period at 11.44 d\nvisible in L–S residuals after removal of primary 5.72 d signal. Not\nflagged by current pipeline. May indicate ellipsoidal variation of a\nbinary companion. Need to add second-harmonic test to scoring pipeline —\nGH issue #88 opened.\n\n2024-11-05 09:30 UTC — Confirmed LST-07 alias concern with @nightshift.\nPeriod-folding pipeline was not validated on data with gaps > 1 d; treat\nthe 1.002 d classification as provisional until independent photometry\nconfirms."
+  },
+  "source": "# Photometric Survey — Batch 2024-NOV\n\n## Overview\n\nThree variable star candidates passed all photometric quality thresholds.{depth=1}\n\n{depth=2}\nBatch 2024-NOV comprised 18 lightcurves extracted from the LSST DR3 pipeline\nand pre-filtered by signal-to-noise and period-folding quality cuts. Three\ncandidates (LST-07, LST-11, LST-14) passed all thresholds and advance to\nspectroscopic follow-up.\n\n{depth=3}\nLightcurves were assessed against five criteria: period significance\n(FAP < 0.01 by Lomb–Scargle), photometric amplitude (> 0.05 mag), lightcurve\nphase coverage (> 60%), colour index B−V (0.4–1.2), and source contamination\nfrom objects within 5 arcsec (< 5% flux contribution). Candidates failing any\nsingle criterion were excluded.\n\n## Results\n\nLST-07, LST-11, and LST-14 were selected for spectroscopic follow-up.{depth=1}\n\n{depth=2}\nKey metrics are summarised below. LST-07 is flagged for its period falling\nnear the 1-day alias boundary; all others show comfortable margins against\nrejection criteria.\n\n{depth=3}\n| Candidate | Period (d) | Amplitude (mag) | B−V  | Coverage | Pass?      |\n|-----------|------------|-----------------|------|----------|------------|\n| LST-07    | 1.002      | 0.12            | 0.71 | 74%      | ✅          |\n| LST-08    | 0.83       | 0.03            | 0.55 | 81%      | ❌ amp     |\n| LST-11    | 3.14       | 0.28            | 0.88 | 92%      | ✅          |\n| LST-12    | 2.61       | 0.19            | 1.45 | 67%      | ❌ B−V     |\n| LST-14    | 5.72       | 0.33            | 0.94 | 88%      | ✅          |\n\n{depth=4}\nLST-08 failed on amplitude (0.03 mag < 0.05 mag threshold). The Lomb–Scargle\npower spectrum for LST-12 shows a dominant peak at 2.61 d with a secondary\nalias at 1.31 d; the B−V excess (1.45) suggests contamination from a red\nbackground source inside the photometric aperture. LST-07 at 1.002 d is\nwithin spec but the proximity to the 1-day systematic alias warrants\nindependent confirmation via phase-folding on Gaia DR3 photometry.\n\n## Period–Luminosity Analysis\n\n{depth=3}\nPeriod–luminosity feature importance across all 18 candidates ranked:\namplitude (0.41) > B−V colour (0.24) > period (0.19) >\nphase coverage (0.10) > contamination index (0.06).\n\n{depth=4}\nFull Lomb–Scargle periodograms and phase-folded lightcurves are archived at\n`results/ls_batch2024_NOV/`. Notable interaction: amplitude and period show\npositive covariance for candidates with P > 3 d — longer periods amplify\nintrinsic amplitude in this magnitude range. This trend was absent in\nBatch 2024-OCT and may reflect the galactic-latitude coverage of this\nparticular pointing sequence.\n\n## Next Steps\n\nAdvance LST-07, LST-11, LST-14 to spectroscopic follow-up.{depth=1}\n\n{depth=2}\n- Schedule 2×30 min HARPS-N observations for LST-11 and LST-14.\n- Obtain independent photometry for LST-07 to rule out the 1-day alias.\n- Submit LST-11 and LST-14 as ZTF phase-II targets for long-baseline coverage.\n\n{depth=3}\n- HARPS-N: slit 1 arcsec, R ≈ 115 000, wavelength range 383–693 nm;\n  target S/N ≥ 50 per resolution element at 550 nm.\n- LST-07 photometry: 3 nights on Las Cumbres Observatory 1 m network,\n  120 s cadence, Sloan i′ filter, 6 arcsec aperture.\n- ZTF proposal: g + r bands, 40 epochs over a 90 d baseline.\n\n{depth=4}\nHARPS-N scheduling constraint: LST-11 and LST-14 both at Dec > +20°,\nobservable Oct–Mar; optimal window closes 2025-01-15 to avoid lunar\ncontamination above 30% illumination. Radial-velocity precision goal:\n50 m/s (sufficient to detect a 2 M_Jup companion at P = 3 d). Data\nreduction: SERVAL pipeline, wavelength calibration via ThAr lamp and\nFabry–Pérot etalon simultaneous reference.\n\n## Raw Observing Notes\n\n{depth=5}\n2024-11-04 22:15 UTC — Lomb–Scargle re-run at two FAP thresholds (0.01\nand 0.001). LST-12 passes at 0.01 but not 0.001; flagged as marginal.\nJira ticket #1147 opened for pipeline review of aperture contamination\ncorrection.\n\n2024-11-04 23:50 UTC — LST-14 anomalous: secondary period at 11.44 d\nvisible in L–S residuals after removal of primary 5.72 d signal. Not\nflagged by current pipeline. May indicate ellipsoidal variation of a\nbinary companion. Need to add second-harmonic test to scoring pipeline —\nGH issue #88 opened.\n\n2024-11-05 09:30 UTC — Confirmed LST-07 alias concern with @nightshift.\nPeriod-folding pipeline was not validated on data with gaps > 1 d; treat\nthe 1.002 d classification as provisional until independent photometry\nconfirms.\n"
+ },
+ "tag_in_span": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "Out.",
+   "2": "Span A.\n\n{d3}\nInner deep.\n\nSpan B.\n\nOut.",
+   "3": "Span A.\n\n{d3}\nInner deep.\n\nSpan B.\n\nOut.",
+   "4": "Span A.\n\n{d3}\nInner deep.\n\nSpan B.\n\nOut.",
+   "5": "Span A.\n\n{d3}\nInner deep.\n\nSpan B.\n\nOut.",
+   "6": "Span A.\n\n{d3}\nInner deep.\n\nSpan B.\n\nOut."
+  },
+  "source": "{sd2}\nSpan A.\n\n{d3}\nInner deep.\n\nSpan B.\n{e}\n\nOut.\n"
+ },
+ "tag_then_blank": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "Next.",
+   "2": "Paragraph after a blank line.\n\nNext.",
+   "3": "Paragraph after a blank line.\n\nNext.",
+   "4": "Paragraph after a blank line.\n\nNext.",
+   "5": "Paragraph after a blank line.\n\nNext.",
+   "6": "Paragraph after a blank line.\n\nNext."
+  },
+  "source": "{d2}\n\nParagraph after a blank line.\n\nNext.\n"
+ },
+ "tilde_fence": {
+  "levels": [
+   2
+  ],
+  "render": {
+   "1": "~~~\n{sd2}\ninside\n~~~",
+   "2": "~~~\n{sd2}\ninside\n~~~\n\nDeep.",
+   "3": "~~~\n{sd2}\ninside\n~~~\n\nDeep.",
+   "4": "~~~\n{sd2}\ninside\n~~~\n\nDeep.",
+   "5": "~~~\n{sd2}\ninside\n~~~\n\nDeep.",
+   "6": "~~~\n{sd2}\ninside\n~~~\n\nDeep."
+  },
+  "source": "~~~\n{sd2}\ninside\n~~~\n\n{d2}\nDeep.\n"
+ },
+ "trailing_and_span": {
+  "levels": [
+   1,
+   2,
+   3
+  ],
+  "render": {
+   "1": "Lead .",
+   "2": "Lead  tail.",
+   "3": "Lead deep tail.",
+   "4": "Lead deep tail.",
+   "5": "Lead deep tail.",
+   "6": "Lead deep tail."
+  },
+  "source": "Lead{d1} {sd3}deep{e} tail{d2}.\n"
+ },
+ "untagged": {
+  "levels": [],
+  "render": {
+   "1": "# Title\n\nJust text.\n\n- a\n- b",
+   "2": "# Title\n\nJust text.\n\n- a\n- b",
+   "3": "# Title\n\nJust text.\n\n- a\n- b",
+   "4": "# Title\n\nJust text.\n\n- a\n- b",
+   "5": "# Title\n\nJust text.\n\n- a\n- b",
+   "6": "# Title\n\nJust text.\n\n- a\n- b"
+  },
+  "source": "# Title\n\nJust text.\n\n- a\n- b\n"
+ },
+ "ww2_inline": {
+  "levels": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "render": {
+   "1": "# World War II — Outbreak\n\n## Beginning\n\nWorld War 2 began on September 1st 1939.\n\n## Key Dates\n\n| Event | Date |\n|-------|------|\n| German invasion of Poland | 1 Sep 1939 |\n| UK and France declare war | 3 Sep 1939 |\n| Soviet invasion of Poland | 17 Sep 1939 |\n\n## Inline depth example\n\nThe war lasted six years.",
+   "2": "# World War II — Outbreak\n\n## Beginning\n\nWorld War 2 began on September 1st 1939.\n\nThe beginning of the nearly 6-year carnage was the invasion of Poland by Nazi Germany.\n\n## Key Dates\n\n| Event | Date |\n|-------|------|\n| German invasion of Poland | 1 Sep 1939 |\n| UK and France declare war | 3 Sep 1939 |\n| Soviet invasion of Poland | 17 Sep 1939 |\n\n## Inline depth example\n\nThe war lasted six years, beginning with the invasion of Poland in 1939.",
+   "3": "# World War II — Outbreak\n\n## Beginning\n\nWorld War 2 began on September 1st 1939.\n\nThe beginning of the nearly 6-year carnage was the invasion of Poland by Nazi Germany.\n\nDuring the Battle of Westerplatte, circa 3400 German soldiers went against roughly 200\nPolish defenders. Germans attacked with an overwhelming force consistent with the\nso-called Blitzkrieg tactics. The decisive factor in German victory was air superiority\nwith about 60 Junkers Ju 87 dive bombers.\n\n## Key Dates\n\n| Event | Date |\n|-------|------|\n| German invasion of Poland | 1 Sep 1939 |\n| UK and France declare war | 3 Sep 1939 |\n| Soviet invasion of Poland | 17 Sep 1939 |\n\nThe table above covers only the opening weeks. The war's full timeline spans nearly\n6 years across multiple theatres.\n\n## Inline depth example\n\nThe war lasted six years, beginning with the invasion of Poland in 1939, \nwith Germany and the Soviet Union acting as initial co-aggressors under the \nMolotov–Ribbentrop Pact.",
+   "4": "# World War II — Outbreak\n\n## Beginning\n\nWorld War 2 began on September 1st 1939.\n\nThe beginning of the nearly 6-year carnage was the invasion of Poland by Nazi Germany.\n\nDuring the Battle of Westerplatte, circa 3400 German soldiers went against roughly 200\nPolish defenders. Germans attacked with an overwhelming force consistent with the\nso-called Blitzkrieg tactics. The decisive factor in German victory was air superiority\nwith about 60 Junkers Ju 87 dive bombers.\n\nAt approximately 4:40 AM the battleship Schleswig-Holstein started firing salvos at a\nPolish garrison. Shortly thereafter Major Sucharski requested backup from a Polish\nmilitary base on the Hel Peninsula. The garrison held out for 7 days before\nsurrendering on September 7th.\n\n## Key Dates\n\n| Event | Date |\n|-------|------|\n| German invasion of Poland | 1 Sep 1939 |\n| UK and France declare war | 3 Sep 1939 |\n| Soviet invasion of Poland | 17 Sep 1939 |\n\nThe table above covers only the opening weeks. The war's full timeline spans nearly\n6 years across multiple theatres.\n\n## Inline depth example\n\nThe war lasted six years, beginning with the invasion of Poland in 1939, \nwith Germany and the Soviet Union acting as initial co-aggressors under the \nMolotov–Ribbentrop Pact, a non-aggression treaty signed August 23 1939 that \nsecretly partitioned Eastern Europe into spheres of influence.",
+   "5": "# World War II — Outbreak\n\n## Beginning\n\nWorld War 2 began on September 1st 1939.\n\nThe beginning of the nearly 6-year carnage was the invasion of Poland by Nazi Germany.\n\nDuring the Battle of Westerplatte, circa 3400 German soldiers went against roughly 200\nPolish defenders. Germans attacked with an overwhelming force consistent with the\nso-called Blitzkrieg tactics. The decisive factor in German victory was air superiority\nwith about 60 Junkers Ju 87 dive bombers.\n\nAt approximately 4:40 AM the battleship Schleswig-Holstein started firing salvos at a\nPolish garrison. Shortly thereafter Major Sucharski requested backup from a Polish\nmilitary base on the Hel Peninsula. The garrison held out for 7 days before\nsurrendering on September 7th.\n\n## Key Dates\n\n| Event | Date |\n|-------|------|\n| German invasion of Poland | 1 Sep 1939 |\n| UK and France declare war | 3 Sep 1939 |\n| Soviet invasion of Poland | 17 Sep 1939 |\n\nThe table above covers only the opening weeks. The war's full timeline spans nearly\n6 years across multiple theatres.\n\n## Inline depth example\n\nThe war lasted six years, beginning with the invasion of Poland in 1939, \nwith Germany and the Soviet Union acting as initial co-aggressors under the \nMolotov–Ribbentrop Pact, a non-aggression treaty signed August 23 1939 that \nsecretly partitioned Eastern Europe into spheres of influence.",
+   "6": "# World War II — Outbreak\n\n## Beginning\n\nWorld War 2 began on September 1st 1939.\n\nThe beginning of the nearly 6-year carnage was the invasion of Poland by Nazi Germany.\n\nDuring the Battle of Westerplatte, circa 3400 German soldiers went against roughly 200\nPolish defenders. Germans attacked with an overwhelming force consistent with the\nso-called Blitzkrieg tactics. The decisive factor in German victory was air superiority\nwith about 60 Junkers Ju 87 dive bombers.\n\nAt approximately 4:40 AM the battleship Schleswig-Holstein started firing salvos at a\nPolish garrison. Shortly thereafter Major Sucharski requested backup from a Polish\nmilitary base on the Hel Peninsula. The garrison held out for 7 days before\nsurrendering on September 7th.\n\n## Key Dates\n\n| Event | Date |\n|-------|------|\n| German invasion of Poland | 1 Sep 1939 |\n| UK and France declare war | 3 Sep 1939 |\n| Soviet invasion of Poland | 17 Sep 1939 |\n\nThe table above covers only the opening weeks. The war's full timeline spans nearly\n6 years across multiple theatres.\n\n## Inline depth example\n\nThe war lasted six years, beginning with the invasion of Poland in 1939, \nwith Germany and the Soviet Union acting as initial co-aggressors under the \nMolotov–Ribbentrop Pact, a non-aggression treaty signed August 23 1939 that \nsecretly partitioned Eastern Europe into spheres of influence."
+  },
+  "source": "# World War II — Outbreak\n\n## Beginning\n\nWorld War 2 began on September 1st 1939.{depth=1}\n\n{depth=2}\nThe beginning of the nearly 6-year carnage was the invasion of Poland by Nazi Germany.\n\n{depth=3}\nDuring the Battle of Westerplatte, circa 3400 German soldiers went against roughly 200\nPolish defenders. Germans attacked with an overwhelming force consistent with the\nso-called Blitzkrieg tactics. The decisive factor in German victory was air superiority\nwith about 60 Junkers Ju 87 dive bombers.\n\n{depth=4}\nAt approximately 4:40 AM the battleship Schleswig-Holstein started firing salvos at a\nPolish garrison. Shortly thereafter Major Sucharski requested backup from a Polish\nmilitary base on the Hel Peninsula. The garrison held out for 7 days before\nsurrendering on September 7th.\n\n## Key Dates\n\n| Event | Date |\n|-------|------|\n| German invasion of Poland | 1 Sep 1939 |\n| UK and France declare war | 3 Sep 1939 |\n| Soviet invasion of Poland | 17 Sep 1939 |\n\n{depth=3}\nThe table above covers only the opening weeks. The war's full timeline spans nearly\n6 years across multiple theatres.\n\n## Inline depth example\n\nThe war lasted six years{depth=1}, beginning with the invasion of Poland in 1939{depth=2}, \nwith Germany and the Soviet Union acting as initial co-aggressors under the \nMolotov–Ribbentrop Pact{depth=3}, a non-aggression treaty signed August 23 1939 that \nsecretly partitioned Eastern Europe into spheres of influence{depth=4}.\n"
+ }
+}

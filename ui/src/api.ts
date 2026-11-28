@@ -158,6 +158,8 @@ export const api = {
   write: (path: string, content: string, base_hash?: string | null, force = false, cells?: CellSpan[]): Promise<WriteResult> =>
     call("note.write", { path, content, base_hash, force, cells }),
   create: (path: string, content = ""): Promise<WriteResult> => call("note.create", { path, content }),
+  /** 3DMD: the depths a note (or text) uses, and its text at `depth`. */
+  depthRender: (opts: { path?: string; text?: string; depth?: number | null }): Promise<{ levels: number[]; text: string | null }> => call("depth.render", opts),
   /** Jupyter kernels installed on this computer. */
   kernelList: (): Promise<{ kernels: { name: string; display_name: string; language: string; dir: string }[] }> => call("kernel.list"),
   /** Record the notebook's kernel (`metadata.kernelspec`). */

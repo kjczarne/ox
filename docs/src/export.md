@@ -28,6 +28,7 @@ Your note stays as it is; the exported file is plain Markdown or HTML that other
 | Maths | Left as `$…$` in Markdown; typeset in HTML and PDF |
 | Mermaid diagrams | Left as code in Markdown (GitHub draws them); drawn in HTML and PDF |
 | Frontmatter | Left out, unless **Keep the frontmatter** is on (Markdown formats) |
+| [Depth tags](depth.md) (`{d2}`, `{sd3}`…`{e}`) | The note at the tab's depth (or the dialog's **Depth**, or `--depth`), tags removed; without a depth, all of it, tags removed |
 
 Code blocks and inline code are never changed, except code blocks a plugin draws, which HTML and PDF show drawn.
 

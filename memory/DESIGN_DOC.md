@@ -6,7 +6,7 @@ tags:
   - hydrox
   - requirements
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-11-28
 status: draft
 ---
 
@@ -150,6 +150,16 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-45 | On save of a Hydrox record, Ox runs `hydrox fmt` (canonical serializer) and `hydrox validate` on the file and shows the result inline. Ox never writes record frontmatter in another format. | M |
 | OX-46 | Entity timeline pane from the Hydrox index or API. | S |
 
+**Depth (3DMD)** — added 2026-11-28 from proposal 3 in [PROPOSALS.md](PROPOSALS.md), when it was implemented.
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-47 | Depth-tagged Markdown ([3DMarkdown](https://github.com/kjczarne/3dmd) spec v0.1): block tags (`{dN}`, `{depth=N}`), spans (`{sdN}`…`{e}`) and inline tags are read in `.md` and `.3dmd` notes; `.3dmd` files are notes. Rendering at depth N matches the reference implementation (tested against its output), except where the reference departs from the spec, where Ox follows the spec. | S |
+| OX-48 | A tab shows a note at a depth, chosen from the depths the note uses (status bar, `depth:set` on Alt+D, deeper, shallower, all) and saved with the workspace. In live preview and reading view deeper content and the tags are hidden, the selection's lines show their source; in source view and at "all" everything shows, tags dimmed. | S |
+| OX-49 | Export at a depth (the tab's depth, a choice in the export dialog, `ox export --depth N`); a tagged note exported without one is exported whole without its tags. Agents read at a depth (`read_note`'s `depth`). Search snippets leave the tags out. | S |
+| OX-50 | `depth:repair`: the note rendered at the tab's depth into a new note, with a request to the agent chat to smooth the transitions; the note itself is never changed. | L |
+| OX-51 | Plugins add editor extensions (`registerEditorExtension`, in a compartment of every editor, removed when the plugin is switched off) and status bar items (`registerStatusItem`). | S |
+
 ## Architecture
 
 ```mermaid
@@ -224,6 +234,10 @@ Each milestone ends with Ox usable for something real, so daily use starts early
 4. **M3 Daily work:** index, daily notes, templates, tasks index and `tasks` block, `query` block with HTML view, backlinks, local graph, tags, search, workspaces. Covers OX-13, OX-18, OX-19, OX-22–28, OX-30, OX-31. *The daily note works without Obsidian.*
 5. **M4 Schemas and agents:** tag registry, schemas and frontmatter hints, MCP server, Claude Code install, terminal pane, external-edit handling. Covers OX-32–34, OX-36–39.
 6. **M5 Hydrox:** OX-41–45, timed to follow Hydrox M1 (format and gate).
+
+After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of their own) and added here when built:
+
+- **Depth (3DMD):** OX-47–51, built 2026-11-28 (proposal 3).
 
 **Acceptance tests (end-to-end):**
 

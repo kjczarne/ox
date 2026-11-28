@@ -28,7 +28,7 @@ ox validate [NOTE] [-v VAULT]
 ## Exporting
 
 ```text
-ox export NOTE [-f gfm|commonmark|html|pdf] [-o FILE] [-v VAULT]
+ox export NOTE [-f gfm|commonmark|html|pdf] [-o FILE] [--depth N] [-v VAULT]
               [--frontmatter] [--no-embeds] [--no-queries] [--no-title]
 ```
 

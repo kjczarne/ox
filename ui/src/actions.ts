@@ -101,7 +101,7 @@ export function fileKindOf(path: string): FileKind {
   const f = fileMap().get(path);
   if (f) return f.kind;
   const ext = path.toLowerCase().split(".").pop() ?? "";
-  if (ext === "md") return "markdown";
+  if (ext === "md" || ext === "3dmd") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
   if (ext === "ipynb") return "notebook";
   if (["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "avif", "ico"].includes(ext)) return "image";
@@ -334,7 +334,10 @@ export async function newNoteIn(folder: string) {
 }
 
 export async function newFolder(parent = "") {
-  const name = await promptModal({ title: "New folder", value: parent ? `${parent}/` : "" });
+  // The caret after the parent folder, so the name typed goes in it (selecting the prefix, as
+  // prompts do, made a typed name replace it and the folder land at the top of the vault).
+  const value = parent ? `${parent}/` : "";
+  const name = await promptModal({ title: "New folder", value, select: [value.length, value.length] });
   if (!name) return;
   await api.createFolder(name.replace(/^\/+|\/+$/g, ""));
   await refreshFiles();

@@ -3,6 +3,7 @@
 // (crates/ox-core/src/export.rs); this side typesets maths with KaTeX and draws Mermaid
 // diagrams before HTML and PDF are saved, so the files need nothing from the network.
 
+import { activeDepth } from "../threedmd";
 import katex from "katex";
 import { createResource, createSignal, For, onMount, Show } from "solid-js";
 import { api, RpcError } from "../../api";
@@ -26,6 +27,8 @@ export interface ExportOptions {
   embeds: boolean;
   queries: boolean;
   title: boolean;
+  /** 3DMD: the depth to export at (null: all of it, tags removed). */
+  depth?: number | null;
 }
 
 /** Draw blocks, typeset maths (as MathML, which needs no fonts) and draw Mermaid diagrams in an exported page. */
@@ -95,7 +98,9 @@ function optionsOf(s: Record<string, any>): ExportOptions {
 function ExportDialog(props: { path: string; ctx: PluginContext; initial: ExportFormat }) {
   const s = props.ctx.settings();
   const [format, setFormat] = createSignal<ExportFormat>(props.initial);
-  const [opts, setOpts] = createSignal<ExportOptions>(optionsOf(s));
+  const [opts, setOpts] = createSignal<ExportOptions>({ ...optionsOf(s), depth: activeDepth(props.path) });
+  // A note with depth tags (3DMD) can be exported at a level of detail.
+  const [levels] = createResource(() => props.path, (path) => api.depthRender({ path }).then((r) => r.levels, () => [] as number[]));
   const [folder, setFolder] = createSignal<string>(s.folder ?? "");
   const [busy, setBusy] = createSignal(false);
   const [err, setErr] = createSignal("");
@@ -115,7 +120,7 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
     }
     setBusy(false);
   };
-  const box = (key: keyof ExportOptions, label: string, hint: string, show = true) => (
+  const box = (key: "frontmatter" | "embeds" | "queries" | "title", label: string, hint: string, show = true) => (
     <Show when={show}>
       <label class="export-option">
         <input type="checkbox" checked={opts()[key]} onChange={(e) => setOpts((o) => ({ ...o, [key]: e.currentTarget.checked }))} />
@@ -139,7 +144,7 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !busy()) void go();
       }}
     >
-      <h2>Export {props.path.replace(/^.*\//, "").replace(/\.md$/i, "")}</h2>
+      <h2>Export {props.path.replace(/^.*\//, "").replace(/\.(md|markdown|3dmd)$/i, "")}</h2>
       <div class="export-formats" role="radiogroup" aria-label="Format">
         <For each={FORMATS}>
           {(f, i) => (
@@ -158,6 +163,22 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
         {box("queries", "Query results instead of queries", md() ? "tasks, query and timeline blocks become lists and tables as of now." : "tasks, query and timeline blocks drawn as they look in the note now.")}
         {box("frontmatter", "Keep the frontmatter", "The YAML block at the top.", md())}
         {box("title", "Note name as the title", "A heading with the note's name at the top.", !md())}
+        <Show when={levels()?.length}>
+          <label class="export-option export-depth">
+            <span>
+              Depth
+              <small>The level of detail: what is tagged deeper is left out, and the tags go.</small>
+            </span>
+            <select
+              aria-label="Depth"
+              value={String(opts().depth ?? "")}
+              onChange={(e) => setOpts((o) => ({ ...o, depth: e.currentTarget.value ? Number(e.currentTarget.value) : null }))}
+            >
+              <option value="">All of it</option>
+              <For each={levels()}>{(d) => <option value={String(d)}>{d}</option>}</For>
+            </select>
+          </label>
+        </Show>
       </div>
       <label class="export-folder">
         <span>Folder</span>
@@ -215,15 +236,16 @@ export const exportPlugin: PluginSpec = {
   activate(ctx) {
     const open = (initial?: ExportFormat) => {
       const path = currentPath();
-      if (!path || !/\.md$/i.test(path)) return notify("Open a Markdown note to export", "warn");
+      if (!path || !/\.(md|markdown|3dmd)$/i.test(path)) return notify("Open a Markdown note to export", "warn");
       openModal(() => <ExportDialog path={path} ctx={ctx} initial={initial ?? (ctx.settings().format as ExportFormat)} />);
     };
     const quick = (format: ExportFormat) => async () => {
       const path = currentPath();
-      if (!path || !/\.md$/i.test(path)) return notify("Open a Markdown note to export", "warn");
+      if (!path || !/\.(md|markdown|3dmd)$/i.test(path)) return notify("Open a Markdown note to export", "warn");
       const s = ctx.settings();
       notify(`Exporting ${format === "pdf" ? "PDF" : format === "html" ? "HTML" : "Markdown"}…`);
-      await exportNote(path, format, optionsOf(s), s.folder ?? "");
+      // As the tab shows it: a note with depth tags at the tab's depth.
+      await exportNote(path, format, { ...optionsOf(s), depth: activeDepth(path) }, s.folder ?? "");
     };
     ctx.registerCommand(
       { id: "export:note", title: "Export note…", run: () => open() },

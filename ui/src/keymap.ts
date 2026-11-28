@@ -27,6 +27,8 @@ export const DEFAULT_BINDINGS: Record<string, string[]> = {
   "pane:split-down": ["Mod+Shift+\\"],
   "editor:follow-link": ["Alt+Enter"],
   "editor:toggle-checkbox": ["Mod+L"],
+  // 3DMD (the threedmd plugin): as the user had it in Obsidian.
+  "depth:set": ["Alt+D"],
   "editor:follow-link-split": ["Mod+Alt+Enter"],
   "outline:jump": ["Mod+Shift+O"],
   "filetree:focus": ["Mod+Shift+E"],

@@ -52,6 +52,7 @@ put("Projects/Alpha.md", "---\naliases: [First Project]\ntags: [project]\n---\n#
 put("Projects/Beta.md", "# Beta\n\n## Details\nBack to [[Alpha]]. ^block-1\n");
 put("Gamma.md", "# Gamma\n\nLinks: [[Alpha]], [[report.html]]\n");
 put("Checklist.md", "# Checklist\n\nBuy milk\n- bread\n- [ ] eggs\n");
+put("Depth/Survey.3dmd", "# Survey\n\nThree candidates passed.{d1} Two were close calls.{d3}\n\n{d2}\nBatch details.\n\n{sd3}\nDeep one.\n\nDeep two.\n{e}\n\nThe end.\n");
 // Notebooks: one written as Jupyter writes them (crates/ox-core/testdata), and a Plotly chart.
 put("Reports/Growth report.ipynb", readFileSync(join(here, "../../crates/ox-core/testdata/notebooks/jupyter.ipynb"), "utf8"));
 put("Field data.md", "# Field data\n\nUsed in [[Growth report]].\n");
@@ -1528,6 +1529,72 @@ await check("the board on the timeline: one lane per list, and Ctrl+click on a b
   await waitFor(() => page.evaluate(() => !!document.querySelector(".kb-card.flash")?.textContent.includes("Write tests")), "the card shown on the board", 5000);
 });
 
+await check("the file tree's right-click menu: new note and new folder in a folder", async () => {
+  const menuOn = async (name) => {
+    await page.evaluate((name) => {
+      const row = [...document.querySelectorAll(".filetree .tree-row")].find((r) => r.querySelector(".tree-name")?.textContent === name);
+      const b = row.getBoundingClientRect();
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: b.left + 20, clientY: b.top + 5 }));
+    }, name);
+    await page.waitForSelector(".filetree .context-menu");
+  };
+  const item = (label) => page.evaluate((label) => [...document.querySelectorAll(".filetree .context-menu button")].find((b) => b.textContent.trim() === label).click(), label);
+  await palette("focus file tree");
+  await waitFor(() => page.$$eval(".filetree .tree-row .tree-name", (r) => r.some((x) => x.textContent === "Projects")), "the Projects folder in the tree");
+  await menuOn("Projects");
+  await item("New note here");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".prompt input")), "the note prompt focused");
+  assert((await page.$eval(".prompt", (p) => p.textContent)).includes("Projects"), "asked for a note in Projects");
+  await type("Tree note");
+  await press("Enter");
+  await waitTab("Tree note");
+  await waitFor(() => existsSync(join(vault, "Projects/Tree note.md")), "the note in the folder");
+  await menuOn("Projects");
+  await item("New folder here");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".prompt input")), "the folder prompt focused");
+  assert((await page.$eval(".prompt input", (i) => i.value)) === "Projects/", "the folder's path to start from");
+  await type("Sub");
+  await press("Enter");
+  await waitFor(() => existsSync(join(vault, "Projects/Sub")), "the folder made");
+});
+
+await check("3DMD: a note at a depth hides what is tagged deeper, and exports as shown", async () => {
+  await openNote("survey", "Survey.3dmd");
+  const status = () => page.$eval(".statusbar .status-item", (s) => s.textContent).catch(() => "");
+  await waitFor(async () => (await status()) === "Depth: all", "the depth in the status bar");
+  // At "all", everything shows and the tags are dimmed.
+  assert(await page.$(".pane.active .cm-line.ox-3d-tag"), "tag lines dimmed");
+  await page.evaluate(() => document.activeElement?.blur());
+  await chord(["Alt"], "d");
+  await waitFor(async () => (await pickerRows()).includes("Depth 1"), "the depths the note uses");
+  assert((await pickerRows()).join("|") === "All of it|Depth 1|Depth 2|Depth 3 (the most detail)", `rows: ${await pickerRows()}`);
+  await type("Depth 1");
+  await press("Enter");
+  await waitFor(async () => (await status()) === "Depth: 1 of 3", "depth 1");
+  await page.evaluate(() => document.activeElement?.blur());
+  const shown = () => page.$eval(".pane.active .cm-content", (c) => c.innerText);
+  await waitFor(async () => {
+    const t = await shown();
+    return t.includes("Three candidates passed.") && !t.includes("close calls") && !t.includes("Batch details") && !t.includes("Deep one") && t.includes("The end.") && !t.includes("{d");
+  }, "deeper content hidden", 5000);
+  assert(await page.$(".pane.active .ox-3d-run"), "a marker where lines are hidden");
+  await palette("depth: show more detail");
+  await waitFor(async () => (await status()) === "Depth: 2 of 3", "depth 2");
+  await page.evaluate(() => document.activeElement?.blur());
+  await waitFor(async () => {
+    const t = await shown();
+    return t.includes("Batch details.") && !t.includes("Deep one");
+  }, "depth 2 shown", 5000);
+  // Export as the tab shows it.
+  await palette("export note as github");
+  await waitFor(() => existsSync(join(exportDir, "Survey.md")), "exported", 8000);
+  const md = readFileSync(join(exportDir, "Survey.md"), "utf8");
+  assert(md.includes("Batch details.") && !md.includes("Deep one") && !md.includes("close calls") && !md.includes("{d"), md);
+  await palette("depth: show all");
+  await waitFor(async () => (await status()) === "Depth: all", "all again");
+  await waitFor(async () => (await shown()).includes("Deep two."), "all of it shown");
+});
+
 // Notebooks
 
 /** Put the cursor at the start of the first line matching `re` in the active editor. */
@@ -1758,6 +1825,7 @@ await browser.close();
 server.kill();
 ollama.close();
 rmSync(exportDir, { recursive: true, force: true });
+rmSync(jupyterDir, { recursive: true, force: true });
 if (!process.env.OX_E2E_KEEP) rmSync(vault, { recursive: true, force: true });
 log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

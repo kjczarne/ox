@@ -123,6 +123,9 @@ enum Cmd {
         /// No title heading (HTML and PDF)
         #[arg(long)]
         no_title: bool,
+        /// 3DMD: render at this depth (untagged content and depth N or less, tags removed)
+        #[arg(long)]
+        depth: Option<u32>,
     },
 }
 
@@ -457,6 +460,7 @@ fn main() -> Result<()> {
             no_embeds,
             no_queries,
             no_title,
+            depth,
         } => {
             use ox_core::export;
             let v = open_vault(vault)?;
@@ -473,6 +477,7 @@ fn main() -> Result<()> {
                 embeds: !no_embeds,
                 queries: !no_queries,
                 title: !no_title,
+                depth,
             };
             let r = export::render(&v, &path, fmt, &opts)?;
             if output.as_deref() == Some(std::path::Path::new("-")) {

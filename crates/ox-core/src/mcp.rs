@@ -59,8 +59,8 @@ pub fn tools() -> Vec<Value> {
         tool(
             "read_note",
             "Read a note",
-            "The text of a note, with its hash (pass it to write_note as base_hash to change the note). Optionally a range of lines (1-based, inclusive).",
-            json!({ "type": "object", "properties": { "path": path, "start_line": { "type": "integer", "minimum": 1 }, "end_line": { "type": "integer", "minimum": 1 } }, "required": ["path"] }),
+            "The text of a note, with its hash (pass it to write_note as base_hash to change the note). Optionally a range of lines (1-based, inclusive). For notes with 3DMD depth tags ({d1}, {d2}, {sd2}…{e}), `depth` reads the note at that level of detail (untagged text and depth N or less, tags removed): read depth 1 or 2 first for a summary, then deeper where needed.",
+            json!({ "type": "object", "properties": { "path": path, "start_line": { "type": "integer", "minimum": 1 }, "end_line": { "type": "integer", "minimum": 1 }, "depth": { "type": "integer", "minimum": 1 } }, "required": ["path"] }),
             true,
         ),
         tool(
@@ -291,7 +291,11 @@ fn call_tool(v: &Vault, name: &str, args: &Value) -> ToolResult {
         }
         "read_note" => {
             let path = resolve_note(v, req_str(args, "path")?)?;
-            let r = v.read(&path)?;
+            let mut r = v.read(&path)?;
+            // 3DMD: the note at a level of detail.
+            if let Some(d) = uint_arg(args, "depth") {
+                r.content = crate::depth::render_text(&r.content, d.min(u32::MAX as u64) as u32);
+            }
             let lines: Vec<&str> = r.content.split('\n').collect();
             let n = lines.len();
             let a = uint_arg(args, "start_line").unwrap_or(1).max(1) as usize;

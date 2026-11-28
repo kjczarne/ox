@@ -399,9 +399,18 @@ pub fn match_text(text: &str, p: &Parsed, max_lines: usize) -> Option<(Vec<LineM
     {
         return None;
     }
+    // A note with 3DMD depth tags: its snippets read without them.
+    let tagged = crate::depth::has_tags(text);
     let mut out = Vec::new();
     let mut total = 0;
     for (n, line) in text.lines().enumerate() {
+        let stripped;
+        let line = if tagged && line.contains('{') {
+            stripped = crate::depth::strip_markers(line);
+            stripped.as_str()
+        } else {
+            line
+        };
         let ranges = find_ranges(line, &p.terms);
         if ranges.is_empty() {
             continue;

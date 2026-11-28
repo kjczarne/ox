@@ -50,6 +50,17 @@ function revealing(state: EditorState): boolean {
   return state.facet(previewMode) === "live" && state.field(focused, false) === true;
 }
 
+/** For extensions that hide markup as live preview does: "live" or "reading" when the editor
+ * renders, null in source view. */
+export function previewOn(state: EditorState): PreviewMode | null {
+  return state.field(focused, false) === undefined ? null : state.facet(previewMode);
+}
+
+/** Whether the lines the selection touches show their source (live preview, editor focused). */
+export function revealsSelection(state: EditorState): boolean {
+  return revealing(state);
+}
+
 function statusType(symbol: string): string {
   const s = config()?.tasks?.statuses.find((x) => x.symbol === symbol);
   if (s) return s.type;
@@ -406,7 +417,7 @@ class EmbedWidget extends BlockWidget {
         el.append(box);
         const d = getRenderer("base")!(box, text, { path: this.path, view: subpath?.replace(/^#/, "") || undefined, file: path });
         if (typeof d === "function") cleanup.push(d);
-      } else if (/\.md$/i.test(path)) {
+      } else if (/\.(md|markdown|3dmd)$/i.test(path)) {
         if (this.depth >= 3 || path === this.path) {
           head.append(" (not embedded again)");
           return;

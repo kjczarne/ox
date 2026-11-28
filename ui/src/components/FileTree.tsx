@@ -237,9 +237,12 @@ export function FileTree() {
     await renamePath(src, joinPath(folder, basename(src)));
   };
 
-  const menuAction = (fn: () => void) => () => {
+  // The menu's file is read before the menu closes: once it is closed, Solid refuses reads of
+  // the accessors inside it (a "stale read"), which silently stopped every item.
+  const menuAction = (fn: (m: { path: string; folder: boolean }) => unknown) => () => {
+    const m = menu();
     setMenu(null);
-    fn();
+    if (m) void fn(m);
   };
 
   return (
@@ -314,13 +317,13 @@ export function FileTree() {
             <Show when={pairedWith(m().path)}>
               {(note) => (
                 <>
-                  <button onClick={menuAction(() => openPath(note(), { mode: "current" }))}>Open {stem(note())}</button>
-                  <button onClick={menuAction(() => openPath(m().path, { mode: "tab" }))}>Show the notebook (read-only)</button>
+                  <button onClick={menuAction((x) => openPath(pairedWith(x.path) ?? x.path, { mode: "current" }))}>Open {stem(note())}</button>
+                  <button onClick={menuAction((x) => openPath(x.path, { mode: "tab" }))}>Show the notebook (read-only)</button>
                   <button
-                    onClick={menuAction(() =>
+                    onClick={menuAction((x) =>
                       api
-                        .notebookUnpair(m().path)
-                        .then(() => notify(`${basename(m().path)} is a notebook of its own now`))
+                        .notebookUnpair(x.path)
+                        .then(() => notify(`${basename(x.path)} is a notebook of its own now`))
                         .catch((e) => notify(String(e?.message ?? e), "error")),
                     )}
                   >
@@ -330,15 +333,15 @@ export function FileTree() {
               )}
             </Show>
             <Show when={!m().folder && !pairedWith(m().path)}>
-              <button onClick={menuAction(() => openPath(m().path, { mode: "tab" }))}>Open in new tab</button>
-              <button onClick={menuAction(() => openPath(m().path, { mode: "split-right" }))}>Open in split</button>
+              <button onClick={menuAction((x) => openPath(x.path, { mode: "tab" }))}>Open in new tab</button>
+              <button onClick={menuAction((x) => openPath(x.path, { mode: "split-right" }))}>Open in split</button>
             </Show>
-            <button onClick={menuAction(() => newNoteIn(m().folder ? m().path : dirname(m().path)))}>New note here</button>
-            <button onClick={menuAction(() => newFolder(m().folder ? m().path : dirname(m().path)))}>New folder here</button>
-            <button onClick={menuAction(() => renameInteractive(m().path))}>Rename…</button>
-            <button onClick={menuAction(() => moveInteractive(m().path))}>Move to…</button>
-            <button onClick={menuAction(() => navigator.clipboard.writeText(m().path))}>Copy path</button>
-            <button class="danger" onClick={menuAction(() => trashPath(m().path))}>
+            <button onClick={menuAction((x) => newNoteIn(x.folder ? x.path : dirname(x.path)))}>New note here</button>
+            <button onClick={menuAction((x) => newFolder(x.folder ? x.path : dirname(x.path)))}>New folder here</button>
+            <button onClick={menuAction((x) => renameInteractive(x.path))}>Rename…</button>
+            <button onClick={menuAction((x) => moveInteractive(x.path))}>Move to…</button>
+            <button onClick={menuAction((x) => navigator.clipboard.writeText(x.path))}>Copy path</button>
+            <button class="danger" onClick={menuAction((x) => trashPath(x.path))}>
               Move to trash
             </button>
           </div>

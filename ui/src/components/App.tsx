@@ -18,6 +18,7 @@ import {
 import { currentPath, runCommand, scheduleSaveWorkspace, workspaceSnapshot } from "../actions";
 import { problemCounts } from "../editor/notecheck";
 import { NodeView } from "./PaneTree";
+import { statusItems } from "../plugins";
 import { Sidebar, SidebarIcon } from "./Sidebar";
 
 function StatusBar() {
@@ -60,6 +61,17 @@ function StatusBar() {
           </Show>
         )}
       </Show>
+      <For each={statusItems()}>
+        {(item) => (
+          <Show when={item.render()}>
+            {(r) => (
+              <button type="button" class="status-item" title={r().title} onClick={() => item.onClick?.()}>
+                {r().text}
+              </button>
+            )}
+          </Show>
+        )}
+      </For>
       <Show when={currentPath()}>
         <span class="status-path">{currentPath()}</span>
         <span class="status-save" classList={{ dirty: !!doc()?.dirty(), conflict: !!doc()?.conflict() }}>

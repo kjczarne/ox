@@ -110,7 +110,7 @@ export class TabEditor {
     this.doc = doc;
     this.path = path;
     const cfg = config()!;
-    const state = EditorState.create({ doc: doc.editorText(), extensions: buildExtensions(path, cfg, env, this.mode) });
+    const state = EditorState.create({ doc: doc.editorText(), extensions: buildExtensions(path, cfg, env, this.mode, this.tabId) });
     this.replaceView(state);
     doc.views.add(this.view);
     loadLanguageFor(this.view, path);
@@ -131,7 +131,7 @@ export class TabEditor {
     if (!this.path || !this.doc) return;
     const sel = this.view.state.selection;
     const top = this.view.scrollDOM.scrollTop;
-    const state = EditorState.create({ doc: this.view.state.doc, selection: sel, extensions: buildExtensions(this.path, config()!, env, this.mode) });
+    const state = EditorState.create({ doc: this.view.state.doc, selection: sel, extensions: buildExtensions(this.path, config()!, env, this.mode, this.tabId) });
     this.doc.views.delete(this.view);
     this.replaceView(state);
     this.doc.views.add(this.view);

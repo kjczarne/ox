@@ -26,7 +26,8 @@ impl FileKind {
             .map(|(_, e)| e.to_ascii_lowercase())
             .unwrap_or_default();
         match ext.as_str() {
-            "md" | "markdown" => FileKind::Markdown,
+            // 3DMD's `.3dmd` is Markdown with depth tags (depth.rs).
+            "md" | "markdown" | "3dmd" => FileKind::Markdown,
             "html" | "htm" => FileKind::Html,
             "ipynb" => FileKind::Notebook,
             "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "avif" | "ico" => {
@@ -351,7 +352,7 @@ impl Index {
         // `[[report]]` may name `report.html` (or the notebook `report.ipynb`) when there is no
         // `report.md`.
         if !base.contains('.') {
-            for ext in ["html", "ipynb"] {
+            for ext in ["3dmd", "html", "ipynb"] {
                 if let Some(v) = self.names.get(&format!("{base}.{ext}"))
                     && let Some(p) = self.choose(v.iter().filter(|p| suffix_ok(p)), from)
                 {
