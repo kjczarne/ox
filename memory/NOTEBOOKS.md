@@ -1,0 +1,216 @@
+---
+aliases:
+  - Ox notebooks
+tags:
+  - ox
+  - proposals
+  - notebooks
+created: 2026-11-28
+updated: 2026-11-28
+status: agreed
+---
+
+# Ox Notebooks: Runnable Reports and Jupyter Notebooks
+
+Reports with Python in them, run inside Ox, with their outputs kept. Two forms share one model:
+
+- **A paired note:** `Report.md` stays plain Markdown with ordinary code blocks, and its outputs live in `Report.ipynb` beside it.
+- **A standalone notebook:** an `.ipynb` file (made in Jupyter, VS Code or Ox) is a note in its own right, with wikilinks, tags, tasks and search.
+
+The design below was agreed on 2026-11-28; nothing is built yet. Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
+
+## 1. Decisions
+
+| Question | Decision |
+| --- | --- |
+| Which notes run | Opt-in per note, with `jupyter: <kernel>` in the frontmatter (as in Quarto). Plain notes never run: no run buttons, and Ctrl+Enter does nothing there. |
+| Where outputs go | `Report.ipynb`, next to `Report.md`. |
+| The sidecar in Ox | Listed in the file tree, greyed out, under its note. Read-only in Ox. |
+| Standalone `.ipynb` | A first-class note, editable in Ox. |
+| Editing a notebook | One document with cell dividers, in the normal editor (not one editor per cell). May be revisited. |
+| Python environments | The user's job. Ox lists the installed Jupyter kernels, the user picks one, and the choice is saved in the note. No venv management. |
+| Search in outputs | On by default. `search-outputs: false` in a note's frontmatter turns it off for that note, and `[plugins.notebook] search_outputs` sets the vault default. |
+| Libraries to support first | Plotly, ipywidgets, pandas and NumPy. |
+
+## 2. Today
+
+- **A precedent:** Ox already makes a non-Markdown format a full note. `FileKind::Html` in `index.rs` indexes HTML notes, and `[[report]]` resolves to `report.html` when there is no `report.md`. Notebooks would be a third `FileKind`.
+- **Pieces to reuse:**
+  - the sandboxed frames that HTML blocks render in (scripts allowed, no same origin);
+  - the renderer registry and live preview's block widgets;
+  - the frame snapshots that export uses for plugin blocks (`plugins/export/snapshot.ts`);
+  - process handling in `term.rs`;
+  - the agent's ask-before-writing approvals;
+  - `yamlw::set_property` for frontmatter edits.
+
+## 3. Design
+
+### 3.1 The notebook model (core)
+
+A new `notebook.rs` reads and writes nbformat 4.
+
+- **Lossless writing.**
+  - Jupyter's own layout: one-space indent, sorted keys, `source` as a list of lines, a final newline. So Jupyter does not reformat a file Ox saved, and diffs stay small.
+  - Cell `id`s (nbformat 4.5), metadata, attachments and outputs are kept, and so is every field Ox does not know (carried as `serde_json::Value`).
+  - Check whether the `nbformat` crate preserves unknown fields; if not, use our own serde types.
+- **The text view.** A notebook is edited and indexed as Markdown text:
+  - Markdown cells as they are;
+  - code cells as fenced blocks in the kernel's language, with `#|` cell options inside;
+  - the first raw cell, when it holds YAML, as the frontmatter (Quarto's convention);
+  - other raw cells as `raw` fences.
+
+  Image data and other outputs are not part of the text.
+- **The cell map.** Alongside the text: each cell's kind, `id` and line range.
+  - Cell boundaries live in the map, not in the text: no marker lines.
+  - The editor keeps the map up to date as you type, and sends it with the text on save.
+  - New cells get new ids; outputs stay with their cell.
+- **Line edits.** Many existing features edit lines of text:
+  - toggling and editing tasks (`tasks.rs`);
+  - updating links on rename;
+  - search and replace;
+  - setting a property.
+
+  `notebook::edit_lines` gives them a notebook's text view and writes the result back through the cell map, so they work on notebooks unchanged.
+- **The index.** `FileKind::Notebook`:
+  - Links, embeds, tags, headings, block IDs and tasks come from Markdown cells only.
+  - Search covers Markdown and code, and outputs unless switched off (3.7).
+  - The title is the first `#` heading, else the file name.
+- **Links.**
+  - `[[Analysis]]` resolves to `Analysis.ipynb` when there is no `Analysis.md`. Completion inserts `[[Analysis.ipynb]]`, which also works in Obsidian.
+  - `[[Analysis.ipynb#Results]]` names a heading in a Markdown cell.
+  - `![[Analysis.ipynb#^fig-load]]` embeds the output of the cell labelled `fig-load` (`#| label: fig-load`) in any note. This is Quarto's `embed`, spelled as a block reference.
+
+### 3.2 Paired notes and sidecars
+
+- **Opting in.** `jupyter: reports`, naming a kernel.
+  - Only blocks in the kernel's language run; `bash` blocks in a Python report stay text.
+  - Quarto's long form and Jupytext's `jupyter:` mapping are read too.
+- **Writing the sidecar.**
+  - Ox writes it after each run (debounced), from the note's text: the Markdown between code blocks becomes Markdown cells.
+  - Outputs are matched to blocks by label, then by source text, then by position.
+  - An output whose code has changed is kept, shown dimmed and marked "code changed".
+- **Metadata.**
+  - `metadata.ox.paired: "Report.md"` and `metadata.ox.source_hash`;
+  - Jupytext's `formats: ipynb,md`;
+  - `kernelspec`.
+
+  An `.ipynb` is a sidecar only when `ox.paired` names a note that exists and still has `jupyter:`.
+- **In Ox.**
+  - The sidecar is greyed out in the file tree, under its note, and clicking it opens the note.
+  - Opened directly, it shows read-only, with a banner and a button to open the note.
+  - It is left out of the switcher, graph, backlinks and tags, because its Markdown cells repeat the note.
+  - Search hits in its outputs are reported as the note.
+  - It moves with its note on rename and move, and goes to the trash with it.
+- **Edge cases.**
+  - **Unpair** makes the sidecar a standalone notebook.
+  - Removing `jupyter:` from the note asks whether to keep the sidecar as a notebook or delete it.
+  - A standalone `Report.ipynb` that is already there is never overwritten: Ox asks first.
+- **Edited elsewhere.** A sidecar changed outside Ox (its `source_hash` no longer matches) is not overwritten silently. Ox warns, and offers to keep the other version as a standalone copy.
+- **Converting.** Commands turn a notebook into a note plus sidecar, and the reverse.
+
+### 3.3 Kernels
+
+- **Finding kernels.**
+  - Ox looks for kernelspecs where Jupyter does: `$JUPYTER_PATH`, `$JUPYTER_DATA_DIR`, `~/.local/share/jupyter`, `/usr/local/share/jupyter`, `/usr/share/jupyter`, and `~/Library/Jupyter` on macOS.
+  - `[plugins.notebook] kernel_dirs` adds more.
+  - The user registers environments themselves, such as `python -m ipykernel install --user --name reports`.
+- **Choosing.**
+  - A kernel picker (command and status bar).
+  - The choice is saved in the note (`jupyter: reports`) or in a notebook's `metadata.kernelspec`.
+  - A kernel that is not installed shows as missing, with the picker.
+- **The protocol.** The `jupyter-protocol` and `jupyter-zmq-client` crates (nteract's successors to `runtimelib`), over the pure-Rust `zeromq`. That means no C library for the desktop sysroot build. A spike on day 1 checks their state and license.
+- **Lifecycle.**
+  - A kernel starts on the first run, never when a note opens.
+  - There is one per notebook, working in the notebook's folder.
+  - It stops when the notebook's last tab closes, or after an idle timeout.
+  - Interrupt follows the kernelspec's `interrupt_mode`. Restart, and restart and run all, are commands.
+  - A kernel that dies shows a notice.
+  - Connection files and process IDs go in `.ox/kernels/`, so kernels left over from a crash are stopped on the next start.
+- **Running.**
+  - Cells queue and run in order, and the queue shows.
+  - Outputs stream to the UI as events, as the agent's answers do.
+- **Commands.**
+  - run cell (Ctrl+Enter);
+  - run and move to the next cell (Shift+Enter, only inside a runnable cell);
+  - run all, run above, run below;
+  - interrupt, restart, restart and run all;
+  - clear outputs, choose kernel.
+- **Safety.** Code runs only when the user asks. When the agent or an MCP client wants to run a cell, it asks first, as for a write.
+
+### 3.4 Outputs in the editor
+
+- **Where.**
+  - Output areas sit under each code cell in live preview and reading view.
+  - Source mode shows the plain text only.
+  - Standalone notebooks also show cell dividers, with a menu: split here, merge with the next, make raw.
+- **The cell's bar:** ▶ run, the run number `[3]`, queued or running, the time taken, "code changed", and clear.
+- **Which representation shows:** a widget view, then Plotly JSON, then HTML, then SVG, then PNG or JPEG, then Markdown, then LaTeX, then plain text.
+- **By library.**
+  - **pandas:** a DataFrame's HTML (`<table class="dataframe">`) is reduced to table elements and shown inline, styled like Ox's tables. A `Styler` and other HTML goes in a sandboxed frame.
+  - **NumPy and other text:** long outputs fold after a set number of lines, with "show all".
+  - **Plotly:** `application/vnd.plotly.v1+json` is drawn by a bundled plotly.js in a sandboxed frame, following the light or dark theme. It loads only when a notebook needs it, and works offline.
+  - **Printed text and errors:** stdout and stderr in order, with ANSI colours. `\r` progress bars update in place. Errors show their traceback.
+
+### 3.5 ipywidgets
+
+- **The channel.** Widgets need Jupyter's comm messages: the core relays them between the kernel and the UI.
+- **The widget manager.** `@jupyter-widgets/html-manager`, one per notebook, so that linked widgets in different outputs stay in step.
+  - It would run in Ox's page, as JupyterLab's does.
+  - Only bundled widget packages load: the standard controls, Output, and Plotly's `FigureWidget`. Widgets from other packages show as unsupported, because their code would run with Ox's access.
+  - The HTML widgets' content is sanitised.
+  - The alternative, a sandboxed frame per output, keeps code out of Ox's page but makes keeping several views in step harder. Decide this in a spike.
+- **Saved state.** Widget state is saved in the notebook (`metadata.widgets`, `application/vnd.jupyter.widget-state+json`). Widgets then show without a running kernel, and in HTML export, as nbconvert does.
+
+### 3.6 Export
+
+- **HTML:** outputs, with Plotly charts live (plotly.js embedded once) and widgets from their saved state.
+- **PDF:** static outputs. Plotly charts and widgets are snapshotted through the frame snapshots export already uses, so the environment needs no `kaleido`.
+- **GFM and CommonMark:** text outputs as code blocks; images as files beside the export.
+- **Cell options:** `#| echo: false`, `#| output: false` and `#| include: false` hide a cell's code, its output, or both.
+- **Notebooks:** exporting to `.ipynb` is the sidecar. `quarto render Report.ipynb` makes a report from the saved outputs without running anything again.
+
+### 3.7 Search
+
+- **What's indexed:** text outputs (plain text, printed text, Markdown, errors, and the text of HTML), unless `search-outputs: false` or the vault default turns it off.
+- **Size:** each output is capped (for example 20 KB) to keep the index small.
+- **Results:** hits in outputs carry an "output" label.
+
+## 4. Steps
+
+1. **Notebooks without running.**
+   - `notebook.rs`: read and write, the text view and cell map, `edit_lines`.
+   - Indexing and links, and edits through the existing features.
+   - Opening and editing `.ipynb` in Ox, with dividers and saved outputs drawn (pandas tables, Plotly, images, text).
+   - Tests on notebooks saved by Jupyter, VS Code and Colab.
+   - About a week. A notebook made elsewhere becomes useful in the vault at this point.
+2. **Kernels.**
+   - Day 1 is the spike on the crates.
+   - Then discovery and the picker, running, the queue, interrupt and restart, streamed outputs and the status bar.
+   - A small fake kernel (a Rust test binary on `zeromq`) for tests that need no Python, plus a test with ipykernel that runs only where it is installed.
+   - About a week.
+3. **Paired notes.**
+   - Opting in, writing and reading the sidecar, matching outputs and "code changed".
+   - The greyed-out read-only sidecar, moving with its note, Unpair, and the edge cases in 3.2.
+   - 3–4 days.
+4. **ipywidgets.** The comm relay, the manager, and saved state. About a week; the riskiest step.
+5. **Export, embeds and options.** Export with outputs, embedding outputs by label, `#|` options, and the converting commands. 3–4 days.
+
+## 5. Small details to settle while building
+
+- Whether `![[Analysis.ipynb#^label]]` shows the output only (proposed) or the code too.
+- plotly.js in exported HTML: embedded (proposed: works offline, adds about 3.5 MB) or from a CDN.
+- The idle timeout before a kernel stops, and whether it is a setting.
+- How long a text output is before it folds.
+
+## 6. Risks
+
+- **Round-tripping.** Notebooks from different tools (Jupyter, VS Code, Colab, nbconvert) vary in their metadata and in how they write `source`. Build a corpus of real files early and require byte-identical round trips.
+- **Kernel processes.** Kernels must not outlive Ox, including after a crash. Hence the connection files in `.ox/kernels/`.
+- **ipywidgets.**
+  - Security: widget code in Ox's page.
+  - Several views staying in step.
+  - Saved state must match what the kernel had.
+- **Size and speed.**
+  - Notebooks with megabytes of images must stay out of the text view and the index.
+  - plotly.js must load in its own chunk, not in Ox's main bundle.
+- **The desktop build.** Confirm that the protocol crates bring no system libraries.

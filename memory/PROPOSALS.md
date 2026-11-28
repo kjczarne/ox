@@ -5,7 +5,7 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-11-28
 status: proposed
 ---
 
@@ -18,6 +18,8 @@ Three features proposed after M4 and the first round of UI changes, kept here to
 | 1 | A stronger template engine (MiniJinja) | 1–2 days | How a template opts in; which Ox functions to offer |
 | 2 | Citations and Zotero | about a week | Default citation style; Zotero live features or file only |
 | 3 | 3DMD (depth-tagged Markdown) | 3–5 days | Depth per tab or per note; `.3dmd` files as notes |
+
+A fourth, runnable notebooks (paired `.md` + `.ipynb` reports and `.ipynb` files as notes), is agreed and planned in its own file: [NOTEBOOKS.md](NOTEBOOKS.md).
 
 ## 1. A stronger template engine
 
