@@ -64,7 +64,18 @@ struct KernelSelectP {
 #[derive(Deserialize)]
 struct KernelRunP {
     path: String,
+    /// A notebook's cells to run, by key.
+    #[serde(default)]
     keys: Vec<String>,
+    /// A paired note's code blocks to run, by their place among its code blocks.
+    #[serde(default)]
+    blocks: Vec<usize>,
+    /// A notebook of the sidecar's name that is not this note's: "replace" it.
+    #[serde(default)]
+    on_existing: Option<String>,
+    /// A sidecar edited outside Ox: keep it as a "copy", or "overwrite" it.
+    #[serde(default)]
+    on_changed: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -422,7 +433,15 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                     } else {
                         None
                     };
-                    json!({ "path": e.path, "kind": e.kind, "size": e.size, "mtime": e.mtime_ms, "title": title, "view": view })
+                    // A sidecar names the note whose outputs it holds (when that note still is
+                    // a notebook).
+                    let paired_with = e.note.as_ref().and_then(|n| n.paired.as_ref()).and_then(|name| {
+                        let dir = crate::index::parent(&e.path);
+                        let note = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
+                        let fm = idx.get(&note)?.note.as_ref()?.frontmatter.clone();
+                        crate::notebook::paired_kernel(fm.as_ref()).map(|_| note)
+                    });
+                    json!({ "path": e.path, "kind": e.kind, "size": e.size, "mtime": e.mtime_ms, "title": title, "view": view, "paired_with": paired_with })
                 })
                 .collect();
             Ok(json!({ "files": files, "folders": idx.folders }))
@@ -965,6 +984,32 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let extra = crate::kernel::extra_dirs(&v.config(), v.root());
             ok(json!({ "kernels": crate::kernel::list_kernels(&extra) }))
         }
+        "kernel.select"
+            if crate::index::FileKind::from_path(&p_path(&p))
+                == crate::index::FileKind::Markdown =>
+        {
+            // A paired note names its kernel in its frontmatter, as Quarto does.
+            let KernelSelectP { path, name } = params(p)?;
+            let extra = crate::kernel::extra_dirs(&v.config(), v.root());
+            let k = crate::kernel::list_kernels(&extra)
+                .into_iter()
+                .find(|k| k.name == name)
+                .ok_or_else(|| invalid(format!("no kernel named {name} is installed")))?;
+            let r = v.read(&path)?;
+            let text = crate::yamlw::set_property(
+                &r.content,
+                "jupyter",
+                Some(&serde_yaml_ng::Value::String(name.clone())),
+            );
+            v.write(&path, &text, Some(&r.hash), false)?;
+            if v.kernels.status(&path)["name"]
+                .as_str()
+                .is_some_and(|n| n != name)
+            {
+                v.kernels.shutdown(&path);
+            }
+            ok(json!({ "kernel": k }))
+        }
         "kernel.select" => {
             let KernelSelectP { path, name } = params(p)?;
             let extra = crate::kernel::extra_dirs(&v.config(), v.root());
@@ -983,8 +1028,46 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             }
             ok(json!({ "kernel": k }))
         }
+        "kernel.run"
+            if crate::index::FileKind::from_path(&p_path(&p))
+                == crate::index::FileKind::Markdown =>
+        {
+            let r: KernelRunP = params(p)?;
+            run_paired(v, r)
+        }
+        "notebook.sync" => {
+            // A paired note's sidecar brought up to date, if it has one Ox wrote.
+            let PathP { path } = params(p)?;
+            let md = v.read(&path)?.content;
+            let side = crate::notebook::sidecar_path(&path);
+            let synced = match std::fs::read_to_string(v.root().join(&side))
+                .ok()
+                .and_then(|t| crate::notebook::Notebook::parse(&t).ok())
+            {
+                Some(nb)
+                    if nb.paired_to().as_deref() == path.rsplit('/').next() && !nb.tampered() =>
+                {
+                    let fm = crate::parse::find_frontmatter(&md)
+                        .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&md[ys..ye]).ok());
+                    match crate::notebook::paired_kernel(fm.as_ref()) {
+                        Some(name) => {
+                            let k = crate::kernel::find_kernel(v, &name);
+                            v.sync_sidecar(&path, &md, k.as_ref(), None, None)?;
+                            true
+                        }
+                        None => false,
+                    }
+                }
+                _ => false,
+            };
+            ok(json!({ "synced": synced }))
+        }
+        "notebook.unpair" => {
+            let PathP { path } = params(p)?;
+            ok(v.update_notebook(&path, |nb| nb.unpair())?)
+        }
         "kernel.run" => {
-            let KernelRunP { path, keys } = params(p)?;
+            let KernelRunP { path, keys, .. } = params(p)?;
             let raw = v.read_bytes(&path)?;
             let nb = crate::notebook::Notebook::parse(&String::from_utf8_lossy(&raw))
                 .map_err(invalid)?;
@@ -1009,7 +1092,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 .iter()
                 .filter_map(|key| nb.code_of(key).map(|code| (key.clone(), code)))
                 .collect();
-            ok(v.kernels.run(&path, &k, cells))
+            ok(v.kernels.run(&path, None, &k, cells))
         }
         "kernel.status" => {
             let PathP { path } = params(p)?;
@@ -1230,4 +1313,58 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             data: None,
         }),
     }
+}
+
+/// The `path` parameter of a call, to pick how to handle it.
+fn p_path(p: &Value) -> String {
+    p.get("path")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Run a paired note's code blocks: bring its sidecar up to date, then run them in its kernel
+/// with outputs going to the sidecar.
+fn run_paired(v: &Vault, r: KernelRunP) -> Result<Value, RpcError> {
+    let md = v.read(&r.path)?.content;
+    let fm = crate::parse::find_frontmatter(&md)
+        .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&md[ys..ye]).ok());
+    let name = crate::notebook::paired_kernel(fm.as_ref())
+        .ok_or_else(|| invalid("add jupyter: to the note's frontmatter to run it"))?;
+    if name.is_empty() {
+        return Err(RpcError {
+            code: "no_kernel".into(),
+            message: "Choose a kernel for this note first".into(),
+            data: None,
+        });
+    }
+    let k = crate::kernel::find_kernel(v, &name).ok_or_else(|| RpcError {
+        code: "kernel_missing".into(),
+        message: format!(
+            "The kernel “{name}” this note uses is not installed here. Choose another, or install \
+             it (for Python: python -m ipykernel install --user --name {name})."
+        ),
+        data: Some(json!({ "name": name })),
+    })?;
+    let (_, keys) = v.sync_sidecar(
+        &r.path,
+        &md,
+        Some(&k),
+        r.on_existing.as_deref(),
+        r.on_changed.as_deref(),
+    )?;
+    let code: Vec<String> = crate::notebook::md_cells(&md, &k.language)
+        .into_iter()
+        .filter(|c| c.kind == crate::notebook::CellKind::Code)
+        .map(|c| c.source)
+        .collect();
+    let cells: Vec<(String, String)> = r
+        .blocks
+        .iter()
+        .filter_map(|&i| Some((keys.get(i)?.clone(), code.get(i)?.clone())))
+        .collect();
+    let side = crate::notebook::sidecar_path(&r.path);
+    let mut out = v.kernels.run(&r.path, Some(&side), &k, cells);
+    out["notebook"] = v.paired_payload(&r.path, &md).unwrap_or(Value::Null);
+    Ok(out)
 }

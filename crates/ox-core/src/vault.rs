@@ -36,6 +36,10 @@ pub enum Error {
     NotText(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
+    /// Something to ask the user first (the code says what: `sidecar_exists`,
+    /// `sidecar_changed`, `no_kernel`, `kernel_missing`).
+    #[error("{1}")]
+    Ask(&'static str, String),
 }
 
 impl Error {
@@ -47,6 +51,7 @@ impl Error {
             Error::Conflict { .. } => "conflict",
             Error::NotText(_) => "not_text",
             Error::Io(_) => "io",
+            Error::Ask(code, _) => code,
         }
     }
 }
@@ -201,6 +206,11 @@ pub struct SearchResult {
 
 pub fn is_hidden(rel: &str) -> bool {
     rel.split('/').any(|s| s.starts_with('.'))
+}
+
+/// A file's name as a sidecar records its note: the base name, extension included.
+fn link_name_md(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 fn mtime_ms(meta: &fs::Metadata) -> i64 {
@@ -878,12 +888,154 @@ impl Vault {
                 notebook: Some(nb.payload()),
             });
         }
+        // A note with `jupyter:` in its frontmatter runs as a notebook: its outputs are in its
+        // sidecar.
+        let notebook = (kind == FileKind::Markdown
+            && content.starts_with("---")
+            && content.contains("jupyter:"))
+        .then(|| self.paired_payload(rel, &content))
+        .flatten();
         Ok(ReadResult {
             path: rel.to_string(),
             content,
             hash,
             kind,
-            notebook: None,
+            notebook,
+        })
+    }
+
+    /// For a paired note: its kernel, and its code blocks with their outputs from the sidecar.
+    pub fn paired_payload(&self, rel: &str, md: &str) -> Option<Value> {
+        let fm = crate::parse::find_frontmatter(md)
+            .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&md[ys..ye]).ok());
+        let name = crate::notebook::paired_kernel(fm.as_ref())?;
+        let kernel = (!name.is_empty())
+            .then(|| crate::kernel::find_kernel(self, &name))
+            .flatten();
+        let side = crate::notebook::sidecar_path(rel);
+        let sidecar = fs::read_to_string(self.root.join(&side))
+            .ok()
+            .and_then(|t| Notebook::parse(&t).ok());
+        let ours = sidecar
+            .as_ref()
+            .is_some_and(|nb| nb.paired_to().as_deref() == Some(link_name_md(rel)));
+        let language = kernel
+            .as_ref()
+            .map(|k| k.language.clone())
+            .or_else(|| sidecar.as_ref().map(Notebook::language))
+            .unwrap_or_else(|| "python".into());
+        let cells = Notebook::paired_payload(md, sidecar.as_ref().filter(|_| ours), &language);
+        let kernel_json = match (&kernel, name.is_empty()) {
+            (Some(k), _) => {
+                serde_json::json!({ "name": k.name, "display_name": k.display_name, "language": k.language })
+            }
+            (None, false) => serde_json::json!({ "name": name, "display_name": name }),
+            (None, true) => Value::Null,
+        };
+        Some(serde_json::json!({
+            "language": language, "kernel": kernel_json, "cells": cells, "paired": side,
+            "sidecar": match (&sidecar, ours) { (None, _) => "none", (Some(_), true) => "ours", (Some(_), false) => "other" },
+        }))
+    }
+
+    /// Write a notebook's JSON, creating the file if needed.
+    pub fn put_notebook(&self, rel: &str, nb: &Notebook) -> Result<WriteResult> {
+        let abs = self.check(rel, false)?;
+        let _g = self.op_lock.lock();
+        let existing = fs::read(&abs).ok();
+        self.commit(rel, &abs, existing, &nb.to_json(), None, true, None)
+    }
+
+    /// Bring a paired note's sidecar up to date with the note: its text, its kernel, its cells
+    /// matched to the note's blocks. A notebook of the same name that is not this note's sidecar
+    /// is not replaced unless `on_existing` is "replace" (it goes to the trash); a sidecar edited
+    /// outside Ox is kept as a copy (`on_changed` "copy") or overwritten ("overwrite"); without
+    /// those, `Error::Ask` says what to ask. Returns the sidecar and its code cells' keys.
+    pub fn sync_sidecar(
+        &self,
+        note: &str,
+        md: &str,
+        kernel: Option<&crate::kernel::KernelInfo>,
+        on_existing: Option<&str>,
+        on_changed: Option<&str>,
+    ) -> Result<(Notebook, Vec<String>)> {
+        let side = crate::notebook::sidecar_path(note);
+        let name = link_name_md(note).to_string();
+        let existing = match fs::read_to_string(self.root.join(&side)) {
+            Ok(t) => Some(Notebook::parse(&t).map_err(|e| {
+                Error::Ask(
+                    "sidecar_exists",
+                    format!("{side} is there but is not a notebook Ox can read ({e})"),
+                )
+            })),
+            Err(_) => None,
+        };
+        let old = match existing {
+            Some(Err(e)) if on_existing != Some("replace") => return Err(e),
+            Some(Err(_)) => {
+                self.trash(&side)?;
+                None
+            }
+            Some(Ok(nb)) if nb.paired_to().as_deref() != Some(name.as_str()) => {
+                if on_existing != Some("replace") {
+                    return Err(Error::Ask(
+                        "sidecar_exists",
+                        format!("{side} is a notebook of its own, not the outputs of {note}."),
+                    ));
+                }
+                self.trash(&side)?;
+                None
+            }
+            Some(Ok(nb)) if nb.tampered() => match on_changed {
+                Some("copy") => {
+                    let mut copy = nb.clone();
+                    copy.unpair();
+                    let stem = side.strip_suffix(".ipynb").unwrap_or(&side);
+                    let mut n = 1;
+                    let mut dest = format!("{stem} (edited).ipynb");
+                    while self.root.join(&dest).exists() {
+                        n += 1;
+                        dest = format!("{stem} (edited {n}).ipynb");
+                    }
+                    self.put_notebook(&dest, &copy)?;
+                    Some(nb)
+                }
+                Some("overwrite") => Some(nb),
+                _ => {
+                    return Err(Error::Ask(
+                        "sidecar_changed",
+                        format!("{side} was changed outside Ox since Ox last wrote it."),
+                    ));
+                }
+            },
+            Some(Ok(nb)) => Some(nb),
+            None => None,
+        };
+        let language = kernel
+            .map(|k| k.language.clone())
+            .or_else(|| old.as_ref().map(Notebook::language))
+            .unwrap_or_else(|| "python".into());
+        let (nb, keys) = Notebook::sync_from_md(
+            old.as_ref(),
+            md,
+            &name,
+            &language,
+            kernel.map(|k| {
+                (
+                    k.name.as_str(),
+                    k.display_name.as_str(),
+                    k.language.as_str(),
+                )
+            }),
+        );
+        self.put_notebook(&side, &nb)?;
+        Ok((nb, keys))
+    }
+
+    /// Whether `side` is the sidecar of note `note`.
+    fn sidecar_of(&self, side: &str, note: &str) -> bool {
+        self.index.read().get(side).is_some_and(|e| {
+            e.note.as_ref().and_then(|n| n.paired.as_deref()) == Some(link_name_md(note))
         })
     }
 
@@ -1067,7 +1219,29 @@ impl Vault {
     }
 
     /// Rename or move a file or folder and rewrite every link to what moved.
+    /// Rename or move a file or folder and rewrite every link to what moved. A paired note's
+    /// sidecar moves with it.
     pub fn rename(&self, from: &str, to: &str) -> Result<RenameResult> {
+        let side = crate::notebook::sidecar_path(from);
+        let moves_sidecar = FileKind::from_path(from) == FileKind::Markdown
+            && side != from
+            && self.sidecar_of(&side, from);
+        let mut r = self.rename_one(from, to)?;
+        let new_side = crate::notebook::sidecar_path(to);
+        if moves_sidecar
+            && !self.root.join(&new_side).exists()
+            && let Ok(r2) = self.rename_one(&side, &new_side)
+        {
+            r.moves.extend(r2.moves);
+            r.updated.extend(r2.updated);
+            r.skipped.extend(r2.skipped);
+            let note = link_name_md(to).to_string();
+            let _ = self.update_notebook(&new_side, |nb| nb.set_paired(&note));
+        }
+        Ok(r)
+    }
+
+    fn rename_one(&self, from: &str, to: &str) -> Result<RenameResult> {
         let from_abs = self.check(from, false)?;
         let to_abs = self.check(to, false)?;
         if from == to {
@@ -1197,6 +1371,18 @@ impl Vault {
 
     /// Move a file or folder to the vault's `.trash/` folder. Links to it are left as they are.
     pub fn trash(&self, rel: &str) -> Result<String> {
+        let side = crate::notebook::sidecar_path(rel);
+        let with_sidecar = FileKind::from_path(rel) == FileKind::Markdown
+            && side != rel
+            && self.sidecar_of(&side, rel);
+        let dest = self.trash_one(rel)?;
+        if with_sidecar {
+            let _ = self.trash_one(&side);
+        }
+        Ok(dest)
+    }
+
+    fn trash_one(&self, rel: &str) -> Result<String> {
         let abs = self.check(rel, false)?;
         self.kernels.shutdown(rel);
         let _g = self.op_lock.lock();

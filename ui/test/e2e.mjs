@@ -55,6 +55,7 @@ put("Checklist.md", "# Checklist\n\nBuy milk\n- bread\n- [ ] eggs\n");
 // Notebooks: one written as Jupyter writes them (crates/ox-core/testdata), and a Plotly chart.
 put("Reports/Growth report.ipynb", readFileSync(join(here, "../../crates/ox-core/testdata/notebooks/jupyter.ipynb"), "utf8"));
 put("Field data.md", "# Field data\n\nUsed in [[Growth report]].\n");
+put("Reports/Paired.md", "---\njupyter: oxtest\n---\n# Paired\n\nText first.\n\n```python\nhello\n```\n\n```bash\nnot run\n```\n\n```python\nfig\n```\n");
 put(
   "Reports/Run me.ipynb",
   JSON.stringify(
@@ -1674,6 +1675,62 @@ await check("run all: an error stops nothing it should not, a chart draws, and o
   }), "a new code cell after the last");
   await page.evaluate(() => [...document.querySelectorAll(".pane.active .nb-toolbar button")].find((b) => b.textContent.includes("Clear outputs")).click());
   await waitFor(() => runCells().every((x) => x.cell_type !== "code" || (x.outputs.length === 0 && x.execution_count === null)), "outputs cleared", 5000);
+});
+
+const PAIRED_NB = "Reports/Paired.ipynb";
+const pairedNb = () => JSON.parse(disk(PAIRED_NB));
+const editInView = (from, to) =>
+  page.evaluate(
+    (from, to) => {
+      const el = document.querySelector(".pane.active .cm-content");
+      const v = (el.cmTile ?? el.cmView).view;
+      const i = v.state.doc.toString().indexOf(from);
+      v.dispatch({ changes: { from: i, to: i + from.length, insert: to } });
+    },
+    from,
+    to,
+  );
+
+await check("a note with jupyter: runs, its outputs in a notebook beside it, kept out of the way", async () => {
+  await openNote("paired", "Paired");
+  await waitFor(() => cursorTo(/^hello$/), "cursor in the first block");
+  assert((await page.$eval(".pane.active .nb-toolbar", (t) => t.textContent)).includes("outputs in Paired.ipynb"), "the bar names the outputs notebook");
+  assert((await page.$$eval(".pane.active .nb-divider", (d) => d.length)) === 2, "the two Python blocks are cells; the bash block is text");
+  await chord(["Control"], "Enter");
+  await waitFor(() => page.$$eval(".pane.active .nb-outputs", (o) => o.some((x) => x.textContent.includes("hello"))), "the output under the block", 15000);
+  await waitFor(() => existsSync(join(vault, PAIRED_NB)) && pairedNb().cells.some((c) => c.cell_type === "code" && c.outputs?.[0]?.text?.join("") === "hello"), "the output in the sidecar", 5000);
+  const nb = pairedNb();
+  assert(nb.metadata.ox.paired === "Paired.md" && nb.metadata.kernelspec.name === "oxtest", "paired, with its kernel");
+  assert(nb.cells.map((c) => c.cell_type).join(",") === "raw,markdown,code,markdown,code", `the note's text as cells: ${nb.cells.map((c) => c.cell_type)}`);
+  assert(disk("Reports/Paired.md") === "---\njupyter: oxtest\n---\n# Paired\n\nText first.\n\n```python\nhello\n```\n\n```bash\nnot run\n```\n\n```python\nfig\n```\n", "the note stays as it was written");
+  // Not in the switcher: it opens through its note.
+  await chord(["Control"], "o");
+  await type("paired");
+  await waitFor(async () => (await pickerRows()).length > 0, "switcher rows");
+  assert(!(await pickerRows()).some((r) => r.includes("Paired.ipynb")), `sidecar hidden: ${await pickerRows()}`);
+  await press("Escape");
+});
+
+await check("a paired block's code changed since it ran shows so, until it runs again", async () => {
+  await waitFor(() => cursorTo(/^hello$/), "the paired note");
+  await editInView("\nhello\n", "\nhey\n");
+  await waitFor(() => page.$$eval(".pane.active .nb-changed", (c) => c.length === 1), "code changed");
+  assert(await page.$(".pane.active .nb-outputs.nb-stale"), "its outputs dimmed");
+  await cursorTo(/^hey$/);
+  await chord(["Control"], "Enter");
+  await waitFor(() => page.$$eval(".pane.active .nb-outputs", (o) => o.some((x) => x.textContent.includes("hey"))), "the new output", 15000);
+  await waitFor(() => page.$$eval(".pane.active .nb-changed", (c) => c.length === 0), "no longer changed");
+  await waitFor(() => pairedNb().cells.some((c) => c.cell_type === "code" && c.source.join("") === "hey"), "the sidecar follows the note", 5000);
+});
+
+await check("taking jupyter: out of a note asks about its outputs, and keeps them as a notebook", async () => {
+  await waitFor(() => cursorTo(/^hey$/), "the paired note");
+  await editInView("jupyter: oxtest\n", "");
+  await waitFor(() => page.$(".prompt"), "asked what to do with Paired.ipynb", 8000);
+  assert((await page.$eval(".prompt", (p) => p.textContent)).includes("Paired.ipynb"), "the prompt names it");
+  await press("y");
+  await waitFor(() => !("ox" in (pairedNb().metadata ?? {})), "a notebook of its own", 5000);
+  await waitFor(async () => !(await page.$(".pane.active .nb-toolbar")), "the note is a plain note again");
 });
 
 await check("workspace layout survives a reload", async () => {

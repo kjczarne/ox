@@ -6,13 +6,32 @@ import { Annotation, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { api, RpcError } from "./api";
-import { cellsField, cellsFromSpans, NotebookModel, refreshOutputs, setCells, spansFromCells } from "./editor/notebook";
+import { cellsAtLines, cellsField, cellsFromSpans, NotebookModel, refreshOutputs, setCells, spansFromCells } from "./editor/notebook";
 import { merge3 } from "./merge3";
 import { config, notify } from "./state";
 import type { CellSpan, NotebookPayload, OxEvent } from "./types";
 
 /** Marks transactions that mirror another view or the disk, so they are not echoed back. */
 export const remoteChange = Annotation.define<boolean>();
+
+/** Whether a note's frontmatter has `jupyter:` (a note that runs as a notebook). */
+export function isPairedText(text: string): boolean {
+  const m = /^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)\s*(?:\r?\n|$)/.exec(text);
+  return !!m && /^jupyter\s*:/m.test(m[1]);
+}
+
+// Set by the editor (tabeditor.ts): build a view's extensions again, when a note starts or stops
+// being a notebook.
+let rebuildView: ((v: EditorView) => void) | null = null;
+export function setViewRebuild(f: (v: EditorView) => void) {
+  rebuildView = f;
+}
+
+// Set by the Notebooks plugin: a note stopped being a notebook and had outputs beside it.
+let unpairedHook: ((note: string, sidecar: string) => void) | null = null;
+export function setUnpairedHook(f: ((note: string, sidecar: string) => void) | null) {
+  unpairedHook = f;
+}
 
 export class Doc {
   /** Content and hash of the version on disk that this doc is based on. */
@@ -149,6 +168,33 @@ export class Doc {
     }
   }
 
+  /** `jupyter:` came or went in the note's frontmatter: it starts or stops running as a
+   * notebook. */
+  private async pairingChanged(content: string) {
+    const was = this.notebook;
+    if (isPairedText(content)) {
+      const r = await api.read(this.path).catch(() => null);
+      if (!r?.notebook) return;
+      this.notebook = new NotebookModel(r.notebook);
+    } else {
+      this.notebook = null;
+      if (was?.paired && was.sidecar === "ours") unpairedHook?.(this.path, was.paired);
+    }
+    for (const v of [...this.views]) rebuildView?.(v);
+  }
+
+  /** The outputs beside a paired note changed: show them. */
+  async refreshPaired() {
+    const r = await api.read(this.path).catch(() => null);
+    if (!r?.notebook || !this.notebook) return;
+    this.notebook.update(r.notebook);
+    const same = r.content.replace(/\r\n/g, "\n") === this.editorText();
+    for (const v of this.views) {
+      const effects = same ? [setCells.of(cellsAtLines(v.state.doc, r.notebook.cells)), refreshOutputs.of(null)] : [refreshOutputs.of(null)];
+      v.dispatch({ effects, annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)] });
+    }
+  }
+
   /** Save if dirty. With `force`, overwrite a version that changed on disk. */
   async save(force = false): Promise<boolean> {
     clearTimeout(this.timer);
@@ -164,10 +210,11 @@ export class Doc {
     let tryMerge = false;
     this.inflight = (async () => {
       try {
-        const r = await api.write(this.path, content, this.hash, force, cells);
+        const r = await api.write(this.path, content, this.hash, force, this.notebook?.paired ? undefined : cells);
         this.hash = r.hash;
         this.saved = content;
         if (this.notebook && r.notebook) this.savedNotebook(content, r.notebook);
+        if (/\.(md|markdown)$/i.test(this.path) && isPairedText(content) !== !!this.notebook?.paired) void this.pairingChanged(content);
         if (this.text() === content) this.setDirty(false);
         this.setConflict(null);
         this.setDeleted(false);
@@ -301,7 +348,9 @@ export function releaseDoc(doc: Doc, owner: object) {
   const drop = () => {
     if (!doc.owners.size && docs.get(doc.path) === doc) {
       docs.delete(doc.path);
-      // The notebook's last tab closed: its kernel stops.
+      // The notebook's last tab closed: its kernel stops (a paired note's outputs notebook is
+      // brought up to date with the note first).
+      if (doc.notebook?.paired) void api.notebookSync(doc.path).catch(() => {});
       if (doc.notebook) void api.kernelShutdown(doc.path).catch(() => {});
     }
   };
@@ -327,6 +376,10 @@ export function moveDocs(moves: [string, string][]) {
 
 export async function handleFileEvent(e: OxEvent) {
   if (!e.path) return;
+  // A paired note's outputs changed.
+  for (const p of docs.values()) {
+    if (p.notebook?.paired === e.path && e.change !== "removed") void p.refreshPaired();
+  }
   const d = docs.get(e.path);
   if (!d) return;
   while (d.inflight) await d.inflight;

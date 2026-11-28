@@ -24,11 +24,17 @@ export interface NbOutput {
 export interface NotebookCell extends CellSpan {
   execution_count?: number | null;
   outputs?: NbOutput[];
+  /** A paired note's block: a hash of the code that made its outputs, and whether it changed. */
+  ran?: string | null;
+  stale?: boolean;
 }
 export interface NotebookPayload {
   language: string;
   kernel: { name?: string; display_name?: string; language?: string } | null;
   cells: NotebookCell[];
+  /** A paired note (Markdown with `jupyter:`): its sidecar, and whether that is there and its. */
+  paired?: string;
+  sidecar?: "none" | "ours" | "other";
 }
 
 export interface FileInfo {
@@ -39,6 +45,8 @@ export interface FileInfo {
   title?: string | null;
   /** A plugin shows the file as something other than text: "kanban" boards, "base" databases. */
   view?: string | null;
+  /** A sidecar: the note whose outputs this notebook holds. */
+  paired_with?: string | null;
 }
 
 /** One view of a database (an Obsidian base). */

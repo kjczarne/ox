@@ -17,7 +17,7 @@ Reports with Python in them, run inside Ox, with their outputs kept. Two forms s
 - **A paired note:** `Report.md` stays plain Markdown with ordinary code blocks, and its outputs live in `Report.ipynb` beside it.
 - **A standalone notebook:** an `.ipynb` file (made in Jupyter, VS Code or Ox) is a note in its own right, with wikilinks, tags, tasks and search.
 
-The design below was agreed on 2026-11-28. Steps 1 (notebooks without running) and 2 (kernels) are built; see [Progress](#7-progress). Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
+The design below was agreed on 2026-11-28. Steps 1 (notebooks without running), 2 (kernels) and 3 (paired notes) are built; see [Progress](#7-progress). Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
 
 ## 1. Decisions
 
@@ -274,4 +274,32 @@ What turned out differently from the design, or was settled while building:
   - input (`input()` fails, `allow_stdin` is off);
   - the agent or MCP running cells;
   - closing the desktop app also relies on the parent-death signal on Linux; it has no shutdown hook of its own yet.
+
+**Step 3, paired notes: done** (2026-11-28, branch `notebooks`).
+
+- **Core:**
+  - In `notebook.rs`: `md_cells` (the note as cells, which `from_markdown` now uses), `match_texts`, `Notebook::sync_from_md`, `paired_payload`, `paired_search_text`, the digest (`seal`, `tampered`), `set_ran` and `unpair`.
+  - In the vault: `paired_payload`, `sync_sidecar`, `put_notebook`, `Error::Ask`, and renames and trash that take the sidecar along.
+  - RPC: `kernel.run` with `blocks`, `on_existing` and `on_changed`; `kernel.select` on a note; `notebook.sync`; `notebook.unpair`. `vault.files` gives each sidecar a `paired_with`.
+- **UI:**
+  - a paired note's cells are worked out from its text (`codeBlocks` and `deriveCells` in `cells.ts`), with keys that follow the blocks through edits;
+  - "code changed", from the `fnv` of the block against the sidecar's `ox.ran`;
+  - the sidecar greyed in the file tree, with its own menu, and read-only with a banner when opened;
+  - prompts for an existing notebook in the sidecar's place, for a sidecar edited elsewhere, and for `jupyter:` being removed.
+- **Tests:**
+  - core: matching, sync, payload and search, plus the whole flow with the stand-in kernel (sidecar created, hidden, matched after an edit, renamed, the edited-elsewhere copy, a notebook in the way, unpairing, trash);
+  - UI unit: the scanner and the hash match the core's;
+  - e2e: running a paired note, "code changed", and taking `jupyter:` out;
+  - checked by hand against a real kernel (pandas and Plotly) in headless Chrome.
+
+What turned out differently from the design, or was settled while building:
+
+- **No Jupytext `formats` key.** The sidecar does not get Jupytext's `formats: ipynb,md`. With Jupytext installed, Jupyter would then pair the files itself and rewrite the note with a header of its own. `metadata.ox.paired` is what marks a sidecar.
+- **"Code changed" uses a hash.** It comes from a hash of the code that produced a cell's outputs (`ox.ran` in the cell's metadata) compared with the block's code. So the sidecar can be brought up to date with the note without losing track of which outputs are out of date.
+- **"Edited elsewhere" uses a digest of the cells.** `metadata.ox.digest` is the digest of the cells' JSON, not a hash of the whole file.
+- **When the sidecar is synced.** Ox brings it up to date when cells run and when the note's last tab closes, not on every save, so typing in the note does not rewrite it.
+- **Sidecars are indexed without links, tags or tasks**, even when their note is gone. Unpairing makes a sidecar a full notebook again.
+- **Running a paired note goes by block position.** The core matches blocks to the sidecar's cells and sends back the keys.
+- **Cell-structure commands don't apply to a note.** Split, merge and changing a cell's kind do nothing in a note, whose cells are its code blocks. Inserting a code cell adds a Python block.
+- **The converting commands** (notebook to note plus sidecar, and back) are still to come, in step 5.
 

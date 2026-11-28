@@ -282,7 +282,8 @@ fn field_matches(v: &Json, want: &str) -> bool {
 
 /// Whether a note passes the non-text filters.
 pub fn passes_filters(e: &FileEntry, p: &Parsed) -> bool {
-    if !e.kind.is_note() {
+    // A sidecar's text is its note's; its outputs are searched with the note.
+    if !e.kind.is_note() || e.is_sidecar() {
         return false;
     }
     let lower = e.path.to_lowercase();
@@ -447,6 +448,34 @@ pub fn collect_hits(
                 // Lines past the text view are outputs: point them at their cell.
                 let (text, view_lines, anchors) =
                     crate::notebook::search_text(&raw, notebook_outputs)?;
+                let (mut matches, total) = match_text(&text, p, max_lines)?;
+                for m in &mut matches {
+                    if let Some(&a) = (m.line as usize)
+                        .checked_sub(view_lines)
+                        .and_then(|i| anchors.get(i))
+                    {
+                        m.line = a;
+                        m.output = true;
+                    }
+                }
+                return Some((
+                    i,
+                    Hit {
+                        path: path.clone(),
+                        matches,
+                        total_matches: total,
+                    },
+                ));
+            }
+            // A paired note: its outputs are in its sidecar.
+            if FileKind::from_path(path) == FileKind::Markdown
+                && raw.starts_with("---")
+                && raw.contains("jupyter:")
+                && let Ok(side) =
+                    std::fs::read_to_string(root.join(crate::notebook::sidecar_path(path)))
+                && let Some((text, view_lines, anchors)) =
+                    crate::notebook::paired_search_text(&raw, &side, notebook_outputs)
+            {
                 let (mut matches, total) = match_text(&text, p, max_lines)?;
                 for m in &mut matches {
                     if let Some(&a) = (m.line as usize)

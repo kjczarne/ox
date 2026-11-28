@@ -6,28 +6,41 @@
 import type { EditorView } from "@codemirror/view";
 import { currentView } from "../../actions";
 import { api, RpcError } from "../../api";
-import { pickFrom } from "../../components/modals";
-import { getDoc } from "../../docs";
-import { cellsField, currentCell, insertCell, mergeUp, refreshOutputs, setKind, setNotebookActions, splitCell, stepCell, type RunWhat } from "../../editor/notebook";
+import { confirmModal, pickFrom } from "../../components/modals";
+import { host } from "../../render/host";
+import { getDoc, setUnpairedHook } from "../../docs";
+import { cellsAtLines, cellsField, currentCell, insertCell, mergeUp, refreshOutputs, setCells, setKind, setNotebookActions, splitCell, stepCell, type RunWhat } from "../../editor/notebook";
 import { TabEditor } from "../../editor/tabeditor";
 import { notify } from "../../state";
 import type { PluginSpec } from "../../plugins";
 import type { CellKind } from "../../types";
 
-/** Run `fn` on the active editor when it shows a notebook. */
+/** Run `fn` on the active editor when it shows a notebook (or a paired note). */
 function inNotebook(fn: (v: EditorView, cell: number) => unknown) {
   return () => {
     const v = currentView();
-    const i = v ? currentCell(v) : -1;
-    if (!v || i < 0) {
-      notify("Open a notebook (.ipynb) first", "warn");
+    const path = v ? TabEditor.of(v)?.path : null;
+    const nb = path ? getDoc(path)?.notebook : null;
+    if (!v || !nb) {
+      notify("Open a notebook (.ipynb, or a note with jupyter: in its frontmatter) first", "warn");
       return;
     }
-    fn(v, i);
+    fn(v, currentCell(v));
   };
 }
 
-const kind = (k: CellKind) => inNotebook((v, i) => setKind(v, i, k));
+/** Commands that change a notebook's cells: a paired note's cells are its code blocks. */
+function cellEdit(fn: (v: EditorView, cell: number) => unknown) {
+  return inNotebook((v, i) => {
+    if (getDoc(TabEditor.of(v)?.path ?? "")?.notebook?.paired) {
+      notify("In a note, the cells are its ```python blocks: edit the text to change them", "warn");
+      return;
+    }
+    if (i >= 0) fn(v, i);
+  });
+}
+
+const kind = (k: CellKind) => cellEdit((v, i) => setKind(v, i, k));
 
 const report = (e: unknown) => notify(`Kernel: ${(e as Error)?.message ?? e}`, "error");
 
@@ -54,25 +67,47 @@ async function run(view: EditorView, what: RunWhat, cell?: number) {
   if (!(await doc.save())) return;
   const cells = view.state.field(cellsField);
   const at = cell ?? currentCell(view);
-  const keys = cells
-    .filter((c, i) => c.kind === "code" && (what === "all" || (what === "above" ? i < at : what === "below" ? i >= at : i === at)))
-    .map((c) => c.key)
-    .filter((k): k is string => !!k);
+  const chosen = cells.map((c, i) => ({ c, i })).filter(({ c, i }) => c.kind === "code" && (what === "all" || (what === "above" ? i < at : what === "below" ? i >= at : i === at)));
+  const keys = chosen.map(({ c }) => c.key).filter((k): k is string => !!k);
+  // A paired note's cells are its code blocks: they go by place (the core matches them to the
+  // sidecar's cells).
+  const blocks = chosen.map(({ i }) => i);
+  const paired = !!doc.notebook.paired;
   if (what === "cell-next") {
     if (at === cells.length - 1) insertCell(view, at, "code", "below");
     else stepCell(view, 1);
   }
-  if (!keys.length) {
+  if (!(paired ? blocks.length : keys.length)) {
     if (what === "cell" || what === "cell-next") notify("Put the cursor in a code cell to run it", "warn");
     return;
   }
-  try {
-    await api.kernelRun(path, keys);
-  } catch (e) {
-    if (e instanceof RpcError && (e.code === "no_kernel" || e.code === "kernel_missing")) {
-      if (e.code === "kernel_missing") notify(e.message, "warn", 0);
-      if (await chooseKernel(path, e.code === "kernel_missing" ? "Run with another kernel" : undefined)) await api.kernelRun(path, keys).catch(report);
-    } else report(e);
+  let opts: Parameters<typeof api.kernelRun>[2] = paired ? { blocks } : {};
+  // Ask what needs asking (the kernel; a notebook in the sidecar's place), then run.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const r = await api.kernelRun(path, keys, opts);
+      if (paired && r.notebook) {
+        // The sidecar's cells now stand for the note's blocks.
+        doc.notebook.update(r.notebook);
+        view.dispatch({ effects: [setCells.of(cellsAtLines(view.state.doc, r.notebook.cells)), refreshOutputs.of(null)] });
+      }
+      return;
+    } catch (e) {
+      if (!(e instanceof RpcError)) return report(e);
+      if (e.code === "no_kernel" || e.code === "kernel_missing") {
+        if (e.code === "kernel_missing") notify(e.message, "warn", 0);
+        if (!(await chooseKernel(path, e.code === "kernel_missing" ? "Run with another kernel" : undefined))) return;
+        if (paired) await doc.reload().catch(() => {});
+      } else if (e.code === "sidecar_exists") {
+        const ok = await confirmModal(`${e.message} Move it to the trash and keep this note's outputs there instead?`, "Replace it");
+        if (!ok) return;
+        opts = { ...opts, on_existing: "replace" };
+      } else if (e.code === "sidecar_changed") {
+        const ok = await confirmModal(`${e.message} Keep that version as a separate notebook (“… (edited).ipynb”) and go on?`, "Keep a copy and go on");
+        if (!ok) return;
+        opts = { ...opts, on_changed: "copy" };
+      } else return report(e);
+    }
   }
 }
 
@@ -104,7 +139,26 @@ const actions = {
     const p = pathOf(v);
     if (p) void chooseKernel(p).catch(report);
   },
+  openNote(note: string) {
+    host.open(note, { mode: "current" });
+  },
+  unpair(v: EditorView) {
+    const p = pathOf(v);
+    if (p) void unpair(p);
+  },
 };
+
+/** Make a sidecar a notebook of its own (or, from a paired note, its sidecar). */
+async function unpair(path: string) {
+  const side = path.endsWith(".ipynb") ? path : getDoc(path)?.notebook?.paired;
+  if (!side) return notify("This note has no outputs notebook", "warn");
+  try {
+    await api.notebookUnpair(side);
+    notify(`${side.split("/").pop()} is a notebook of its own now`);
+  } catch (e) {
+    report(e);
+  }
+}
 
 /** A command that runs on the active notebook's editor. */
 const onNotebook = (fn: (v: EditorView) => unknown) => inNotebook((v) => fn(v));
@@ -135,7 +189,17 @@ export const notebookPlugin: PluginSpec = {
   ],
   activate(ctx) {
     setNotebookActions(actions);
-    ctx.onDisable(() => setNotebookActions(null));
+    // `jupyter:` left a note that had outputs beside it: keep them as a notebook, or not.
+    setUnpairedHook((note, side) => {
+      void (async () => {
+        const keep = await confirmModal(`${note.split("/").pop()} no longer runs as a notebook. Keep ${side.split("/").pop()} as a notebook of its own? (No moves it to the trash.)`, "Keep it");
+        await (keep ? api.notebookUnpair(side) : api.trash(side)).catch(report);
+      })();
+    });
+    ctx.onDisable(() => {
+      setNotebookActions(null);
+      setUnpairedHook(null);
+    });
     ctx.registerCommand(
       { id: "notebook:run-cell", title: "Notebook: run the cell", run: onNotebook((v) => run(v, "cell")) },
       { id: "notebook:run-cell-next", title: "Notebook: run the cell and go to the next", run: onNotebook((v) => run(v, "cell-next")) },
@@ -156,20 +220,30 @@ export const notebookPlugin: PluginSpec = {
       { id: "notebook:shutdown-kernel", title: "Notebook: shut the kernel down", run: onNotebook((v) => pathOf(v) && void api.kernelShutdown(pathOf(v)!).catch(report)) },
       { id: "notebook:clear-outputs", title: "Notebook: clear all outputs", run: onNotebook((v) => actions.clear(v)) },
       { id: "notebook:choose-kernel", title: "Notebook: choose the kernel", run: onNotebook((v) => actions.chooseKernel(v)) },
+      {
+        id: "notebook:unpair",
+        title: "Notebook: make the outputs a notebook of its own",
+        run: () => {
+          const v = currentView();
+          const p = v ? pathOf(v) : null;
+          if (!p) return notify("Open a paired note or its outputs notebook first", "warn");
+          void unpair(p);
+        },
+      },
     );
     ctx.registerCommand(
       {
         id: "notebook:split-cell",
         title: "Notebook: split the cell at the cursor",
-        run: inNotebook((v) => splitCell(v) || notify("Put the cursor on the line the new cell should start with", "warn")),
+        run: cellEdit((v) => splitCell(v) || notify("Put the cursor on the line the new cell should start with", "warn")),
       },
       {
         id: "notebook:merge-cell",
         title: "Notebook: merge the cell with the one above",
-        run: inNotebook((v, i) => mergeUp(v, i) || notify("This is the first cell", "warn")),
+        run: cellEdit((v, i) => mergeUp(v, i) || notify("This is the first cell", "warn")),
       },
       { id: "notebook:insert-code-below", title: "Notebook: insert a code cell below", run: inNotebook((v, i) => insertCell(v, i, "code", "below")) },
-      { id: "notebook:insert-markdown-below", title: "Notebook: insert a Markdown cell below", run: inNotebook((v, i) => insertCell(v, i, "markdown", "below")) },
+      { id: "notebook:insert-markdown-below", title: "Notebook: insert a Markdown cell below", run: cellEdit((v, i) => insertCell(v, i, "markdown", "below")) },
       { id: "notebook:to-code", title: "Notebook: make the cell a code cell", run: kind("code") },
       { id: "notebook:to-markdown", title: "Notebook: make the cell a Markdown cell", run: kind("markdown") },
       { id: "notebook:to-raw", title: "Notebook: make the cell a raw cell", run: kind("raw") },

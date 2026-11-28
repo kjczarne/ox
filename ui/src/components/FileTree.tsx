@@ -8,6 +8,7 @@ import { endPaneDrag, setDraggingPath } from "../dnd";
 import type { FileInfo } from "../types";
 import { basename, currentPath, dirname, focusActive, joinPath, moveInteractive, newFolder, newNoteIn, onReveal, openPath, renameInteractive, renamePath, stem, trashPath } from "../actions";
 import { Highlighted } from "./modals";
+import { api } from "../api";
 
 interface Row {
   path: string;
@@ -16,6 +17,8 @@ interface Row {
   folder: boolean;
   kind?: FileInfo["kind"];
   idx?: number[];
+  /** A sidecar: the note whose outputs it holds. */
+  pairedWith?: string | null;
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -40,7 +43,9 @@ export function FileTree() {
     for (const f of files()) get(dirname(f.path)).files.push(f);
     for (const c of children.values()) {
       c.folders.sort((a, b) => collator.compare(basename(a), basename(b)));
-      c.files.sort((a, b) => collator.compare(basename(a.path), basename(b.path)));
+      // A sidecar right after its note.
+      const key = (f: FileInfo) => basename(f.paired_with ?? f.path);
+      c.files.sort((a, b) => collator.compare(key(a), key(b)) || Number(!!a.paired_with) - Number(!!b.paired_with));
     }
     return children;
   });
@@ -61,7 +66,7 @@ export function FileTree() {
         out.push({ path: f, name: basename(f), depth, folder: true });
         if (open.has(f)) walk(f, depth + 1);
       }
-      for (const f of c.files) out.push({ path: f.path, name: f.kind === "markdown" ? stem(f.path) : basename(f.path), depth, folder: false, kind: f.kind });
+      for (const f of c.files) out.push({ path: f.path, name: f.kind === "markdown" ? stem(f.path) : basename(f.path), depth, folder: false, kind: f.kind, pairedWith: f.paired_with });
     };
     walk("", 0);
     return out;
@@ -94,8 +99,10 @@ export function FileTree() {
 
   const activate = (r: Row, mode: "current" | "tab" | "split-right" = "current") => {
     if (r.folder) toggle(r.path);
-    else void openPath(r.path, { mode });
+    // A sidecar opens its note: that is where its outputs are made and shown.
+    else void openPath(r.pairedWith ?? r.path, { mode });
   };
+  const pairedWith = (path: string) => files().find((f) => f.path === path)?.paired_with ?? null;
 
   const folderOf = (r: Row | undefined) => (!r ? "" : r.folder ? r.path : dirname(r.path));
 
@@ -258,8 +265,9 @@ export function FileTree() {
         {(r) => (
           <div
             class="tree-row"
-            classList={{ folder: r.folder, cursor: cursor() === r.path, current: currentPath() === r.path, drop: dropTarget() === r.path, [`kind-${r.kind}`]: !!r.kind }}
+            classList={{ folder: r.folder, cursor: cursor() === r.path, current: currentPath() === r.path, drop: dropTarget() === r.path, [`kind-${r.kind}`]: !!r.kind, sidecar: !!r.pairedWith }}
             style={{ "padding-left": `${8 + r.depth * 14}px` }}
+            title={r.pairedWith ? `The outputs of ${basename(r.pairedWith)}, kept by Ox. Click to open the note.` : undefined}
             draggable={true}
             onDragStart={(e) => {
               e.dataTransfer?.setData("text/x-ox-path", r.path);
@@ -290,7 +298,7 @@ export function FileTree() {
               setMenu({ x: e.clientX, y: e.clientY, path: r.path, folder: r.folder });
             }}
           >
-            <span class="tree-icon">{r.folder ? (expanded().has(r.path) ? "▾" : "▸") : ""}</span>
+            <span class="tree-icon" classList={{ "tree-sidecar-icon": !!r.pairedWith }}>{r.folder ? (expanded().has(r.path) ? "▾" : "▸") : r.pairedWith ? "↳" : ""}</span>
             <span class="tree-name">
               <Highlighted text={r.name} indices={r.idx} />
             </span>
@@ -303,7 +311,25 @@ export function FileTree() {
       <Show when={menu()}>
         {(m) => (
           <div class="context-menu" style={{ left: `${m().x}px`, top: `${m().y}px` }} onMouseDown={(e) => e.stopPropagation()}>
-            <Show when={!m().folder}>
+            <Show when={pairedWith(m().path)}>
+              {(note) => (
+                <>
+                  <button onClick={menuAction(() => openPath(note(), { mode: "current" }))}>Open {stem(note())}</button>
+                  <button onClick={menuAction(() => openPath(m().path, { mode: "tab" }))}>Show the notebook (read-only)</button>
+                  <button
+                    onClick={menuAction(() =>
+                      api
+                        .notebookUnpair(m().path)
+                        .then(() => notify(`${basename(m().path)} is a notebook of its own now`))
+                        .catch((e) => notify(String(e?.message ?? e), "error")),
+                    )}
+                  >
+                    Make it a notebook of its own
+                  </button>
+                </>
+              )}
+            </Show>
+            <Show when={!m().folder && !pairedWith(m().path)}>
               <button onClick={menuAction(() => openPath(m().path, { mode: "tab" }))}>Open in new tab</button>
               <button onClick={menuAction(() => openPath(m().path, { mode: "split-right" }))}>Open in split</button>
             </Show>

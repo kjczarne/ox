@@ -456,7 +456,7 @@ export function promptModal(opts: { title: string; value: string; placeholder?: 
   });
 }
 
-export function confirmModal(message: string): Promise<boolean> {
+export function confirmModal(message: string, yesLabel = "Yes"): Promise<boolean> {
   return new Promise((resolve) => {
     openModal(() => {
       let yes!: HTMLButtonElement;
@@ -477,7 +477,7 @@ export function confirmModal(message: string): Promise<boolean> {
           <div class="prompt-title">{message}</div>
           <div class="prompt-buttons">
             <button ref={yes} class="btn primary" onClick={() => done(true)}>
-              Yes <kbd>y</kbd>
+              {yesLabel} <kbd>y</kbd>
             </button>
             <button class="btn" onClick={() => done(false)}>
               No <kbd>n</kbd>

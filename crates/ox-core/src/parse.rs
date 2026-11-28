@@ -77,6 +77,9 @@ pub struct ParsedNote {
     /// Every inline `#tag` with where it is: (line, byte column of `#`, tag).
     #[serde(skip)]
     pub tag_spans: Vec<(u32, u32, String)>,
+    /// A notebook that holds a note's outputs (a sidecar): the note's file name beside it.
+    #[serde(skip)]
+    pub paired: Option<String>,
 }
 
 static INLINE_FIELD_LINE: LazyLock<regex::Regex> = LazyLock::new(|| {

@@ -116,6 +116,11 @@ impl FileEntry {
         link_name(&self.path)
     }
 
+    /// A sidecar: a notebook holding a note's outputs.
+    pub fn is_sidecar(&self) -> bool {
+        self.note.as_ref().is_some_and(|n| n.paired.is_some())
+    }
+
     /// The same entry at another path.
     pub fn moved_to(self, path: String) -> Self {
         Self::with_note(path, self.size, self.mtime_ms, self.hash, self.note)
@@ -159,12 +164,19 @@ pub fn parse_file(path: &str, text: &str) -> Option<ParsedNote> {
     match FileKind::from_path(path) {
         FileKind::Markdown => Some(parse::parse_markdown(text)),
         FileKind::Html => Some(parse::parse_html(text)),
-        // A notebook that cannot be read is still listed, without links or headings.
-        FileKind::Notebook => Some(
-            crate::notebook::Notebook::parse(text)
-                .map(|nb| parse::parse_markdown(&nb.view().text))
-                .unwrap_or_default(),
-        ),
+        // A notebook that cannot be read is still listed, without links or headings. A sidecar
+        // (a note's outputs) repeats its note's text, so its links, tags and tasks are the note's
+        // and not counted twice.
+        FileKind::Notebook => Some(match crate::notebook::Notebook::parse(text) {
+            Ok(nb) => match nb.paired_to() {
+                Some(note) => ParsedNote {
+                    paired: Some(note),
+                    ..Default::default()
+                },
+                None => parse::parse_markdown(&nb.view().text),
+            },
+            Err(_) => ParsedNote::default(),
+        }),
         _ => None,
     }
 }

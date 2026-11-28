@@ -163,7 +163,15 @@ export const api = {
   /** Record the notebook's kernel (`metadata.kernelspec`). */
   kernelSelect: (path: string, name: string): Promise<unknown> => call("kernel.select", { path, name }),
   /** Run code cells (by key, as saved) in the notebook's kernel, starting it if needed. */
-  kernelRun: (path: string, keys: string[]): Promise<{ queued: string[]; kernel: string }> => call("kernel.run", { path, keys }),
+  kernelRun: (
+    path: string,
+    keys: string[],
+    opts: { blocks?: number[]; on_existing?: "replace"; on_changed?: "copy" | "overwrite" } = {},
+  ): Promise<{ queued: string[]; kernel: string; notebook?: NotebookPayload }> => call("kernel.run", { path, keys, ...opts }),
+  /** Bring a paired note's sidecar up to date (when Ox wrote it). */
+  notebookSync: (path: string): Promise<{ synced: boolean }> => call("notebook.sync", { path }),
+  /** Make a sidecar a notebook of its own. */
+  notebookUnpair: (path: string): Promise<WriteResult> => call("notebook.unpair", { path }),
   kernelStatus: (path: string): Promise<{ state: string; kernel?: string; queued?: string[]; running?: string | null }> => call("kernel.status", { path }),
   kernelInterrupt: (path: string): Promise<{ ok: boolean }> => call("kernel.interrupt", { path }),
   kernelRestart: (path: string): Promise<{ ok: boolean }> => call("kernel.restart", { path }),

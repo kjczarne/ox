@@ -7,6 +7,8 @@ A Jupyter notebook (`.ipynb`) is a note in Ox, as a Markdown note is:
 - you edit it in the editor, with Vim, completion and everything else, and Ox saves it back as a notebook that Jupyter, VS Code and Colab open as before;
 - you run its code cells in a Jupyter kernel, and their outputs show under them and are saved in the notebook.
 
+A Markdown note can run too, keeping its text plain: see [Notes that run](#notes-that-run).
+
 ## How a notebook looks
 
 A notebook opens as one document. Markdown cells are text, code cells are code blocks in the notebook's language, and a dashed line with the cell's kind separates the cells (a code cell's line shows its run number, `Code [3]`). Under a code cell go its outputs:
@@ -76,6 +78,36 @@ While cells run, each one's line shows queued, running, and then how long it too
 - **Clear outputs** (`notebook:clear-outputs`) removes every cell's outputs and run numbers.
 
 A kernel starts when you first run a cell and stops when the notebook's last tab closes (`notebook:shutdown-kernel` stops it sooner), or when Ox quits. It runs in the notebook's folder, so relative paths (`pd.read_csv("data.csv")`) find files next to it. Code cannot ask for input (`input()` fails), as in a notebook run without a browser.
+
+## Notes that run
+
+A Markdown note with `jupyter:` in its frontmatter runs as a notebook, and stays an ordinary Markdown file that any editor, Obsidian and Git read as before. Its outputs go in a notebook beside it, kept by Ox: `Report.md` gets `Report.ipynb`.
+
+````markdown
+---
+jupyter: reports
+---
+# Growth report
+
+```python
+import pandas as pd
+df = pd.read_csv("growth.csv")
+df
+```
+````
+
+- **Cells** are the note's code blocks in the kernel's language: ` ```python `, ` ```py ` or Quarto's ` ```{python} `. Blocks in other languages (`bash`, `json`…) and everything else stay text. Each block gets the bar a notebook's code cell has (▶, its run number, how long it took), and its outputs under it; Ctrl+Enter, Shift+Enter, **Run all** and the other commands work as in a notebook.
+- **The kernel** is the one `jupyter:` names (`jupyter: python3`, as in Quarto; Jupytext's `jupyter:` with a `kernelspec` works too). Choosing another in the bar writes it there.
+- **Outputs** are in the notebook beside the note, never in the note. When you edit a block's code, its outputs stay and show *code changed*, dimmed, until the block runs again.
+- **The outputs notebook** (the sidecar) is the whole note as a notebook: the frontmatter as a raw cell, the text as Markdown cells, the blocks with their outputs. Jupyter, VS Code and GitHub open it, and `quarto render Report.ipynb` makes a report from it without running anything. Ox brings it up to date with the note when cells run and when the note's last tab closes.
+
+The sidecar is the note's, so Ox keeps it out of the way:
+
+- In the file tree it is greyed out, under its note; clicking it opens the note. Its right-click menu shows the notebook itself (read-only) or makes it a notebook of its own.
+- It is not in the switcher, search, backlinks, tags or task queries: its text is the note's. Search finds text in its outputs and shows the hit at the note's block, marked **output**.
+- It moves when the note is renamed or moved, and goes to the trash with it.
+
+Ox does not overwrite what it did not write: if `Report.ipynb` is already a notebook of its own, Ox asks before moving it to the trash to make room; if the sidecar was edited outside Ox, Ox offers to keep that version as `Report (edited).ipynb` first. Taking `jupyter:` out of the note asks whether to keep the sidecar as a notebook of its own or move it to the trash; `notebook:unpair` does the first at any time.
 
 ## Links and search
 

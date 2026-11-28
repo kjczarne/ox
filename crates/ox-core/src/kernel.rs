@@ -116,6 +116,12 @@ pub fn list_kernels(extra: &[PathBuf]) -> Vec<KernelInfo> {
     out
 }
 
+/// The installed kernel named `name`, looking where the vault's settings say too.
+pub fn find_kernel(v: &Vault, name: &str) -> Option<KernelInfo> {
+    let extra = extra_dirs(&v.config(), v.root());
+    list_kernels(&extra).into_iter().find(|k| k.name == name)
+}
+
 /// `[plugins.notebook] kernel_dirs`: more folders to look for kernels in.
 pub fn extra_dirs(cfg: &crate::config::Config, root: &Path) -> Vec<PathBuf> {
     let Some(v) = cfg
@@ -285,7 +291,10 @@ struct SessionState {
 
 struct Session {
     id: u64,
+    /// The notebook, or the paired note, the editor shows.
     path: Mutex<String>,
+    /// Where outputs are written for a paired note: its sidecar.
+    target: Mutex<Option<String>>,
     kernel: KernelInfo,
     tx: mpsc::UnboundedSender<Cmd>,
     state: Mutex<SessionState>,
@@ -341,8 +350,14 @@ impl Kernels {
     }
 
     /// Run `cells` (key, code) in the notebook's kernel, starting it (or replacing a kernel of
-    /// another kind) first.
-    pub fn run(&self, path: &str, kernel: &KernelInfo, cells: Vec<(String, String)>) -> Value {
+    /// another kind) first. For a paired note, `target` is its sidecar, where outputs go.
+    pub fn run(
+        &self,
+        path: &str,
+        target: Option<&str>,
+        kernel: &KernelInfo,
+        cells: Vec<(String, String)>,
+    ) -> Value {
         let s = {
             let mut map = self.sessions.lock();
             match map.get(path) {
@@ -357,6 +372,7 @@ impl Kernels {
                 }
             }
         };
+        *s.target.lock() = target.map(str::to_string);
         let keys: Vec<String> = cells.iter().map(|(k, _)| k.clone()).collect();
         s.state.lock().queued.extend(keys.iter().cloned());
         let _ = s.tx.send(Cmd::Run(cells));
@@ -368,6 +384,7 @@ impl Kernels {
         let s = Arc::new(Session {
             id: self.next.fetch_add(1, Ordering::Relaxed),
             path: Mutex::new(path.to_string()),
+            target: Mutex::new(None),
             kernel,
             tx,
             state: Mutex::new(SessionState {
@@ -438,6 +455,7 @@ impl Kernels {
         };
         let _ = old.tx.send(Cmd::Shutdown);
         let s = self.start(path, old.kernel.clone());
+        *s.target.lock() = old.target.lock().clone();
         map.insert(path.to_string(), s);
         true
     }
@@ -448,6 +466,11 @@ impl Kernels {
         for (from, to) in moves {
             if let Some(s) = map.remove(from) {
                 *s.path.lock() = to.clone();
+                let mut t = s.target.lock();
+                if t.is_some() {
+                    *t = Some(crate::notebook::sidecar_path(to));
+                }
+                drop(t);
                 map.insert(to.clone(), s);
             }
         }
@@ -543,6 +566,8 @@ type Finished = HashMap<String, (Vec<Out>, Option<i64>)>;
 /// One cell being run.
 struct Run {
     key: String,
+    /// Its code (a paired note's sidecar records which code made the outputs).
+    code: String,
     outputs: Vec<Out>,
     count: Option<i64>,
     started: Option<Instant>,
@@ -726,11 +751,11 @@ async fn drive(
             cmd = rx.recv() => match cmd {
                 Some(Cmd::Run(cells)) => {
                     for (key, code) in cells {
-                        let msg: JupyterMessage = ExecuteRequest::new(code).into();
+                        let msg: JupyterMessage = ExecuteRequest::new(code.clone()).into();
                         let id = msg.header.msg_id.clone();
                         shell.send(msg).await.map_err(|e| err("send", e))?;
                         emit(json!({ "kind": "cell", "key": key, "state": "queued" }));
-                        runs.insert(id, Run { key, outputs: vec![], count: None, started: None, reply: None,
+                        runs.insert(id, Run { key, code, outputs: vec![], count: None, started: None, reply: None,
                                               idle: false, clear_wait: false, dirty: false });
                     }
                 }
@@ -780,7 +805,7 @@ async fn drive(
                     {
                         *o = Out::Data(j);
                         let (outs, count) = (outs.clone(), *count);
-                        persist(sess, vault, &key, &outs, count);
+                        persist(sess, vault, &key, &outs, count, None);
                         emit(json!({ "kind": "cell", "key": key, "state": "done", "execution_count": count,
                                      "outputs": outs.iter().map(Out::to_value).collect::<Vec<_>>() }));
                     }
@@ -874,23 +899,52 @@ fn finish(
         emit(json!({ "kind": "cell", "key": run.key, "state": "aborted" }));
         return;
     }
-    persist(sess, vault, &run.key, &run.outputs, run.count);
+    persist(
+        sess,
+        vault,
+        &run.key,
+        &run.outputs,
+        run.count,
+        Some(&run.code),
+    );
     let failed = matches!(run.reply, Some(ReplyStatus::Error))
         || run.outputs.iter().any(|o| matches!(o, Out::Data(j) if j.get("output_type").and_then(J::as_str) == Some("error")));
     emit(json!({
         "kind": "cell", "key": run.key, "state": if failed { "error" } else { "done" },
         "execution_count": run.count,
         "ms": run.started.map(|t| t.elapsed().as_millis() as u64),
+        "ran": crate::notebook::fnv(&run.code),
         "outputs": run.outputs.iter().map(Out::to_value).collect::<Vec<_>>(),
     }));
     finished.insert(run.key, (run.outputs, run.count));
 }
 
-fn persist(sess: &Session, vault: &Weak<Vault>, key: &str, outputs: &[Out], count: Option<i64>) {
+fn persist(
+    sess: &Session,
+    vault: &Weak<Vault>,
+    key: &str,
+    outputs: &[Out],
+    count: Option<i64>,
+    code: Option<&str>,
+) {
     let Some(v) = vault.upgrade() else { return };
     let path = sess.path.lock().clone();
+    let target = sess.target.lock().clone();
     let outs: Vec<J> = outputs.iter().map(Out::to_j).collect();
-    if let Err(e) = v.update_notebook(&path, |nb: &mut Notebook| nb.set_outputs(key, outs, count)) {
+    let paired = target.is_some();
+    let file = target.unwrap_or_else(|| path.clone());
+    let result = v.update_notebook(&file, |nb: &mut Notebook| {
+        let changed = nb.set_outputs(key, outs, count);
+        // A sidecar records which code made the outputs, and that Ox wrote it.
+        if paired {
+            if let Some(code) = code {
+                nb.set_ran(key, code);
+            }
+            nb.seal();
+        }
+        changed || paired
+    });
+    if let Err(e) = result {
         v.kernels.emit(
             &path,
             json!({ "kind": "status", "state": "idle", "kernel": sess.kernel.display_name,
@@ -1184,6 +1238,176 @@ mod tests {
                 .is_none(),
             "its files are gone"
         );
+    }
+
+    #[test]
+    fn a_paired_note_runs_with_its_outputs_beside_it() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("vault");
+        let jupyter = d.path().join("jupyter");
+        fake_kernelspec(&jupyter);
+        std::fs::create_dir_all(root.join(".ox")).unwrap();
+        std::fs::write(
+            root.join(".ox/config.toml"),
+            format!(
+                "[plugins.notebook]\nkernel_dirs = [{:?}]\n",
+                jupyter.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let note = "---\njupyter: fake\n---\n# Report\n\nSee [[Data]].\n\n```python\nhi\n```\n\n```python\nfig\n```\n";
+        std::fs::write(root.join("Report.md"), note).unwrap();
+        std::fs::write(root.join("Data.md"), "# Data\n").unwrap();
+        let v = Vault::open(&root).unwrap();
+        let call = |m: &str, p: Value| crate::rpc::dispatch(&v, m, p);
+        let side = || {
+            Notebook::parse(&std::fs::read_to_string(root.join("Report.ipynb")).unwrap()).unwrap()
+        };
+        let wait = |what: &str, f: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(30);
+            while !f() {
+                assert!(Instant::now() < end, "timed out: {what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        // Before the first run: the blocks, no sidecar.
+        let r = call("note.read", json!({ "path": "Report.md" })).unwrap();
+        assert_eq!(r["notebook"]["paired"], "Report.ipynb");
+        assert_eq!(r["notebook"]["sidecar"], "none");
+        assert_eq!(r["notebook"]["kernel"]["display_name"], "Fake kernel");
+        assert_eq!(r["notebook"]["cells"].as_array().unwrap().len(), 2);
+        // Running makes the sidecar and fills it.
+        let out = call(
+            "kernel.run",
+            json!({ "path": "Report.md", "blocks": [0, 1] }),
+        )
+        .unwrap();
+        assert_eq!(out["notebook"]["sidecar"], "ours");
+        wait("outputs in the sidecar", &|| {
+            root.join("Report.ipynb").exists()
+                && side().code_keys().iter().all(|k| {
+                    side().cells().iter().any(|c| {
+                        c.get("id").and_then(J::as_str) == Some(k)
+                            && c.get("execution_count").and_then(J::as_i64).is_some()
+                    })
+                })
+        });
+        let nb = side();
+        assert_eq!(nb.paired_to().as_deref(), Some("Report.md"));
+        assert!(!nb.tampered(), "sealed after the outputs came in");
+        let p =
+            call("note.read", json!({ "path": "Report.md" })).unwrap()["notebook"]["cells"].clone();
+        assert_eq!(p[0]["outputs"][0]["text"], json!(["hi"]));
+        assert_eq!(p[0]["stale"], false);
+        // The sidecar is the note's: not in the switcher or search, not a second backlink.
+        {
+            let idx = v.index();
+            assert!(idx.get("Report.ipynb").unwrap().is_sidecar());
+        }
+        let files = call("vault.files", json!({})).unwrap();
+        let entry = files["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == "Report.ipynb")
+            .unwrap()
+            .clone();
+        assert_eq!(entry["paired_with"], "Report.md");
+        let sw = call("switcher.query", json!({ "q": "report" }))
+            .unwrap()
+            .to_string();
+        assert!(!sw.contains("Report.ipynb"), "{sw}");
+        let bl = crate::graph::backlinks(v.root(), &v.index(), &v.link_graph(), "Data.md");
+        assert_eq!(
+            bl.iter().map(|m| m.path.as_str()).collect::<Vec<_>>(),
+            ["Report.md"]
+        );
+        let s = v.search("Figure()", 10);
+        assert_eq!(s.hits.len(), 1);
+        assert_eq!(s.hits[0].path, "Report.md");
+        assert!(s.hits[0].matches[0].output);
+        assert_eq!(
+            s.hits[0].matches[0].line, 13,
+            "at the block's closing fence"
+        );
+        // Edited code: its output is from other code now.
+        let r = v.read("Report.md").unwrap();
+        v.write(
+            "Report.md",
+            &r.content.replace("\nhi\n", "\nhey\n"),
+            Some(&r.hash),
+            false,
+        )
+        .unwrap();
+        let p =
+            call("note.read", json!({ "path": "Report.md" })).unwrap()["notebook"]["cells"].clone();
+        assert_eq!(
+            (p[0]["stale"].as_bool(), p[0]["outputs"][0]["text"].clone()),
+            (Some(true), json!(["hi"]))
+        );
+        // The sidecar moves with its note.
+        v.rename("Report.md", "Final.md").unwrap();
+        assert!(!root.join("Report.ipynb").exists() && root.join("Final.ipynb").exists());
+        let fin =
+            Notebook::parse(&std::fs::read_to_string(root.join("Final.ipynb")).unwrap()).unwrap();
+        assert_eq!(fin.paired_to().as_deref(), Some("Final.md"));
+        assert_eq!(
+            call("note.read", json!({ "path": "Final.md" })).unwrap()["notebook"]["sidecar"],
+            "ours"
+        );
+        // Changed outside Ox: asked first, then kept as a copy.
+        let mut outside = fin.clone();
+        let k = outside.code_keys()[1].clone();
+        outside.set_outputs(&k, vec![], None);
+        std::fs::write(root.join("Final.ipynb"), outside.to_json()).unwrap();
+        let e = call("kernel.run", json!({ "path": "Final.md", "blocks": [0] })).unwrap_err();
+        assert_eq!(e.code, "sidecar_changed");
+        call(
+            "kernel.run",
+            json!({ "path": "Final.md", "blocks": [0], "on_changed": "copy" }),
+        )
+        .unwrap();
+        let copy =
+            Notebook::parse(&std::fs::read_to_string(root.join("Final (edited).ipynb")).unwrap())
+                .unwrap();
+        assert_eq!(copy.paired_to(), None, "the copy is a notebook of its own");
+        // A notebook of the same name that is not the note's is never overwritten unasked.
+        std::fs::write(
+            root.join("Other.md"),
+            "---\njupyter: fake\n---\n```python\nx\n```\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("Other.ipynb"),
+            Notebook::from_markdown("# Mine", "python").to_json(),
+        )
+        .unwrap();
+        v.handle_fs_events([root.join("Other.md"), root.join("Other.ipynb")]);
+        assert_eq!(
+            call("note.read", json!({ "path": "Other.md" })).unwrap()["notebook"]["sidecar"],
+            "other"
+        );
+        assert_eq!(
+            call("kernel.run", json!({ "path": "Other.md", "blocks": [0] }))
+                .unwrap_err()
+                .code,
+            "sidecar_exists"
+        );
+        call(
+            "kernel.run",
+            json!({ "path": "Other.md", "blocks": [0], "on_existing": "replace" }),
+        )
+        .unwrap();
+        assert!(root.join(".trash/Other.ipynb").exists());
+        // Unpairing; trashing a note takes its sidecar.
+        call("notebook.unpair", json!({ "path": "Other.ipynb" })).unwrap();
+        assert!(!v.index().get("Other.ipynb").unwrap().is_sidecar());
+        wait("Final's run", &|| {
+            v.kernels.status("Final.md")["state"] == "idle"
+        });
+        v.trash("Final.md").unwrap();
+        assert!(!root.join("Final.ipynb").exists() && root.join(".trash/Final.ipynb").exists());
+        v.kernels.shutdown_all_and_wait(Duration::from_secs(5));
     }
 
     /// With a real Jupyter kernel: `OX_TEST_KERNEL_DIR` (a Jupyter data folder) and

@@ -2,12 +2,16 @@
 // blocks; see crates/ox-core/src/notebook.rs) and its cell map (editor/cells.ts). Dividers
 // between cells show each cell's kind and a menu; under each code cell go its saved outputs.
 
-import { Prec, RangeSetBuilder, StateField, type EditorState, type Extension } from "@codemirror/state";
+import { EditorState, Prec, RangeSetBuilder, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, keymap, showPanel, WidgetType, type DecorationSet, type Panel } from "@codemirror/view";
 import { renderOutputs } from "../render/outputs";
 import { config } from "../state";
 import type { CellKind, CellSpan } from "../types";
-import { cellEnd, cellHistory, cellsField, currentCell, insertCell, KIND_NAMES, mergeUp, refreshOutputs, setCells, setKind, setupFacet, type CellOutputs, type CellRun, type NotebookModel } from "./cells";
+import { Facet } from "@codemirror/state";
+import { cellEnd, cellHistory, cellsField, codeChanged, currentCell, insertCell, KIND_NAMES, mergeUp, refreshOutputs, setCells, setKind, setupFacet, type CellOutputs, type CellRun, type NotebookModel } from "./cells";
+
+/** A sidecar shown on its own: the note whose outputs it holds (it is read-only). */
+const sidecarOf = Facet.define<string, string | null>({ combine: (v) => v[0] ?? null });
 
 export type RunWhat = "cell" | "cell-next" | "all" | "above" | "below";
 
@@ -20,6 +24,10 @@ export interface NotebookActions {
   restart(view: EditorView): void;
   clear(view: EditorView): void;
   chooseKernel(view: EditorView): void;
+  /** Open a sidecar's note. */
+  openNote(note: string): void;
+  /** Make a sidecar a notebook of its own. */
+  unpair(view: EditorView): void;
 }
 
 let actions: NotebookActions | null = null;
@@ -107,17 +115,22 @@ class DividerWidget extends WidgetType {
     readonly kind: CellKind,
     readonly count: number | null,
     readonly run: CellRun | undefined,
+    /** A paired note's block: no cell menu (its cells are its code blocks). */
+    readonly paired = false,
+    /** Its code changed since its outputs were made. */
+    readonly changed = false,
+    readonly readOnly = false,
   ) {
     super();
   }
   eq(o: DividerWidget) {
-    return o.index === this.index && o.kind === this.kind && o.count === this.count && o.run?.state === this.run?.state && o.run?.ms === this.run?.ms;
+    return o.index === this.index && o.kind === this.kind && o.count === this.count && o.run?.state === this.run?.state && o.run?.ms === this.run?.ms && o.paired === this.paired && o.changed === this.changed && o.readOnly === this.readOnly;
   }
   toDOM(view: EditorView) {
     const el = document.createElement("div");
-    el.className = `nb-divider nb-divider-${this.kind}`;
+    el.className = `nb-divider nb-divider-${this.kind}${this.paired ? " nb-divider-paired" : ""}`;
     el.dataset.cell = String(this.index);
-    if (this.kind === "code") {
+    if (this.kind === "code" && !this.readOnly) {
       const run = document.createElement("button");
       run.type = "button";
       run.className = "nb-run-btn";
@@ -141,6 +154,14 @@ class DividerWidget extends WidgetType {
       st.textContent = runLabel(this.run);
       el.append(st);
     }
+    if (this.changed) {
+      const ch = document.createElement("span");
+      ch.className = "nb-changed";
+      ch.textContent = "code changed";
+      ch.title = "The outputs below are from the code as it was when it last ran";
+      el.append(ch);
+    }
+    if (this.paired || this.readOnly) return el;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "nb-cell-menu";
@@ -166,15 +187,16 @@ class OutputWidget extends WidgetType {
   constructor(
     readonly key: string,
     readonly out: CellOutputs,
+    readonly stale = false,
   ) {
     super();
   }
   eq(o: OutputWidget) {
-    return o.key === this.key && o.out === this.out;
+    return o.key === this.key && o.out === this.out && o.stale === this.stale;
   }
   toDOM() {
     const el = document.createElement("div");
-    el.className = "nb-outputs";
+    el.className = `nb-outputs${this.stale ? " nb-stale" : ""}`;
     el.dataset.key = this.key;
     const lines = Number(config()?.plugins?.notebook?.output_lines) || 40;
     cleanups.set(el, renderOutputs(el, this.out.outputs, { maxLines: lines }));
@@ -191,14 +213,17 @@ class OutputWidget extends WidgetType {
 function build(state: EditorState): DecorationSet {
   const model = state.facet(setupFacet)?.model;
   const cells = state.field(cellsField);
+  const paired = !!model?.paired;
+  const readOnly = !!state.facet(sidecarOf);
   const b = new RangeSetBuilder<Decoration>();
   cells.forEach((c, i) => {
     const out = c.kind === "code" && c.key ? model?.outputs.get(c.key) : undefined;
     const run = c.key ? model?.runs.get(c.key) : undefined;
-    if (i > 0 || c.kind === "code") b.add(c.from, c.from, Decoration.widget({ widget: new DividerWidget(i, c.kind, out?.count ?? null, run), block: true, side: -1 }));
+    const changed = !!model && codeChanged(model, c);
+    if (i > 0 || c.kind === "code") b.add(c.from, c.from, Decoration.widget({ widget: new DividerWidget(i, c.kind, out?.count ?? null, run, paired, changed, readOnly), block: true, side: -1 }));
     if (out?.outputs.length) {
-      const end = cellEnd(state.doc, cells, i);
-      b.add(end, end, Decoration.widget({ widget: new OutputWidget(c.key!, out), block: true, side: 1 }));
+      const end = paired && c.to != null ? c.to : cellEnd(state.doc, cells, i);
+      b.add(end, end, Decoration.widget({ widget: new OutputWidget(c.key!, out, changed), block: true, side: 1 }));
     }
   });
   return b.finish();
@@ -220,6 +245,28 @@ const STATE_NAMES: Record<string, string> = { off: "not running", starting: "sta
 function toolbar(view: EditorView): Panel {
   const dom = document.createElement("div");
   dom.className = "nb-toolbar";
+  const note = view.state.facet(sidecarOf);
+  if (note) {
+    // A sidecar: read-only, its note is where the work is.
+    dom.classList.add("nb-sidecar");
+    const text = document.createElement("span");
+    text.textContent = `The outputs of ${note.split("/").pop()}, kept by Ox. Edit and run the note.`;
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "btn small primary";
+    open.textContent = `Open ${note.split("/").pop()}`;
+    open.onclick = () => actions?.openNote(note);
+    const own = document.createElement("button");
+    own.type = "button";
+    own.className = "btn small";
+    own.textContent = "Make it a notebook of its own";
+    own.title = "Unpair: this notebook stops following the note (notebook:unpair)";
+    own.onclick = () => actions?.unpair(view);
+    const spacer = document.createElement("span");
+    spacer.className = "spacer";
+    dom.append(text, spacer, open, own);
+    return { dom, top: true };
+  }
   const kernel = document.createElement("button");
   kernel.type = "button";
   kernel.className = "nb-kernel";
@@ -247,7 +294,9 @@ function toolbar(view: EditorView): Panel {
   const clear = button("Clear outputs", "Clear every cell's outputs (notebook:clear-outputs)", () => actions?.clear(view));
   const spacer = document.createElement("span");
   spacer.className = "spacer";
-  dom.append(kernel, spacer, runAll, stop, restart, clear);
+  const outputs = document.createElement("span");
+  outputs.className = "nb-sidecar-name";
+  dom.append(kernel, outputs, spacer, runAll, stop, restart, clear);
   const render = () => {
     const m = view.state.facet(setupFacet)?.model;
     if (!m) return;
@@ -257,6 +306,7 @@ function toolbar(view: EditorView): Panel {
     state.textContent = m.kernel || ks.name ? STATE_NAMES[ks.state] ?? ks.state : "";
     stop.disabled = ks.state !== "busy";
     restart.disabled = ks.state === "off" || ks.state === "dead";
+    outputs.textContent = m.paired ? `outputs in ${m.paired.split("/").pop()}` : "";
   };
   render();
   return {
@@ -293,8 +343,9 @@ const runKeys = Prec.highest(
 
 /** The editor side of a notebook: its cell map, dividers and outputs. `cells` is the map of the
  * text the view starts with. */
-export function notebookExtension(model: NotebookModel, cells: CellSpan[]): Extension {
+export function notebookExtension(model: NotebookModel, cells: CellSpan[], sidecarFor?: string | null): Extension {
   return [
+    ...(sidecarFor ? [sidecarOf.of(sidecarFor), EditorState.readOnly.of(true)] : []),
     setupFacet.of({ model, cells }),
     cellsField,
     decorations,

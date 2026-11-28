@@ -97,6 +97,7 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `notebook:shutdown-kernel` | Shut the kernel down | |
 | `notebook:clear-outputs` | Clear all outputs | |
 | `notebook:choose-kernel` | Choose the kernel | |
+| `notebook:unpair` | Make a note's outputs notebook a notebook of its own | |
 | `notebook:split-cell` | Split the cell at the cursor | |
 | `notebook:merge-cell` | Merge the cell with the one above | |
 | `notebook:insert-code-below`, `notebook:insert-markdown-below` | Insert a code or Markdown cell below | |

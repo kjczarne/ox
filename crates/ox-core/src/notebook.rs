@@ -402,6 +402,114 @@ fn new_id(taken: &mut HashSet<String>) -> String {
     }
 }
 
+/// A cell of a Markdown note: the frontmatter (a raw cell), a code block in the notebook's
+/// language, or the Markdown between them. Lines are zero-based and inclusive.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MdCell {
+    pub kind: CellKind,
+    pub start: u32,
+    pub end: u32,
+    /// The cell's text: the YAML block with its `---` lines, the code inside the fences, or the
+    /// Markdown without blank lines around it.
+    pub source: String,
+}
+
+/// Whether a fence's info string (` ```python`, ` ```{python}`, ` ```py title="x"`) names the
+/// kernel's language.
+pub fn runs_in(info: &str, language: &str) -> bool {
+    let word = info
+        .trim()
+        .trim_start_matches('{')
+        .split(|c: char| c.is_whitespace() || c == '}' || c == ',')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    word == language
+        || (language == "python" && matches!(word.as_str(), "py" | "python3" | "ipython"))
+}
+
+/// A Markdown note as cells: code blocks in `language` are code cells (blocks in other
+/// languages, and anything inside them, stay Markdown).
+pub fn md_cells(text: &str, language: &str) -> Vec<MdCell> {
+    let text = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    if let Some((_, _, body, consumed)) = crate::parse::find_frontmatter(&text) {
+        out.push(MdCell {
+            kind: CellKind::Raw,
+            start: 0,
+            end: consumed.saturating_sub(1),
+            source: text[..body].trim_end_matches('\n').to_string(),
+        });
+        i = consumed as usize;
+    }
+    let fence_of = |line: &str| -> Option<(String, String)> {
+        let t = line.trim_start();
+        let ticks: String = t.chars().take_while(|&c| c == '`' || c == '~').collect();
+        (ticks.len() >= 3 && ticks.chars().all(|c| c == ticks.as_bytes()[0] as char))
+            .then(|| (ticks.clone(), t[ticks.len()..].to_string()))
+    };
+    let closes = |line: &str, fence: &str| {
+        let t = line.trim();
+        let f = fence.as_bytes()[0] as char;
+        t.len() >= fence.len() && t.chars().all(|c| c == f)
+    };
+    let mut md_start: Option<usize> = None;
+    let flush = |out: &mut Vec<MdCell>, from: Option<usize>, to: usize| {
+        let Some(from) = from else { return };
+        let chunk = lines[from..to].join("\n");
+        let src = chunk.trim_matches('\n');
+        if src.trim().is_empty() {
+            return;
+        }
+        // The lines the text itself is on, without the blank ones around it.
+        let lead = chunk.len() - chunk.trim_start_matches('\n').len();
+        let trail = chunk.len() - chunk.trim_end_matches('\n').len();
+        out.push(MdCell {
+            kind: CellKind::Markdown,
+            start: (from + lead) as u32,
+            end: (to - 1 - trail) as u32,
+            source: src.to_string(),
+        });
+    };
+    let mut other: Option<String> = None;
+    while i < lines.len() {
+        let line = lines[i];
+        if let Some(f) = &other {
+            if closes(line, f) {
+                other = None;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some((fence, info)) = fence_of(line) {
+            if runs_in(&info, language) {
+                flush(&mut out, md_start.take(), i);
+                let open = i;
+                let mut j = i + 1;
+                while j < lines.len() && !closes(lines[j], &fence) {
+                    j += 1;
+                }
+                let body_end = j.min(lines.len());
+                out.push(MdCell {
+                    kind: CellKind::Code,
+                    start: open as u32,
+                    end: j.min(lines.len() - 1) as u32,
+                    source: lines[open + 1..body_end].join("\n"),
+                });
+                i = j + 1;
+                continue;
+            }
+            other = Some(fence);
+        }
+        md_start.get_or_insert(i);
+        i += 1;
+    }
+    flush(&mut out, md_start, lines.len());
+    out
+}
+
 impl Notebook {
     pub fn parse(raw: &str) -> Result<Notebook, String> {
         let body = raw.trim_start_matches('\u{feff}');
@@ -441,78 +549,12 @@ impl Notebook {
     /// A new notebook from Markdown: frontmatter becomes a raw cell, fenced blocks in
     /// `language` become code cells, and the text between them Markdown cells.
     pub fn from_markdown(text: &str, language: &str) -> Notebook {
-        let text = text.replace("\r\n", "\n");
         let mut nb = Notebook::empty();
         let mut taken = HashSet::new();
-        let mut cells = Vec::new();
-        let mut rest = text.as_str();
-        if let Some((_, _, body, _)) = crate::parse::find_frontmatter(&text) {
-            let fm = text[..body].trim_end_matches('\n');
-            cells.push(nb.new_cell(CellKind::Raw, fm, &mut taken));
-            rest = &text[body..];
-        }
-        let runnable = |info: &str| {
-            let word = info
-                .trim()
-                .trim_start_matches('{')
-                .split(|c: char| c.is_whitespace() || c == '}' || c == ',')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            word == language
-                || (language == "python" && matches!(word.as_str(), "py" | "python3" | "ipython"))
-        };
-        let mut md: Vec<&str> = Vec::new();
-        // (fence, body) of a code cell, or the fence of another language's block in Markdown.
-        let mut code: Option<(String, Vec<&str>)> = None;
-        let mut other: Option<String> = None;
-        let closes = |line: &str, fence: &str| {
-            let t = line.trim();
-            let f = fence.as_bytes()[0] as char;
-            t.len() >= fence.len() && t.chars().all(|c| c == f)
-        };
-        let flush =
-            |md: &mut Vec<&str>, cells: &mut Vec<J>, nb: &Notebook, taken: &mut HashSet<String>| {
-                let s = md.join("\n");
-                let s = s.trim_matches('\n');
-                if !s.trim().is_empty() {
-                    cells.push(nb.new_cell(CellKind::Markdown, s, taken));
-                }
-                md.clear();
-            };
-        for line in rest.split('\n') {
-            if let Some((fence, body)) = &mut code {
-                if closes(line, fence) {
-                    cells.push(nb.new_cell(CellKind::Code, &body.join("\n"), &mut taken));
-                    code = None;
-                } else {
-                    body.push(line);
-                }
-                continue;
-            }
-            if let Some(fence) = &other {
-                if closes(line, fence) {
-                    other = None;
-                }
-                md.push(line);
-                continue;
-            }
-            let t = line.trim_start();
-            let ticks: String = t.chars().take_while(|&c| c == '`' || c == '~').collect();
-            if ticks.len() >= 3 && ticks.chars().all(|c| c == ticks.as_bytes()[0] as char) {
-                if runnable(&t[ticks.len()..]) {
-                    flush(&mut md, &mut cells, &nb, &mut taken);
-                    code = Some((ticks, Vec::new()));
-                    continue;
-                }
-                other = Some(ticks);
-            }
-            md.push(line);
-        }
-        if let Some((_, body)) = code {
-            cells.push(nb.new_cell(CellKind::Code, &body.join("\n"), &mut taken));
-        }
-        flush(&mut md, &mut cells, &nb, &mut taken);
+        let cells: Vec<J> = md_cells(text, language)
+            .iter()
+            .map(|c| nb.new_cell(c.kind, &c.source, &mut taken))
+            .collect();
         nb.root.set("cells", J::Arr(cells));
         nb
     }
@@ -855,6 +897,421 @@ impl Notebook {
         }
         out
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Paired notes: a Markdown note with `jupyter:` in its frontmatter, and its outputs in a
+// notebook beside it (the sidecar), which Ox rebuilds from the note.
+
+/// The kernel a note asks for with `jupyter:` (Quarto's `jupyter: python3`, or Jupytext's
+/// mapping with `kernelspec.name`). `Some("")` for `jupyter:` with no kernel named; None when
+/// the note is not a notebook.
+pub fn paired_kernel(frontmatter: Option<&serde_json::Value>) -> Option<String> {
+    let v = frontmatter?.get("jupyter")?;
+    Some(match v {
+        serde_json::Value::String(s) => s.trim().to_string(),
+        serde_json::Value::Object(m) => m
+            .get("kernelspec")
+            .and_then(|k| k.get("name"))
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .to_string(),
+        _ => String::new(),
+    })
+}
+
+/// A note's sidecar: `Report.md` → `Report.ipynb`, beside it.
+pub fn sidecar_path(note: &str) -> String {
+    let stem = note
+        .strip_suffix(".md")
+        .or_else(|| note.strip_suffix(".markdown"))
+        .unwrap_or(note);
+    format!("{stem}.ipynb")
+}
+
+/// `#| label: name` among the `#|` lines at the top of a code cell (Quarto's cell options).
+pub fn cell_label(src: &str) -> Option<String> {
+    for l in src.lines() {
+        let t = l.trim();
+        match t.strip_prefix("#|") {
+            Some(opt) => {
+                if let Some(v) = opt.trim().strip_prefix("label:") {
+                    let v = v.trim().trim_matches(['"', '\'']);
+                    return (!v.is_empty()).then(|| v.to_string());
+                }
+            }
+            None if t.is_empty() => {}
+            None => break,
+        }
+    }
+    None
+}
+
+/// A short hash of text (FNV-1a, 32 bits): the editor computes the same one.
+pub fn fnv(s: &str) -> String {
+    let mut h: u32 = 0x811c9dc5;
+    for b in s.as_bytes() {
+        h ^= *b as u32;
+        h = h.wrapping_mul(0x01000193);
+    }
+    format!("{h:08x}")
+}
+
+/// How alike two texts are, by their lines (0 to 1).
+fn likeness(a: &str, b: &str) -> f64 {
+    let al: Vec<&str> = a.lines().collect();
+    let bl: Vec<&str> = b.lines().collect();
+    if al.is_empty() && bl.is_empty() {
+        return 1.0;
+    }
+    let mut pool: HashMap<&str, usize> = HashMap::new();
+    for l in &bl {
+        *pool.entry(l).or_default() += 1;
+    }
+    let mut common = 0;
+    for l in &al {
+        if let Some(n) = pool.get_mut(l)
+            && *n > 0
+        {
+            *n -= 1;
+            common += 1;
+        }
+    }
+    2.0 * common as f64 / (al.len() + bl.len()) as f64
+}
+
+/// Match `new` texts to `old` ones (cells of one kind): by label, then the same text, then, in
+/// each stretch between matched cells, in order when the counts agree, else by likeness.
+/// Returns, for each new text, the index of its old one.
+pub fn match_texts(new: &[&str], old: &[&str], labels: bool) -> Vec<Option<usize>> {
+    let mut out: Vec<Option<usize>> = vec![None; new.len()];
+    let mut used = vec![false; old.len()];
+    if labels {
+        for (i, n) in new.iter().enumerate() {
+            let Some(l) = cell_label(n) else { continue };
+            if let Some(j) = (0..old.len())
+                .find(|&j| !used[j] && cell_label(old[j]).as_deref() == Some(l.as_str()))
+            {
+                out[i] = Some(j);
+                used[j] = true;
+            }
+        }
+    }
+    for (i, n) in new.iter().enumerate() {
+        if out[i].is_some() {
+            continue;
+        }
+        if let Some(j) = (0..old.len()).find(|&j| !used[j] && old[j] == *n) {
+            out[i] = Some(j);
+            used[j] = true;
+        }
+    }
+    // The stretches between matched cells.
+    let mut i = 0;
+    while i < new.len() {
+        if out[i].is_some() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < new.len() && out[i].is_none() {
+            i += 1;
+        }
+        let lo = out[..start]
+            .iter()
+            .rev()
+            .find_map(|x| *x)
+            .map(|j| j + 1)
+            .unwrap_or(0);
+        let hi = out[i..]
+            .iter()
+            .find_map(|x| *x)
+            .filter(|&j| j >= lo)
+            .unwrap_or(old.len());
+        let olds: Vec<usize> = (lo..hi).filter(|&j| !used[j]).collect();
+        if olds.len() == i - start {
+            for (k, &j) in olds.iter().enumerate() {
+                out[start + k] = Some(j);
+                used[j] = true;
+            }
+        } else {
+            for n in start..i {
+                let best = olds
+                    .iter()
+                    .copied()
+                    .filter(|&j| !used[j])
+                    .map(|j| (j, likeness(new[n], old[j])))
+                    .filter(|(_, l)| *l >= 0.5)
+                    .max_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((j, _)) = best {
+                    out[n] = Some(j);
+                    used[j] = true;
+                }
+            }
+        }
+    }
+    out
+}
+
+impl Notebook {
+    /// The note a sidecar belongs to (`metadata.ox.paired`, a file name beside it).
+    pub fn paired_to(&self) -> Option<String> {
+        self.root
+            .get("metadata")?
+            .get("ox")?
+            .get("paired")?
+            .as_str()
+            .map(str::to_string)
+    }
+
+    fn ox_meta(&mut self) -> &mut J {
+        let J::Obj(root) = &mut self.root else {
+            unreachable!("a notebook is an object")
+        };
+        if !root.iter().any(|(k, _)| k == "metadata") {
+            root.push(("metadata".into(), J::Obj(vec![])));
+        }
+        let (_, md) = root.iter_mut().find(|(k, _)| k == "metadata").unwrap();
+        if md.get("ox").is_none() {
+            md.set("ox", J::Obj(vec![]));
+        }
+        let J::Obj(m) = md else { unreachable!() };
+        &mut m.iter_mut().find(|(k, _)| k == "ox").unwrap().1
+    }
+
+    /// Record the note a sidecar belongs to (after the note was renamed).
+    pub fn set_paired(&mut self, note: &str) -> bool {
+        if self.paired_to().as_deref() == Some(note) {
+            return false;
+        }
+        self.ox_meta().set("paired", J::Str(note.to_string()));
+        true
+    }
+
+    /// A digest of the cells, to tell a sidecar edited outside Ox from one Ox wrote.
+    pub fn digest(&self) -> String {
+        let mut out = String::new();
+        let cells = self.root.get("cells").cloned().unwrap_or(J::Arr(vec![]));
+        write_json(
+            &mut out,
+            &cells,
+            &Style {
+                indent: None,
+                spaced: false,
+                final_newline: false,
+            },
+            0,
+        );
+        fnv(&out)
+    }
+
+    /// Record the digest after Ox changed the sidecar.
+    pub fn seal(&mut self) {
+        let d = self.digest();
+        self.ox_meta().set("digest", J::Str(d));
+    }
+
+    /// Whether the sidecar was changed since Ox last wrote it.
+    pub fn tampered(&self) -> bool {
+        let written = self
+            .root
+            .get("metadata")
+            .and_then(|m| m.get("ox"))
+            .and_then(|o| o.get("digest"))
+            .and_then(J::as_str);
+        written.is_some_and(|d| d != self.digest())
+    }
+
+    /// Record which code produced a cell's outputs (`metadata.ox.ran`, a hash of it).
+    pub fn set_ran(&mut self, key: &str, code: &str) {
+        if let Some(c) = self.cell_mut(key) {
+            if c.get("metadata").is_none() {
+                c.set("metadata", J::Obj(vec![]));
+            }
+            let J::Obj(m) = c else { return };
+            let (_, md) = m.iter_mut().find(|(k, _)| k == "metadata").unwrap();
+            md.set("ox", J::Obj(vec![("ran".into(), J::Str(fnv(code)))]));
+        }
+    }
+
+    /// A sidecar made a notebook of its own: Ox's pairing metadata goes.
+    pub fn unpair(&mut self) -> bool {
+        let before = self.root.clone();
+        if let J::Obj(root) = &mut self.root
+            && let Some((_, md)) = root.iter_mut().find(|(k, _)| k == "metadata")
+        {
+            md.remove("ox");
+        }
+        if let J::Obj(root) = &mut self.root
+            && let Some((_, J::Arr(cells))) = root.iter_mut().find(|(k, _)| k == "cells")
+        {
+            for c in cells {
+                if let J::Obj(m) = c
+                    && let Some((_, md)) = m.iter_mut().find(|(k, _)| k == "metadata")
+                {
+                    md.remove("ox");
+                }
+            }
+        }
+        self.root != before
+    }
+
+    /// The sidecar of note `note_name` with the note's text: its frontmatter, Markdown and code
+    /// as cells. Cells already in this sidecar keep their IDs, metadata and outputs (matched by
+    /// label, text and place); `kernel` (name, display name, language) goes in the metadata.
+    /// Returns the notebook and the keys of the note's code blocks, in order.
+    pub fn sync_from_md(
+        old: Option<&Notebook>,
+        md: &str,
+        note_name: &str,
+        language: &str,
+        kernel: Option<(&str, &str, &str)>,
+    ) -> (Notebook, Vec<String>) {
+        let mut nb = old.cloned().unwrap_or_else(Notebook::empty);
+        let blocks = md_cells(md, language);
+        let old_cells: Vec<J> = nb.cells().to_vec();
+        let mut taken: HashSet<String> = old_cells
+            .iter()
+            .filter_map(|c| c.get("id").and_then(J::as_str).map(str::to_string))
+            .collect();
+        // Match each kind of cell on its own.
+        let mut chosen: Vec<Option<usize>> = vec![None; blocks.len()];
+        for kind in [CellKind::Raw, CellKind::Markdown, CellKind::Code] {
+            let new_ix: Vec<usize> = (0..blocks.len())
+                .filter(|&i| blocks[i].kind == kind)
+                .collect();
+            let old_ix: Vec<usize> = (0..old_cells.len())
+                .filter(|&j| kind_of(&old_cells[j]) == kind)
+                .collect();
+            let new_src: Vec<&str> = new_ix.iter().map(|&i| blocks[i].source.as_str()).collect();
+            let old_src: Vec<String> = old_ix
+                .iter()
+                .map(|&j| text_of(old_cells[j].get("source")))
+                .collect();
+            let old_ref: Vec<&str> = old_src.iter().map(String::as_str).collect();
+            for (k, m) in match_texts(&new_src, &old_ref, kind == CellKind::Code)
+                .into_iter()
+                .enumerate()
+            {
+                chosen[new_ix[k]] = m.map(|m| old_ix[m]);
+            }
+        }
+        let cells: Vec<J> = blocks
+            .iter()
+            .zip(&chosen)
+            .map(|(b, m)| match m {
+                Some(j) => updated(&old_cells[*j], b.kind, &b.source),
+                None => nb.new_cell(b.kind, &b.source, &mut taken),
+            })
+            .collect();
+        let keys: Vec<String> = cells
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| kind_of(c) == CellKind::Code)
+            .map(|(i, c)| key_of(c, i))
+            .collect();
+        nb.root.set("cells", J::Arr(cells));
+        nb.ox_meta().set("paired", J::Str(note_name.to_string()));
+        if let Some((name, display, lang)) = kernel {
+            nb.set_kernelspec(name, display, lang);
+        }
+        nb.seal();
+        (nb, keys)
+    }
+
+    /// What the editor needs for a paired note: each code block of `md` (by its first line)
+    /// with the sidecar cell it matches, that cell's outputs, and whether its code changed since
+    /// they were made.
+    pub fn paired_payload(
+        md: &str,
+        sidecar: Option<&Notebook>,
+        language: &str,
+    ) -> Vec<serde_json::Value> {
+        let blocks: Vec<MdCell> = md_cells(md, language)
+            .into_iter()
+            .filter(|c| c.kind == CellKind::Code)
+            .collect();
+        let old: Vec<(usize, &J)> = sidecar
+            .map(|nb| {
+                nb.cells()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| kind_of(c) == CellKind::Code)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let old_src: Vec<String> = old.iter().map(|(_, c)| text_of(c.get("source"))).collect();
+        let old_ref: Vec<&str> = old_src.iter().map(String::as_str).collect();
+        let new_src: Vec<&str> = blocks.iter().map(|b| b.source.as_str()).collect();
+        let m = match_texts(&new_src, &old_ref, true);
+        blocks
+            .iter()
+            .zip(m)
+            .map(|(b, m)| {
+                let mut v = serde_json::json!({ "kind": "code", "start": b.start, "key": null });
+                if let Some(k) = m {
+                    let (i, c) = old[k];
+                    let ran = c
+                        .get("metadata")
+                        .and_then(|m| m.get("ox"))
+                        .and_then(|o| o.get("ran"))
+                        .and_then(J::as_str);
+                    v["key"] = serde_json::Value::String(key_of(c, i));
+                    v["execution_count"] = c
+                        .get("execution_count")
+                        .map(J::to_value)
+                        .unwrap_or(serde_json::Value::Null);
+                    v["outputs"] = c
+                        .get("outputs")
+                        .map(J::to_value)
+                        .unwrap_or(serde_json::json!([]));
+                    v["ran"] = ran
+                        .map(|r| serde_json::Value::String(r.into()))
+                        .unwrap_or(serde_json::Value::Null);
+                    v["stale"] = serde_json::Value::Bool(ran.is_some_and(|r| r != fnv(&b.source)));
+                }
+                v
+            })
+            .collect()
+    }
+}
+
+/// The outputs of a paired note's code cells as search text, at the blocks' last lines in the
+/// note: (the note's text, its line count, each added line's anchor). None if not paired.
+pub fn paired_search_text(
+    note: &str,
+    sidecar_raw: &str,
+    vault_default: bool,
+) -> Option<(String, usize, Vec<u32>)> {
+    let fm = crate::parse::find_frontmatter(note)
+        .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&note[ys..ye]).ok());
+    paired_kernel(fm.as_ref())?;
+    let nb = Notebook::parse(sidecar_raw).ok()?;
+    let language = nb.language();
+    let lines = note.split('\n').count();
+    let mut text = note.to_string();
+    let mut anchors = Vec::new();
+    if outputs_searched(fm.as_ref(), vault_default) {
+        let blocks: Vec<MdCell> = md_cells(note, &language)
+            .into_iter()
+            .filter(|c| c.kind == CellKind::Code)
+            .collect();
+        let payload = Notebook::paired_payload(note, Some(&nb), &language);
+        for (b, p) in blocks.iter().zip(payload) {
+            for o in p["outputs"].as_array().into_iter().flatten() {
+                let t = output_text(&J::from_value(o));
+                if t.trim().is_empty() {
+                    continue;
+                }
+                for l in cap(&t, 20_000).split('\n') {
+                    text.push('\n');
+                    text.push_str(l);
+                    anchors.push(b.end);
+                }
+            }
+        }
+    }
+    Some((text, lines, anchors))
 }
 
 /// The cell with `kind` and `source`, everything else kept. Unchanged cells are returned as
@@ -1477,6 +1934,168 @@ mod tests {
                 "\"metadata\": {\n  \"kernelspec\": {\n   \"display_name\": \"Python 3\","
             )
         );
+    }
+
+    const NOTE: &str = "---\njupyter: reports\ntags: [report]\n---\n# Report\n\nIntro.\n\n```python\nx = 1\n```\n\n```bash\n```python\nnot a cell\n```\n\n```{python}\n#| label: fig-load\nplot(x)\n```\nEnd.";
+
+    #[test]
+    fn a_note_as_cells() {
+        let cells = md_cells(NOTE, "python");
+        let v: Vec<(CellKind, u32, u32, &str)> = cells
+            .iter()
+            .map(|c| (c.kind, c.start, c.end, c.source.as_str()))
+            .collect();
+        use CellKind::*;
+        assert_eq!(
+            v,
+            [
+                (Raw, 0, 3, "---\njupyter: reports\ntags: [report]\n---"),
+                (Markdown, 4, 6, "# Report\n\nIntro."),
+                (Code, 8, 10, "x = 1"),
+                (Markdown, 12, 15, "```bash\n```python\nnot a cell\n```"),
+                (Code, 17, 20, "#| label: fig-load\nplot(x)"),
+                (Markdown, 21, 21, "End."),
+            ]
+        );
+        let fm = serde_json::json!({ "jupyter": "reports" });
+        assert_eq!(paired_kernel(Some(&fm)).as_deref(), Some("reports"));
+        let jt = serde_json::json!({ "jupyter": { "kernelspec": { "name": "python3" } } });
+        assert_eq!(paired_kernel(Some(&jt)).as_deref(), Some("python3"));
+        assert_eq!(
+            paired_kernel(Some(&serde_json::json!({ "jupyter": null }))).as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            paired_kernel(Some(&serde_json::json!({ "tags": [] }))),
+            None
+        );
+        assert_eq!(sidecar_path("Reports/Growth.md"), "Reports/Growth.ipynb");
+        assert_eq!(
+            cell_label("#| echo: false\n#| label: 'fig-a'\nx"),
+            Some("fig-a".into())
+        );
+        assert_eq!(cell_label("x\n#| label: late"), None);
+        assert_eq!(fnv(""), "811c9dc5");
+        assert_eq!(
+            (fnv("a").as_str(), fnv("foobar").as_str()),
+            ("e40c292c", "bf9cf968"),
+            "FNV-1a's test values"
+        );
+        assert_eq!(fnv("x = 1"), fnv("x = 1"));
+    }
+
+    #[test]
+    fn blocks_find_their_cells() {
+        let old = [
+            "a = 1",
+            "#| label: chart\nplot(a)",
+            "b = 2\nc = 3",
+            "print(b)",
+        ];
+        // Reordered with a label, one edited in place, one inserted.
+        let new = [
+            "#| label: chart\nplot(a, 'r')",
+            "a = 1",
+            "b = 2\nc = 4",
+            "brand_new()",
+            "print(b)",
+        ];
+        assert_eq!(
+            match_texts(&new, &old, true),
+            [Some(1), Some(0), Some(2), None, Some(3)]
+        );
+        // A one-line edit between matched cells keeps its cell.
+        assert_eq!(
+            match_texts(
+                &["a = 1", "hey", "print(b)"],
+                &["a = 1", "hi", "print(b)"],
+                true
+            ),
+            [Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(match_texts(&["x"], &[], true), [None]);
+    }
+
+    #[test]
+    fn a_sidecar_follows_its_note() {
+        let (mut nb, keys) = Notebook::sync_from_md(
+            None,
+            NOTE,
+            "Report.md",
+            "python",
+            Some(("reports", "Python 3 (reports)", "python")),
+        );
+        assert_eq!(nb.paired_to().as_deref(), Some("Report.md"));
+        assert_eq!(nb.kernel_name().as_deref(), Some("reports"));
+        assert_eq!(nb.cells().len(), 6);
+        assert_eq!(keys.len(), 2);
+        assert!(!nb.tampered());
+        // Outputs come in for the first block.
+        let out = J::Obj(vec![
+            ("name".into(), J::Str("stdout".into())),
+            ("output_type".into(), J::Str("stream".into())),
+            ("text".into(), line_list("1\n")),
+        ]);
+        nb.set_outputs(&keys[0], vec![out.clone()], Some(1));
+        nb.set_ran(&keys[0], "x = 1");
+        nb.seal();
+        let p = Notebook::paired_payload(NOTE, Some(&nb), "python");
+        assert_eq!(
+            (
+                p[0]["key"].as_str(),
+                p[0]["stale"].as_bool(),
+                p[0]["execution_count"].as_i64()
+            ),
+            (Some(keys[0].as_str()), Some(false), Some(1))
+        );
+        assert_eq!(
+            (p[0]["start"].as_u64(), p[1]["start"].as_u64()),
+            (Some(8), Some(17))
+        );
+        // The code is edited: the outputs stay with the block, marked as from other code.
+        let edited = NOTE.replace("x = 1", "x = 2");
+        let p = Notebook::paired_payload(&edited, Some(&nb), "python");
+        assert_eq!(
+            (p[0]["key"].as_str(), p[0]["stale"].as_bool()),
+            (Some(keys[0].as_str()), Some(true))
+        );
+        let (nb2, keys2) = Notebook::sync_from_md(Some(&nb), &edited, "Report.md", "python", None);
+        assert_eq!(keys2, keys, "the cells keep their IDs");
+        let c = nb2
+            .cells()
+            .iter()
+            .find(|c| c.get("id").and_then(J::as_str) == Some(keys[0].as_str()))
+            .unwrap();
+        assert_eq!(text_of(c.get("source")), "x = 2");
+        assert_eq!(
+            c.get("outputs"),
+            Some(&J::Arr(vec![out])),
+            "and their outputs"
+        );
+        assert!(
+            Notebook::paired_payload(&edited, Some(&nb2), "python")[0]["stale"]
+                .as_bool()
+                .unwrap(),
+            "still from the old code"
+        );
+        // Edited outside Ox: the digest no longer matches.
+        assert!(!nb2.tampered());
+        let mut outside = nb2.clone();
+        outside.set_outputs(&keys[1], vec![], Some(7));
+        assert!(outside.tampered());
+        // Unpaired, it is a notebook of its own.
+        let mut own = nb2.clone();
+        assert!(own.unpair());
+        assert_eq!(own.paired_to(), None);
+        assert!(!own.to_json().contains("\"ox\""));
+        // Its search text puts outputs at the block's last line.
+        let (text, lines, anchors) = paired_search_text(NOTE, &nb.to_json(), true).unwrap();
+        assert_eq!(
+            (lines, anchors.as_slice()),
+            (NOTE.split('\n').count(), &[10u32, 10][..])
+        );
+        assert!(text.ends_with("\n1\n"));
+        assert!(paired_search_text("# No\n", &nb.to_json(), true).is_none());
     }
 
     #[test]

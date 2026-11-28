@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { history, undo } from "@codemirror/commands";
 import { EditorState, Transaction, type TransactionSpec } from "@codemirror/state";
-import { cellHistory, cellsField, insertCell, mergeUp, NotebookModel, setKind, setupFacet, spansFromCells, splitCell, type CellTarget } from "../../src/editor/cells.ts";
+import { cellHistory, cellsField, codeBlocks, codeChanged, fnv, insertCell, mergeUp, NotebookModel, runsIn, setKind, setupFacet, spansFromCells, splitCell, type CellTarget } from "../../src/editor/cells.ts";
 import { ansiToHtml, collapseReturns } from "../../src/render/ansi.ts";
 import { mergeStreams, pickMime } from "../../src/render/outputdata.ts";
 import type { CellSpan } from "../../src/types.ts";
@@ -106,4 +106,46 @@ test("which output shows", () => {
     { output_type: "stream", name: "stdout", text: "d" },
   ]);
   assert.deepEqual(merged.map((o) => o.text), ["ab\n", "c", "d"]);
+});
+
+// The note the core's tests use (crates/ox-core/src/notebook.rs, `NOTE`).
+const NOTE = "---\njupyter: reports\ntags: [report]\n---\n# Report\n\nIntro.\n\n```python\nx = 1\n```\n\n```bash\n```python\nnot a cell\n```\n\n```{python}\n#| label: fig-load\nplot(x)\n```\nEnd.";
+
+test("a paired note's code blocks, as the core finds them", () => {
+  assert.equal(fnv(""), "811c9dc5");
+  assert.equal(fnv("a"), "e40c292c");
+  assert.equal(fnv("foobar"), "bf9cf968");
+  assert.equal(fnv("Kraków"), fnv("Kraków"));
+  assert.ok(runsIn("python", "python") && runsIn("{python}", "python") && runsIn("py title=x", "python") && !runsIn("bash", "python"));
+  const lines = NOTE.split("\n");
+  const blocks = codeBlocks(NOTE, "python").map((b) => ({ line: NOTE.slice(0, b.from).split("\n").length - 1, end: NOTE.slice(0, b.to).split("\n").length - 1, source: b.source }));
+  assert.deepEqual(blocks, [
+    { line: 8, end: 10, source: "x = 1" },
+    { line: 17, end: 20, source: "#| label: fig-load\nplot(x)" },
+  ]);
+  assert.equal(lines[blocks[1].end], "```");
+  assert.deepEqual(codeBlocks("---\n```python\n---\n```python\nok\n```", "python").map((b) => b.source), ["ok"], "not in the frontmatter");
+});
+
+test("a paired note's cells follow its blocks as it is edited", () => {
+  const model = new NotebookModel({ language: "python", kernel: null, paired: "Report.ipynb", sidecar: "ours", cells: [
+    { kind: "code", start: 8, key: "k1", ran: fnv("x = 1"), outputs: [] },
+    { kind: "code", start: 17, key: "k2", outputs: [] },
+  ] });
+  const e = { state: EditorState.create({ doc: NOTE, extensions: [setupFacet.of({ model, cells: model.spans }), cellsField] }) };
+  const update = (spec: TransactionSpec) => (e.state = e.state.update(spec).state);
+  const keys = () => e.state.field(cellsField).map((c) => `${c.key}@${e.state.doc.lineAt(c.from).number - 1}`).join(" ");
+  assert.equal(keys(), "k1@8 k2@17");
+  // A line above the blocks, and a new block between them.
+  update({ changes: { from: NOTE.indexOf("Intro."), insert: "More.\n" } });
+  const at = e.state.doc.toString().indexOf("```bash");
+  update({ changes: { from: at, insert: "```python\nnew()\n```\n\n" } });
+  assert.equal(keys(), "k1@9 null@13 k2@22");
+  // Its code edited: the outputs are from other code now.
+  const c1 = () => e.state.field(cellsField)[0];
+  assert.equal(codeChanged(model, c1()), false);
+  const x = e.state.doc.toString().indexOf("x = 1");
+  update({ changes: { from: x, to: x + 5, insert: "x = 2" } });
+  assert.equal(c1().key, "k1");
+  assert.equal(codeChanged(model, c1()), true);
 });

@@ -80,6 +80,7 @@ export const HELP: Record<string, string> = {
   "notebook:shutdown-kernel": "Stops the notebook's kernel. It starts again when you next run a cell; closing the notebook's last tab also stops it.",
   "notebook:clear-outputs": "Removes the outputs and run numbers of every code cell and saves the notebook.",
   "notebook:choose-kernel": "Picks the kernel the notebook runs in, from the Jupyter kernels installed on this computer, and records it in the notebook (metadata.kernelspec), as Jupyter does.",
+  "notebook:unpair": "Makes a paired note's outputs notebook (the .ipynb beside it) a notebook of its own: it stops following the note, shows in the switcher and search, and can be edited. Run from the note or from the notebook.",
   "notebook:split-cell": "In a notebook, starts a new cell at the cursor's line, of the same kind as the cell it was in. Inside a code cell, the code above and below the cursor become two code cells.",
   "notebook:merge-cell": "In a notebook, joins the cell the cursor is in onto the cell above. Two code cells become one block of code; otherwise the blank line between them goes.",
   "notebook:insert-code-below": "In a notebook, adds an empty code cell below the cell the cursor is in, and puts the cursor in it.",

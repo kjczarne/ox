@@ -14,11 +14,83 @@ export interface CellTarget {
   focus?(): void;
 }
 
-/** A cell in the editor: its kind, its key, and the offset of its first line. */
+/** A cell in the editor: its kind, its key, and the offset of its first line. A paired note's
+ * code block also has the end of its closing fence and its code. */
 export interface Cell {
   kind: CellKind;
   from: number;
   key: string | null;
+  to?: number;
+  source?: string;
+}
+
+/** A short hash of text (FNV-1a, 32 bits), the same as the core's `notebook::fnv`. */
+export function fnv(s: string): string {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(s)) {
+    h ^= b;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** Whether a fence's info (` ```python`, ` ```{python}`, ` ```py title="x"`) names the
+ * language, as the core decides (`notebook::runs_in`). */
+export function runsIn(info: string, language: string): boolean {
+  const word = (info.trim().replace(/^\{/, "").split(/[\s},]/)[0] ?? "").toLowerCase();
+  return word === language || (language === "python" && ["py", "python3", "ipython"].includes(word));
+}
+
+/** A paired note's code blocks: fences in the kernel's language, outside the frontmatter and
+ * other blocks (as the core's `md_cells` finds them). `from` is the opening fence line's start,
+ * `to` the closing fence line's end. */
+export function codeBlocks(text: string, language: string): { from: number; to: number; source: string }[] {
+  const lines = text.split("\n");
+  const starts: number[] = [];
+  let off = 0;
+  for (const l of lines) {
+    starts.push(off);
+    off += l.length + 1;
+  }
+  let i = 0;
+  if (lines[0]?.trimEnd() === "---") {
+    const close = lines.findIndex((l, k) => k > 0 && (l.trimEnd() === "---" || l.trimEnd() === "..."));
+    if (close > 0) i = close + 1;
+  }
+  const fenceOf = (l: string) => /^\s*(`{3,}|~{3,})(.*)$/.exec(l);
+  const closes = (l: string, fence: string) => {
+    const t = l.trim();
+    return t.length >= fence.length && [...t].every((c) => c === fence[0]);
+  };
+  const out: { from: number; to: number; source: string }[] = [];
+  let other: string | null = null;
+  for (; i < lines.length; i++) {
+    if (other) {
+      if (closes(lines[i], other)) other = null;
+      continue;
+    }
+    const f = fenceOf(lines[i]);
+    if (!f || ![...f[1]].every((c) => c === f[1][0])) continue;
+    if (!runsIn(f[2], language)) {
+      other = f[1];
+      continue;
+    }
+    let j = i + 1;
+    while (j < lines.length && !closes(lines[j], f[1])) j++;
+    const last = Math.min(j, lines.length - 1);
+    out.push({ from: starts[i], to: starts[last] + lines[last].length, source: lines.slice(i + 1, Math.min(j, lines.length)).join("\n") });
+    i = j;
+  }
+  return out;
+}
+
+/** A paired note's cells: its code blocks, each keeping the key of the block that was there
+ * (`prev` moved through `map`), or from `spans` (lines from the core) when the view starts. */
+export function deriveCells(doc: Text, language: string, prev: readonly Cell[], map?: (pos: number) => number, spans?: CellSpan[]): Cell[] {
+  const keys = new Map<number, string | null>();
+  for (const c of prev) keys.set(map ? map(c.from) : c.from, c.key);
+  if (spans) for (const s of spans) if (s.start < doc.lines) keys.set(doc.line(s.start + 1).from, s.key);
+  return codeBlocks(doc.toString(), language).map((b) => ({ kind: "code" as CellKind, from: b.from, to: b.to, source: b.source, key: keys.get(b.from) ?? null }));
 }
 
 export interface KernelState {
@@ -50,6 +122,12 @@ export class NotebookModel {
   kernelState: KernelState = { state: "off", name: null, message: null };
   /** Cells queued, running or run in this session, by key. */
   runs = new Map<string, CellRun>();
+  /** A paired note: its sidecar's path (null for a notebook), and whether the sidecar is there
+   * and the note's. */
+  paired: string | null = null;
+  sidecar: "none" | "ours" | "other" = "none";
+  /** A paired note's code that made each cell's outputs (hashes), to tell when it changed. */
+  ran = new Map<string, string>();
 
   constructor(p: NotebookPayload) {
     this.update(p);
@@ -60,13 +138,17 @@ export class NotebookModel {
     this.kernel = p.kernel;
     this.spans = p.cells.map(({ kind, start, key }) => ({ kind, start, key }));
     this.outputs = new Map();
+    this.ran = new Map();
+    this.paired = p.paired ?? null;
+    this.sidecar = p.sidecar ?? "none";
     for (const c of p.cells) {
       if (c.kind === "code" && c.key) this.outputs.set(c.key, { count: c.execution_count ?? null, outputs: c.outputs ?? [] });
+      if (c.key && c.ran) this.ran.set(c.key, c.ran);
     }
   }
 
   /** A `kernel` event from the core: the kernel's state, or a cell's progress and outputs. */
-  applyKernel(d: { kind: string; state: string; kernel?: string; message?: string | null; key?: string; ms?: number; execution_count?: number | null; outputs?: NbOutput[] }) {
+  applyKernel(d: { kind: string; state: string; kernel?: string; message?: string | null; key?: string; ms?: number; execution_count?: number | null; outputs?: NbOutput[]; ran?: string }) {
     if (d.kind === "status") {
       this.kernelState = { state: d.state, name: d.kernel ?? this.kernelState.name, message: d.message ?? null };
       if (d.state === "dead" || d.state === "off") {
@@ -74,6 +156,7 @@ export class NotebookModel {
       }
     } else if (d.kind === "cell" && d.key) {
       this.runs.set(d.key, { state: d.state, ms: d.ms });
+      if (d.ran) this.ran.set(d.key, d.ran);
       if (d.outputs) {
         const count = d.execution_count ?? this.outputs.get(d.key)?.count ?? null;
         this.outputs.set(d.key, { count, outputs: d.outputs });
@@ -107,6 +190,12 @@ export function cellsFromSpans(doc: Text, spans: CellSpan[]): Cell[] {
   }
   if (out.length) out[0].from = 0;
   return out;
+}
+
+/** A paired note's blocks at the lines the core gives (blocks start anywhere: unlike a
+ * notebook's first cell, the first block is not at the top). */
+export function cellsAtLines(doc: Text, spans: CellSpan[]): Cell[] {
+  return spans.filter((s) => s.start < doc.lines).map((s) => ({ kind: s.kind, key: s.key, from: doc.line(s.start + 1).from }));
 }
 
 export function spansFromCells(doc: Text, cells: readonly Cell[]): CellSpan[] {
@@ -145,13 +234,29 @@ export function mapCells(cells: readonly Cell[], tr: Transaction): Cell[] {
 export const cellsField = StateField.define<Cell[]>({
   create(state) {
     const s = state.facet(setupFacet);
-    return s ? cellsFromSpans(state.doc, s.cells) : [];
+    if (!s) return [];
+    // A paired note's cells are its code blocks, found in its text.
+    if (s.model.paired) return deriveCells(state.doc, s.model.language, [], undefined, s.cells);
+    return cellsFromSpans(state.doc, s.cells);
   },
   update(cells, tr) {
-    for (const e of tr.effects) if (e.is(setCells)) return e.value;
-    return tr.docChanged && cells.length ? mapCells(cells, tr) : cells;
+    const s = tr.state.facet(setupFacet);
+    for (const e of tr.effects) {
+      if (!e.is(setCells)) continue;
+      return s?.model.paired ? deriveCells(tr.state.doc, s.model.language, e.value) : e.value;
+    }
+    if (!tr.docChanged) return cells;
+    if (s?.model.paired) return deriveCells(tr.state.doc, s.model.language, cells, (p) => tr.changes.mapPos(p, -1));
+    return cells.length ? mapCells(cells, tr) : cells;
   },
 });
+
+/** Whether a paired note's block has changed since the code that made its outputs ran. */
+export function codeChanged(model: NotebookModel, c: Cell): boolean {
+  if (!model.paired || !c.key || c.source == null) return false;
+  const ran = model.ran.get(c.key);
+  return ran != null && ran !== fnv(c.source);
+}
 
 /** Undo and redo put the cell map back with the text. */
 export const cellHistory = invertedEffects.of((tr) => (tr.effects.some((e) => e.is(setCells)) ? [setCells.of(tr.startState.field(cellsField))] : []));
@@ -293,6 +398,16 @@ export function setKind(view: CellTarget, i: number, kind: CellKind): boolean {
 export function insertCell(view: CellTarget, i: number, kind: CellKind, where: "above" | "below"): boolean {
   const s = view.state;
   const cells = s.field(cellsField);
+  // A paired note: a new code block after this one (or after the cursor's line).
+  if (s.facet(setupFacet)?.model.paired) {
+    if (kind !== "code") return false;
+    const c = cells[i];
+    const at = c && where === "below" && c.to != null ? c.to : s.doc.lineAt(s.selection.main.head).to;
+    const insert = `\n\n\`\`\`${language(s)}\n\n\`\`\``;
+    view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length - 4 }, scrollIntoView: true, userEvent: "input.notebook" });
+    view.focus?.();
+    return true;
+  }
   const fence = kind === "markdown" ? "" : `\`\`\`${kind === "code" ? language(s) : "raw"}\n\n\`\`\``;
   // Where the cursor goes inside the new cell: the empty line of a code block, or its start.
   const inner = kind === "markdown" ? 0 : fence.indexOf("\n") + 1;

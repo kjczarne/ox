@@ -3,7 +3,7 @@
 
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { acquireDoc, releaseDoc, remoteChange, type Doc } from "../docs";
+import { acquireDoc, releaseDoc, remoteChange, setViewRebuild, type Doc } from "../docs";
 import { config } from "../state";
 import { findSubpath } from "./outline";
 import { buildExtensions, docKind, loadLanguageFor, markdownLike, previewExtension, previewSlot, type EditorEnv, type EditorMode } from "./setup";
@@ -192,3 +192,5 @@ export function destroyEditor(tabId: string) {
 export function allEditors(): TabEditor[] {
   return [...editors.values()];
 }
+
+setViewRebuild((v) => TabEditor.of(v)?.rebuild());

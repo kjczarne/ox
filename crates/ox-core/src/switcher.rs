@@ -152,7 +152,8 @@ pub fn query(index: &Index, q: &str, opts: &Options) -> Vec<Hit> {
     let mut m = Matcher::new(Config::DEFAULT);
     let mut path_m = Matcher::new(Config::DEFAULT.match_paths());
     let q = q.trim_start();
-    let eligible = |e: &&FileEntry| !opts.notes_only || e.kind.is_note();
+    // Sidecars open through their notes.
+    let eligible = |e: &&FileEntry| (!opts.notes_only || e.kind.is_note()) && !e.is_sidecar();
 
     if q.is_empty() {
         let recent: HashMap<&str, usize> = opts

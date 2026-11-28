@@ -4080,3 +4080,36 @@ h5.ox-group {
   color: var(--faint);
   font-style: italic;
 }
+
+/* Paired notes: a sidecar in the file tree, a block whose code changed since its outputs */
+.tree-row.sidecar {
+  opacity: 0.55;
+}
+.tree-row.sidecar .tree-name {
+  font-style: italic;
+}
+.tree-sidecar-icon {
+  color: var(--faint);
+}
+.nb-changed {
+  color: #b7791f;
+  font-style: italic;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.nb-outputs.nb-stale {
+  opacity: 0.5;
+  border-left-style: dashed;
+}
+.nb-divider-paired {
+  border-top: none;
+  padding-top: 2px;
+}
+.nb-sidecar-name {
+  color: var(--faint);
+  margin-left: 8px;
+}
+.nb-toolbar.nb-sidecar {
+  background: var(--accent-soft);
+  gap: 10px;
+}

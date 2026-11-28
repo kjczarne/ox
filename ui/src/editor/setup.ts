@@ -11,6 +11,7 @@ import { drawSelection, dropCursor, EditorView, highlightActiveLine, highlightAc
 import { getCM, vim } from "@replit/codemirror-vim";
 import type { Config } from "../types";
 import { getDoc } from "../docs";
+import { fileMap } from "../state";
 import { codeBlocks } from "./codeblocks";
 import { notebookExtension } from "./notebook";
 import { livePreview } from "./livepreview";
@@ -124,8 +125,10 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
   );
   if (ed.line_wrap) ext.push(EditorView.lineWrapping);
   if (markdownLike(kind)) {
-    const doc = kind === "notebook" ? getDoc(path) : undefined;
-    if (doc?.notebook) ext.push(notebookExtension(doc.notebook, doc.cells() ?? doc.notebook.spans));
+    // Notebooks, and notes paired with one (`jupyter:` in their frontmatter). A sidecar shown
+    // on its own is read-only.
+    const doc = getDoc(path);
+    if (doc?.notebook) ext.push(notebookExtension(doc.notebook, doc.cells() ?? doc.notebook.spans, kind === "notebook" ? fileMap().get(path)?.paired_with : null));
     ext.push(
       languageSlot.of(markdownSupport()),
       autocompletion({ override: [wikilinkSource(env.pathOf), noteCompletionSource(env.pathOf)], icons: false, activateOnTyping: true }),
