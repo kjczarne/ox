@@ -26,7 +26,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Tasks | Every task is indexed in the Tasks emoji format or the Dataview format your vault uses; `tasks` blocks accept the Tasks query language; complete, reschedule and edit from results; recurring tasks get their next occurrence | OX-24 to OX-27 |
 | Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML | OX-24, OX-28 |
 | Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo | OX-29 |
-| Settings, plugins | A Settings dialog (`Mod+,`) for editor options, appearance (fonts, text size, and each theme's colours down to the heading levels) and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
+| Settings, plugins | A Settings dialog (`Mod+,`) for editor options, appearance (fonts, text and heading sizes, and each theme's colours down to the heading levels) and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
 | Databases | Obsidian Bases: `.base` files, `base` blocks and embeds open as tables and cards, with filters, formulas, sorting and grouping evaluated by the core in Bases' expression language; sorting and grouping from the view are saved into the base, and property cells are edited in place, written to each note's frontmatter | beyond the design doc |
 | Kanban | Boards in the Obsidian Kanban plugin's format (read and written unchanged): drag cards and lists, complete lists, due dates; cards are tasks on the deadline timeline, and a board opens the timeline with one lane per list | beyond the design doc |
 | Export | A note as GitHub-Flavored Markdown, CommonMark, self-contained HTML (typeset maths, drawn diagrams, embedded images, and task, query and timeline blocks drawn as in the note) or PDF (printed by headless Chrome), from the app or `ox export`; Obsidian syntax and query blocks become plain Markdown | OX-11 |
@@ -329,6 +329,7 @@ nmap <leader>t :today<CR>
 | `nav:back` / `nav:forward` | History of the current tab (also ‹ › in each tab bar and the mouse's side buttons) | `Alt+←`, `Alt+→` (`⌘[`, `⌘]` on macOS), `Mod+Alt+←`, `Mod+Alt+→` |
 | `editor:follow-link` / `-tab` / `-split` | Follow the link under the cursor | `Alt+Enter`, `Mod+Alt+Enter` |
 | `editor:insert-wikilink` / `editor:go-to-line` | Editing | |
+| `editor:toggle-checkbox` | Make the line a task, or complete or reopen it | `Mod+L` |
 | `fold:toggle` / `fold:all` / `fold:unfold-all` | Folding | |
 | `daily:today` / `daily:prev` / `daily:next` | Daily notes | |
 | `template:insert` / `template:new-note` | Insert a template at the cursor; new note from a template (templates plugin) | |
@@ -393,18 +394,18 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (98 tests): parser, links, rename, tasks and task edits, task
+cargo test             # core (99 tests): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
                        # export, the Ollama agent (against a pretend Ollama), Bases expressions
                        # and views, writing bases and frontmatter properties, Kanban card dates
-cd ui && npm test      # UI (41 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (43 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates,
                        # appearance, help coverage, Kanban boards (read and written unchanged),
                        # database cells, sorting and cell edits
-cd ui && npm run e2e   # 74 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 76 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

@@ -18,7 +18,7 @@ The first time Ox opens a vault, it uses the hotkeys from `.obsidian/hotkeys.jso
 - A sequence is chords separated by spaces: `Mod+K Mod+O` means Ctrl+K, then Ctrl+O. The status bar shows the keys of a sequence you have started.
 - Once `.ox/keymap.toml` exists, it replaces the Obsidian import; Ox's defaults still apply unless you unbind them.
 
-When two commands claim the same keys, Ox says so on start; `keymap:show-conflicts` lists them.
+When two commands claim the same keys, Ox says so on start; `keymap:show-conflicts` lists them. An Obsidian hotkey made on a Mac with both Ctrl and Cmd (Ctrl+Cmd+L) is plain Ctrl+L on Linux and Windows, where Mod is Ctrl; when such a hotkey clashes with one written for this computer (Ctrl+L, toggle checkbox), the one written for this computer wins.
 
 Inside the editor, keys without Ctrl, Alt or Cmd go to the editor (and Vim). In a [terminal](terminal.md), Ctrl+letter goes to the terminal.
 

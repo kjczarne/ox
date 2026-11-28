@@ -9,6 +9,7 @@ import { api, RpcError } from "./api";
 import { register, runCommand } from "./commands";
 import { flushAll, getDoc, handleFileEvent, moveDocs, openDocs } from "./docs";
 import { linkAt } from "./editor/links";
+import { checklistAction, lineChanges, type Change } from "./editor/checklist";
 import { docKind, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
 import { emitAgentEvent, emitFileEvent, emitIndexChange, emitTermEvent } from "./bus";
 import { handleUiRequest, noteFocused } from "./bridge";
@@ -799,6 +800,42 @@ function withView(fn: (v: EditorView) => void) {
   else notify("No editor is focused", "warn");
 }
 
+/** Toggle checkbox (Ctrl+L) on every line the selection touches: plain lines and list items
+ * become tasks, and tasks are completed or reopened as clicking their checkbox does. */
+async function toggleChecklist(v: EditorView) {
+  if (v.state.readOnly) return;
+  const doc = v.state.doc;
+  const numbers = new Set<number>();
+  for (const r of v.state.selection.ranges) {
+    const first = doc.lineAt(r.from).number;
+    // A selection ending at the start of a line does not take that line.
+    const last = r.to > r.from && doc.lineAt(r.to).from === r.to ? doc.lineAt(r.to).number - 1 : doc.lineAt(r.to).number;
+    for (let n = first; n <= Math.max(first, last); n++) numbers.add(n);
+  }
+  const lines = [...numbers].map((n) => ({ n, text: doc.line(n).text }));
+  let toggled: (string[] | null)[];
+  try {
+    toggled = await Promise.all(lines.map((l) => (checklistAction(l.text).kind === "toggle" ? api.tasksToggleText(l.text).then((r) => r.lines) : null)));
+  } catch (e) {
+    notify(`Could not toggle the task: ${(e as Error)?.message ?? e}`, "error");
+    return;
+  }
+  // The note may have changed while the core worked: only lines still as they were change.
+  const now = v.state.doc;
+  const changes: Change[] = [];
+  lines.forEach((l, i) => {
+    if (l.n > now.lines || now.line(l.n).text !== l.text) return;
+    const at = now.line(l.n).from;
+    const act = checklistAction(l.text);
+    if (act.kind === "insert") changes.push({ from: at + act.at, to: at + act.at, insert: act.text });
+    else if (toggled[i]) changes.push(...lineChanges(at, l.text, toggled[i]!.join("\n")));
+  });
+  if (!changes.length) return;
+  const set = v.state.changes(changes);
+  // A cursor where a checkbox goes in ends up after it.
+  v.dispatch({ changes: set, selection: v.state.selection.map(set, 1), userEvent: "input.checklist", scrollIntoView: true });
+}
+
 /** Toggle the active tab between live preview and `target` ("source" or "reading"). */
 function toggleMode(target: "source" | "reading") {
   onActive((l) => {
@@ -1088,6 +1125,7 @@ export function registerCommands() {
         focusActive();
       },
     },
+    { id: "editor:toggle-checkbox", title: "Toggle checkbox", run: () => withView((v) => void toggleChecklist(v)) },
     { id: "fold:toggle", title: "Toggle fold", run: () => withView((v) => toggleFold(v)) },
     { id: "fold:all", title: "Fold all", run: () => withView((v) => foldAll(v)) },
     { id: "fold:unfold-all", title: "Unfold all", run: () => withView((v) => unfoldAll(v)) },

@@ -41,6 +41,8 @@ export interface Config {
     text_font: string;
     mono_font: string;
     text_size: number;
+    /** Heading sizes such as "1.6em" or "26px"; empty for the built-in size. */
+    heading_size: Record<"h1" | "h2" | "h3" | "h4" | "h5" | "h6", string>;
     light: Record<"background" | "sidebar" | "text" | "accent" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6", string>;
     dark: Record<"background" | "sidebar" | "text" | "accent" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6", string>;
   };

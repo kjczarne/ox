@@ -39,6 +39,7 @@ Headings and lists fold. Use the arrows in the gutter, `za` and friends in Vim, 
 
 | Command | Does |
 | --- | --- |
+| `editor:toggle-checkbox` (Ctrl+L) | Makes the line a task (`- [ ] `), or completes or reopens the task; on every selected line |
 | `editor:insert-wikilink` | Wraps the selection in `[[ ]]` and opens completion |
 | `editor:go-to-line` | Asks for a line number |
 | `template:insert` | Inserts a template at the cursor; see [Daily notes and templates](daily.md) |

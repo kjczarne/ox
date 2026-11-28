@@ -33,6 +33,7 @@ Statuses beyond `[ ]` and `[x]` (such as `[/]` in progress or `[-]` cancelled) c
 In live preview and in any task list:
 
 - **Click the checkbox** to complete a task. Ox adds the done date, and a recurring task gets its next occurrence on a new line above it (below, with `recurrence_on_next_line`).
+- **Ctrl+L** (`editor:toggle-checkbox`, as in Obsidian) does the same in the editor, for the line the cursor is on or every line of the selection. On a line that is not a task yet it adds a checkbox: `Buy milk` becomes `- [ ] Buy milk`, and the list item `- bread` becomes `- [ ] bread`.
 - **⏩** moves the due (or scheduled) date: type `tomorrow`, `+3d`, `-1d`, `2w`, `fri` or a date.
 - **✎** opens the task editor.
 

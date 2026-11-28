@@ -32,6 +32,8 @@ pub struct AppearanceConfig {
     pub mono_font: String,
     /// Note text size in pixels (0 = 16).
     pub text_size: u32,
+    /// Heading sizes, `[appearance.heading_size]`.
+    pub heading_size: HeadingSizes,
     pub light: ThemeColors,
     pub dark: ThemeColors,
 }
@@ -69,6 +71,45 @@ impl ThemeColors {
     }
 }
 
+/// Heading sizes, as `1.6em` (relative to the note text) or `26px`. Empty: the built-in size.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct HeadingSizes {
+    pub h1: String,
+    pub h2: String,
+    pub h3: String,
+    pub h4: String,
+    pub h5: String,
+    pub h6: String,
+}
+
+impl HeadingSizes {
+    pub fn entries(&self) -> [(&'static str, &str); 6] {
+        [
+            ("h1", &self.h1),
+            ("h2", &self.h2),
+            ("h3", &self.h3),
+            ("h4", &self.h4),
+            ("h5", &self.h5),
+            ("h6", &self.h6),
+        ]
+    }
+}
+
+/// A heading size: a number of `em` (up to 8) or `px` (up to 200), such as `1.6em` or `26px`.
+pub fn is_heading_size(s: &str) -> bool {
+    let (n, max) = if let Some(n) = s.strip_suffix("em") {
+        (n, 8.0)
+    } else if let Some(n) = s.strip_suffix("px") {
+        (n, 200.0)
+    } else {
+        return false;
+    };
+    !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && n.parse::<f64>().is_ok_and(|v| v > 0.0 && v <= max)
+}
+
 impl AppearanceConfig {
     /// Problems with the colours and sizes, as messages.
     pub fn check(&self) -> Vec<String> {
@@ -80,6 +121,13 @@ impl AppearanceConfig {
                         "appearance.{theme}.{k}: {v:?} is not a colour like #1f1f24"
                     ));
                 }
+            }
+        }
+        for (k, v) in self.heading_size.entries() {
+            if !v.is_empty() && !is_heading_size(v) {
+                out.push(format!(
+                    "appearance.heading_size.{k}: {v:?} is not a size like 1.6em or 26px"
+                ));
             }
         }
         if self.text_size != 0 && !(8..=48).contains(&self.text_size) {
@@ -702,6 +750,45 @@ mod tests {
         assert_eq!(w.len(), 1);
         assert_eq!(c.appearance, AppearanceConfig::default());
         assert!(is_hex_color("#abc") && is_hex_color("#AABBCCDD") && !is_hex_color("abc"));
+    }
+
+    #[test]
+    fn heading_sizes_are_ems_or_pixels() {
+        for ok in ["1.6em", "2em", "0.9em", "26px", "13.5px"] {
+            assert!(is_heading_size(ok), "{ok}");
+        }
+        for bad in [
+            "", "1.6", "em", "-1em", "0em", "1e2px", "2rem", "9em", "1.6em;}", "1..2em",
+        ] {
+            assert!(!is_heading_size(bad), "{bad}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut v = serde_json::Map::new();
+        v.insert("appearance.heading_size.h1".into(), json!("2.2em"));
+        v.insert("appearance.heading_size.h3".into(), json!("20px"));
+        let text = with_values(root, None, &v).unwrap();
+        assert!(
+            text.contains("[appearance.heading_size]\nh1 = \"2.2em\"\nh3 = \"20px\""),
+            "{text}"
+        );
+        std::fs::create_dir_all(root.join(".ox")).unwrap();
+        std::fs::write(root.join(".ox/config.toml"), &text).unwrap();
+        let (c, w) = load(root);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(
+            (
+                c.appearance.heading_size.h1.as_str(),
+                c.appearance.heading_size.h2.as_str()
+            ),
+            ("2.2em", "")
+        );
+        v.insert("appearance.heading_size.h2".into(), json!("big"));
+        assert!(
+            with_values(root, None, &v)
+                .unwrap_err()
+                .contains("not a size")
+        );
     }
 
     #[test]

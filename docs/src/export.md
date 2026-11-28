@@ -49,7 +49,7 @@ Set the defaults in Settings → Plugin options → Export, or under `[plugins.e
 
 PDF export prints the HTML page with Chrome, Chromium, Edge or Brave, run in the background; set `OX_CHROME` to the browser's path if Ox does not find it. Without one, Ox opens the system's print dialog instead: choose **Save as PDF** there.
 
-The page uses your text and code fonts from [Appearance](settings.md#appearance) and the light theme's accent colour.
+The page uses your text and code fonts and heading sizes from [Appearance](settings.md#appearance), and the light theme's accent colour.
 
 ## From the command line
 

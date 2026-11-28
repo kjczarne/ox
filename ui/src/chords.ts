@@ -107,6 +107,18 @@ const CODE_KEYS: Record<string, string> = {
   IntlBackslash: "\\",
 };
 
+// Keys an engine can leave unnamed: WebKitGTK (the desktop app) reports Shift+Tab, which GTK
+// calls ISO_Left_Tab, as "Unidentified", though its `code` is "Tab".
+const NAMED_CODES = new Set(["Tab", "Enter", "Escape", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
+
+/** The name of a key the event leaves unnamed, from its physical key; null when it has one. */
+export function unnamedKey(e: Pick<KeyboardEvent, "key" | "code">): string | null {
+  if (e.key && e.key !== "Unidentified") return null;
+  if (NAMED_CODES.has(e.code) || /^F\d{1,2}$/.test(e.code)) return e.code;
+  if (e.code === "NumpadEnter") return "Enter";
+  return null;
+}
+
 /** The chord for a keyboard event, using the physical key for letters, digits and punctuation
  * so Shift and Alt combinations match regardless of what character they produce. */
 export function eventChord(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">): string | null {
@@ -115,6 +127,7 @@ export function eventChord(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "
   if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
   else if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
   else if (CODE_KEYS[e.code]) key = CODE_KEYS[e.code];
+  else if (unnamedKey(e)) key = unnamedKey(e)!;
   else key = normKey(e.key === " " ? "Space" : e.key);
   const mods: string[] = [];
   if (e.ctrlKey) mods.push("Ctrl");

@@ -7,6 +7,15 @@ import type { Config } from "./types";
 
 export type ThemeColors = Config["appearance"]["light"];
 export const COLOR_KEYS = ["background", "sidebar", "text", "accent", "h1", "h2", "h3", "h4", "h5", "h6"] as const;
+export const HEADING_KEYS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+/** The built-in heading sizes (styles.css), relative to the note text. */
+export const HEADING_SIZES: Record<(typeof HEADING_KEYS)[number], string> = { h1: "1.6em", h2: "1.35em", h3: "1.18em", h4: "1.06em", h5: "1em", h6: "1em" };
+
+/** A heading size as the settings take it: a number of em or px ("1.6em", "26px"). */
+export function parseSize(v: string | undefined): { n: number; unit: "em" | "px" } | null {
+  const m = /^(\d+\.?\d*|\.\d+)(em|px)$/.exec((v ?? "").trim());
+  return m && Number(m[1]) > 0 ? { n: Number(m[1]), unit: m[2] as "em" | "px" } : null;
+}
 
 /** A font list is used as given, except a single family with spaces gets quotes. */
 function fontList(v: string, fallback: string): string {
@@ -62,6 +71,10 @@ export function appearanceCss(a: Config["appearance"] | undefined): string {
   if (text) root.push(`--font-text: ${text};`);
   if (mono) root.push(`--font-mono: ${mono};`);
   if (a.text_size) root.push(`--editor-font-size: ${a.text_size}px;`);
+  for (const k of HEADING_KEYS) {
+    const s = parseSize(a.heading_size?.[k]);
+    if (s) root.push(`--${k}-size: ${s.n}${s.unit};`);
+  }
   const light = themeVars(a.light, false);
   const dark = themeVars(a.dark, true);
   const blocks: string[] = [];

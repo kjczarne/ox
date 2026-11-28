@@ -36,7 +36,7 @@ put(
   ".obsidian/hotkeys.json",
   JSON.stringify({
     "editor:focus-left": [{ modifiers: ["Alt"], key: "H" }],
-    "editor:focus-right": [{ modifiers: ["Alt"], key: "L" }],
+    "editor:focus-right": [{ modifiers: ["Alt"], key: "L" }, { modifiers: ["Ctrl", "Mod"], key: "L" }],
     "daily-notes:goto-prev": [{ modifiers: ["Alt", "Ctrl"], key: "S" }],
     "daily-notes:goto-next": [{ modifiers: ["Alt", "Ctrl"], key: "F" }],
     "theme:use-dark": [{ modifiers: ["Alt", "Ctrl", "Mod"], key: "D" }],
@@ -51,6 +51,7 @@ put("Daily/2026-11-24.md", "# 2026-11-24\nWorked on [[Beta]].\n");
 put("Projects/Alpha.md", "---\naliases: [First Project]\ntags: [project]\n---\n# Alpha\n\nLinks to [[Beta]] and [md](Beta.md).\n\n## Plans\nplan\n\n## Notes\nnotes\n");
 put("Projects/Beta.md", "# Beta\n\n## Details\nBack to [[Alpha]]. ^block-1\n");
 put("Gamma.md", "# Gamma\n\nLinks: [[Alpha]], [[report.html]]\n");
+put("Checklist.md", "# Checklist\n\nBuy milk\n- bread\n- [ ] eggs\n");
 put(
   "Reports/report.html",
   '<!doctype html><html><head><title>Weekly Report</title><script type="application/yaml" id="frontmatter">\ntags: [report]\n</script></head><body><h1>Weekly report</h1><h2>Findings</h2><script>document.body.append("ran")</script></body></html>',
@@ -490,7 +491,13 @@ await check("tabs: new tab, cycle and close", async () => {
   const n0 = await count();
   await chord(["Control"], "t");
   await waitFor(async () => (await count()) === n0 + 1, "tab added");
+  const before = await activeTab();
   await chord(["Control"], "Tab");
+  const next = await activeTab();
+  await chord(["Control", "Shift"], "Tab");
+  await waitFor(async () => (await activeTab()) === before, "Ctrl+Shift+Tab goes back");
+  await chord(["Control"], "Tab");
+  await waitFor(async () => (await activeTab()) === next, "Ctrl+Tab again");
   await chord(["Control"], "w");
   await waitFor(async () => (await count()) === n0, "tab closed");
 });
@@ -580,6 +587,28 @@ await check("Mermaid, HTML blocks (sandboxed, scripts only on opt-in) and embeds
 await check("clicking a checkbox in the editor completes the task", async () => {
   await page.click(".pane.active .cm-ox-checkbox");
   await waitFor(() => disk("Preview.md").includes(`- [x] toggle me  [due:: ${TODAY}]  [completion:: ${TODAY}]`), "task completed on disk", 5000);
+});
+
+await check("Ctrl+L makes lines tasks and completes tasks, over a collapsed Ctrl+Cmd+L hotkey", async () => {
+  await openNote("checklist", "Checklist");
+  await ex("3");
+  await chord(["Control"], "l");
+  await waitFor(() => page.evaluate(() => ((e) => (e.cmTile ?? e.cmView).view)(document.querySelector(".pane.active .cm-content")).state.doc.line(3).text === "- [ ] Buy milk"), "a checkbox before Buy milk");
+  // Lines 4 and 5 in visual line mode: the list item gets a checkbox, the task is completed.
+  await ex("4");
+  await press("V", "j");
+  await chord(["Control"], "l");
+  await press("Escape");
+  await ex("w");
+  let saved = "";
+  await waitFor(
+    () => (saved = disk("Checklist.md")) === `# Checklist\n\n- [ ] Buy milk\n- [ ] bread\n- [x] eggs ✅ ${TODAY}\n`,
+    "lines toggled on disk",
+    5000,
+  ).catch((e) => {
+    throw new Error(`${e.message}: ${JSON.stringify(saved)}`);
+  });
+  assert((await activeTab()) === "Checklist", "Ctrl+L did not move to another pane");
 });
 
 await check("a tasks block lists tasks and completes them in their own note", async () => {
@@ -1159,6 +1188,47 @@ await check("appearance: a heading colour applies at once and is saved per theme
   await page.click(".color-cell.set .setting-reset");
   await waitFor(() => !configToml().includes("#aa0000"), "reset");
   await press("Escape");
+});
+
+await check("appearance: heading sizes in em or pixels, converted when the unit changes", async () => {
+  await openNote("Export Me", "Export Me");
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="appearance"]');
+  await page.waitForSelector('input[aria-label="Heading 1 size"]');
+  const set = (label, value) =>
+    page.evaluate(
+      (label, value) => {
+        const el = document.querySelector(`[aria-label="${label}"]`);
+        el.value = value;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+      label,
+      value,
+    );
+  // 1.6em of 16px text is 26px (rounded) in pixels.
+  await set("Heading 1 unit", "px");
+  await waitFor(() => /\[appearance\.heading_size\]\s*\nh1 = "26px"/.test(configToml()), "converted to pixels", 5000);
+  await waitFor(() => page.$eval('input[aria-label="Heading 1 size"]', (e) => e.value === "26"), "the field shows 26");
+  await set("Heading 1 size", "30");
+  await waitFor(() => configToml().includes('h1 = "30px"'), "30px saved", 5000);
+  await set("Heading 2 size", "2");
+  await waitFor(() => /h1 = "30px"\s*\nh2 = "2em"/.test(configToml()), "saved to config.toml", 5000);
+  await press("Escape");
+  await waitFor(() => page.evaluate(() => getComputedStyle(document.querySelector(".pane.active .cm-h1")).fontSize === "30px"), "heading resized");
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="appearance"]');
+  await page.waitForSelector('input[aria-label="Heading 1 size"]');
+  // One at a time: each reset writes config.toml.
+  const reset = (name) =>
+    page.evaluate((name) => [...document.querySelectorAll(".setting-row")].find((r) => r.querySelector(".setting-name")?.textContent === name).querySelector(".setting-reset").click(), name);
+  await reset("Heading 1");
+  await waitFor(() => !configToml().includes("30px"), "heading 1 reset");
+  await reset("Heading 2");
+  await waitFor(() => !configToml().includes('h2 = "2em"'), "heading 2 reset");
+  await press("Escape");
+  await waitFor(() => page.evaluate(() => getComputedStyle(document.querySelector(".pane.active .cm-h1")).fontSize === `${1.6 * parseFloat(getComputedStyle(document.querySelector(".pane.active .cm-content")).fontSize)}px`), "built-in size again");
 });
 
 await check("the agent chat answers from the notes through Ollama, and asks before writing", async () => {

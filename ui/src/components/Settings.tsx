@@ -8,7 +8,7 @@ import { openPath, runCommand, saveSettings } from "../actions";
 import type { McpStatus, TagRegistryInfo } from "../types";
 import { allPlugins, getPlugin, pluginEnabled, pluginSettings, type SettingSpec } from "../plugins";
 import { closeModal, config, openModal, theme } from "../state";
-import { applyAppearance, COLOR_KEYS } from "../appearance";
+import { applyAppearance, COLOR_KEYS, HEADING_KEYS, HEADING_SIZES, parseSize } from "../appearance";
 
 export function Toggle(props: { on: boolean; label: string; onChange: (on: boolean) => void }) {
   return (
@@ -161,6 +161,54 @@ function hex6(c: string): string {
   return `#${h.slice(0, 6)}`;
 }
 
+/** One heading's size: a number in em (of the note text) or px, and a sample. */
+function HeadingSizeRow(props: { k: (typeof HEADING_KEYS)[number] }) {
+  const ap = () => config()?.appearance;
+  const textPx = () => ap()?.text_size || 16;
+  const written = () => ap()?.heading_size?.[props.k] ?? "";
+  const cur = () => parseSize(written()) ?? parseSize(HEADING_SIZES[props.k])!;
+  const key = `appearance.heading_size.${props.k}`;
+  const name = `Heading ${props.k.slice(1)}`;
+  const write = (n: number, unit: "em" | "px") => {
+    if (!(n > 0)) return;
+    const v = unit === "em" ? `${+Math.min(n, 8).toFixed(3)}em` : `${+Math.min(n, 200).toFixed(1)}px`;
+    void save({ [key]: v === HEADING_SIZES[props.k] ? null : v });
+  };
+  const sample = () => (cur().unit === "em" ? `calc(${textPx()}px * ${cur().n})` : `${cur().n}px`);
+  return (
+    <Row name={name} onReset={written() ? () => void save({ [key]: null }) : undefined}>
+      <span class="heading-size">
+        <span class={`heading-sample cm-h${props.k.slice(1)}`} style={{ "font-size": `min(${sample()}, 40px)` }} aria-hidden="true">
+          Aa
+        </span>
+        <input
+          type="number"
+          min={cur().unit === "em" ? 0.1 : 1}
+          max={cur().unit === "em" ? 8 : 200}
+          step={cur().unit === "em" ? 0.05 : 1}
+          value={cur().n}
+          aria-label={`${name} size`}
+          onChange={(e) => write(e.currentTarget.valueAsNumber, cur().unit)}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        />
+        <select
+          value={cur().unit}
+          aria-label={`${name} unit`}
+          onChange={(e) => {
+            // The same size in the other unit, from the note text's size.
+            const unit = e.currentTarget.value as "em" | "px";
+            const c = cur();
+            if (unit !== c.unit) write(unit === "px" ? Math.round(c.n * textPx()) : Math.round((c.n / textPx()) * 100) / 100, unit);
+          }}
+        >
+          <option value="em">em</option>
+          <option value="px">px</option>
+        </select>
+      </span>
+    </Row>
+  );
+}
+
 function AppearanceSection() {
   const ap = () => config()?.appearance;
   // While a colour picker is open, show the colour without writing the file on every move.
@@ -199,6 +247,9 @@ function AppearanceSection() {
           onChange={(v) => void save({ "appearance.text_size": v === 16 ? null : v })}
         />
       </Row>
+      <h3 class="settings-sub">Heading sizes</h3>
+      <p class="settings-note">In em, relative to the note text (1.6em is 1.6 times its size), or in pixels. Both themes use the same sizes, and HTML and PDF exports follow them.</p>
+      <For each={HEADING_KEYS}>{(k) => <HeadingSizeRow k={k} />}</For>
       <h3 class="settings-sub">Colours</h3>
       <p class="settings-note">
         Each theme has its own colours. Shades for hover, borders and selection follow from the ones you pick. The theme on screen now is {theme()}; switch with{" "}

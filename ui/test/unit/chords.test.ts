@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eventChord, normBinding, normChord, resolveBindings } from "../../src/chords.ts";
+import { eventChord, normBinding, normChord, resolveBindings, unnamedKey } from "../../src/chords.ts";
 
 test("normalises chords for Linux and macOS", () => {
   assert.equal(normChord("mod+shift+o"), "Ctrl+Shift+O");
@@ -20,6 +20,11 @@ test("event chords use the physical key", () => {
   assert.equal(eventChord(ev("ß", "KeyS", { altKey: true })), "Alt+S");
   assert.equal(eventChord(ev("ArrowLeft", "ArrowLeft", { ctrlKey: true, altKey: true })), "Ctrl+Alt+ArrowLeft");
   assert.equal(eventChord(ev("Shift", "ShiftLeft", { shiftKey: true })), null);
+  // WebKitGTK names Shift+Tab "Unidentified" (GTK's ISO_Left_Tab); its code still says Tab.
+  assert.equal(eventChord(ev("Unidentified", "Tab", { ctrlKey: true, shiftKey: true })), "Ctrl+Shift+Tab");
+  assert.equal(unnamedKey({ key: "Unidentified", code: "Tab" }), "Tab");
+  assert.equal(unnamedKey({ key: "Tab", code: "Tab" }), null);
+  assert.equal(unnamedKey({ key: "Unidentified", code: "KeyA" }), null);
 });
 
 test("user bindings replace defaults; empty lists unbind", () => {

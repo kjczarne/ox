@@ -1093,9 +1093,18 @@ pub fn html_document(
     } else {
         &ap.light.accent
     };
+    // Heading sizes from the settings, after the built-in ones.
+    let headings: String = ap
+        .heading_size
+        .entries()
+        .iter()
+        .filter(|(_, v)| crate::config::is_heading_size(v))
+        .map(|(k, v)| format!("{k} {{ font-size: {v}; }}"))
+        .collect::<Vec<_>>()
+        .join(" ");
     let t = escape_html(title);
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Ox\">\n<title>{t}</title>\n<style>:root {{ --font-text: {text_font}; --font-mono: {mono_font}; }}{CSS}:root {{ --accent: {accent}; }}</style>\n</head>\n<body>\n<main>\n{}{body}</main>\n</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Ox\">\n<title>{t}</title>\n<style>:root {{ --font-text: {text_font}; --font-mono: {mono_font}; }}{CSS}:root {{ --accent: {accent}; }}{headings}</style>\n</head>\n<body>\n<main>\n{}{body}</main>\n</body>\n</html>\n",
         if show_title {
             format!("<h1 class=\"title\">{t}</h1>\n")
         } else {
@@ -1452,6 +1461,13 @@ mod tests {
                 && h.contains("type=\"checkbox\""),
             "{h}"
         );
+        // Heading sizes from the settings follow the built-in ones; anything else is left out.
+        let mut ap = crate::config::AppearanceConfig::default();
+        ap.heading_size.h2 = "30px".into();
+        ap.heading_size.h3 = "1em; } body { x".into();
+        let h = super::html_document("T", "<h2>x</h2>", false, &ap);
+        assert!(h.contains("}h2 { font-size: 30px; }</style>"), "{h}");
+        assert!(!h.contains("body { x"), "{h}");
     }
 
     #[test]

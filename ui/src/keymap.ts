@@ -4,7 +4,7 @@
 import { completionStatus } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
 import { runCommand } from "./commands";
-import { eventChord, resolveBindings } from "./chords";
+import { eventChord, resolveBindings, unnamedKey } from "./chords";
 import { closeModal, isMac, modal, setPendingKeys } from "./state";
 
 export { eventChord, normBinding, normChord } from "./chords";
@@ -26,6 +26,7 @@ export const DEFAULT_BINDINGS: Record<string, string[]> = {
   "pane:split-right": ["Mod+\\"],
   "pane:split-down": ["Mod+Shift+\\"],
   "editor:follow-link": ["Alt+Enter"],
+  "editor:toggle-checkbox": ["Mod+L"],
   "editor:follow-link-split": ["Mod+Alt+Enter"],
   "outline:jump": ["Mod+Shift+O"],
   "filetree:focus": ["Mod+Shift+E"],
@@ -77,7 +78,20 @@ function isEditable(el: Element | null): boolean {
 
 const COMPLETION_KEYS = new Set(["Ctrl+N", "Ctrl+P", "Ctrl+J", "Ctrl+K", "Ctrl+Y"]);
 
+/** Name a key the browser left unnamed (Shift+Tab in the desktop app), for this handler and
+ * every one after it: the editor's keymap and Vim read `key` too. */
+function nameKey(e: KeyboardEvent) {
+  const k = unnamedKey(e);
+  if (!k) return;
+  try {
+    Object.defineProperty(e, "key", { value: k });
+  } catch {
+    // eventChord falls back on its own.
+  }
+}
+
 function handleKeydown(e: KeyboardEvent) {
+  nameKey(e);
   if (e.isComposing) return;
   if (modal()) {
     // The modal handles its own keys; Escape closes it even if focus wandered off.
@@ -132,6 +146,7 @@ function handleKeydown(e: KeyboardEvent) {
 
 export function installKeymap() {
   window.addEventListener("keydown", handleKeydown, true);
+  window.addEventListener("keyup", nameKey, true);
   // The mouse's back and forward buttons go through the tab's history (and never make the
   // browser leave Ox).
   const nav = (e: MouseEvent) => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { appearanceCss } from "../../src/appearance.ts";
+import { appearanceCss, parseSize } from "../../src/appearance.ts";
 import { HELP } from "../../src/help.ts";
 import { monthGrid, shiftMonth } from "../../src/plugins/calendar/grid.ts";
 import { fillInteractive, parseFolderRules, ruleFor } from "../../src/plugins/templates/fill.ts";
@@ -54,12 +54,14 @@ test("folder templates: the most specific folder wins", () => {
 
 test("appearance settings become CSS variables per theme", () => {
   const empty = { background: "", sidebar: "", text: "", accent: "", h1: "", h2: "", h3: "", h4: "", h5: "", h6: "" };
-  assert.equal(appearanceCss({ interface_font: "", text_font: "", mono_font: "", text_size: 0, light: empty, dark: empty }), "");
+  const sizes = { h1: "", h2: "", h3: "", h4: "", h5: "", h6: "" };
+  assert.equal(appearanceCss({ interface_font: "", text_font: "", mono_font: "", text_size: 0, heading_size: sizes, light: empty, dark: empty }), "");
   const css = appearanceCss({
     interface_font: "IBM Plex Sans",
     text_font: "Georgia, serif",
     mono_font: "",
     text_size: 18,
+    heading_size: { ...sizes, h1: "2.2em", h3: "20px", h4: "1.2em; color: red" },
     light: { ...empty, background: "#fdf6e3", h1: "#b58900" },
     dark: { ...empty, h2: "#268bd2" },
   });
@@ -69,6 +71,10 @@ test("appearance settings become CSS variables per theme", () => {
   assert.match(css, /:root \{[^}]*--bg: #fdf6e3;[^}]*--h1: #b58900;/);
   assert.match(css, /:root\[data-theme="dark"\] \{\s*--h2: #268bd2;\s*\}/);
   assert.doesNotMatch(css, /--font-mono/);
+  assert.match(css, /--h1-size: 2\.2em;/);
+  assert.match(css, /--h3-size: 20px;/);
+  assert.doesNotMatch(css, /--h4-size|red/, "only sizes in em or px");
+  assert.deepEqual([parseSize("1.6em"), parseSize(" 26px "), parseSize("2rem"), parseSize("0em"), parseSize("")], [{ n: 1.6, unit: "em" }, { n: 26, unit: "px" }, null, null, null]);
 });
 
 test("every command has help text", () => {

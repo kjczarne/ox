@@ -30,6 +30,7 @@ pub const OBSIDIAN_COMMANDS: &[(&str, &str)] = &[
     ("editor:focus-top", "pane:focus-up"),
     ("editor:focus-bottom", "pane:focus-down"),
     ("editor:toggle-fold", "fold:toggle"),
+    ("editor:toggle-checklist-status", "editor:toggle-checkbox"),
     ("editor:fold-all", "fold:all"),
     ("editor:unfold-all", "fold:unfold-all"),
     ("editor:insert-wikilink", "editor:insert-wikilink"),

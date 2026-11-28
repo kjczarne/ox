@@ -5,7 +5,7 @@ Ctrl+, (`settings:open`) opens Settings. Every change is saved at once to `.ox/c
 | Section | Has |
 | --- | --- |
 | Editor | Vim, line numbers, line wrapping, readable line length, tab size, autosave delay |
-| Appearance | Fonts, text size, and the colours of each theme; see [Appearance](#appearance) |
+| Appearance | Fonts, text and heading sizes, and the colours of each theme; see [Appearance](#appearance) |
 | Plugins | Each plugin's switch, and a link to its options |
 | Tags and schemas | The [tag registry](tags.md) and the loaded [schemas](schemas.md), and the problems list |
 | Agents | The [agent chat](agent-chat.md) and whether Ollama answers; the [MCP server](mcp.md)'s status, a button to register Ox with Claude Code, and the command it runs |
@@ -48,6 +48,7 @@ Settings → Appearance sets the fonts and colours for the vault, saved under `[
 
 - **Interface font**, **Text font** and **Code font:** a font installed on your computer, by name (`IBM Plex Sans`), or a CSS list (`"Iowan Old Style", Georgia, serif`). A sample beside each field shows the font in use.
 - **Text size:** the size of note text.
+- **Heading sizes:** the size of each heading level, in em (relative to the note text: 1.6em is 1.6 times as large) or in pixels; choose the unit beside the number, and the size is converted to it. A sample shows each one, and ↺ goes back to Ox's size. Both themes use the same sizes.
 - **Colours:** the background, the sidebars and status bar, the text, the accent (links, tags, selection) and each of the six heading levels, separately for the light and the dark theme. Shades for hover, borders and selection follow from the colours you pick. A colour changes on screen while you choose it and is saved when you close the picker; ↺ goes back to Ox's colour, and **Reset light colours** or **Reset dark colours** clears a whole theme.
 
 `theme:toggle` switches between the two themes; Ox remembers which one you use.

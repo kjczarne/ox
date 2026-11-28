@@ -48,6 +48,7 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `editor:follow-link-tab` | Follow link in a new tab | |
 | `editor:follow-link-split` | Follow link in a split | Ctrl+Alt+Enter |
 | `editor:insert-wikilink` | Insert wikilink | |
+| `editor:toggle-checkbox` | Toggle checkbox: make the line a task, or complete or reopen it | Ctrl+L |
 | `editor:go-to-line` | Go to line | |
 | `fold:toggle`, `fold:all`, `fold:unfold-all` | Folding | |
 | `view:toggle-source` | Live preview ↔ Markdown source | Ctrl+E |

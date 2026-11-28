@@ -69,6 +69,7 @@ export const HELP: Record<string, string> = {
   "editor:follow-link-split": "Opens the link under the cursor in a split to the right.",
   "editor:insert-wikilink": "Inserts `[[]]` (around the selection, if any) and suggests notes to link to.",
   "editor:go-to-line": "Asks for a line number and moves the cursor there.",
+  "editor:toggle-checkbox": "Makes the lines the selection touches into tasks: a line becomes `- [ ] line`, a list item gets a checkbox, and a task is completed or reopened as clicking its checkbox does (with a done date in your task format, and the next occurrence of a recurring task). Ctrl+L, as in Obsidian.",
   "fold:toggle": "Folds or unfolds the heading or list item at the cursor.",
   "fold:all": "Folds every heading in the note.",
   "fold:unfold-all": "Unfolds everything in the note.",

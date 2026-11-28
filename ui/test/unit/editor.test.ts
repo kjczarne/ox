@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
+import { checklistAction, lineChanges } from "../../src/editor/checklist.ts";
 import { linkAt, parseWikiInner } from "../../src/editor/links.ts";
 import { obsidianMarkdown } from "../../src/editor/mdext.ts";
 import { currentHeading, findSubpath, headingsOf } from "../../src/editor/outline.ts";
@@ -44,4 +45,41 @@ test("frontmatter is a block with YAML inside, only at the start of the note", (
   assert.ok(names.includes("Frontmatter"));
   assert.equal(names.filter((n) => n === "Frontmatter").length, 1);
   assert.deepEqual(headingsOf(s).map((h) => h.text), ["Real"]);
+});
+
+test("toggle checkbox: lines become tasks, tasks toggle", () => {
+  assert.deepEqual(checklistAction("Buy milk"), { kind: "insert", at: 0, text: "- [ ] " });
+  assert.deepEqual(checklistAction(""), { kind: "insert", at: 0, text: "- [ ] " });
+  assert.deepEqual(checklistAction("    indented"), { kind: "insert", at: 4, text: "- [ ] " });
+  assert.deepEqual(checklistAction("- item"), { kind: "insert", at: 2, text: "[ ] " });
+  assert.deepEqual(checklistAction("\t* item"), { kind: "insert", at: 3, text: "[ ] " });
+  assert.deepEqual(checklistAction("12. step"), { kind: "insert", at: 4, text: "[ ] " });
+  assert.deepEqual(checklistAction("> - quoted"), { kind: "insert", at: 4, text: "[ ] " });
+  assert.deepEqual(checklistAction("> said"), { kind: "insert", at: 2, text: "- [ ] " });
+  assert.deepEqual(checklistAction("**bold**"), { kind: "insert", at: 0, text: "- [ ] " }, "emphasis is not a list marker");
+  assert.deepEqual(checklistAction("- [ ] task"), { kind: "toggle" });
+  assert.deepEqual(checklistAction("  - [x] done"), { kind: "toggle" });
+  assert.deepEqual(checklistAction("1) [/] half"), { kind: "toggle" });
+});
+
+test("a task's toggle changes only its status and its done date", () => {
+  const apply = (a: string, b: string) => {
+    const cs = lineChanges(10, a, b);
+    let out = a;
+    for (const c of [...cs].reverse()) out = out.slice(0, c.from - 10) + c.insert + out.slice(c.to - 10);
+    return { out, cs };
+  };
+  const done = apply("- [ ] Write it", "- [x] Write it ✅ 2026-11-28");
+  assert.equal(done.out, "- [x] Write it ✅ 2026-11-28");
+  assert.deepEqual(done.cs, [
+    { from: 13, to: 14, insert: "x" },
+    { from: 24, to: 24, insert: " ✅ 2026-11-28" },
+  ]);
+  const undone = apply("- [x] Write it  [completion:: 2026-11-28]", "- [ ] Write it");
+  assert.equal(undone.out, "- [ ] Write it");
+  assert.deepEqual(undone.cs[0], { from: 13, to: 14, insert: " " });
+  const recur = "- [ ] Water 🔁 every day 📅 2026-11-28";
+  const next = "- [ ] Water 🔁 every day 📅 2026-11-29\n- [x] Water 🔁 every day 📅 2026-11-28 ✅ 2026-11-28";
+  assert.equal(apply(recur, next).out, next);
+  assert.deepEqual(lineChanges(0, "same", "same"), []);
 });

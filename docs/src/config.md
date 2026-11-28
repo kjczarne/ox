@@ -48,12 +48,18 @@ Fonts and colours, also set in Settings → Appearance; see [Appearance](setting
 | `mono_font` | `""` | Font for code and the source view |
 | `text_size` | `0` | Note text size in pixels (`0`: 16) |
 
-`[appearance.light]` and `[appearance.dark]` hold each theme's colours as `#rrggbb`: `background`, `sidebar`, `text`, `accent`, and `h1` to `h6` for the six heading levels. A value that is not a colour is reported, and the whole `[appearance]` table is then ignored until it is fixed.
+`[appearance.heading_size]` holds the sizes of the six heading levels, `h1` to `h6`, in em of the note text (`1.6em`, at most `8em`) or in pixels (`26px`, at most `200px`). Ox's own are 1.6, 1.35, 1.18 and 1.06em, then 1em for levels 5 and 6.
+
+`[appearance.light]` and `[appearance.dark]` hold each theme's colours as `#rrggbb`: `background`, `sidebar`, `text`, `accent`, and `h1` to `h6` for the six heading levels. A value that is not a colour (or a size) is reported, and the whole `[appearance]` table is then ignored until it is fixed.
 
 ```toml
 [appearance]
 text_font = "Literata"
 text_size = 17
+
+[appearance.heading_size]
+h1 = "2em"
+h2 = "22px"
 
 [appearance.light]
 background = "#fbf8f1"
