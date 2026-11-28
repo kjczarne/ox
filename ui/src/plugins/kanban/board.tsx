@@ -219,9 +219,9 @@ export function BoardView(props: { ctx: FileViewContext; plugin: PluginContext }
     const tpl = s["new-note-template"] as string | undefined;
     if (tpl) {
       try {
-        content = (await api.renderTemplate(tpl, name, target, false)).text;
-      } catch {
-        notify(`Template ${tpl} not found; the note starts empty`, "warn");
+        content = (await api.renderTemplate(tpl, name, target, false)).text ?? "";
+      } catch (e) {
+        notify(`Template ${tpl} not used (${(e as Error).message}); the note starts empty`, "warn");
       }
     }
     try {

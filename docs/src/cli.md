@@ -73,6 +73,7 @@ Calls one of Ox's internal methods and prints the JSON result, for scripts and d
 ox rpc tasks.query '{"query": "not done\ndue before tomorrow"}' -v ~/notes
 ox rpc note.read '{"path": "Projects/Alpha.md"}'
 ox rpc timeline.query '{"source": "not done", "from": "2026-11-01", "to": "2026-12-31"}'
+ox rpc template.render '{"template": "Templates/Daily.md", "path": "Daily/2026-11-28.md", "interactive": false}'
 ```
 
 These methods are not a stable interface; they can change between versions of Ox.

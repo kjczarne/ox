@@ -160,6 +160,15 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-50 | `depth:repair`: the note rendered at the tab's depth into a new note, with a request to the agent chat to smooth the transitions; the note itself is never changed. | L |
 | OX-51 | Plugins add editor extensions (`registerEditorExtension`, in a compartment of every editor, removed when the plugin is switched off) and status bar items (`registerStatusItem`). | S |
 
+**Templates with logic** — added 2026-11-28 from proposal 1 in [PROPOSALS.md](PROPOSALS.md), when it was implemented.
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-52 | A template with `ox-template: jinja` in its frontmatter renders with MiniJinja (Jinja2 syntax: conditions, loops, filters, `include`, macros); the key, and a frontmatter holding only the key, is left out of the note. Templates without the key keep OX-23's placeholders, untouched. Obsidian placeholders inside a Jinja template are translated first, so adding the key is the whole upgrade. | S |
+| OX-53 | A Jinja template reads the vault: the note it is for (`this`), other notes (`note()`, `files()` by folder and tag), tasks (`tasks()`) and query rows (`query()`), run through the same RPC methods as the editor's blocks; dates with Moment.js formats and offsets. It loads other templates only from the templates folder and `.ox/templates/`, and reaches nothing else. | S |
+| OX-54 | Questions: `prompt()` and `choose()` are asked by the editor in rounds, until the template asks nothing new; the clipboard is read only if the template uses it. When Ox renders on its own (a new daily note), each question takes its default. | S |
+| OX-55 | A template is rendered in full before any note is made: a mistake shows a notice naming the template and line and makes no note, and a template that runs too long is stopped. | S |
+
 ## Architecture
 
 ```mermaid
@@ -238,6 +247,7 @@ Each milestone ends with Ox usable for something real, so daily use starts early
 After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of their own) and added here when built:
 
 - **Depth (3DMD):** OX-47–51, built 2026-11-28 (proposal 3).
+- **Templates with logic:** OX-52–55, built 2026-11-28 (proposal 1).
 
 **Acceptance tests (end-to-end):**
 

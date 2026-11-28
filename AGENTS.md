@@ -6,7 +6,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 
 | Path | What it is |
 | --- | --- |
-| `memory/DESIGN_DOC.md` | What Ox is and does: requirements (`OX-1` … `OX-46`), architecture, milestones, open decisions |
+| `memory/DESIGN_DOC.md` | What Ox is and does: requirements (`OX-1` … `OX-55`), architecture, milestones, open decisions |
 | `memory/PROPOSALS.md`, `memory/<FEATURE>.md` | Proposals: features being planned, not yet built (see below) |
 | `docs/src/` | The user guide (mdBook); `SUMMARY.md` lists its pages |
 | `README.md` | Status, features, commands, architecture, development |

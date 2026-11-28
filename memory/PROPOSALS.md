@@ -11,11 +11,11 @@ status: proposed
 
 # Ox Proposals: Templates, Citations, 3DMD, ipywidgets
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposal 4 was shelved from the notebooks plan. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. Requirement IDs are not assigned yet; they would follow OX-46 in [the design document](DESIGN_DOC.md).
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 and 3 are built; proposal 4 was shelved from the notebooks plan. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
-| 1 | A stronger template engine (MiniJinja) | 1–2 days | How a template opts in; which Ox functions to offer |
+| 1 | A stronger template engine (MiniJinja) | built 2026-11-28 | — (now OX-52–55 in the design doc) |
 | 2 | Citations and Zotero | about a week | Default citation style; Zotero live features or file only |
 | 3 | 3DMD (depth-tagged Markdown) | built 2026-11-28 | — (now OX-47–51 in the design doc) |
 | 4 | ipywidgets in notebooks | about a week | Widgets in Ox's page or in sandboxed frames; which widget packages; saving widget state |
@@ -23,6 +23,24 @@ Features proposed after M4 and the first round of UI changes, kept here to pick 
 Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here.
 
 ## 1. A stronger template engine
+
+**Status: implemented** on 2026-11-28, and added to [the design document](DESIGN_DOC.md) as OX-52–55.
+
+- **Decisions,** taken from the recommendations below:
+  - The opt-in is the frontmatter key `ox-template: jinja`.
+  - `tasks()` and `query()` read the index as it is, but the editor saves open notes before it renders a template (unless autosave is off), so they see pending edits.
+  - Templater's JavaScript is not run. A pick from a list and a table of contents become `choose()` and a loop over `this.headings` (the guide shows both; both were tried in a scratch vault). A template that reshapes frontmatter objects in JavaScript has no equivalent, and no sandboxed JavaScript templates were added.
+- **Different from the plan:**
+  - MiniJinja is version 3.1. Its fuel (a cap on instructions) stops a runaway loop, and its whitespace options are set through `SyntaxConfig`.
+  - Whitespace: a line holding only a block tag leaves no line (`trim_blocks` and `lstrip_blocks`), and the file's last newline stays. A missing value prints as nothing rather than "None".
+  - The opt-in line becomes a Jinja comment rather than being cut, so the line numbers in error messages match the file.
+  - Prompts are asked in rounds rather than in exactly two passes: an answer can lead the template to a question it had not reached, and the editor asks that in the next round (at most ten rounds).
+  - The clipboard is a question of its own: the editor reads it only when the template uses it.
+  - `choose()` takes `question=` as well as the list and a default. `note()` returns an object whose fields are read only when used; a field it does not know is looked up in the frontmatter (`note("Alpha").status`); printed, it is a link. Tasks and query rows gain `link` and `note`.
+  - A `date` filter formats dates written as text (`{{ t.due | date("D MMM") }}`), and `today` and `now` are always the real date and time, while `date()` is the note's date.
+  - The Kanban board's "new note from card" now shows the template's error instead of saying it was not found.
+- **Measured:** on a copy of a real vault of a few thousand notes (release build), a whole-vault `query()` takes 173 ms, the same as the query block; `tasks()` and `files()` add nothing measurable. A daily note from a Jinja template with all three is ready in 0.2 s, against 0.05 s for the plain template.
+- **Not done:** agents have no MCP tool that makes a note from a template; they get templates through daily notes.
 
 ### 1.1 Today
 

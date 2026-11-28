@@ -10,11 +10,17 @@
 //! others are left empty.
 //!
 //! Unknown placeholders (and Templater's `<% … %>`) are left as they are.
+//!
+//! A template with `ox-template: jinja` in its frontmatter is rendered by MiniJinja instead,
+//! with conditions, loops, includes and lookups into the vault (see `jinja.rs`).
 
 use crate::dates;
+use crate::jinja;
 use chrono::{NaiveDate, NaiveDateTime};
 use regex::{Captures, Regex};
-use std::sync::LazyLock;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 
 pub struct Ctx<'a> {
     pub title: &'a str,
@@ -27,6 +33,65 @@ pub struct Ctx<'a> {
     pub path: &'a str,
     /// Leave the interactive placeholders for the editor to fill in.
     pub interactive: bool,
+}
+
+/// Something a Jinja template asks the person using it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Question {
+    /// What its answer goes back under, in [`Inputs::answers`].
+    pub key: String,
+    /// `prompt`, `choose` (one of `options`) or `clipboard` (the editor reads the clipboard).
+    pub kind: &'static str,
+    pub question: String,
+    pub default: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+}
+
+/// What the editor knows when a person uses a template.
+#[derive(Deserialize, Default, Clone, Debug)]
+pub struct Inputs {
+    /// Answers to questions, by key.
+    #[serde(default)]
+    pub answers: HashMap<String, String>,
+    pub selection: Option<String>,
+    /// The clipboard's text, once a template has asked for it.
+    pub clipboard: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Output {
+    /// `plain` (placeholders; the editor fills in the interactive ones) or `jinja`.
+    pub engine: &'static str,
+    /// The text, unless there are questions to answer first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Where the cursor goes (Jinja templates), in UTF-16 code units into `text`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<Question>,
+}
+
+/// Render a template with the engine it asks for: MiniJinja when its frontmatter says
+/// `ox-template: jinja`, placeholders otherwise. `name` is its path (for errors); `lookup`
+/// gives a Jinja template the vault.
+pub fn render_with(
+    name: &str,
+    text: &str,
+    ctx: &Ctx,
+    inputs: &Inputs,
+    lookup: impl FnOnce() -> Arc<dyn jinja::Lookup>,
+) -> Result<Output, String> {
+    if jinja::opts_in(text) {
+        return jinja::render(name, text, ctx, inputs, lookup());
+    }
+    Ok(Output {
+        engine: "plain",
+        text: Some(render(text, ctx)),
+        cursor: None,
+        questions: vec![],
+    })
 }
 
 static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {

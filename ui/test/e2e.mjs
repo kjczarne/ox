@@ -177,6 +177,13 @@ put(
 );
 put("Templates/Person.md", "---\ntags: [person]\n---\n# {{title}}\n\nMet on {{date}}.\n");
 put("Templates/Standup.md", "## Standup with {{prompt:Who?|the team}}\n- {{cursor}}\n");
+// A template with logic (Jinja): a choice, a question only some answers lead to, and lookups.
+put(
+  "Templates/Triage.md",
+  '---\nox-template: jinja\ntags: [triage]\n---\n# {{ title }}\n{% set kind = choose(["Bug", "Idea"], question="Kind of issue?") %}\nKind: {{ kind }}\n{% if kind == "Bug" %}\nSteps: {{ prompt("Steps to reproduce?", "none") }}\n{% endif %}\nLead: {{ note("Triage/Board").lead }}\n{% for t in tasks("not done\\npath includes Triage/Board") %}\n- {{ t.description }}\n{% endfor %}\n{{ cursor() }}\n',
+);
+put("Templates/Broken.md", "---\nox-template: jinja\n---\n# {{ title }}\n{% if %}\n");
+put("Triage/Board.md", "---\nlead: Bo\n---\n- [ ] Fix the login\n- [x] Old one\n");
 put("Export Me.md", "# Export Me\n\nSee [[Gamma]] and ==this==.\n\n> [!note] Box\n> Inside\n\nMaths $x^2$ here.\n\n```timeline\npath includes Deadlines/Plan\n```\n\n```tasks\nnot done\npath includes Todo\n```\n");
 put("Checks.md", "---\nkind: project\nstatus: paused\n---\n# Checks\n\nSee #nonsense/x here.\n");
 
@@ -1185,6 +1192,47 @@ await check("templates: a new note from a template asks its question and puts th
   await waitFor(() => existsSync(join(vault, path)) && disk(path) === "## Standup with Ann\n- Done\n", "typed at the cursor", 5000);
 });
 
+await check("templates with logic: a choice leads to a question, lookups fill in, and a broken template makes no note", async () => {
+  await focusUnpinned();
+  await palette("new note from template");
+  await waitFor(async () => (await pickerRows()).includes("Triage"), "template listed");
+  await type("triage");
+  await waitFor(async () => (await pickerRows())[0] === "Triage", "Triage first");
+  await press("Enter");
+  await page.waitForSelector(".prompt input");
+  await type("Login Bug");
+  await press("Enter");
+  // choose(): a list to pick from, its default first.
+  await waitFor(() => page.evaluate(() => document.querySelector(".picker-input")?.getAttribute("placeholder") === "Kind of issue?"), "the choice");
+  await waitFor(async () => JSON.stringify(await pickerRows()) === JSON.stringify(["Bug", "Idea"]), "its options");
+  await press("Enter");
+  // Choosing Bug leads to the steps question, with its default.
+  await waitFor(() => page.evaluate(() => document.querySelector(".prompt-title")?.textContent === "Steps to reproduce?"), "the question the choice led to");
+  assert((await page.$eval(".prompt input", (e) => e.value)) === "none", "default answer");
+  await page.$eval(".prompt input", (e) => e.select());
+  await type("Click twice");
+  await press("Enter");
+  await waitTab("Login Bug");
+  const path = await page.$eval(".status-path", (e) => e.textContent);
+  await editorFocused();
+  await type("iDone");
+  await press("Escape");
+  const want = "---\ntags: [triage]\n---\n# Login Bug\nKind: Bug\nSteps: Click twice\nLead: Bo\n- Fix the login\nDone\n";
+  await waitFor(() => existsSync(join(vault, path)) && disk(path) === want, "rendered, typed at cursor()", 5000);
+  // A mistake names the template and line, and no note is made.
+  await palette("new note from template");
+  await waitFor(async () => (await pickerRows()).includes("Broken"), "broken template listed");
+  await type("broken");
+  await waitFor(async () => (await pickerRows())[0] === "Broken", "Broken first");
+  await press("Enter");
+  await page.waitForSelector(".prompt input");
+  await type("Never Made");
+  await press("Enter");
+  await waitFor(() => page.$$eval(".notice", (n) => n.some((x) => x.textContent.includes("Templates/Broken.md, line 5: syntax error"))), "error notice");
+  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
+  assert(!existsSync(join(vault, `${dir}Never Made.md`)), "no half-made note");
+});
+
 await check("templates: a new note in a folder with a folder template starts from it", async () => {
   await chord(["Control"], "o");
   await page.waitForSelector(".picker-input");
@@ -1647,15 +1695,28 @@ await check("a Jupyter notebook opens as Markdown with code cells and its saved 
 await check("editing a notebook changes only the cells you change in the file", async () => {
   const before = disk(NB);
   await cursorTo(/^# Growth report/);
-  await waitFor(
-    () => page.evaluate(() => {
-      const cb = [...document.querySelectorAll(".pane.active .cm-ox-checkbox")].find((c) => c.closest(".cm-line")?.textContent.includes("Check the outliers"));
-      if (cb) cb.dataset.e2e = "outliers";
-      return !!cb;
-    }),
-    "the task's checkbox",
-  );
-  await page.click('[data-e2e="outliers"]');
+  // The editor scrolls to the cursor a frame or two later: click the checkbox where it is once
+  // it has stopped moving, not where it was when found (a click there misses it).
+  const where = () =>
+    page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const cb = [...document.querySelectorAll(".pane.active .cm-ox-checkbox")].find((c) => c.closest(".cm-line")?.textContent.includes("Check the outliers"));
+              cb?.scrollIntoView({ block: "center" });
+              const r = cb?.getBoundingClientRect();
+              done(r ? `${r.x + r.width / 2},${r.y + r.height / 2}` : null);
+            }),
+          ),
+        ),
+    );
+  const at = await waitFor(async () => {
+    const a = await where();
+    return a && a === (await where()) ? a : null;
+  }, "the task's checkbox, settled");
+  const [x, y] = at.split(",").map(Number);
+  await page.mouse.click(x, y);
   await waitFor(() => disk(NB).includes(`"- [x] Check the outliers 📅 2026-12-01 ✅ ${TODAY}\\n",`), "the task done in its cell", 5000);
   const a = before.split("\n");
   const b = disk(NB).split("\n");
@@ -1735,11 +1796,14 @@ await check("run all: an error stops nothing it should not, a chart draws, and o
   await waitFor(() => page.$$eval(".pane.active .nb-plotly .main-svg", (s) => s.length > 0), "the chart", 15000);
   await waitFor(() => page.$$eval(".pane.active .nb-run-error", (e) => e.length === 1), "the failed cell marked");
   // Shift+Enter on the last cell runs it and adds a cell after it, as in Jupyter.
+  const ranBefore = c[3].execution_count;
   await chord(["Shift"], "Enter");
   await waitFor(() => page.evaluate(() => {
     const el = document.querySelector(".pane.active .cm-content");
     return (el.cmTile ?? el.cmView).view.state.doc.toString().endsWith("fig\n```\n\n```python\n\n```");
   }), "a new code cell after the last");
+  // That run finishes before outputs are cleared; its output would otherwise land after the clear.
+  await waitFor(() => runCells()[3].execution_count > ranBefore && runCells()[3].outputs.length === 1, "the last cell run again", 15000);
   await page.evaluate(() => [...document.querySelectorAll(".pane.active .nb-toolbar button")].find((b) => b.textContent.includes("Clear outputs")).click());
   await waitFor(() => runCells().every((x) => x.cell_type !== "code" || (x.outputs.length === 0 && x.execution_count === null)), "outputs cleared", 5000);
 });

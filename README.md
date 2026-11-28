@@ -22,7 +22,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Workspaces | Save, load and delete named layouts; the default layout pins today's daily note on the left | OX-13 |
 | Hotkeys | Every action is a command with a stable ID; `.ox/keymap.toml`; Obsidian's `hotkeys.json` is imported automatically; conflicts are reported | OX-16 |
 | Backlinks, graph, tags | Linked and unlinked mentions; a local graph to depth 3, filtered by tag or folder; a nested tag tree with counts | OX-18, OX-19, OX-31 |
-| Daily notes, templates | Today, previous and next (including notes filed in subfolders); a month calendar in the sidebar; a Templates plugin: insert, new note from a template, folder templates, `{{title}}`, `{{date}}` and `{{time}}` with formats and date arithmetic, `{{prompt:…}}`, `{{cursor}}`, `{{selection}}` and more | OX-22, OX-23 |
+| Daily notes, templates | Today, previous and next (including notes filed in subfolders); a month calendar in the sidebar; a Templates plugin: insert, new note from a template, folder templates, `{{title}}`, `{{date}}` and `{{time}}` with formats and date arithmetic, `{{prompt:…}}`, `{{cursor}}`, `{{selection}}` and more. Templates with `ox-template: jinja` use Jinja: conditions, loops, includes and macros, questions and choices, and the vault's notes, tasks and queries | OX-22, OX-23, OX-52–55 |
 | Tasks | Every task is indexed in the Tasks emoji format or the Dataview format your vault uses; `tasks` blocks accept the Tasks query language; complete, reschedule and edit from results; recurring tasks get their next occurrence | OX-24 to OX-27 |
 | Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML | OX-24, OX-28 |
 | Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo | OX-29 |
@@ -402,7 +402,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (122 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (131 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -411,15 +411,17 @@ cargo test             # core (122 tests, and one with a real kernel: see kernel
                        # notebooks (byte-for-byte round trips, cell edits, links, search in outputs),
                        # kernels (found as Jupyter finds them; cells run in a stand-in kernel),
                        # paired notes (sidecars matched, kept, moved; outputs searched with the note),
-                       # 3DMD (rendering against the reference implementation's output, export at a depth)
-cd ui && npm test      # UI (52 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # 3DMD (rendering against the reference implementation's output, export at a depth),
+                       # Jinja templates (placeholders translated, questions, lookups, errors by line)
+cd ui && npm test      # UI (53 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
-                       # sidebar panels, moving tabs and drop zones, the calendar, templates,
+                       # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
+                       # Jinja template's rounds of questions),
                        # appearance, help coverage, Kanban boards (read and written unchanged),
                        # database cells, sorting and cell edits, notebook cells (the cell map
                        # through edits, split, merge, kinds, undo), paired notes' blocks and hashes,
                        # terminal colours, outputs, 3DMD lines and depths
-cd ui && npm run e2e   # 88 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 89 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

@@ -12,6 +12,7 @@ pub mod graph;
 pub mod hotkeys;
 pub mod index;
 pub mod instance;
+pub mod jinja;
 pub mod kernel;
 pub mod links;
 pub mod lint;

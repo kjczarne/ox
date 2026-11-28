@@ -126,6 +126,26 @@ const transport = createTransport();
 export const call = (method: string, params?: unknown) => transport.call(method, params);
 export const onEvent = (h: Handler) => transport.onEvent(h);
 
+/** Something a Jinja template asks: a question, one of a list, or the clipboard. */
+export interface TemplateQuestion {
+  key: string;
+  kind: "prompt" | "choose" | "clipboard";
+  question: string;
+  default: string;
+  options?: string[];
+}
+export interface TemplateInputs {
+  answers: Record<string, string>;
+  selection?: string;
+  clipboard?: string;
+}
+/** A rendered template: text (a Jinja template's with where the cursor goes), or questions to answer first. */
+export interface RenderedTemplate {
+  engine: "plain" | "jinja";
+  text?: string;
+  cursor?: number;
+  questions?: TemplateQuestion[];
+}
 export interface ReadResult {
   path: string;
   content: string;
@@ -196,7 +216,8 @@ export const api = {
   dailyList: (from: string, to: string): Promise<{ notes: { date: string; path: string; size: number }[]; today: string }> => call("daily.list", { from, to }),
   dailyAdjacent: (path: string | null, dir: number): Promise<{ path: string | null }> => call("daily.adjacent", { path, dir }),
   templates: (): Promise<string[]> => call("template.list"),
-  renderTemplate: (template: string, title: string, path = "", interactive = true): Promise<{ text: string }> => call("template.render", { template, title, path, interactive }),
+  renderTemplate: (template: string, title: string, path = "", interactive = true, inputs: TemplateInputs = { answers: {} }): Promise<RenderedTemplate> =>
+    call("template.render", { template, title, path, interactive, ...inputs }),
   importObsidianKeymap: (force = false): Promise<{ path: string; imported: number; skipped: string[] }> => call("keymap.import_obsidian", { force }),
   saveWorkspace: (workspace: unknown): Promise<void> => call("workspace.save", { workspace }),
   ensureConfig: (file: "config" | "keymap" | "vimrc"): Promise<{ path: string; created: boolean }> => call("config.ensure", { file }),

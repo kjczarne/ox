@@ -206,6 +206,9 @@ struct TemplateP {
     /// Leave `{{cursor}}`, `{{prompt:…}}`, `{{selection}}` and `{{clipboard}}` for the editor.
     #[serde(default = "yes")]
     interactive: bool,
+    /// For Jinja templates: answers, the selection and the clipboard.
+    #[serde(flatten)]
+    inputs: crate::template::Inputs,
 }
 
 fn yes() -> bool {
@@ -1276,9 +1279,14 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             } else {
                 t.title
             };
-            Ok(
-                json!({ "text": v.render_template(&t.template, &title, date, &t.path, t.interactive)? }),
-            )
+            ok(v.render_template_with(
+                &t.template,
+                &title,
+                date,
+                &t.path,
+                t.interactive,
+                &t.inputs,
+            )?)
         }
         "keymap.import_obsidian" => {
             let ImportP { force } = params(p)?;

@@ -1,5 +1,7 @@
-// Template placeholders the editor fills in, and folder template rules. No DOM, so unit tests
-// can import it.
+// Template placeholders the editor fills in, the questions a Jinja template asks, and folder
+// template rules. No DOM, so unit tests can import it.
+
+import type { RenderedTemplate, TemplateInputs } from "../../api";
 
 const CURSOR = "\u0000ox-cursor\u0000";
 
@@ -48,6 +50,46 @@ export async function fillInteractive(
   });
   const at = out.indexOf(CURSOR);
   return { text: at < 0 ? out : out.slice(0, at) + out.slice(at + CURSOR.length), cursor: at < 0 ? null : at };
+}
+
+export interface Asking {
+  selection?: string;
+  ask: (question: string, def: string) => Promise<string | null>;
+  /** One of `options`; `def` is what a template takes on its own. */
+  choose: (question: string, options: string[], def: string) => Promise<string | null>;
+  clipboard?: () => Promise<string>;
+}
+
+/** Rounds a template may take to ask everything (each asks only what the answers so far lead to). */
+const ROUNDS = 10;
+
+/**
+ * Render a template and answer what it asks. A plain template's placeholders are filled in
+ * here; a Jinja template is rendered again with the answers until it asks nothing new (an
+ * answer can lead it to another question). Returns null when a question is cancelled.
+ */
+export async function answerTemplate(render: (inputs: TemplateInputs) => Promise<RenderedTemplate>, opts: Asking): Promise<Filled | null> {
+  const inputs: TemplateInputs = { answers: {}, selection: opts.selection ?? "" };
+  for (let round = 0; round < ROUNDS; round++) {
+    const r = await render(inputs);
+    if (r.engine !== "jinja") return fillInteractive(r.text ?? "", opts);
+    const questions = r.questions ?? [];
+    if (!questions.length) return { text: r.text ?? "", cursor: r.cursor ?? null };
+    for (const q of questions) {
+      if (q.kind === "clipboard") {
+        try {
+          inputs.clipboard = await (opts.clipboard ?? (() => navigator.clipboard.readText()))();
+        } catch {
+          inputs.clipboard = "";
+        }
+        continue;
+      }
+      const a = q.kind === "choose" ? await opts.choose(q.question, q.options ?? [], q.default) : await opts.ask(q.question, q.default);
+      if (a == null) return null;
+      inputs.answers[q.key] = a;
+    }
+  }
+  throw new Error(`the template asked new questions ${ROUNDS} times over`);
 }
 
 /** Folder rules, one per line: `Projects = Templates/Project Template` (also `->` or `→`). */

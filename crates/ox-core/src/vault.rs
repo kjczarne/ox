@@ -1570,7 +1570,8 @@ impl Vault {
     }
 
     /// Render a template file for a note titled `title` dated `date` at `path` (may be "").
-    /// `interactive` leaves `{{cursor}}`, `{{prompt:…}}` and the like for the editor.
+    /// `interactive` leaves `{{cursor}}`, `{{prompt:…}}` and the like for the editor. Questions
+    /// a Jinja template asks take their defaults here; see [`Vault::render_template_with`].
     pub fn render_template(
         &self,
         template_path: &str,
@@ -1579,6 +1580,28 @@ impl Vault {
         path: &str,
         interactive: bool,
     ) -> Result<String> {
+        let out = self.render_template_with(
+            template_path,
+            title,
+            date,
+            path,
+            interactive,
+            &template::Inputs::default(),
+        )?;
+        Ok(out.text.unwrap_or_default())
+    }
+
+    /// Render a template with either engine. An interactive Jinja render that meets
+    /// unanswered questions returns them instead of text; `inputs` carries the answers.
+    pub fn render_template_with(
+        &self,
+        template_path: &str,
+        title: &str,
+        date: NaiveDate,
+        path: &str,
+        interactive: bool,
+        inputs: &template::Inputs,
+    ) -> Result<template::Output> {
         let text = self.read(template_path)?.content;
         let cfg = self.config();
         let ctx = template::Ctx {
@@ -1590,7 +1613,55 @@ impl Vault {
             path,
             interactive,
         };
-        Ok(template::render(&text, &ctx))
+        template::render_with(template_path, &text, &ctx, inputs, || {
+            Arc::new(TemplateLookup(self.arc()))
+        })
+        .map_err(Error::Invalid)
+    }
+
+    /// A template named in another (`{% include "Header" %}`): looked for in the templates
+    /// folder (by path, then by name anywhere in it) and in `.ox/templates/`, nowhere else.
+    pub fn template_source(&self, name: &str) -> Option<(String, String)> {
+        let name = name.trim().trim_start_matches('/');
+        if name.is_empty() || name.split('/').any(|s| s == ".." || s == ".") {
+            return None;
+        }
+        let with_md = |p: &str| {
+            if p.to_ascii_lowercase().ends_with(".md") {
+                vec![p.to_string()]
+            } else {
+                vec![format!("{p}.md"), p.to_string()]
+            }
+        };
+        let folder = self.config().templates.folder;
+        let folder = folder.trim_matches('/');
+        let mut cands = Vec::new();
+        for dir in [folder, ".ox/templates"] {
+            if dir.is_empty() {
+                continue;
+            }
+            let p = match name.strip_prefix(dir).and_then(|r| r.strip_prefix('/')) {
+                Some(_) => name.to_string(),
+                None => format!("{dir}/{name}"),
+            };
+            cands.extend(with_md(&p));
+        }
+        for c in &cands {
+            if let Ok(r) = self.read(c) {
+                return Some((c.clone(), r.content));
+            }
+        }
+        if folder.is_empty() || name.contains('/') {
+            return None;
+        }
+        let stem = name.strip_suffix(".md").unwrap_or(name).to_lowercase();
+        let found = self
+            .index()
+            .files_under(folder)
+            .filter(|e| e.kind == FileKind::Markdown)
+            .find(|e| link_name(&e.path).to_lowercase() == stem)
+            .map(|e| e.path.clone())?;
+        self.read(&found).ok().map(|r| (found, r.content))
     }
 
     /// Template notes: `.ox/templates/` and the configured templates folder.
@@ -1652,6 +1723,83 @@ impl Vault {
         names
             .into_iter()
             .find_map(|n| fs::read_to_string(self.root.join(&n)).ok().map(|t| (n, t)))
+    }
+}
+
+/// The vault as Jinja templates see it: notes from the index, and tasks and queries run as
+/// the editor's blocks run them (through `rpc::dispatch`).
+struct TemplateLookup(Arc<Vault>);
+
+impl crate::jinja::Lookup for TemplateLookup {
+    fn template(&self, name: &str) -> Option<(String, String)> {
+        self.0.template_source(name)
+    }
+
+    fn resolve(&self, target: &str, from: &str) -> Option<String> {
+        self.0.index().resolve(target, from)
+    }
+
+    fn meta(&self, path: &str) -> Option<Value> {
+        let idx = self.0.index();
+        let n = idx.get(path)?.note.clone()?;
+        Some(serde_json::json!({
+            "title": n.title, "frontmatter": n.frontmatter, "headings": n.headings,
+            "tags": n.tags, "aliases": n.aliases,
+        }))
+    }
+
+    fn text(&self, path: &str) -> Option<String> {
+        self.0.read(path).ok().map(|r| r.content)
+    }
+
+    fn files(&self, folder: Option<&str>, tag: Option<&str>) -> Vec<String> {
+        let idx = self.0.index();
+        let tag = tag.map(str::to_lowercase);
+        let has_tag = |e: &FileEntry| match &tag {
+            None => true,
+            Some(t) => e.note.as_ref().is_some_and(|n| {
+                n.tags.iter().any(|x| {
+                    let x = x.to_lowercase();
+                    x == *t || x.starts_with(&format!("{t}/"))
+                })
+            }),
+        };
+        let notes: Box<dyn Iterator<Item = &FileEntry>> = match folder {
+            Some(f) if !f.is_empty() => Box::new(idx.files_under(f)),
+            _ => Box::new(idx.files.values()),
+        };
+        notes
+            .filter(|e| e.kind == FileKind::Markdown && has_tag(e))
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    fn tasks(&self, query: &str, from: &str) -> std::result::Result<Value, String> {
+        crate::rpc::dispatch(
+            &self.0,
+            "tasks.query",
+            serde_json::json!({ "query": query, "path": from }),
+        )
+        .map_err(|e| e.message)
+    }
+
+    fn query(&self, query: &str, from: &str) -> std::result::Result<Value, String> {
+        crate::rpc::dispatch(
+            &self.0,
+            "query.run",
+            serde_json::json!({ "query": query, "path": from }),
+        )
+        .map_err(|e| e.message)
+    }
+
+    fn link(&self, path: &str) -> String {
+        // The name alone, unless another note has it too.
+        let name = link_name(path);
+        if self.0.index().paths_named(name).len() > 1 {
+            format!("[[{}]]", path.strip_suffix(".md").unwrap_or(path))
+        } else {
+            format!("[[{name}]]")
+        }
     }
 }
 
@@ -1793,6 +1941,70 @@ mod tests {
         );
         assert!(!v.daily_open(date).unwrap().1);
     }
+
+    #[test]
+    fn jinja_templates_read_the_vault() {
+        let daily = "---\nox-template: jinja\ntags: [daily]\n---\n# {{ title }}\n{% include \"Header\" %}\n{% set due = tasks(\"not done\\ndue before tomorrow\") %}\n{% if due %}\n## Due\n{% for t in due %}\n- {{ t.link }} {{ t.description }}\n{% endfor %}\n{% endif %}\n## Projects\n{% for n in files(\"Projects\") %}\n- {{ n }}: {{ n.status | default(\"?\") }}\n{% endfor %}\n{% for r in query(\"LIST FROM \\\"People\\\"\") %}\n- {{ r.file.name }}\n{% endfor %}\nLead: {{ note(\"Alpha\").frontmatter.lead }}\n";
+        let (d, v) = vault(&[
+            (
+                ".obsidian/daily-notes.json",
+                r#"{"folder":"Daily","template":"T/Daily"}"#,
+            ),
+            (".obsidian/templates.json", r#"{"folder":"T"}"#),
+            ("T/Daily.md", daily),
+            ("T/Parts/Header.md", "Made {{date:dddd}}.\n"),
+            ("T/Broken.md", "---\nox-template: jinja\n---\n{% if %}\n"),
+            (
+                "T/Sneaky.md",
+                "---\nox-template: jinja\n---\n{% include \"../Secret\" %}\n",
+            ),
+            ("Secret.md", "secret\n"),
+            (
+                "Projects/Alpha.md",
+                "---\nstatus: active\nlead: Ann\n---\n# Alpha\n- [ ] Write the report 📅 2026-11-26\n- [ ] Later 📅 2026-12-30\n",
+            ),
+            ("Projects/Beta.md", "# Beta\n"),
+            ("People/Ann.md", "---\ntags: [person]\n---\n"),
+        ]);
+        let date = NaiveDate::from_ymd_opt(2026, 11, 26).unwrap();
+        let (p, created) = v.daily_open(date).unwrap();
+        assert!(created);
+        assert_eq!(
+            fs::read_to_string(d.path().join(&p)).unwrap(),
+            "---\ntags: [daily]\n---\n# 2026-11-26\nMade Thursday.\n## Due\n- [[Alpha]] Write the report\n## Projects\n- [[Alpha]]: active\n- [[Beta]]: ?\n- Ann\nLead: Ann\n"
+        );
+        // A broken template names itself and its line, and makes no note.
+        let e = v
+            .render_template("T/Broken.md", "X", date, "X.md", false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.starts_with("T/Broken.md, line 4: syntax error"), "{e}");
+        // Templates load only from the templates folder.
+        let e = v
+            .render_template("T/Sneaky.md", "X", date, "X.md", false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("non-existing template"), "{e}");
+        assert!(v.template_source("Header").is_some());
+        assert!(v.template_source("../Secret").is_none());
+        assert!(v.template_source("Projects/Alpha").is_none());
+        // A plain template is untouched by the new engine.
+        let out = v
+            .render_template_with(
+                "T/Parts/Header.md",
+                "X",
+                date,
+                "X.md",
+                true,
+                &template::Inputs::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            (out.engine, out.text.as_deref()),
+            ("plain", Some("Made Thursday.\n"))
+        );
+    }
+
     #[test]
     fn notebooks_are_notes() {
         let raw = include_str!("../testdata/notebooks/jupyter.ipynb");

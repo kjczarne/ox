@@ -1,18 +1,31 @@
 // The templates plugin: insert a template into a note, start a note from a template, and give
-// new notes in a folder that folder's template. The core expands dates, titles and paths
-// (crates/ox-core/src/template.rs); this side asks the `{{prompt:…}}` questions, fills in
-// `{{selection}}` and `{{clipboard}}`, and puts the cursor at `{{cursor}}`.
+// new notes in a folder that folder's template. The core renders templates
+// (crates/ox-core/src/template.rs, and jinja.rs for templates with `ox-template: jinja`); this
+// side asks their questions, fills in `{{selection}}` and `{{clipboard}}`, and puts the cursor
+// at `{{cursor}}`.
 
 import { api } from "../../api";
 import { createAndOpen, currentView, currentPath, notePathFor, setNewNoteContent, stem } from "../../actions";
-import { pickTemplate, promptModal } from "../../components/modals";
-import { fileMap, notify } from "../../state";
+import { flushAll } from "../../docs";
+import { pickFrom, pickTemplate, promptModal } from "../../components/modals";
+import { config, fileMap, notify } from "../../state";
 import type { PluginSpec } from "../../plugins";
-import { fillInteractive, parseFolderRules, ruleFor, type Filled } from "./fill";
+import { answerTemplate, parseFolderRules, ruleFor, type Filled } from "./fill";
 
 async function render(template: string, path: string, selection?: string): Promise<Filled | null> {
-  const { text } = await api.renderTemplate(template, stem(path), path);
-  return fillInteractive(text, { selection, ask: (q, def) => promptModal({ title: q || "Template question", value: def }) });
+  // Pending saves first, so a template that reads the vault (tasks, queries, this note) sees the
+  // edits. Not when autosave is off: then saving is the person's to do.
+  if ((config()?.editor.autosave_ms ?? 1000) > 0) await flushAll();
+  try {
+    return await answerTemplate((inputs) => api.renderTemplate(template, stem(path), path, true, inputs), {
+      selection,
+      ask: (q, def) => promptModal({ title: q || "Template question", value: def }),
+      choose: (q, options, def) => pickFrom(q || "Choose one", [def, ...options.filter((o) => o !== def)]),
+    });
+  } catch (e) {
+    notify(`Template not used. ${(e as Error).message}`, "error");
+    return null;
+  }
 }
 
 function placeCursor(at: number | null) {
@@ -60,7 +73,7 @@ async function newNoteFromTemplate() {
 export const templatesPlugin: PluginSpec = {
   id: "templates",
   name: "Templates",
-  description: "Insert templates, start notes from them, and give new notes in a folder that folder's template. Placeholders: {{title}}, {{date}}, {{time}}, {{cursor}}, {{prompt:…}} and more.",
+  description: "Insert templates, start notes from them, and give new notes in a folder that folder's template. Placeholders: {{title}}, {{date}}, {{time}}, {{cursor}}, {{prompt:…}} and more; with ox-template: jinja, conditions, loops, includes and lookups into the vault.",
   defaultEnabled: true,
   settings: [
     {
