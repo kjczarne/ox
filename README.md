@@ -2,7 +2,7 @@
 
 # Ox
 
-A keyboard-first editor for a folder of Markdown and HTML notes, built to replace Obsidian for daily work and to be the editor client for Hydrox repositories. The goals, requirements and milestones are in [DESIGN_DOC.md](DESIGN_DOC.md).
+A keyboard-first editor for a folder of Markdown and HTML notes, built to replace Obsidian for daily work and to be the editor client for Hydrox repositories. The goals, requirements and milestones are in [memory/DESIGN_DOC.md](memory/DESIGN_DOC.md).
 
 This version covers milestones **M1** (editor and navigation), **M2** (rendering), **M3** (daily work) and **M4** (schemas and agents). It opens an existing Obsidian vault in place, without migrating anything.
 
