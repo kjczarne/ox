@@ -1,0 +1,1338 @@
+//! Jupyter notebooks (`.ipynb`, nbformat 4) as notes.
+//!
+//! A notebook is edited and indexed as Markdown text, its *text view*: Markdown cells as they
+//! are, code cells as fenced blocks in the notebook's language, the first raw cell as the
+//! frontmatter when it holds YAML (Quarto's convention), other raw cells as `raw` fences, one
+//! blank line between cells. Next to the text goes the *cell map*: each cell's kind, key (its
+//! nbformat `id`, or `#<index>` in notebooks without ids) and first line. Cell boundaries live
+//! in the map only, so the text has no marker lines.
+//!
+//! Writing goes the other way, cell by cell: a cell whose text did not change is written back
+//! exactly as it was, metadata, outputs and fields Ox does not know included, and the file keeps
+//! its own layout (key order, indent, final newline). So a notebook saved by Ox reads as it did
+//! in Jupyter, VS Code or Colab, and an edit shows as a small diff.
+//!
+//! Features that edit notes as lines of text (task toggles, renames, search and replace,
+//! frontmatter properties) work on the text view; without a cell map, the old map is carried
+//! over to the new text by a line diff.
+
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+
+// ---------------------------------------------------------------------------------------------
+// JSON that keeps its key order
+
+/// A JSON value whose objects keep their keys in file order (serde_json's map would sort them).
+#[derive(Clone, Debug, PartialEq)]
+pub enum J {
+    Null,
+    Bool(bool),
+    Num(serde_json::Number),
+    Str(String),
+    Arr(Vec<J>),
+    Obj(Vec<(String, J)>),
+}
+
+impl J {
+    pub fn get(&self, key: &str) -> Option<&J> {
+        match self {
+            J::Obj(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            J::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_arr(&self) -> Option<&[J]> {
+        match self {
+            J::Arr(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            J::Num(n) => n.as_i64(),
+            _ => None,
+        }
+    }
+
+    /// Set a key: in place when it exists; otherwise where it sorts among keys that are in
+    /// order (as Jupyter writes them), or at the end.
+    pub fn set(&mut self, key: &str, value: J) {
+        let J::Obj(m) = self else { return };
+        if let Some(slot) = m.iter_mut().find(|(k, _)| k == key) {
+            slot.1 = value;
+            return;
+        }
+        let sorted = m.windows(2).all(|w| w[0].0 <= w[1].0);
+        let at = if sorted {
+            m.iter()
+                .position(|(k, _)| k.as_str() > key)
+                .unwrap_or(m.len())
+        } else {
+            m.len()
+        };
+        m.insert(at, (key.to_string(), value));
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        if let J::Obj(m) = self {
+            m.retain(|(k, _)| k != key);
+        }
+    }
+
+    pub fn to_value(&self) -> serde_json::Value {
+        use serde_json::Value as V;
+        match self {
+            J::Null => V::Null,
+            J::Bool(b) => V::Bool(*b),
+            J::Num(n) => V::Number(n.clone()),
+            J::Str(s) => V::String(s.clone()),
+            J::Arr(a) => V::Array(a.iter().map(J::to_value).collect()),
+            J::Obj(m) => V::Object(m.iter().map(|(k, v)| (k.clone(), v.to_value())).collect()),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for J {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<J, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = J;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON")
+            }
+            fn visit_unit<E>(self) -> Result<J, E> {
+                Ok(J::Null)
+            }
+            fn visit_none<E>(self) -> Result<J, E> {
+                Ok(J::Null)
+            }
+            fn visit_bool<E>(self, b: bool) -> Result<J, E> {
+                Ok(J::Bool(b))
+            }
+            fn visit_i64<E>(self, n: i64) -> Result<J, E> {
+                Ok(J::Num(n.into()))
+            }
+            fn visit_u64<E>(self, n: u64) -> Result<J, E> {
+                Ok(J::Num(n.into()))
+            }
+            fn visit_f64<E: de::Error>(self, n: f64) -> Result<J, E> {
+                serde_json::Number::from_f64(n)
+                    .map(J::Num)
+                    .ok_or_else(|| E::custom("not a JSON number"))
+            }
+            fn visit_str<E>(self, s: &str) -> Result<J, E> {
+                Ok(J::Str(s.to_string()))
+            }
+            fn visit_string<E>(self, s: String) -> Result<J, E> {
+                Ok(J::Str(s))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<J, A::Error> {
+                let mut v = Vec::new();
+                while let Some(x) = a.next_element()? {
+                    v.push(x);
+                }
+                Ok(J::Arr(v))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<J, A::Error> {
+                let mut m = Vec::new();
+                while let Some((k, v)) = a.next_entry::<String, J>()? {
+                    m.push((k, v));
+                }
+                Ok(J::Obj(m))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// How a file was laid out, to write it back the same way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    /// Spaces per level; None for JSON on one line.
+    pub indent: Option<usize>,
+    /// On one line: `", "` and `": "` (Python) rather than `","` and `":"` (JavaScript).
+    pub spaced: bool,
+    pub final_newline: bool,
+}
+
+impl Style {
+    /// Jupyter's: one space per level, a final newline.
+    pub const JUPYTER: Style = Style {
+        indent: Some(1),
+        spaced: false,
+        final_newline: true,
+    };
+
+    fn detect(raw: &str) -> Style {
+        let final_newline = raw.ends_with('\n');
+        let body = raw.trim_end();
+        match body.find('\n') {
+            Some(i) => {
+                let next = &body[i + 1..];
+                let n = next.len() - next.trim_start_matches(' ').len();
+                Style {
+                    indent: Some(n),
+                    spaced: false,
+                    final_newline,
+                }
+            }
+            None => Style {
+                indent: None,
+                spaced: body.contains("\": ") || body.contains(", \""),
+                final_newline,
+            },
+        }
+    }
+}
+
+fn quote(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn write_json(out: &mut String, v: &J, style: &Style, depth: usize) {
+    let (item_sep, key_sep) = match style.indent {
+        Some(_) => (",", ": "),
+        None if style.spaced => (", ", ": "),
+        None => (",", ":"),
+    };
+    let newline = |out: &mut String, depth: usize| {
+        if let Some(n) = style.indent {
+            out.push('\n');
+            out.extend(std::iter::repeat_n(' ', n * depth));
+        }
+    };
+    match v {
+        J::Null => out.push_str("null"),
+        J::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        J::Num(n) => out.push_str(&n.to_string()),
+        J::Str(s) => quote(out, s),
+        J::Arr(a) if a.is_empty() => out.push_str("[]"),
+        J::Obj(m) if m.is_empty() => out.push_str("{}"),
+        J::Arr(a) => {
+            out.push('[');
+            for (i, x) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(item_sep);
+                }
+                newline(out, depth + 1);
+                write_json(out, x, style, depth + 1);
+            }
+            newline(out, depth);
+            out.push(']');
+        }
+        J::Obj(m) => {
+            out.push('{');
+            for (i, (k, x)) in m.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(item_sep);
+                }
+                newline(out, depth + 1);
+                quote(out, k);
+                out.push_str(key_sep);
+                write_json(out, x, style, depth + 1);
+            }
+            newline(out, depth);
+            out.push('}');
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The text view and the cell map
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CellKind {
+    Markdown,
+    Code,
+    Raw,
+}
+
+/// A cell in the text view: its kind, its key, and its first line (zero-based).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CellSpan {
+    pub kind: CellKind,
+    pub start: u32,
+    /// The cell this text came from; None for a new cell.
+    #[serde(default)]
+    pub key: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub text: String,
+    pub cells: Vec<CellSpan>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Notebook {
+    pub root: J,
+    pub style: Style,
+}
+
+fn kind_of(cell: &J) -> CellKind {
+    match cell.get("cell_type").and_then(J::as_str) {
+        Some("code") => CellKind::Code,
+        Some("markdown") => CellKind::Markdown,
+        _ => CellKind::Raw,
+    }
+}
+
+/// A cell's key: its nbformat `id`, or its position for notebooks without ids.
+fn key_of(cell: &J, index: usize) -> String {
+    cell.get("id")
+        .and_then(J::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("#{index}"))
+}
+
+/// A multi-line string field (`source`, stream `text`, data): one string or a list of lines.
+pub fn text_of(v: Option<&J>) -> String {
+    match v {
+        Some(J::Str(s)) => s.clone(),
+        Some(J::Arr(a)) => a.iter().filter_map(J::as_str).collect(),
+        _ => String::new(),
+    }
+}
+
+/// Text as nbformat writes it: a list of lines, each but the last ending in `\n`.
+fn line_list(s: &str) -> J {
+    J::Arr(
+        s.split_inclusive('\n')
+            .map(|l| J::Str(l.to_string()))
+            .collect(),
+    )
+}
+
+/// Frontmatter in a raw cell: a YAML block between `---` lines and nothing after it.
+fn is_frontmatter(src: &str) -> bool {
+    crate::parse::find_frontmatter(src).is_some_and(|(_, _, body, _)| src[body..].trim().is_empty())
+}
+
+fn fence_for(info: &str, src: &str) -> String {
+    let longest = src
+        .lines()
+        .map(|l| l.trim_start().chars().take_while(|&c| c == '`').count())
+        .max()
+        .unwrap_or(0);
+    let ticks = "`".repeat(longest.max(2) + 1);
+    format!("{ticks}{info}\n{src}\n{ticks}")
+}
+
+fn is_fence_line(l: &str) -> bool {
+    let t = l.trim_start();
+    t.starts_with("```") || t.starts_with("~~~")
+}
+
+/// The source inside a fenced block (the fence lines dropped when they are there).
+fn unfence(lines: &[&str]) -> String {
+    let mut inner = lines;
+    if inner.first().is_some_and(|l| is_fence_line(l)) {
+        inner = &inner[1..];
+        if inner.last().is_some_and(|l| {
+            let t = l.trim();
+            t.len() >= 3 && (t.chars().all(|c| c == '`') || t.chars().all(|c| c == '~'))
+        }) {
+            inner = &inner[..inner.len() - 1];
+        }
+    }
+    inner.join("\n")
+}
+
+static IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A new cell id, as Jupyter makes them (8 hex digits), not already in `taken`.
+fn new_id(taken: &mut HashSet<String>) -> String {
+    loop {
+        let n = IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let id = format!(
+            "{:08x}",
+            xxhash_rust::xxh3::xxh3_64(format!("{t}:{n}").as_bytes()) as u32
+        );
+        if taken.insert(id.clone()) {
+            return id;
+        }
+    }
+}
+
+impl Notebook {
+    pub fn parse(raw: &str) -> Result<Notebook, String> {
+        let body = raw.trim_start_matches('\u{feff}');
+        let root: J = serde_json::from_str(body).map_err(|e| format!("not valid JSON: {e}"))?;
+        if root.get("cells").and_then(J::as_arr).is_none() {
+            return Err("not a Jupyter notebook (it has no cells)".into());
+        }
+        match root.get("nbformat").and_then(J::as_i64) {
+            Some(4) => {}
+            Some(n) => {
+                return Err(format!(
+                    "only nbformat 4 notebooks can be opened (this one is version {n}); \
+                     `jupyter nbconvert --to notebook` upgrades it"
+                ));
+            }
+            None => return Err("not a Jupyter notebook (no nbformat)".into()),
+        }
+        Ok(Notebook {
+            root,
+            style: Style::detect(body),
+        })
+    }
+
+    /// A new, empty notebook in Jupyter's current format.
+    pub fn empty() -> Notebook {
+        Notebook {
+            root: J::Obj(vec![
+                ("cells".into(), J::Arr(vec![])),
+                ("metadata".into(), J::Obj(vec![])),
+                ("nbformat".into(), J::Num(4.into())),
+                ("nbformat_minor".into(), J::Num(5.into())),
+            ]),
+            style: Style::JUPYTER,
+        }
+    }
+
+    /// A new notebook from Markdown: frontmatter becomes a raw cell, fenced blocks in
+    /// `language` become code cells, and the text between them Markdown cells.
+    pub fn from_markdown(text: &str, language: &str) -> Notebook {
+        let text = text.replace("\r\n", "\n");
+        let mut nb = Notebook::empty();
+        let mut taken = HashSet::new();
+        let mut cells = Vec::new();
+        let mut rest = text.as_str();
+        if let Some((_, _, body, _)) = crate::parse::find_frontmatter(&text) {
+            let fm = text[..body].trim_end_matches('\n');
+            cells.push(nb.new_cell(CellKind::Raw, fm, &mut taken));
+            rest = &text[body..];
+        }
+        let runnable = |info: &str| {
+            let word = info
+                .trim()
+                .trim_start_matches('{')
+                .split(|c: char| c.is_whitespace() || c == '}' || c == ',')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            word == language
+                || (language == "python" && matches!(word.as_str(), "py" | "python3" | "ipython"))
+        };
+        let mut md: Vec<&str> = Vec::new();
+        // (fence, body) of a code cell, or the fence of another language's block in Markdown.
+        let mut code: Option<(String, Vec<&str>)> = None;
+        let mut other: Option<String> = None;
+        let closes = |line: &str, fence: &str| {
+            let t = line.trim();
+            let f = fence.as_bytes()[0] as char;
+            t.len() >= fence.len() && t.chars().all(|c| c == f)
+        };
+        let flush =
+            |md: &mut Vec<&str>, cells: &mut Vec<J>, nb: &Notebook, taken: &mut HashSet<String>| {
+                let s = md.join("\n");
+                let s = s.trim_matches('\n');
+                if !s.trim().is_empty() {
+                    cells.push(nb.new_cell(CellKind::Markdown, s, taken));
+                }
+                md.clear();
+            };
+        for line in rest.split('\n') {
+            if let Some((fence, body)) = &mut code {
+                if closes(line, fence) {
+                    cells.push(nb.new_cell(CellKind::Code, &body.join("\n"), &mut taken));
+                    code = None;
+                } else {
+                    body.push(line);
+                }
+                continue;
+            }
+            if let Some(fence) = &other {
+                if closes(line, fence) {
+                    other = None;
+                }
+                md.push(line);
+                continue;
+            }
+            let t = line.trim_start();
+            let ticks: String = t.chars().take_while(|&c| c == '`' || c == '~').collect();
+            if ticks.len() >= 3 && ticks.chars().all(|c| c == ticks.as_bytes()[0] as char) {
+                if runnable(&t[ticks.len()..]) {
+                    flush(&mut md, &mut cells, &nb, &mut taken);
+                    code = Some((ticks, Vec::new()));
+                    continue;
+                }
+                other = Some(ticks);
+            }
+            md.push(line);
+        }
+        if let Some((_, body)) = code {
+            cells.push(nb.new_cell(CellKind::Code, &body.join("\n"), &mut taken));
+        }
+        flush(&mut md, &mut cells, &nb, &mut taken);
+        nb.root.set("cells", J::Arr(cells));
+        nb
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut out = String::new();
+        write_json(&mut out, &self.root, &self.style, 0);
+        if self.style.final_newline {
+            out.push('\n');
+        }
+        out
+    }
+
+    pub fn cells(&self) -> &[J] {
+        self.root.get("cells").and_then(J::as_arr).unwrap_or(&[])
+    }
+
+    fn minor(&self) -> i64 {
+        self.root
+            .get("nbformat_minor")
+            .and_then(J::as_i64)
+            .unwrap_or(0)
+    }
+
+    /// The kernel's language: `metadata.kernelspec.language`, then `language_info.name`.
+    pub fn language(&self) -> String {
+        let md = self.root.get("metadata");
+        md.and_then(|m| m.get("kernelspec"))
+            .and_then(|k| k.get("language"))
+            .or_else(|| {
+                md.and_then(|m| m.get("language_info"))
+                    .and_then(|l| l.get("name"))
+            })
+            .and_then(J::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("python")
+            .to_string()
+    }
+
+    /// The fence's info for a code cell: VS Code's per-cell language, else the notebook's.
+    fn cell_language(cell: &J, default: &str) -> String {
+        cell.get("metadata")
+            .and_then(|m| m.get("vscode"))
+            .and_then(|v| v.get("languageId"))
+            .and_then(J::as_str)
+            .unwrap_or(default)
+            .to_string()
+    }
+
+    pub fn view(&self) -> View {
+        let lang = self.language();
+        let mut text = String::new();
+        let mut cells = Vec::new();
+        let mut line = 0u32;
+        for (i, c) in self.cells().iter().enumerate() {
+            if i > 0 {
+                text.push_str("\n\n");
+            }
+            let kind = kind_of(c);
+            let src = text_of(c.get("source"));
+            let piece = match kind {
+                CellKind::Markdown => src,
+                CellKind::Raw if i == 0 && is_frontmatter(&src) => src,
+                CellKind::Raw => fence_for("raw", &src),
+                CellKind::Code => fence_for(&Self::cell_language(c, &lang), &src),
+            };
+            cells.push(CellSpan {
+                kind,
+                start: line,
+                key: Some(key_of(c, i)),
+            });
+            line += piece.split('\n').count() as u32 + 1;
+            text.push_str(&piece);
+        }
+        View { text, cells }
+    }
+
+    /// The notebook with `text` (a text view) as its content. `spans` is the cell map for
+    /// `text`; without one, the current map is carried over by a line diff.
+    pub fn with_view(&self, text: &str, spans: Option<&[CellSpan]>) -> Notebook {
+        let text = text.replace("\r\n", "\n");
+        let lines: Vec<&str> = text.split('\n').collect();
+        let spans = match spans {
+            Some(s) => s.to_vec(),
+            None => self.realign(&text),
+        };
+        let mut out = self.clone();
+        if text.is_empty() && spans.len() <= 1 && self.cells().is_empty() {
+            return out;
+        }
+        let spans = normalize(spans, lines.len());
+        let originals: HashMap<String, &J> = self
+            .cells()
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (key_of(c, i), c))
+            .collect();
+        let mut taken: HashSet<String> = self
+            .cells()
+            .iter()
+            .filter_map(|c| c.get("id").and_then(J::as_str).map(str::to_string))
+            .collect();
+        let mut used = HashSet::new();
+        let mut cells = Vec::new();
+        for (si, sp) in spans.iter().enumerate() {
+            let end = spans
+                .get(si + 1)
+                .map(|n| n.start as usize)
+                .unwrap_or(lines.len());
+            let mut seg: Vec<&str> = lines[sp.start as usize..end].to_vec();
+            if si + 1 < spans.len() && seg.len() > 1 && seg.last() == Some(&"") {
+                seg.pop();
+            }
+            let original = sp
+                .key
+                .as_ref()
+                .filter(|k| !used.contains(*k))
+                .and_then(|k| originals.get(k).copied());
+            if let Some(k) = &sp.key
+                && original.is_some()
+            {
+                used.insert(k.clone());
+            }
+            let source = match sp.kind {
+                CellKind::Code => unfence(&seg),
+                CellKind::Raw if si == 0 && is_frontmatter(&seg.join("\n")) => seg.join("\n"),
+                CellKind::Raw => unfence(&seg),
+                CellKind::Markdown => seg.join("\n"),
+            };
+            // Frontmatter added at the top of the first Markdown cell (by a property edit, say)
+            // becomes the raw cell Quarto and Ox read it from. A cell that already began that
+            // way in the file is left as it is.
+            if si == 0 && sp.kind == CellKind::Markdown {
+                let was = original
+                    .map(|o| text_of(o.get("source")))
+                    .unwrap_or_default();
+                if let Some((_, _, body, _)) = crate::parse::find_frontmatter(&source)
+                    && !was.starts_with("---")
+                {
+                    let fm = source[..body].trim_end_matches(['\n', '\r']);
+                    cells.push(self.new_cell(CellKind::Raw, fm, &mut taken));
+                    let rest = source[body..].trim_start_matches('\n');
+                    if !rest.is_empty() || original.is_some() {
+                        cells.push(match original {
+                            Some(o) => updated(o, CellKind::Markdown, rest),
+                            None => self.new_cell(CellKind::Markdown, rest, &mut taken),
+                        });
+                    }
+                    continue;
+                }
+            }
+            cells.push(match original {
+                Some(o) => updated(o, sp.kind, &source),
+                None => self.new_cell(sp.kind, &source, &mut taken),
+            });
+        }
+        out.root.set("cells", J::Arr(cells));
+        out
+    }
+
+    fn new_cell(&self, kind: CellKind, source: &str, taken: &mut HashSet<String>) -> J {
+        let mut m: Vec<(String, J)> = vec![(
+            "cell_type".into(),
+            J::Str(
+                match kind {
+                    CellKind::Code => "code",
+                    CellKind::Markdown => "markdown",
+                    CellKind::Raw => "raw",
+                }
+                .into(),
+            ),
+        )];
+        if kind == CellKind::Code {
+            m.push(("execution_count".into(), J::Null));
+        }
+        if self.minor() >= 5 {
+            m.push(("id".into(), J::Str(new_id(taken))));
+        }
+        m.push(("metadata".into(), J::Obj(vec![])));
+        if kind == CellKind::Code {
+            m.push(("outputs".into(), J::Arr(vec![])));
+        }
+        m.push(("source".into(), line_list(source)));
+        J::Obj(m)
+    }
+
+    /// The current cell map moved onto `text` by a line diff.
+    fn realign(&self, text: &str) -> Vec<CellSpan> {
+        let old = self.view();
+        if old.text == text {
+            return old.cells;
+        }
+        let a: Vec<&str> = old.text.split('\n').collect();
+        let b: Vec<&str> = text.split('\n').collect();
+        let map = line_map(&a, &b);
+        old.cells
+            .into_iter()
+            .map(|c| CellSpan {
+                start: map[c.start as usize] as u32,
+                ..c
+            })
+            .collect()
+    }
+
+    /// What the editor needs besides the text: the cell map with each code cell's outputs.
+    pub fn payload(&self) -> serde_json::Value {
+        let view = self.view();
+        let cells: Vec<serde_json::Value> = view
+            .cells
+            .iter()
+            .zip(self.cells())
+            .map(|(sp, c)| {
+                let mut v =
+                    serde_json::json!({ "kind": sp.kind, "start": sp.start, "key": sp.key });
+                if sp.kind == CellKind::Code {
+                    v["execution_count"] = c
+                        .get("execution_count")
+                        .map(J::to_value)
+                        .unwrap_or(serde_json::Value::Null);
+                    v["outputs"] = c
+                        .get("outputs")
+                        .map(J::to_value)
+                        .unwrap_or(serde_json::json!([]));
+                }
+                v
+            })
+            .collect();
+        let kernel = self
+            .root
+            .get("metadata")
+            .and_then(|m| m.get("kernelspec"))
+            .map(J::to_value);
+        serde_json::json!({ "language": self.language(), "kernel": kernel, "cells": cells })
+    }
+
+    /// Text of each code cell's outputs, for search: (the cell's last line in the text view,
+    /// the text). Each output is capped at 20 KB.
+    pub fn output_texts(&self) -> Vec<(u32, String)> {
+        let view = self.view();
+        let total = view.text.split('\n').count() as u32;
+        let mut out = Vec::new();
+        for (i, (sp, c)) in view.cells.iter().zip(self.cells()).enumerate() {
+            if sp.kind != CellKind::Code {
+                continue;
+            }
+            let last = view
+                .cells
+                .get(i + 1)
+                .map(|n| n.start.saturating_sub(2))
+                .unwrap_or(total.saturating_sub(1));
+            for o in c.get("outputs").and_then(J::as_arr).unwrap_or(&[]) {
+                let t = output_text(o);
+                if !t.trim().is_empty() {
+                    out.push((last, cap(&t, 20_000)));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The cell with `kind` and `source`, everything else kept. Unchanged cells are returned as
+/// they were, so the file does not change where the text did not.
+fn updated(orig: &J, kind: CellKind, source: &str) -> J {
+    if kind_of(orig) == kind && text_of(orig.get("source")) == source {
+        return orig.clone();
+    }
+    let mut c = orig.clone();
+    if kind_of(orig) != kind {
+        let name = match kind {
+            CellKind::Code => "code",
+            CellKind::Markdown => "markdown",
+            CellKind::Raw => "raw",
+        };
+        c.set("cell_type", J::Str(name.into()));
+        if kind == CellKind::Code {
+            c.remove("attachments");
+            c.set("execution_count", J::Null);
+            c.set("outputs", J::Arr(vec![]));
+        } else {
+            c.remove("execution_count");
+            c.remove("outputs");
+        }
+    }
+    let src = match orig.get("source") {
+        Some(J::Str(_)) => J::Str(source.to_string()),
+        _ => line_list(source),
+    };
+    c.set("source", src);
+    c
+}
+
+/// Spans in order, one per line at most (a cell whose text was deleted gives way to the next),
+/// the first at line 0.
+fn normalize(mut spans: Vec<CellSpan>, lines: usize) -> Vec<CellSpan> {
+    let max = lines.saturating_sub(1) as u32;
+    for s in &mut spans {
+        s.start = s.start.min(max);
+    }
+    spans.sort_by_key(|s| s.start);
+    let mut out: Vec<CellSpan> = Vec::new();
+    for s in spans {
+        if out.last().is_some_and(|l| l.start == s.start) {
+            out.pop();
+        }
+        out.push(s);
+    }
+    match out.first_mut() {
+        Some(f) => f.start = 0,
+        None => out.push(CellSpan {
+            kind: CellKind::Markdown,
+            start: 0,
+            key: None,
+        }),
+    }
+    out
+}
+
+/// For each line of `a`, the line of `b` it became (or, if it was removed, where it was).
+fn line_map(a: &[&str], b: &[&str]) -> Vec<usize> {
+    let pre = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let suf = a[pre..]
+        .iter()
+        .rev()
+        .zip(b[pre..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (am, bm) = (&a[pre..a.len() - suf], &b[pre..b.len() - suf]);
+    let mut map: Vec<usize> = (0..pre).collect();
+    if am.len() * bm.len() > 4_000_000 {
+        // Too large to diff: spread the changed lines evenly.
+        map.extend((0..am.len()).map(|i| pre + i * bm.len() / am.len().max(1)));
+    } else {
+        // Longest common subsequence, then walk it: removed lines map to where the
+        // replacement starts.
+        let (n, m) = (am.len(), bm.len());
+        let mut dp = vec![0u32; (n + 1) * (m + 1)];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                dp[i * (m + 1) + j] = if am[i] == bm[j] {
+                    dp[(i + 1) * (m + 1) + j + 1] + 1
+                } else {
+                    dp[(i + 1) * (m + 1) + j].max(dp[i * (m + 1) + j + 1])
+                };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < n {
+            if j < m && am[i] == bm[j] {
+                map.push(pre + j);
+                i += 1;
+                j += 1;
+            } else if j < m && dp[(i + 1) * (m + 1) + j] < dp[i * (m + 1) + j + 1] {
+                j += 1;
+            } else {
+                map.push(pre + j);
+                i += 1;
+            }
+        }
+    }
+    let shift = b.len() as isize - a.len() as isize;
+    map.extend((a.len() - suf..a.len()).map(|i| (i as isize + shift) as usize));
+    map
+}
+
+fn cap(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+/// ANSI colour codes out of terminal text (tracebacks, coloured logs).
+pub fn strip_ansi(s: &str) -> String {
+    static ANSI: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap());
+    ANSI.replace_all(s, "").into_owned()
+}
+
+/// What a line shows after carriage returns (progress bars rewrite their line).
+fn after_returns(s: &str) -> String {
+    s.split('\n')
+        .map(|l| l.rsplit('\r').find(|p| !p.is_empty()).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The searchable text of one output.
+pub fn output_text(o: &J) -> String {
+    match o.get("output_type").and_then(J::as_str) {
+        Some("stream") => strip_ansi(&after_returns(&text_of(o.get("text")))),
+        Some("error") => {
+            let mut t = format!(
+                "{}: {}",
+                o.get("ename").and_then(J::as_str).unwrap_or(""),
+                o.get("evalue").and_then(J::as_str).unwrap_or("")
+            );
+            for l in o.get("traceback").and_then(J::as_arr).unwrap_or(&[]) {
+                t.push('\n');
+                t.push_str(&strip_ansi(l.as_str().unwrap_or("")));
+            }
+            t
+        }
+        Some("execute_result") | Some("display_data") => {
+            let data = o.get("data");
+            let get = |m: &str| data.and_then(|d| d.get(m)).map(|v| text_of(Some(v)));
+            if let Some(t) = get("text/plain") {
+                strip_ansi(&t)
+            } else if let Some(t) = get("text/markdown") {
+                t
+            } else if let Some(h) = get("text/html") {
+                crate::search::index_text("x.html", &h)
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// Whether a notebook's outputs are searched: its frontmatter's `search-outputs`, else the
+/// vault's `[plugins.notebook] search_outputs` (default on).
+pub fn outputs_searched(frontmatter: Option<&serde_json::Value>, vault_default: bool) -> bool {
+    match frontmatter.and_then(|f| f.get("search-outputs")) {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => !matches!(s.trim(), "false" | "no" | "off"),
+        _ => vault_default,
+    }
+}
+
+/// A note's text as links, headings and lines refer to it: a notebook's text view, any other
+/// note as it is.
+pub fn note_text<'a>(path: &str, raw: &'a str) -> std::borrow::Cow<'a, str> {
+    if crate::index::FileKind::from_path(path) == crate::index::FileKind::Notebook {
+        std::borrow::Cow::Owned(
+            Notebook::parse(raw)
+                .map(|nb| nb.view().text)
+                .unwrap_or_default(),
+        )
+    } else {
+        std::borrow::Cow::Borrowed(raw)
+    }
+}
+
+/// The cell map alone, sent back after a save: keys of new cells, and the text view when the
+/// save changed it (frontmatter moved into its own cell, say).
+pub fn saved_payload(nb: &Notebook, sent: &str) -> serde_json::Value {
+    let view = nb.view();
+    let mut v = serde_json::json!({ "cells": view.cells });
+    if view.text != sent.replace("\r\n", "\n") {
+        v["text"] = serde_json::Value::String(view.text);
+    }
+    v
+}
+
+/// `[plugins.notebook] search_outputs` (default on).
+pub fn search_outputs_default(cfg: &crate::config::Config) -> bool {
+    cfg.plugins
+        .get("notebook")
+        .and_then(|p| p.get("search_outputs"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
+/// A notebook's searchable text: the text view, then the outputs' text unless switched off.
+/// Returns the text, how many of its lines are the text view, and for each line after those,
+/// the text-view line its output belongs to.
+pub fn search_text(raw: &str, vault_default: bool) -> Option<(String, usize, Vec<u32>)> {
+    let nb = Notebook::parse(raw).ok()?;
+    let view = nb.view();
+    let lines = view.text.split('\n').count();
+    let fm = crate::parse::find_frontmatter(&view.text)
+        .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&view.text[ys..ye]).ok());
+    let mut text = view.text;
+    let mut anchors = Vec::new();
+    if outputs_searched(fm.as_ref(), vault_default) {
+        for (line, t) in nb.output_texts() {
+            for l in t.split('\n') {
+                text.push('\n');
+                text.push_str(l);
+                anchors.push(line);
+            }
+        }
+    }
+    Some((text, lines, anchors))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const JUPYTER: &str = include_str!("../testdata/notebooks/jupyter.ipynb");
+    const COLAB: &str = include_str!("../testdata/notebooks/colab.ipynb");
+
+    #[test]
+    fn notebooks_are_written_back_byte_for_byte() {
+        for raw in [JUPYTER, COLAB] {
+            let nb = Notebook::parse(raw).unwrap();
+            assert_eq!(nb.to_json(), raw);
+            let v = nb.view();
+            assert_eq!(
+                nb.with_view(&v.text, Some(&v.cells)).to_json(),
+                raw,
+                "through the text view"
+            );
+            assert_eq!(
+                nb.with_view(&v.text, None).to_json(),
+                raw,
+                "without a cell map"
+            );
+        }
+        let colab = Notebook::parse(COLAB).unwrap();
+        assert_eq!(
+            colab.style,
+            Style {
+                indent: Some(2),
+                spaced: false,
+                final_newline: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_text_view_is_markdown_with_fenced_code() {
+        let nb = Notebook::parse(JUPYTER).unwrap();
+        let v = nb.view();
+        assert!(v.text.starts_with("---\ntags: [report, plotly]\naliases: [Growth report]\n---\n\n# Growth report\n\nBased on"), "{}", v.text);
+        assert!(
+            v.text.contains("\n\n```python\nimport pandas as pd\n"),
+            "{}",
+            v.text
+        );
+        // A code cell holding ``` gets a longer fence.
+        assert!(
+            v.text
+                .contains("\n````python\ndf.plot()\n```not a fence```\n````\n"),
+            "{}",
+            v.text
+        );
+        assert!(
+            v.text
+                .ends_with("See [[Methods#Sampling]].\n\n\n```python\n\n```"),
+            "{:?}",
+            v.text
+        );
+        let kinds: Vec<CellKind> = v.cells.iter().map(|c| c.kind).collect();
+        use CellKind::*;
+        assert_eq!(
+            kinds,
+            [Raw, Markdown, Code, Code, Code, Code, Markdown, Code]
+        );
+        assert_eq!(
+            v.cells[1],
+            CellSpan {
+                kind: Markdown,
+                start: 5,
+                key: Some("5e6f7a8b".into())
+            }
+        );
+        let lines: Vec<&str> = v.text.split('\n').collect();
+        for c in &v.cells[1..] {
+            assert_eq!(
+                lines[c.start as usize - 1],
+                "",
+                "a blank line before each cell"
+            );
+        }
+        assert_eq!(lines[v.cells[2].start as usize], "```python");
+        // The parser sees the frontmatter, links, tags and tasks, and not the code.
+        let note = crate::parse::parse_markdown(&v.text);
+        assert_eq!(note.aliases, ["Growth report"]);
+        assert!(
+            note.tags.contains(&"analysis".to_string())
+                && note.tags.contains(&"report".to_string())
+        );
+        let targets: Vec<&str> = note.links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(targets, ["Field data", "chart.png", "Methods"]);
+        assert_eq!(note.items.iter().filter(|i| i.task.is_some()).count(), 2);
+        assert_eq!(note.headings[0].text, "Growth report");
+    }
+
+    #[test]
+    fn an_edit_changes_only_its_cell() {
+        let nb = Notebook::parse(JUPYTER).unwrap();
+        let v = nb.view();
+        let text = v
+            .text
+            .replace("- [ ] Check the outliers", "- [x] Check the outliers");
+        let out = nb.with_view(&text, None).to_json();
+        let diff: Vec<(&str, &str)> = JUPYTER
+            .lines()
+            .zip(out.lines())
+            .filter(|(a, b)| a != b)
+            .collect();
+        assert_eq!(
+            diff,
+            [(
+                "    \"- [ ] Check the outliers 📅 2026-12-01\\n\",",
+                "    \"- [x] Check the outliers 📅 2026-12-01\\n\","
+            )]
+        );
+        // A line that becomes two (a recurring task's next occurrence) moves the cells below.
+        let two = v.text.replace(
+            "- [ ] Check the outliers 📅 2026-12-01",
+            "- [ ] Next\n- [x] Done",
+        );
+        let nb2 = nb.with_view(&two, None);
+        assert_eq!(nb2.cells().len(), 8);
+        assert_eq!(
+            text_of(nb2.cells()[2].get("source")),
+            text_of(nb.cells()[2].get("source"))
+        );
+        assert!(text_of(nb2.cells()[1].get("source")).contains("- [ ] Next\n- [x] Done\n"));
+        // Code edits keep the outputs; the editor decides when they are out of date.
+        let code = v.text.replace("df.head()", "df.tail()");
+        let nb3 = nb.with_view(&code, None);
+        assert_eq!(text_of(nb3.cells()[3].get("source")), "df.tail()");
+        assert_eq!(nb3.cells()[3].get("outputs"), nb.cells()[3].get("outputs"));
+        assert_eq!(
+            nb3.cells()[3].get("source"),
+            Some(&J::Arr(vec![J::Str("df.tail()".into())]))
+        );
+    }
+
+    #[test]
+    fn cells_split_merge_and_change_kind() {
+        let nb = Notebook::parse(JUPYTER).unwrap();
+        let v = nb.view();
+        // Split the Notes cell: a new cell starting at its "See …" line.
+        let notes = &v.cells[6];
+        let mut lines: Vec<String> = v.text.split('\n').map(str::to_string).collect();
+        let at = notes.start as usize + 2;
+        lines.insert(at, String::new());
+        let mut cells = v.cells.clone();
+        for c in &mut cells[7..] {
+            c.start += 1;
+        }
+        cells.insert(
+            7,
+            CellSpan {
+                kind: CellKind::Markdown,
+                start: at as u32 + 1,
+                key: None,
+            },
+        );
+        let split = nb.with_view(&lines.join("\n"), Some(&cells));
+        assert_eq!(split.cells().len(), 9);
+        assert_eq!(text_of(split.cells()[6].get("source")), "## Notes\n");
+        assert_eq!(
+            text_of(split.cells()[7].get("source")),
+            "See [[Methods#Sampling]].\n"
+        );
+        let id = split.cells()[7].get("id").and_then(J::as_str).unwrap();
+        assert_eq!(id.len(), 8);
+        assert_eq!(split.view().cells[7].key.as_deref(), Some(id));
+        // Merge it back as the editor does: drop the span and the blank line before it.
+        let sv = split.view();
+        let mut merged_cells = sv.cells.clone();
+        let gone = merged_cells.remove(7);
+        for c in &mut merged_cells[7..] {
+            c.start -= 1;
+        }
+        let mut merged_lines: Vec<&str> = sv.text.split('\n').collect();
+        merged_lines.remove(gone.start as usize - 1);
+        let merged = split.with_view(&merged_lines.join("\n"), Some(&merged_cells));
+        assert_eq!(merged.cells().len(), 8);
+        assert_eq!(
+            text_of(merged.cells()[6].get("source")),
+            "## Notes\n\nSee [[Methods#Sampling]].\n"
+        );
+        // A code cell made Markdown loses its outputs; a Markdown cell made code gets fences.
+        let mut kinds = v.cells.clone();
+        kinds[5].kind = CellKind::Markdown;
+        let md = nb.with_view(&v.text, Some(&kinds));
+        let c = &md.cells()[5];
+        assert_eq!(c.get("cell_type").and_then(J::as_str), Some("markdown"));
+        assert!(c.get("outputs").is_none() && c.get("execution_count").is_none());
+        assert_eq!(text_of(c.get("source")), "```python\n1 / 0\n```");
+        // New cells in a notebook without ids get none.
+        let colab = Notebook::parse(COLAB).unwrap();
+        let cv = colab.view();
+        let text = format!("{}\n\nnew text", cv.text);
+        let mut spans = cv.cells.clone();
+        spans.push(CellSpan {
+            kind: CellKind::Markdown,
+            start: text.split('\n').count() as u32 - 1,
+            key: None,
+        });
+        let added = colab.with_view(&text, Some(&spans));
+        assert!(added.cells()[2].get("id").is_none());
+        assert_eq!(
+            added.cells()[2].get("source"),
+            Some(&J::Arr(vec![J::Str("new text".into())]))
+        );
+    }
+
+    #[test]
+    fn frontmatter_goes_to_a_raw_cell() {
+        let colab = Notebook::parse(COLAB).unwrap();
+        let v = colab.view();
+        let text = crate::yamlw::set_property(
+            &v.text,
+            "status",
+            Some(&serde_yaml_ng::Value::String("draft".into())),
+        );
+        assert!(
+            text.starts_with("---\nstatus: draft\n---\n# Quick look"),
+            "{text}"
+        );
+        let nb = colab.with_view(&text, None);
+        assert_eq!(nb.cells().len(), 3);
+        assert_eq!(
+            nb.cells()[0].get("cell_type").and_then(J::as_str),
+            Some("raw")
+        );
+        assert_eq!(
+            text_of(nb.cells()[0].get("source")),
+            "---\nstatus: draft\n---"
+        );
+        assert_eq!(
+            text_of(nb.cells()[1].get("source")),
+            "# Quick look\nLinks to [[Growth report.ipynb]]."
+        );
+        let again = nb.view();
+        assert!(
+            again
+                .text
+                .starts_with("---\nstatus: draft\n---\n\n# Quick look")
+        );
+        let note = crate::parse::parse_markdown(&again.text);
+        assert_eq!(note.frontmatter.unwrap()["status"], "draft");
+    }
+
+    #[test]
+    fn outputs_as_search_text() {
+        let nb = Notebook::parse(JUPYTER).unwrap();
+        let texts = nb.output_texts();
+        let v = nb.view();
+        let lines: Vec<&str> = v.text.split('\n').collect();
+        assert_eq!(
+            texts[0].1, "loading… 100%\nrows: 3\n",
+            "a progress bar shows its last state"
+        );
+        assert_eq!(
+            lines[texts[0].0 as usize], "```",
+            "anchored at the cell's closing fence"
+        );
+        assert!(texts[1].1.contains("Kraków     1.5"));
+        assert_eq!(texts[2].1, "<Figure size 640x480 with 1 Axes>");
+        assert!(
+            texts[3]
+                .1
+                .starts_with("ZeroDivisionError: division by zero\n---"),
+            "{}",
+            texts[3].1
+        );
+        assert!(!texts[3].1.contains('\u{1b}'));
+        let (text, view_lines, anchors) = search_text(JUPYTER, true).unwrap();
+        assert_eq!(view_lines, lines.len());
+        assert_eq!(text.split('\n').count(), view_lines + anchors.len());
+        assert!(search_text(JUPYTER, false).unwrap().2.is_empty());
+        let fm = serde_json::json!({ "search-outputs": false });
+        assert!(!outputs_searched(Some(&fm), true));
+        assert!(outputs_searched(None, true));
+    }
+
+    #[test]
+    fn json_is_written_as_jupyter_and_javascript_do() {
+        let j: J = serde_json::from_str(r#"{"b":[1,2.5,{}],"a":"x\u001b\"é","c":[]}"#).unwrap();
+        let mut s = String::new();
+        write_json(
+            &mut s,
+            &j,
+            &Style {
+                indent: None,
+                spaced: false,
+                final_newline: false,
+            },
+            0,
+        );
+        assert_eq!(s, r#"{"b":[1,2.5,{}],"a":"x\u001b\"é","c":[]}"#);
+        let mut p = String::new();
+        write_json(&mut p, &j, &Style::JUPYTER, 0);
+        assert_eq!(
+            p,
+            "{\n \"b\": [\n  1,\n  2.5,\n  {}\n ],\n \"a\": \"x\\u001b\\\"é\",\n \"c\": []\n}"
+        );
+        assert!(
+            Notebook::parse(r#"{"cells": [], "nbformat": 3}"#)
+                .unwrap_err()
+                .contains("version 3")
+        );
+        assert!(Notebook::parse("[]").is_err());
+        let empty = Notebook::empty();
+        assert_eq!(empty.view().text, "");
+        assert_eq!(empty.with_view("", None).cells().len(), 0);
+        let one = empty.with_view("# Hi", None);
+        assert_eq!(one.cells().len(), 1);
+        assert!(
+            one.to_json()
+                .contains("\"cell_type\": \"markdown\",\n   \"id\": ")
+        );
+    }
+
+    #[test]
+    fn a_notebook_from_markdown() {
+        let md = "---\ntags: [a]\n---\n# Title\n\nText with [[Link]].\n\n```python\nx = 1\n```\n\n```bash\n```python\nnot code\n```\n\n```{python}\nprint(x)\n```\n";
+        let nb = Notebook::from_markdown(md, "python");
+        let kinds: Vec<CellKind> = nb.cells().iter().map(kind_of).collect();
+        use CellKind::*;
+        assert_eq!(kinds, [Raw, Markdown, Code, Markdown, Code]);
+        let src: Vec<String> = nb
+            .cells()
+            .iter()
+            .map(|c| text_of(c.get("source")))
+            .collect();
+        assert_eq!(src[0], "---\ntags: [a]\n---");
+        assert_eq!(src[1], "# Title\n\nText with [[Link]].");
+        assert_eq!(src[2], "x = 1");
+        assert_eq!(
+            src[3], "```bash\n```python\nnot code\n```",
+            "another language's block stays text"
+        );
+        assert_eq!(src[4], "print(x)");
+        assert!(Notebook::from_markdown("", "python").cells().is_empty());
+    }
+
+    #[test]
+    fn line_maps_follow_inserts_and_deletes() {
+        let a = ["a", "b", "c", "d"];
+        assert_eq!(line_map(&a, &["a", "b", "c", "d"]), [0, 1, 2, 3]);
+        assert_eq!(line_map(&a, &["x", "a", "b", "c", "d"]), [1, 2, 3, 4]);
+        assert_eq!(line_map(&a, &["a", "c", "d"]), [0, 1, 1, 2]);
+        assert_eq!(line_map(&a, &["a", "B1", "B2", "c", "d"]), [0, 1, 3, 4]);
+    }
+}

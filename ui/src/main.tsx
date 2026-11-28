@@ -9,6 +9,7 @@ import { calendarPlugin } from "./plugins/calendar";
 import { agentPlugin } from "./plugins/agent";
 import { databasePlugin } from "./plugins/database";
 import { kanbanPlugin } from "./plugins/kanban";
+import { notebookPlugin } from "./plugins/notebook";
 import { exportPlugin } from "./plugins/export";
 import { templatesPlugin } from "./plugins/templates";
 import { terminalPlugin } from "./plugins/terminal";
@@ -31,6 +32,7 @@ async function boot() {
   registerPlugin(agentPlugin);
   registerPlugin(databasePlugin);
   registerPlugin(kanbanPlugin);
+  registerPlugin(notebookPlugin);
   installKeymap();
   installDragCleanup();
   onEvent((e) => void handleEvent(e));

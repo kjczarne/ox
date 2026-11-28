@@ -86,6 +86,16 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `database:new` | New database for this folder | |
 | `database:insert-block` | Insert database block | |
 
+## Notebooks
+
+| ID | Title | Default keys |
+| --- | --- | --- |
+| `notebook:split-cell` | Split the cell at the cursor | |
+| `notebook:merge-cell` | Merge the cell with the one above | |
+| `notebook:insert-code-below`, `notebook:insert-markdown-below` | Insert a code or Markdown cell below | |
+| `notebook:to-code`, `notebook:to-markdown`, `notebook:to-raw` | Change the cell's kind | |
+| `notebook:next-cell`, `notebook:prev-cell` | Go to the next or previous cell | |
+
 ## Export
 
 | ID | Command |

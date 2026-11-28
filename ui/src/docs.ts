@@ -6,9 +6,10 @@ import { Annotation, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { api, RpcError } from "./api";
+import { cellsField, cellsFromSpans, NotebookModel, refreshOutputs, setCells, spansFromCells } from "./editor/notebook";
 import { merge3 } from "./merge3";
 import { config, notify } from "./state";
-import type { OxEvent } from "./types";
+import type { CellSpan, NotebookPayload, OxEvent } from "./types";
 
 /** Marks transactions that mirror another view or the disk, so they are not echoed back. */
 export const remoteChange = Annotation.define<boolean>();
@@ -31,14 +32,18 @@ export class Doc {
   readonly setDeleted: Setter<boolean>;
   readonly version: Accessor<number>;
   private setVersion: Setter<number>;
+  /** For a notebook: its language and outputs; the text is its text view. */
+  notebook: NotebookModel | null = null;
 
   constructor(
     public path: string,
     content: string,
     hash: string,
+    nb?: NotebookPayload,
   ) {
     this.saved = content;
     this.hash = hash;
+    if (nb) this.notebook = new NotebookModel(nb);
     // CodeMirror keeps "\n" internally; CRLF files get their line endings back on save.
     this.crlf = /\r\n/.test(content) && !/(^|[^\r])\n/.test(content);
     [this.dirty, this.setDirty] = createSignal(false);
@@ -87,14 +92,61 @@ export class Doc {
   }
 
   localChange(from: EditorView, tr: Transaction) {
+    // A notebook's cell map changes with its text: other views get both.
+    const effects = tr.effects.filter((e) => e.is(setCells));
     for (const v of this.views) {
-      if (v !== from) v.dispatch({ changes: tr.changes, annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)] });
+      if (v !== from) v.dispatch({ changes: tr.changes, effects, annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)] });
     }
     this.setDirty(true);
     this.setVersion((n) => n + 1);
     clearTimeout(this.timer);
     const ms = config()?.editor.autosave_ms ?? 1000;
     if (ms > 0) this.timer = window.setTimeout(() => this.save(), ms);
+  }
+
+  /** A notebook's cell map for the current text (undefined for other notes). */
+  cells(): CellSpan[] | undefined {
+    if (!this.notebook) return undefined;
+    const v = this.views.values().next().value as EditorView | undefined;
+    const cells = v?.state.field(cellsField, false);
+    return v && cells ? spansFromCells(v.state.doc, cells) : this.notebook.spans;
+  }
+
+  /** After a notebook was saved: new cells get the keys the core gave them, and if the save
+   * changed the text view (frontmatter moved into its own cell, say), the editors show it. */
+  private savedNotebook(sent: string, r: { cells: CellSpan[]; text?: string }) {
+    const nb = this.notebook!;
+    nb.spans = r.cells;
+    const unchanged = this.text() === sent;
+    if (r.text != null && unchanged) {
+      this.saved = r.text;
+      this.replaceText(r.text, r.cells);
+      return;
+    }
+    for (const v of this.views) {
+      const cur = v.state.field(cellsField, false);
+      if (!cur || cur.length !== r.cells.length || cur.every((c) => c.key)) continue;
+      v.dispatch({ effects: setCells.of(cur.map((c, i) => ({ ...c, key: c.key ?? r.cells[i].key }))), annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)] });
+    }
+  }
+
+  /** Put `next` in every view with the least change, and (for a notebook) its cell map. */
+  private replaceText(next: string, cells?: CellSpan[]) {
+    for (const v of this.views) {
+      const cur = v.state.doc.toString();
+      let changes: { from: number; to: number; insert: string } | undefined;
+      if (cur !== next) {
+        let a = 0;
+        const max = Math.min(cur.length, next.length);
+        while (a < max && cur.charCodeAt(a) === next.charCodeAt(a)) a++;
+        let b = 0;
+        while (b < max - a && cur.charCodeAt(cur.length - 1 - b) === next.charCodeAt(next.length - 1 - b)) b++;
+        changes = { from: a, to: cur.length - b, insert: next.slice(a, next.length - b) };
+      }
+      const state = v.state.update({ changes }).state;
+      const effects = cells && v.state.field(cellsField, false) ? [setCells.of(cellsFromSpans(state.doc, cells)), refreshOutputs.of(null)] : [];
+      if (changes || effects.length) v.dispatch({ changes, effects, annotations: remoteChange.of(true) });
+    }
   }
 
   /** Save if dirty. With `force`, overwrite a version that changed on disk. */
@@ -107,13 +159,15 @@ export class Doc {
       return false;
     }
     const content = this.text();
+    const cells = this.cells();
     let ok = true;
     let tryMerge = false;
     this.inflight = (async () => {
       try {
-        const r = await api.write(this.path, content, this.hash, force);
+        const r = await api.write(this.path, content, this.hash, force, cells);
         this.hash = r.hash;
         this.saved = content;
+        if (this.notebook && r.notebook) this.savedNotebook(content, r.notebook);
         if (this.text() === content) this.setDirty(false);
         this.setConflict(null);
         this.setDeleted(false);
@@ -140,19 +194,11 @@ export class Doc {
   }
 
   /** Replace the content with what is on disk, keeping cursors where possible. */
-  applyDisk(content: string, hash: string) {
+  applyDisk(content: string, hash: string, nb?: NotebookPayload) {
     this.local = null;
     const next = content.replace(/\r\n/g, "\n");
-    for (const v of this.views) {
-      const cur = v.state.doc.toString();
-      if (cur === next) continue;
-      let a = 0;
-      const max = Math.min(cur.length, next.length);
-      while (a < max && cur.charCodeAt(a) === next.charCodeAt(a)) a++;
-      let b = 0;
-      while (b < max - a && cur.charCodeAt(cur.length - 1 - b) === next.charCodeAt(next.length - 1 - b)) b++;
-      v.dispatch({ changes: { from: a, to: cur.length - b, insert: next.slice(a, next.length - b) }, annotations: remoteChange.of(true) });
-    }
+    if (this.notebook && nb) this.notebook.update(nb);
+    this.replaceText(next, this.notebook && nb ? nb.cells : undefined);
     this.saved = content;
     this.hash = hash;
     this.crlf = /\r\n/.test(content) && !/(^|[^\r])\n/.test(content);
@@ -164,7 +210,7 @@ export class Doc {
 
   async reload() {
     const r = await api.read(this.path);
-    this.applyDisk(r.content, r.hash);
+    this.applyDisk(r.content, r.hash, r.notebook);
   }
 
   /** The note changed on disk while it has unsaved edits: apply the disk change on top of the
@@ -180,7 +226,13 @@ export class Doc {
     const mine = first.state.doc.toString();
     const changes = merge3(base, mine, theirs);
     if (!changes) return false;
-    for (const v of this.views) v.dispatch({ changes, annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)] });
+    // A notebook keeps its own cell map (moved through the merge) and takes the disk's outputs.
+    if (this.notebook && r.notebook) {
+      const spans = this.notebook.spans;
+      this.notebook.update(r.notebook);
+      this.notebook.spans = spans;
+    }
+    for (const v of this.views) v.dispatch({ changes, effects: this.notebook ? [refreshOutputs.of(null)] : [], annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)] });
     this.saved = r.content;
     this.hash = r.hash;
     this.crlf = /\r\n/.test(r.content) && !/(^|[^\r])\n/.test(r.content);
@@ -228,7 +280,7 @@ export async function acquireDoc(path: string, owner: object): Promise<Doc> {
     let p = loading.get(path);
     if (!p) {
       p = api.read(path).then((r) => {
-        const d = docs.get(path) ?? new Doc(path, r.content, r.hash);
+        const d = docs.get(path) ?? new Doc(path, r.content, r.hash, r.notebook);
         docs.set(path, d);
         return d;
       });

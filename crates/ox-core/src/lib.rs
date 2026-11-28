@@ -14,6 +14,7 @@ pub mod instance;
 pub mod links;
 pub mod lint;
 pub mod mcp;
+pub mod notebook;
 pub mod parse;
 pub mod query;
 pub mod rpc;

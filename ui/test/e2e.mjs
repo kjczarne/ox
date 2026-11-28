@@ -52,6 +52,32 @@ put("Projects/Alpha.md", "---\naliases: [First Project]\ntags: [project]\n---\n#
 put("Projects/Beta.md", "# Beta\n\n## Details\nBack to [[Alpha]]. ^block-1\n");
 put("Gamma.md", "# Gamma\n\nLinks: [[Alpha]], [[report.html]]\n");
 put("Checklist.md", "# Checklist\n\nBuy milk\n- bread\n- [ ] eggs\n");
+// Notebooks: one written as Jupyter writes them (crates/ox-core/testdata), and a Plotly chart.
+put("Reports/Growth report.ipynb", readFileSync(join(here, "../../crates/ox-core/testdata/notebooks/jupyter.ipynb"), "utf8"));
+put("Field data.md", "# Field data\n\nUsed in [[Growth report]].\n");
+put(
+  "Reports/Chart.ipynb",
+  JSON.stringify(
+    {
+      cells: [
+        { cell_type: "markdown", id: "m1", metadata: {}, source: ["# Chart"] },
+        {
+          cell_type: "code",
+          execution_count: 1,
+          id: "c1",
+          metadata: {},
+          outputs: [{ data: { "application/vnd.plotly.v1+json": { data: [{ type: "bar", x: ["a", "b"], y: [1, 3] }], layout: { height: 300 } }, "text/html": ["<div>fallback</div>"] }, metadata: {}, output_type: "display_data" }],
+          source: ["fig"],
+        },
+      ],
+      metadata: {},
+      nbformat: 4,
+      nbformat_minor: 5,
+    },
+    null,
+    1,
+  ) + "\n",
+);
 put(
   "Reports/report.html",
   '<!doctype html><html><head><title>Weekly Report</title><script type="application/yaml" id="frontmatter">\ntags: [report]\n</script></head><body><h1>Weekly report</h1><h2>Findings</h2><script>document.body.append("ran")</script></body></html>',
@@ -1476,6 +1502,119 @@ await check("the board on the timeline: one lane per list, and Ctrl+click on a b
     row.querySelector(".tl-label").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
   });
   await waitFor(() => page.evaluate(() => !!document.querySelector(".kb-card.flash")?.textContent.includes("Write tests")), "the card shown on the board", 5000);
+});
+
+// Notebooks
+
+/** Put the cursor at the start of the first line matching `re` in the active editor. */
+const cursorTo = (re) =>
+  page.evaluate((src) => {
+    const el = document.querySelector(".pane.active .cm-content");
+    const v = (el.cmTile ?? el.cmView).view;
+    const r = new RegExp(src);
+    for (let n = 1; n <= v.state.doc.lines; n++) {
+      const l = v.state.doc.line(n);
+      if (r.test(l.text)) {
+        v.dispatch({ selection: { anchor: l.from }, scrollIntoView: true });
+        v.focus();
+        return true;
+      }
+    }
+    return false;
+  }, re.source);
+const NB = "Reports/Growth report.ipynb";
+const nbCells = () => JSON.parse(disk(NB)).cells;
+
+await check("a Jupyter notebook opens as Markdown with code cells and its saved outputs", async () => {
+  await openNote("field data", "Field data");
+  await waitFor(
+    () =>
+      page.evaluate(() => {
+        const a = [...document.querySelectorAll(".pane.active .cm-ox-link")].find((x) => x.textContent.includes("Growth report"));
+        a?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+        return !!a;
+      }),
+    "the link to the notebook",
+  );
+  await waitTab("Growth report.ipynb");
+  await waitFor(() => page.$$eval(".pane.active .nb-divider", (d) => d.length >= 2), "dividers between cells");
+  // The editor draws what is near the screen: go to each cell before looking at its output.
+  await cursorTo(/^print\("rows:"/);
+  const first = await waitFor(() => page.$eval(".pane.active .nb-outputs", (o) => o.textContent).catch(() => null), "printed output");
+  assert(first.includes("loading… 100%") && !first.includes("10%"), `a progress bar shows its last state: ${first}`);
+  await cursorTo(/^df\.head\(\)/);
+  await waitFor(() => page.$$eval(".pane.active .nb-table td", (t) => t.some((x) => x.textContent === "Kraków")), "the DataFrame as a table");
+  await cursorTo(/^df\.plot\(\)/);
+  await waitFor(() => page.$(".pane.active .nb-image"), "the figure");
+  await cursorTo(/^1 \/ 0/);
+  await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".pane.active .nb-error-text .ansi-fg-1")].some((s) => s.textContent.includes("ZeroDivisionError"))), "the traceback in colour");
+  await palette("focus outline");
+  await waitFor(() => page.$$eval(".outline-row", (r) => r.map((x) => x.textContent.trim())).then((o) => o.includes("Growth report") && o.includes("Notes")), "headings in the outline");
+  await press("Escape");
+});
+
+await check("editing a notebook changes only the cells you change in the file", async () => {
+  const before = disk(NB);
+  await cursorTo(/^# Growth report/);
+  await waitFor(
+    () => page.evaluate(() => {
+      const cb = [...document.querySelectorAll(".pane.active .cm-ox-checkbox")].find((c) => c.closest(".cm-line")?.textContent.includes("Check the outliers"));
+      if (cb) cb.dataset.e2e = "outliers";
+      return !!cb;
+    }),
+    "the task's checkbox",
+  );
+  await page.click('[data-e2e="outliers"]');
+  await waitFor(() => disk(NB).includes(`"- [x] Check the outliers 📅 2026-12-01 ✅ ${TODAY}\\n",`), "the task done in its cell", 5000);
+  const a = before.split("\n");
+  const b = disk(NB).split("\n");
+  assert(a.length === b.length && a.filter((l, i) => l !== b[i]).length === 1, "one line of the file changed");
+});
+
+await check("notebook cells split, merge, insert and change kind from the palette", async () => {
+  const base = disk(NB);
+  assert(await cursorTo(/^See \[\[Methods/), "cursor on the Notes text");
+  await palette("notebook: split the cell");
+  await waitFor(() => nbCells().length === 9, "the split saved", 5000);
+  const split = nbCells();
+  assert(split[6].source.join("") === "## Notes\n" && /^[0-9a-f]{8}$/.test(split[7].id), `new cell: ${JSON.stringify(split[7])}`);
+  await palette("notebook: merge the cell");
+  await waitFor(() => disk(NB) === base, "merged back to the same file", 5000);
+  assert(await cursorTo(/^## Notes/), "cursor on Notes");
+  await palette("notebook: insert a code cell below");
+  await press("i");
+  await type("x = 42");
+  await press("Escape");
+  await waitFor(() => {
+    const c = nbCells()[7];
+    return c?.cell_type === "code" && c.source.join("") === "x = 42" && c.execution_count === null && Array.isArray(c.outputs);
+  }, "the new code cell saved", 5000);
+  await palette("notebook: make the cell a markdown");
+  await waitFor(() => {
+    const c = nbCells()[7];
+    return c.cell_type === "markdown" && c.source.join("") === "x = 42" && !("outputs" in c);
+  }, "the cell made Markdown", 5000);
+});
+
+await check("search finds text in a notebook's outputs and opens the notebook", async () => {
+  await chord(["Control", "Shift"], "f");
+  await page.waitForSelector(".search-pane .search-input");
+  await page.evaluate(() => {
+    const i = document.querySelector(".search-pane .search-input");
+    i.value = "";
+    i.dispatchEvent(new Event("input", { bubbles: true }));
+    i.focus();
+  });
+  await type("Kraków");
+  await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".search-pane .pane-line-tag")].some((t) => t.textContent === "output")), "a hit marked as output");
+  await openNote("gamma", "Gamma");
+  await page.evaluate(() => document.querySelector(".search-pane .pane-line-tag").closest(".pane-line").click());
+  await waitTab("Growth report.ipynb");
+});
+
+await check("a Plotly chart saved in a notebook draws without a network", async () => {
+  await openNote("chart.ipynb", "Chart.ipynb");
+  await waitFor(() => page.$$eval(".pane.active .nb-plotly .main-svg", (s) => s.length > 0), "the chart", 15000);
 });
 
 await check("workspace layout survives a reload", async () => {

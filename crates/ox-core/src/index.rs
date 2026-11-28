@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub enum FileKind {
     Markdown,
     Html,
+    /// A Jupyter notebook, indexed through its text view (notebook.rs).
+    Notebook,
     Image,
     Pdf,
     Other,
@@ -26,6 +28,7 @@ impl FileKind {
         match ext.as_str() {
             "md" | "markdown" => FileKind::Markdown,
             "html" | "htm" => FileKind::Html,
+            "ipynb" => FileKind::Notebook,
             "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "avif" | "ico" => {
                 FileKind::Image
             }
@@ -35,7 +38,10 @@ impl FileKind {
     }
 
     pub fn is_note(self) -> bool {
-        matches!(self, FileKind::Markdown | FileKind::Html)
+        matches!(
+            self,
+            FileKind::Markdown | FileKind::Html | FileKind::Notebook
+        )
     }
 }
 
@@ -153,6 +159,12 @@ pub fn parse_file(path: &str, text: &str) -> Option<ParsedNote> {
     match FileKind::from_path(path) {
         FileKind::Markdown => Some(parse::parse_markdown(text)),
         FileKind::Html => Some(parse::parse_html(text)),
+        // A notebook that cannot be read is still listed, without links or headings.
+        FileKind::Notebook => Some(
+            crate::notebook::Notebook::parse(text)
+                .map(|nb| parse::parse_markdown(&nb.view().text))
+                .unwrap_or_default(),
+        ),
         _ => None,
     }
 }
@@ -324,11 +336,16 @@ impl Index {
         if let Some(p) = self.choose(found, from) {
             return Some(p);
         }
-        // `[[report]]` may name `report.html` when there is no `report.md`.
-        if !base.contains('.')
-            && let Some(v) = self.names.get(&format!("{base}.html"))
-        {
-            return self.choose(v.iter().filter(|p| suffix_ok(p)), from);
+        // `[[report]]` may name `report.html` (or the notebook `report.ipynb`) when there is no
+        // `report.md`.
+        if !base.contains('.') {
+            for ext in ["html", "ipynb"] {
+                if let Some(v) = self.names.get(&format!("{base}.{ext}"))
+                    && let Some(p) = self.choose(v.iter().filter(|p| suffix_ok(p)), from)
+                {
+                    return Some(p);
+                }
+            }
         }
         None
     }

@@ -7,7 +7,7 @@ tags:
   - notebooks
 created: 2026-11-28
 updated: 2026-11-28
-status: agreed
+status: in progress
 ---
 
 # Ox Notebooks: Runnable Reports and Jupyter Notebooks
@@ -17,7 +17,7 @@ Reports with Python in them, run inside Ox, with their outputs kept. Two forms s
 - **A paired note:** `Report.md` stays plain Markdown with ordinary code blocks, and its outputs live in `Report.ipynb` beside it.
 - **A standalone notebook:** an `.ipynb` file (made in Jupyter, VS Code or Ox) is a note in its own right, with wikilinks, tags, tasks and search.
 
-The design below was agreed on 2026-11-28; nothing is built yet. Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
+The design below was agreed on 2026-11-28. Step 1 (notebooks without running) is built; see [Progress](#7-progress). Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
 
 ## 1. Decisions
 
@@ -214,3 +214,32 @@ A new `notebook.rs` reads and writes nbformat 4.
   - Notebooks with megabytes of images must stay out of the text view and the index.
   - plotly.js must load in its own chunk, not in Ox's main bundle.
 - **The desktop build.** Confirm that the protocol crates bring no system libraries.
+
+## 7. Progress
+
+**Step 1, notebooks without running: done** (2026-11-28, branch `notebooks`).
+
+- **Core:** `crates/ox-core/src/notebook.rs`, with fixtures in `crates/ox-core/testdata/notebooks/` (one laid out as Jupyter writes, one as Colab does). Both round-trip byte for byte, through the text view and without it.
+- **UI:**
+  - `ui/src/editor/cells.ts`: the cell map and the cell edits; no DOM, unit tested.
+  - `ui/src/editor/notebook.ts`: dividers and outputs.
+  - `ui/src/render/outputs.ts`, `outputdata.ts` and `ansi.ts`: drawing outputs.
+  - The Notebooks plugin (`ui/src/plugins/notebook/`): commands and settings.
+- **Docs:** the guide page is `docs/src/notebooks.md`.
+- **Checked** in headless Chrome by the e2e tests, and in WebKitGTK (the desktop app) by hand.
+
+What turned out differently from the design:
+
+- **No `edit_lines`.**
+  - `Vault::read` returns a notebook's text view, and `Vault::write` turns a text view back into the notebook (`write_cells` takes the editor's cell map when there is one).
+  - Without a map, the current map is carried over by a line diff.
+  - So task edits, search and replace, property edits and the rest work on notebooks unchanged. Rename and backlinks read files directly; they go through `notebook::note_text`.
+- **The file's own key order.** The JSON is kept as an order-preserving value (`notebook::J`) rather than `serde_json::Value`, whose map would sort the keys of files that are not sorted (Colab's).
+- **Typing a fence does not make a code cell.** A code block typed inside a Markdown cell stays Markdown. Splitting such blocks out would change existing notebooks whose Markdown cells hold code examples. New cells come from the commands and the divider's menu instead.
+- **Making a code cell Markdown removes its fence**, keeping the code as text, as Jupyter does.
+- **New notebooks from Markdown.** A new `.ipynb` created with Markdown content (`Notebook::from_markdown`) gets a code cell for each Python block. Step 5's convert command can use this.
+- **Plotly runs in Ox's page**, not in a frame. A figure is data, not code, and plotly.js (4.2.0, pinned) loads in its own chunk the first time a chart shows.
+- **pandas tables** are rebuilt from table elements only (`colspan` and `rowspan` kept, everything else dropped). Any other HTML goes in a sandboxed frame.
+- **Search settings.** The full-text index (which only ranks results) holds outputs unless the notebook's frontmatter says not to. The vault-wide `search_outputs` setting applies when results are matched, so changing it needs no reindex.
+- **ipywidgets** show a short note until step 4.
+

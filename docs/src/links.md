@@ -13,6 +13,7 @@ Ox understands the links Obsidian writes:
 | `[[Alpha\|the plan]]` | Alpha, shown as "the plan" |
 | `[text](Projects/Alpha.md)` | A Markdown link, relative to the note |
 | `[[report.html]]` | An HTML note |
+| `[[analysis.ipynb]]` | A [notebook](notebooks.md) (`[[analysis]]` also finds it when there is no `analysis.md`) |
 
 In live preview, click a link to follow it, middle-click or Ctrl+click to open it in a new tab, and Alt+click to open it in a split. In source mode, Ctrl+click follows a link and middle-click opens it in a new tab. In the editor, Alt+Enter or `gf` follows the link under the cursor (`editor:follow-link-tab` and `editor:follow-link-split` for a new tab or split). `nav:back` and `nav:forward` (Ctrl+Alt+← and →) move through the tab's history.
 

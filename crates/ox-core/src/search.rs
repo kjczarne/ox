@@ -18,8 +18,14 @@ pub struct SearchIndex {
     conn: Connection,
 }
 
-/// The text that gets indexed: Markdown as written, HTML without tags, scripts and styles.
+/// The text that gets indexed: Markdown as written, HTML without tags, scripts and styles,
+/// notebooks as their text view and (unless the notebook says not to) their outputs.
 pub fn index_text(path: &str, raw: &str) -> String {
+    if FileKind::from_path(path) == FileKind::Notebook {
+        return crate::notebook::search_text(raw, true)
+            .map(|(t, _, _)| t)
+            .unwrap_or_default();
+    }
     if FileKind::from_path(path) == FileKind::Html {
         static SKIP: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
             Regex::new(r"(?is)<(script|style)\b[^>]*>.*?</(script|style)\s*>|<!--.*?-->").unwrap()
@@ -293,6 +299,7 @@ pub fn passes_filters(e: &FileEntry, p: &Parsed) -> bool {
     if !p.kinds.iter().all(|k| match k.as_str() {
         "md" | "markdown" | "note" => e.kind == FileKind::Markdown,
         "html" => e.kind == FileKind::Html,
+        "ipynb" | "notebook" => e.kind == FileKind::Notebook,
         _ => true,
     }) {
         return false;
@@ -337,6 +344,9 @@ pub struct LineMatch {
     pub text: String,
     /// UTF-16 offsets of matched text within `text`.
     pub ranges: Vec<(usize, usize)>,
+    /// In a notebook cell's output; `line` is the cell's last line.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub output: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -402,6 +412,7 @@ pub fn match_text(text: &str, p: &Parsed, max_lines: usize) -> Option<(Vec<LineM
                 line: n as u32,
                 text: shown,
                 ranges,
+                output: false,
             });
         }
     }
@@ -415,6 +426,7 @@ pub fn collect_hits(
     p: &Parsed,
     limit: usize,
     max_lines: usize,
+    notebook_outputs: bool,
 ) -> Vec<Hit> {
     let mut hits: Vec<(usize, Hit)> = candidates
         .par_iter()
@@ -431,6 +443,29 @@ pub fn collect_hits(
                 ));
             }
             let raw = std::fs::read_to_string(root.join(path)).ok()?;
+            if FileKind::from_path(path) == FileKind::Notebook {
+                // Lines past the text view are outputs: point them at their cell.
+                let (text, view_lines, anchors) =
+                    crate::notebook::search_text(&raw, notebook_outputs)?;
+                let (mut matches, total) = match_text(&text, p, max_lines)?;
+                for m in &mut matches {
+                    if let Some(&a) = (m.line as usize)
+                        .checked_sub(view_lines)
+                        .and_then(|i| anchors.get(i))
+                    {
+                        m.line = a;
+                        m.output = true;
+                    }
+                }
+                return Some((
+                    i,
+                    Hit {
+                        path: path.clone(),
+                        matches,
+                        total_matches: total,
+                    },
+                ));
+            }
             let text = index_text(path, &raw);
             let (matches, total) = match_text(&text, p, max_lines)?;
             Some((

@@ -1,7 +1,7 @@
 // Transport to ox-core: Tauri IPC inside the desktop app, a WebSocket to `ox serve` otherwise.
 // Both speak the same methods (crates/ox-core/src/rpc.rs).
 
-import type { BaseResult, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, OxEvent, QueryResult, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { BaseResult, CellSpan, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, NotebookPayload, OxEvent, QueryResult, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 export class RpcError extends Error {
   constructor(
@@ -131,12 +131,16 @@ export interface ReadResult {
   content: string;
   hash: string;
   kind: string;
+  /** For a notebook: the cells of `content` (its text view), with their outputs. */
+  notebook?: NotebookPayload;
 }
 export interface WriteResult {
   path: string;
   hash: string;
   written: boolean;
   created: boolean;
+  /** For a notebook: the cells as saved, and the text view when the save changed it. */
+  notebook?: { cells: CellSpan[]; text?: string };
 }
 export interface RenameResult {
   moves: [string, string][];
@@ -151,8 +155,8 @@ export const api = {
   configSet: (values: Record<string, unknown>): Promise<ConfigPayload> => call("config.set", { values }),
   files: (): Promise<{ files: FileInfo[]; folders: string[] }> => call("vault.files"),
   read: (path: string): Promise<ReadResult> => call("note.read", { path }),
-  write: (path: string, content: string, base_hash?: string | null, force = false): Promise<WriteResult> =>
-    call("note.write", { path, content, base_hash, force }),
+  write: (path: string, content: string, base_hash?: string | null, force = false, cells?: CellSpan[]): Promise<WriteResult> =>
+    call("note.write", { path, content, base_hash, force, cells }),
   create: (path: string, content = ""): Promise<WriteResult> => call("note.create", { path, content }),
   meta: (path: string): Promise<NoteMeta> => call("note.meta", { path }),
   createFolder: (path: string): Promise<void> => call("folder.create", { path }),

@@ -10,7 +10,7 @@ import { register, runCommand } from "./commands";
 import { flushAll, getDoc, handleFileEvent, moveDocs, openDocs } from "./docs";
 import { linkAt } from "./editor/links";
 import { checklistAction, lineChanges, type Change } from "./editor/checklist";
-import { docKind, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
+import { docKind, markdownLike, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
 import { emitAgentEvent, emitFileEvent, emitIndexChange, emitTermEvent } from "./bus";
 import { handleUiRequest, noteFocused } from "./bridge";
 import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
@@ -103,6 +103,7 @@ export function fileKindOf(path: string): FileKind {
   const ext = path.toLowerCase().split(".").pop() ?? "";
   if (ext === "md") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
+  if (ext === "ipynb") return "notebook";
   if (["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "avif", "ico"].includes(ext)) return "image";
   if (ext === "pdf") return "pdf";
   return "other";
@@ -113,7 +114,7 @@ export type TabMode = "rendered" | "source" | "live" | "reading";
 
 /** The editor mode for a Markdown or text tab. */
 export function editorMode(path: string | null, mode?: TabMode): EditorMode {
-  if (!path || docKind(path) !== "markdown") return "source";
+  if (!path || !markdownLike(docKind(path))) return "source";
   return mode === "source" || mode === "reading" ? mode : "live";
 }
 
@@ -843,19 +844,19 @@ function toggleMode(target: "source" | "reading") {
     if (!t?.path) return;
     // A board or a database: between it and its text.
     if (hasFileView(t.path)) {
-      const next: TabMode | undefined = t.mode ? undefined : docKind(t.path) === "markdown" ? target : "source";
+      const next: TabMode | undefined = t.mode ? undefined : markdownLike(docKind(t.path)) ? target : "source";
       setTab(l.id, t.id, { mode: next });
-      if (next && docKind(t.path) === "markdown") existingEditor(t.id)?.setMode(editorMode(t.path, next));
+      if (next && markdownLike(docKind(t.path))) existingEditor(t.id)?.setMode(editorMode(t.path, next));
       focusActive();
       return;
     }
     const kind = docKind(t.path);
     let next: TabMode;
     if (kind === "html") next = target === "source" && t.mode !== "source" ? "source" : "rendered";
-    else if (kind === "markdown") next = editorMode(t.path, t.mode) === target ? "live" : target;
+    else if (markdownLike(kind)) next = editorMode(t.path, t.mode) === target ? "live" : target;
     else return;
     setTab(l.id, t.id, { mode: next });
-    if (kind === "markdown") existingEditor(t.id)?.setMode(editorMode(t.path, next));
+    if (markdownLike(kind)) existingEditor(t.id)?.setMode(editorMode(t.path, next));
     else if (next === "source") void editorFor(t.id).open(t.path).catch((e) => handleOpenError(t.path!, e)).then(focusActive);
     focusActive();
   });

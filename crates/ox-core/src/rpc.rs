@@ -62,6 +62,9 @@ struct WriteP {
     base_hash: Option<String>,
     #[serde(default)]
     force: bool,
+    /// A notebook's cell map for `content` (its text view).
+    #[serde(default)]
+    cells: Option<Vec<crate::notebook::CellSpan>>,
 }
 
 #[derive(Deserialize)]
@@ -411,7 +414,13 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
         }
         "note.write" => {
             let w: WriteP = params(p)?;
-            ok(v.write(&w.path, &w.content, w.base_hash.as_deref(), w.force)?)
+            ok(v.write_cells(
+                &w.path,
+                &w.content,
+                w.cells.as_deref(),
+                w.base_hash.as_deref(),
+                w.force,
+            )?)
         }
         "note.create" => {
             let c: CreateP = params(p)?;

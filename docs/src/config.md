@@ -166,6 +166,14 @@ Each plugin has a table with `enabled` and its options.
 
 **`[plugins.database]`** ([Databases](database.md)) has only `enabled` (default `true`).
 
+**`[plugins.notebook]`** ([Notebooks](notebooks.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `search_outputs` | `true` | Search the outputs of notebooks' code cells; a notebook's `search-outputs: false` turns it off for that notebook |
+| `output_lines` | `40` | Fold printed text longer than this many lines |
+
 **`[plugins.templates]`** ([Templates](daily.md#templates))
 
 | Key | Default | Meaning |

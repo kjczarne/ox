@@ -5,6 +5,7 @@ use crate::daily;
 use crate::graph::{self, LinkGraph};
 use crate::index::{FileEntry, FileKind, Index, hash_bytes, link_name, parent, parse_file};
 use crate::links;
+use crate::notebook::{CellSpan, Notebook};
 use crate::schema::Schemas;
 use crate::search::{self, SearchIndex};
 use crate::tagreg::TagRegistry;
@@ -115,9 +116,13 @@ pub enum Event {
 #[derive(Serialize, Debug)]
 pub struct ReadResult {
     pub path: String,
+    /// The text; for a notebook, its text view (notebook.rs).
     pub content: String,
     pub hash: String,
     pub kind: FileKind,
+    /// For a notebook: its cell map, with each code cell's outputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notebook: Option<Value>,
 }
 
 #[derive(Serialize, Debug)]
@@ -127,6 +132,9 @@ pub struct WriteResult {
     /// False when the file already had exactly this content.
     pub written: bool,
     pub created: bool,
+    /// For a notebook: the cell map as saved (`notebook::saved_payload`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notebook: Option<Value>,
 }
 
 #[derive(Serialize, Debug, Default)]
@@ -661,7 +669,8 @@ impl Vault {
     /// notes are scanned; the full-text index, when ready, orders the results by relevance.
     fn matching_notes(&self, p: &search::Parsed, max_lines: usize) -> (Vec<search::Hit>, bool) {
         let cands = search::scan_candidates(&self.index.read(), p);
-        let mut hits = search::collect_hits(&self.root, &cands, p, usize::MAX, max_lines);
+        let outputs = crate::notebook::search_outputs_default(&self.config.read());
+        let mut hits = search::collect_hits(&self.root, &cands, p, usize::MAX, max_lines, outputs);
         let mut ranked = false;
         if let Some(expr) = search::fts_expr(p)
             && let Some(st) = self.search.try_lock()
@@ -846,11 +855,24 @@ impl Vault {
         })?;
         let hash = hash_bytes(&bytes);
         let content = String::from_utf8(bytes).map_err(|_| Error::NotText(rel.to_string()))?;
+        let kind = FileKind::from_path(rel);
+        if kind == FileKind::Notebook {
+            let nb = Notebook::parse(&content)
+                .map_err(|e| Error::Invalid(format!("{rel} cannot be opened: {e}")))?;
+            return Ok(ReadResult {
+                path: rel.to_string(),
+                content: nb.view().text,
+                hash,
+                kind,
+                notebook: Some(nb.payload()),
+            });
+        }
         Ok(ReadResult {
             path: rel.to_string(),
             content,
             hash,
-            kind: FileKind::from_path(rel),
+            kind,
+            notebook: None,
         })
     }
 
@@ -875,11 +897,25 @@ impl Vault {
     }
 
     /// Write a note. With `base_hash`, refuse (unless `force`) if the file changed on disk since
-    /// that version was read. Writing identical content leaves the file untouched.
+    /// that version was read. Writing identical content leaves the file untouched. A notebook is
+    /// written from its text view.
     pub fn write(
         &self,
         rel: &str,
         content: &str,
+        base_hash: Option<&str>,
+        force: bool,
+    ) -> Result<WriteResult> {
+        self.write_cells(rel, content, None, base_hash, force)
+    }
+
+    /// `write`, with the cell map of a notebook's text view (from the editor). Without one, the
+    /// notebook's current map is carried over to the new text.
+    pub fn write_cells(
+        &self,
+        rel: &str,
+        content: &str,
+        cells: Option<&[CellSpan]>,
         base_hash: Option<&str>,
         force: bool,
     ) -> Result<WriteResult> {
@@ -889,6 +925,24 @@ impl Vault {
             Ok(b) => Some(b),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.into()),
+        };
+        // A notebook: the text view goes back into the file's cells, in the file's layout.
+        let mut saved_nb = None;
+        let json;
+        let sent = content;
+        let content = if FileKind::from_path(rel) == FileKind::Notebook {
+            let nb = match &existing {
+                Some(b) => Notebook::parse(&String::from_utf8_lossy(b))
+                    .map_err(|e| Error::Invalid(format!("{rel} cannot be saved: {e}")))?
+                    .with_view(content, cells),
+                // A new notebook: Python blocks become code cells.
+                None => Notebook::from_markdown(content, "python"),
+            };
+            json = nb.to_json();
+            saved_nb = Some(crate::notebook::saved_payload(&nb, sent));
+            json.as_str()
+        } else {
+            content
         };
         if let Some(b) = &existing {
             let disk_hash = hash_bytes(b);
@@ -908,6 +962,7 @@ impl Vault {
                     hash: disk_hash,
                     written: false,
                     created: false,
+                    notebook: saved_nb,
                 });
             }
         }
@@ -938,6 +993,7 @@ impl Vault {
             hash,
             written: true,
             created,
+            notebook: saved_nb,
         })
     }
 
@@ -1051,8 +1107,23 @@ impl Vault {
             let Ok(text) = String::from_utf8(bytes) else {
                 continue;
             };
-            let updated = links::apply_edits(&text, &edits);
-            if updated != text {
+            // Link offsets in a notebook are into its text view.
+            let nb = if FileKind::from_path(&path) == FileKind::Notebook {
+                match Notebook::parse(&text) {
+                    Ok(nb) => Some(nb),
+                    Err(_) => continue,
+                }
+            } else {
+                None
+            };
+            let view = nb.as_ref().map(|n| n.view().text);
+            let before = view.as_deref().unwrap_or(&text);
+            let edited = links::apply_edits(before, &edits);
+            if edited != before {
+                let updated = match &nb {
+                    Some(n) => n.with_view(&edited, None).to_json(),
+                    None => edited,
+                };
                 atomic_write(&abs, updated.as_bytes())?;
                 let hash = hash_bytes(updated.as_bytes());
                 self.reindex_text(&path, &abs, &updated, hash);
@@ -1485,5 +1556,113 @@ mod tests {
             "# 2026-11-26\ndate: 2026-11-26\nprev: [[2026-11-25]]"
         );
         assert!(!v.daily_open(date).unwrap().1);
+    }
+    #[test]
+    fn notebooks_are_notes() {
+        let raw = include_str!("../testdata/notebooks/jupyter.ipynb");
+        let path = "Reports/Growth report.ipynb";
+        let (d, v) = vault(&[
+            (path, raw),
+            ("Field data.md", "# Field data\n"),
+            ("Methods.md", "# Methods\n## Sampling\n"),
+            (
+                "Index.md",
+                "See [[Growth report]] and [[Growth report.ipynb#Notes]].\n",
+            ),
+        ]);
+        {
+            let idx = v.index();
+            let e = idx.get(path).unwrap();
+            assert_eq!(e.kind, FileKind::Notebook);
+            assert_eq!(e.note.as_ref().unwrap().aliases, ["Growth report"]);
+            assert_eq!(
+                idx.resolve("Growth report", "Index.md").as_deref(),
+                Some(path)
+            );
+            assert_eq!(
+                idx.resolve("Growth report.ipynb", "Index.md").as_deref(),
+                Some(path)
+            );
+        }
+        // Links in Markdown cells are backlinks, shown with their line of the text view.
+        let bl = graph::backlinks(v.root(), &v.index(), &v.link_graph(), "Field data.md");
+        assert_eq!(bl[0].path, path);
+        assert!(
+            bl[0].items[0].text.starts_with("Based on [[Field data]]"),
+            "{:?}",
+            bl[0].items
+        );
+        let into = graph::backlinks(v.root(), &v.index(), &v.link_graph(), path);
+        assert_eq!(into[0].path, "Index.md");
+        // Reading gives the text view and the cells with their outputs.
+        let r = v.read(path).unwrap();
+        assert!(r.content.starts_with("---\ntags: [report, plotly]"));
+        let cells = r.notebook.as_ref().unwrap()["cells"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(cells.len(), 8);
+        assert_eq!(cells[3]["outputs"][0]["output_type"], "execute_result");
+        assert_eq!(cells[3]["execution_count"], 2);
+        // A task edit changes one line of the file.
+        let line = r
+            .content
+            .lines()
+            .position(|l| l.starts_with("- [ ] Check"))
+            .unwrap();
+        v.edit_line(
+            path,
+            line as u32,
+            "- [ ] Check the outliers 📅 2026-12-01",
+            |l| vec![l.replace("[ ]", "[x]")],
+        )
+        .unwrap();
+        let disk = fs::read_to_string(d.path().join(path)).unwrap();
+        let changed = raw
+            .lines()
+            .zip(disk.lines())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!((changed, raw.lines().count()), (1, disk.lines().count()));
+        // Renaming a note it links to rewrites the link inside the notebook.
+        v.rename("Methods.md", "Methods and materials.md").unwrap();
+        let disk = fs::read_to_string(d.path().join(path)).unwrap();
+        assert!(
+            disk.contains("See [[Methods and materials#Sampling]]."),
+            "{disk}"
+        );
+        assert!(Notebook::parse(&disk).is_ok());
+        // Search finds text in outputs, at the cell they belong to.
+        let s = v.search("Kraków", 10);
+        assert_eq!(s.hits.len(), 1);
+        let m = &s.hits[0].matches[0];
+        assert!(m.output);
+        assert_eq!(
+            v.read(path).unwrap().content.lines().nth(m.line as usize),
+            Some("```")
+        );
+        // `search-outputs: false` in its frontmatter leaves them out.
+        let r = v.read(path).unwrap();
+        let text = crate::yamlw::set_property(
+            &r.content,
+            "search-outputs",
+            Some(&serde_yaml_ng::Value::Bool(false)),
+        );
+        v.write(path, &text, Some(&r.hash), false).unwrap();
+        assert!(v.search("Kraków", 10).hits.is_empty());
+        assert_eq!(
+            v.search("Sampling", 10).hits.len(),
+            2,
+            "the text view is still searched"
+        );
+        // A new notebook from Markdown gets a code cell for the Python block.
+        let w = v
+            .create("New.ipynb", "# New\n\n```python\nprint(1)\n```\n")
+            .unwrap();
+        let saved = w.notebook.unwrap();
+        assert_eq!(saved["cells"].as_array().unwrap().len(), 2);
+        assert_eq!(saved["text"], "# New\n\n```python\nprint(1)\n```");
+        let r = v.read("New.ipynb").unwrap();
+        assert_eq!(r.notebook.unwrap()["cells"][1]["kind"], "code");
     }
 }

@@ -176,6 +176,11 @@ function howToMode(how: How): OpenMode {
   return how === "tab" ? "tab" : how === "split" ? "split-right" : "current";
 }
 
+/** The switcher's mark for a kind of file: none for notes, ◇ HTML, ◫ notebooks, ▫ the rest. */
+function kindIcon(k: string): string {
+  return k === "markdown" ? "" : k === "html" ? "◇" : k === "notebook" ? "◫" : "▫";
+}
+
 export function showSwitcher(initial = "") {
   openModal(() => (
     <Picker<Hit>
@@ -189,9 +194,9 @@ export function showSwitcher(initial = "") {
         if (h.kind === "alias") return { label: h.detail ?? "", labelIdx: h.indices, detail: `→ ${h.name}`, icon: "↪" };
         if (h.path_indices?.length) {
           const shown = h.path.replace(/\.md$/, "");
-          return { label: shown, labelIdx: h.path_indices, icon: h.file_kind === "html" ? "◇" : h.file_kind === "markdown" ? "" : "▫" };
+          return { label: shown, labelIdx: h.path_indices, icon: kindIcon(h.file_kind) };
         }
-        return { label: h.name, labelIdx: h.indices, detail: folder, icon: h.file_kind === "html" ? "◇" : h.file_kind === "markdown" ? "" : "▫" };
+        return { label: h.name, labelIdx: h.indices, detail: folder, icon: kindIcon(h.file_kind) };
       }}
       empty={(q) => (q.trim() ? `No match. Enter creates “${q.trim()}”.` : "No notes")}
       onPick={(h, how, q) => {

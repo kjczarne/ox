@@ -13,6 +13,7 @@
 - [Editing and Vim](editing.md)
 - [Links, embeds and renames](links.md)
 - [Views and HTML](views.md)
+- [Notebooks](notebooks.md)
 - [Exporting notes](export.md)
 
 # Finding things

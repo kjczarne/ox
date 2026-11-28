@@ -29,6 +29,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Settings, plugins | A Settings dialog (`Mod+,`) for editor options, appearance (fonts, text and heading sizes, and each theme's colours down to the heading levels) and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
 | Databases | Obsidian Bases: `.base` files, `base` blocks and embeds open as tables and cards, with filters, formulas, sorting and grouping evaluated by the core in Bases' expression language; sorting and grouping from the view are saved into the base, and property cells are edited in place, written to each note's frontmatter | beyond the design doc |
 | Kanban | Boards in the Obsidian Kanban plugin's format (read and written unchanged): drag cards and lists, complete lists, due dates; cards are tasks on the deadline timeline, and a board opens the timeline with one lane per list | beyond the design doc |
+| Notebooks | Jupyter notebooks (`.ipynb`) are notes: Markdown cells with links, tags, tasks and headings; code cells with their saved outputs (text, pandas tables, images, Plotly charts); edited as one document with cell commands, and saved back cell by cell in the file's own layout; outputs are searchable. Running cells comes next ([memory/NOTEBOOKS.md](memory/NOTEBOOKS.md)) | beyond the design doc |
 | Export | A note as GitHub-Flavored Markdown, CommonMark, self-contained HTML (typeset maths, drawn diagrams, embedded images, and task, query and timeline blocks drawn as in the note) or PDF (printed by headless Chrome), from the app or `ox export`; Obsidian syntax and query blocks become plain Markdown | OX-11 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
 | Tags and schemas | A tag registry (`.ox/tags.yaml`) for completion and warnings; frontmatter schemas (JSON Schema 2020-12 in YAML) chosen by `kind:` or folder and tag rules; inline diagnostics, key and value completion, hover docs, inserting required keys; a list of every problem in the vault | OX-32 to OX-34, most of OX-35 |
@@ -338,6 +339,7 @@ nmap <leader>t :today<CR>
 | `agent:show` / `agent:new` / `agent:stop` / `agent:ask-selection` | Agent chat (agent plugin) | |
 | `database:new` / `database:insert-block` | A database for the folder; a `base` block (database plugin) | |
 | `kanban:new` / `kanban:timeline` | A new board; the board on the timeline (Kanban plugin) | |
+| `notebook:split-cell` / `merge-cell` / `insert-code-below` / `to-code` … | Notebook cells (Notebooks plugin) | |
 | `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
 | `sidebar:toggle-left` / `sidebar:toggle-right` / `sidebar:toggle-both` | Hide or show sidebars (also the buttons at the ends of the status bar) | |
 | `sidebar:show-left` / `-hide-left` / `-show-right` / `-hide-right` / `sidebar:reset` | Sidebars | |
@@ -376,7 +378,8 @@ crates/ox-core   vault and save path, parsers (Markdown, HTML, YAML, tasks), in-
                  link resolution and rename rewriting, tasks and the Tasks query language,
                  the deadline timeline, the query language, full-text search (SQLite FTS5), link graph, daily notes,
                  tag registry, schemas and note checks, the MCP server, terminal sessions, export,
-                 the Ollama agent loop, Obsidian Bases (expressions and views),
+                 the Ollama agent loop, Obsidian Bases (expressions and views), Jupyter notebooks
+                 (read and written losslessly through a Markdown text view),
                  templates, hotkey import, file watcher, and the RPC dispatcher every client uses
 crates/ox-cli    the `ox` binary: CLI commands and `ox serve` (WebSocket JSON-RPC + UI)
 ui/              TypeScript + SolidJS + CodeMirror 6 + Vim; live preview, renderers, panes,
@@ -394,18 +397,20 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (99 tests): parser, links, rename, tasks and task edits, task
+cargo test             # core (109 tests): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
                        # export, the Ollama agent (against a pretend Ollama), Bases expressions
-                       # and views, writing bases and frontmatter properties, Kanban card dates
-cd ui && npm test      # UI (43 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # and views, writing bases and frontmatter properties, Kanban card dates,
+                       # notebooks (byte-for-byte round trips, cell edits, links, search in outputs)
+cd ui && npm test      # UI (48 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates,
                        # appearance, help coverage, Kanban boards (read and written unchanged),
-                       # database cells, sorting and cell edits
-cd ui && npm run e2e   # 76 end-to-end tests in headless Chrome against a throwaway vault
+                       # database cells, sorting and cell edits, notebook cells (the cell map
+                       # through edits, split, merge, kinds, undo), terminal colours, outputs
+cd ui && npm run e2e   # 81 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

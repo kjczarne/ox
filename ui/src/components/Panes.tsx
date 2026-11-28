@@ -72,6 +72,9 @@ function MentionList(props: { files: MentionFile[] }) {
                 onAuxClick={(e) => e.button === 1 && host.open(f.path, { line: m.line, mode: "tab" })}
                 onMouseDown={noAutoscroll}
               >
+                <Show when={m.output}>
+                  <span class="pane-line-tag" title="In the output of a code cell">output</span>
+                </Show>
                 <Highlit text={m.text.trim() ? m.text : " "} ranges={m.ranges} />
               </div>
             )}

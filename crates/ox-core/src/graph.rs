@@ -212,6 +212,7 @@ pub fn backlinks(root: &Path, index: &Index, g: &LinkGraph, path: &str) -> Vec<M
         let Ok(text) = std::fs::read_to_string(root.join(&src)) else {
             continue;
         };
+        let text = crate::notebook::note_text(src.as_str(), &text);
         let note = index.get(&src).and_then(|e| e.note.clone());
         let line_starts: Vec<usize> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(i, _)| i + 1))
@@ -242,6 +243,7 @@ pub fn backlinks(root: &Path, index: &Index, g: &LinkGraph, path: &str) -> Vec<M
                 line: l,
                 text: raw.chars().take(400).collect(),
                 ranges,
+                output: false,
             });
         }
         out.push(MentionFile { path: src, items });
@@ -268,6 +270,7 @@ pub fn unlinked(root: &Path, index: &Index, path: &str, candidates: &[String]) -
         let Ok(text) = std::fs::read_to_string(root.join(src)) else {
             continue;
         };
+        let text = crate::notebook::note_text(src, &text);
         let tl = text.to_lowercase();
         if !lower.iter().any(|n| tl.contains(n.as_str())) {
             continue;
@@ -287,6 +290,7 @@ pub fn unlinked(root: &Path, index: &Index, path: &str, candidates: &[String]) -
                 line: i as u32,
                 text: line.chars().take(400).collect(),
                 ranges,
+                output: false,
             });
         }
         if !items.is_empty() {

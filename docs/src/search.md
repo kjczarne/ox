@@ -12,12 +12,12 @@ Words match anywhere in a word (`ggle` finds "toggle"), and all words must appea
 | `tag:#todo` | Tagged `#todo` or a tag under it (`#todo/later`) |
 | `path:Projects` | Under a folder (or with the text in their path) |
 | `file:alpha` | Whose file name contains "alpha" |
-| `kind:html` | Of a kind: `markdown`, `html` |
+| `kind:html` | Of a kind: `markdown`, `html`, `notebook` |
 | `status=active` | Whose frontmatter or `key:: value` field `status` is `active` |
 
 Filters combine with words: `tag:#project kind:html budget`.
 
-HTML notes are searched by their text, without tags, scripts or styles.
+HTML notes are searched by their text, without tags, scripts or styles. [Notebooks](notebooks.md) are searched by their cells and the text of their outputs; a hit in an output is marked **output**, and `search-outputs: false` in a notebook's frontmatter leaves its outputs out.
 
 ## Replace
 

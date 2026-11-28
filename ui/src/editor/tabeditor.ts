@@ -6,7 +6,7 @@ import { EditorView } from "@codemirror/view";
 import { acquireDoc, releaseDoc, remoteChange, type Doc } from "../docs";
 import { config } from "../state";
 import { findSubpath } from "./outline";
-import { buildExtensions, docKind, loadLanguageFor, previewExtension, previewSlot, type EditorEnv, type EditorMode } from "./setup";
+import { buildExtensions, docKind, loadLanguageFor, markdownLike, previewExtension, previewSlot, type EditorEnv, type EditorMode } from "./setup";
 
 export interface Target {
   /** Zero-based line. */
@@ -143,7 +143,7 @@ export class TabEditor {
   setMode(mode: EditorMode) {
     if (mode === this.mode) return;
     this.mode = mode;
-    if (this.path && docKind(this.path) === "markdown") {
+    if (this.path && markdownLike(docKind(this.path))) {
       this.view.dispatch({ effects: previewSlot.reconfigure(previewExtension(this.path, mode)) });
     }
   }

@@ -334,7 +334,7 @@ fn call_tool(v: &Vault, name: &str, args: &Value) -> ToolResult {
                 let mut p: Vec<String> = idx
                     .files
                     .values()
-                    .filter(|e| matches!(e.kind, FileKind::Markdown | FileKind::Html))
+                    .filter(|e| e.kind.is_note())
                     .map(|e| e.path.clone())
                     .collect();
                 p.sort();

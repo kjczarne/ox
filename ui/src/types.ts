@@ -1,4 +1,35 @@
-export type FileKind = "markdown" | "html" | "image" | "pdf" | "other";
+export type FileKind = "markdown" | "html" | "notebook" | "image" | "pdf" | "other";
+
+/** A cell of a notebook's text view (crates/ox-core/src/notebook.rs). */
+export type CellKind = "markdown" | "code" | "raw";
+export interface CellSpan {
+  kind: CellKind;
+  /** First line, zero-based. */
+  start: number;
+  /** The cell's nbformat id (or "#index"); null for a cell not saved yet. */
+  key: string | null;
+}
+/** One output of a code cell, as nbformat stores it. */
+export interface NbOutput {
+  output_type: "stream" | "execute_result" | "display_data" | "error" | string;
+  name?: string;
+  text?: string | string[];
+  data?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+  execution_count?: number | null;
+  ename?: string;
+  evalue?: string;
+  traceback?: string[];
+}
+export interface NotebookCell extends CellSpan {
+  execution_count?: number | null;
+  outputs?: NbOutput[];
+}
+export interface NotebookPayload {
+  language: string;
+  kernel: { name?: string; display_name?: string; language?: string } | null;
+  cells: NotebookCell[];
+}
 
 export interface FileInfo {
   path: string;
@@ -228,6 +259,8 @@ export interface LineMatch {
   line: number;
   text: string;
   ranges: [number, number][];
+  /** In a notebook cell's output (`line` is the cell's last line). */
+  output?: boolean;
 }
 
 export interface SearchResult {

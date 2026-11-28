@@ -10,7 +10,9 @@ import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, rectangularSelection, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { getCM, vim } from "@replit/codemirror-vim";
 import type { Config } from "../types";
+import { getDoc } from "../docs";
 import { codeBlocks } from "./codeblocks";
+import { notebookExtension } from "./notebook";
 import { livePreview } from "./livepreview";
 import { wikilinkSource } from "./complete";
 import { linkAt } from "./links";
@@ -28,12 +30,18 @@ export interface EditorEnv {
   vimMode(view: EditorView, mode: string): void;
 }
 
-export type DocKind = "markdown" | "html" | "text";
+export type DocKind = "markdown" | "html" | "notebook" | "text";
+
+/** Markdown notes, and notebooks, which are edited as Markdown (their text view). */
+export function markdownLike(kind: DocKind): boolean {
+  return kind === "markdown" || kind === "notebook";
+}
 
 export function docKind(path: string): DocKind {
   const ext = path.toLowerCase().split(".").pop() ?? "";
   if (ext === "md" || ext === "markdown") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
+  if (ext === "ipynb") return "notebook";
   return "text";
 }
 
@@ -115,7 +123,9 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
     }),
   );
   if (ed.line_wrap) ext.push(EditorView.lineWrapping);
-  if (kind === "markdown") {
+  if (markdownLike(kind)) {
+    const doc = kind === "notebook" ? getDoc(path) : undefined;
+    if (doc?.notebook) ext.push(notebookExtension(doc.notebook, doc.cells() ?? doc.notebook.spans));
     ext.push(
       languageSlot.of(markdownSupport()),
       autocompletion({ override: [wikilinkSource(env.pathOf), noteCompletionSource(env.pathOf)], icons: false, activateOnTyping: true }),
