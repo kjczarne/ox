@@ -143,7 +143,7 @@ export interface NoteMeta {
 }
 
 export interface OxEvent {
-  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection" | "ui_request" | "term" | "term_exit" | "agent";
+  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection" | "ui_request" | "term" | "term_exit" | "agent" | "kernel";
   path?: string;
   change?: "created" | "modified" | "removed";
   hash?: string | null;

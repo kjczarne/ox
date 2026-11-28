@@ -111,6 +111,12 @@ pub enum Event {
         run: u64,
         data: Value,
     },
+    /// A notebook's kernel: `data.kind` is status (starting, idle, busy, dead, off) or cell
+    /// (queued, running, done, error, aborted, with the cell's outputs).
+    Kernel {
+        path: String,
+        data: Value,
+    },
 }
 
 #[derive(Serialize, Debug)]
@@ -168,6 +174,8 @@ pub struct Vault {
     ui_pending: Mutex<HashMap<u64, std::sync::mpsc::Sender<std::result::Result<Value, String>>>>,
     ui_next: std::sync::atomic::AtomicU64,
     pub terminals: crate::term::Terminals,
+    /// Notebooks' kernels.
+    pub kernels: crate::kernel::Kernels,
     /// This Ox's MCP endpoint, once the host has started it.
     mcp_url: RwLock<Option<String>>,
     /// Editor windows connected (they answer `ui_request`).
@@ -328,10 +336,13 @@ impl Vault {
             ui_pending: Mutex::new(HashMap::new()),
             ui_next: std::sync::atomic::AtomicU64::new(1),
             terminals: crate::term::Terminals::default(),
+            kernels: crate::kernel::Kernels::default(),
             mcp_url: RwLock::new(None),
             ui_windows: std::sync::atomic::AtomicIsize::new(0),
             root,
         });
+        vault.kernels.set_vault(Arc::downgrade(&vault));
+        crate::kernel::Kernels::cleanup_stale(&vault.root);
         let weak = Arc::downgrade(&vault);
         vault.terminals.set_emitter(Arc::new(move |e| {
             if let Some(v) = weak.upgrade() {
@@ -944,6 +955,43 @@ impl Vault {
         } else {
             content
         };
+        self.commit(rel, &abs, existing, content, base_hash, force, saved_nb)
+    }
+
+    /// Change a notebook in place (outputs, kernel), keeping the rest of the file as it is. `f`
+    /// returns whether it changed anything. Fails if the file is not a readable notebook.
+    pub fn update_notebook(
+        &self,
+        rel: &str,
+        f: impl FnOnce(&mut Notebook) -> bool,
+    ) -> Result<WriteResult> {
+        let abs = self.check(rel, false)?;
+        let _g = self.op_lock.lock();
+        let bytes = fs::read(&abs).map_err(|_| Error::NotFound(rel.to_string()))?;
+        let mut nb = Notebook::parse(&String::from_utf8_lossy(&bytes))
+            .map_err(|e| Error::Invalid(format!("{rel}: {e}")))?;
+        let changed = f(&mut nb);
+        let json = if changed {
+            nb.to_json()
+        } else {
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        self.commit(rel, &abs, Some(bytes), &json, None, true, None)
+    }
+
+    /// The second half of a write: refuse on a conflict, skip identical content, write, index
+    /// and tell the editors. The caller holds `op_lock`.
+    #[allow(clippy::too_many_arguments)]
+    fn commit(
+        &self,
+        rel: &str,
+        abs: &Path,
+        existing: Option<Vec<u8>>,
+        content: &str,
+        base_hash: Option<&str>,
+        force: bool,
+        saved_nb: Option<Value>,
+    ) -> Result<WriteResult> {
         if let Some(b) = &existing {
             let disk_hash = hash_bytes(b);
             if let Some(base) = base_hash
@@ -968,11 +1016,11 @@ impl Vault {
         }
         let new_folder =
             !parent(rel).is_empty() && !self.index.read().folders.contains(parent(rel));
-        atomic_write(&abs, content.as_bytes())?;
+        atomic_write(abs, content.as_bytes())?;
         let hash = hash_bytes(content.as_bytes());
         let created = existing.is_none();
         if !is_hidden(rel) {
-            self.reindex_text(rel, &abs, content, hash.clone());
+            self.reindex_text(rel, abs, content, hash.clone());
             let change = if created {
                 Change::Created
             } else {
@@ -1130,6 +1178,7 @@ impl Vault {
                 result.updated.push(path);
             }
         }
+        self.kernels.renamed(&result.moves);
         self.emit(Event::Renamed {
             moves: result.moves.clone(),
         });
@@ -1149,6 +1198,7 @@ impl Vault {
     /// Move a file or folder to the vault's `.trash/` folder. Links to it are left as they are.
     pub fn trash(&self, rel: &str) -> Result<String> {
         let abs = self.check(rel, false)?;
+        self.kernels.shutdown(rel);
         let _g = self.op_lock.lock();
         let meta = fs::symlink_metadata(&abs).map_err(|_| Error::NotFound(rel.to_string()))?;
         let mut dest = format!(".trash/{rel}");

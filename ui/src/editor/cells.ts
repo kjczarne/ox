@@ -21,6 +21,19 @@ export interface Cell {
   key: string | null;
 }
 
+export interface KernelState {
+  state: string;
+  name: string | null;
+  message: string | null;
+}
+
+export interface CellRun {
+  /** queued, running, done, error or aborted */
+  state: string;
+  /** How long it ran. */
+  ms?: number;
+}
+
 export interface CellOutputs {
   count: number | null;
   outputs: NbOutput[];
@@ -33,6 +46,10 @@ export class NotebookModel {
   outputs = new Map<string, CellOutputs>();
   /** The cell map of the saved text, for views opened later and for saves without a view. */
   spans: CellSpan[] = [];
+  /** The notebook's kernel: off, starting, idle, busy, dead; its name; why it stopped. */
+  kernelState: KernelState = { state: "off", name: null, message: null };
+  /** Cells queued, running or run in this session, by key. */
+  runs = new Map<string, CellRun>();
 
   constructor(p: NotebookPayload) {
     this.update(p);
@@ -45,6 +62,22 @@ export class NotebookModel {
     this.outputs = new Map();
     for (const c of p.cells) {
       if (c.kind === "code" && c.key) this.outputs.set(c.key, { count: c.execution_count ?? null, outputs: c.outputs ?? [] });
+    }
+  }
+
+  /** A `kernel` event from the core: the kernel's state, or a cell's progress and outputs. */
+  applyKernel(d: { kind: string; state: string; kernel?: string; message?: string | null; key?: string; ms?: number; execution_count?: number | null; outputs?: NbOutput[] }) {
+    if (d.kind === "status") {
+      this.kernelState = { state: d.state, name: d.kernel ?? this.kernelState.name, message: d.message ?? null };
+      if (d.state === "dead" || d.state === "off") {
+        for (const [k, r] of this.runs) if (r.state === "queued" || r.state === "running") this.runs.set(k, { state: "aborted" });
+      }
+    } else if (d.kind === "cell" && d.key) {
+      this.runs.set(d.key, { state: d.state, ms: d.ms });
+      if (d.outputs) {
+        const count = d.execution_count ?? this.outputs.get(d.key)?.count ?? null;
+        this.outputs.set(d.key, { count, outputs: d.outputs });
+      }
     }
   }
 }

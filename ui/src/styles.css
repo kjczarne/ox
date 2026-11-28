@@ -3991,3 +3991,92 @@ h5.ox-group {
 :root[data-theme="dark"] .ansi-bg-5 { background: #4a2852; }
 :root[data-theme="dark"] .ansi-bg-6 { background: #1f4a4f; }
 :root[data-theme="dark"] .ansi-bg-7 { background: #3a3a42; }
+
+/* Notebook kernels: the bar above a notebook, and each code cell's run button and state */
+
+.nb-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+.nb-toolbar .spacer {
+  flex: 1;
+}
+.nb-kernel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+.nb-kernel:hover {
+  background: var(--bg-hover);
+}
+.nb-kernel-state {
+  color: var(--muted);
+}
+.nb-kernel-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--faint);
+}
+.nb-kernel-idle {
+  background: #2e9b4f;
+  border-color: #2e9b4f;
+}
+.nb-kernel-busy,
+.nb-kernel-starting {
+  background: var(--accent);
+  border-color: var(--accent);
+  animation: nb-pulse 1s ease-in-out infinite;
+}
+.nb-kernel-dead {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+@keyframes nb-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.nb-run-btn {
+  border: none;
+  background: none;
+  color: var(--accent);
+  padding: 0 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 10px;
+}
+.nb-run-btn:hover {
+  background: var(--accent-soft);
+}
+.nb-run {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.nb-run-running {
+  color: var(--accent);
+  animation: nb-pulse 1s ease-in-out infinite;
+}
+.nb-run-queued {
+  color: var(--muted);
+}
+.nb-run-error {
+  color: var(--danger);
+}
+.nb-run-aborted {
+  color: var(--faint);
+  font-style: italic;
+}

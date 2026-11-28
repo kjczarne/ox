@@ -56,6 +56,25 @@ struct PathP {
 }
 
 #[derive(Deserialize)]
+struct KernelSelectP {
+    path: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct KernelRunP {
+    path: String,
+    keys: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct KernelClearP {
+    path: String,
+    #[serde(default)]
+    keys: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
 struct WriteP {
     path: String,
     content: String,
@@ -941,6 +960,84 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 &v.index(),
                 f.folder.trim_matches('/')
             )))
+        }
+        "kernel.list" => {
+            let extra = crate::kernel::extra_dirs(&v.config(), v.root());
+            ok(json!({ "kernels": crate::kernel::list_kernels(&extra) }))
+        }
+        "kernel.select" => {
+            let KernelSelectP { path, name } = params(p)?;
+            let extra = crate::kernel::extra_dirs(&v.config(), v.root());
+            let k = crate::kernel::list_kernels(&extra)
+                .into_iter()
+                .find(|k| k.name == name)
+                .ok_or_else(|| invalid(format!("no kernel named {name} is installed")))?;
+            v.update_notebook(&path, |nb| {
+                nb.set_kernelspec(&k.name, &k.display_name, &k.language)
+            })?;
+            if v.kernels.status(&path)["name"]
+                .as_str()
+                .is_some_and(|n| n != name)
+            {
+                v.kernels.shutdown(&path);
+            }
+            ok(json!({ "kernel": k }))
+        }
+        "kernel.run" => {
+            let KernelRunP { path, keys } = params(p)?;
+            let raw = v.read_bytes(&path)?;
+            let nb = crate::notebook::Notebook::parse(&String::from_utf8_lossy(&raw))
+                .map_err(invalid)?;
+            let name = nb.kernel_name().ok_or_else(|| RpcError {
+                code: "no_kernel".into(),
+                message: "Choose a kernel for this notebook first".into(),
+                data: None,
+            })?;
+            let extra = crate::kernel::extra_dirs(&v.config(), v.root());
+            let k = crate::kernel::list_kernels(&extra)
+                .into_iter()
+                .find(|k| k.name == name)
+                .ok_or_else(|| RpcError {
+                    code: "kernel_missing".into(),
+                    message: format!(
+                        "The kernel “{name}” this notebook uses is not installed here. Choose another, or \
+                         install it (for Python: python -m ipykernel install --user --name {name})."
+                    ),
+                    data: Some(json!({ "name": name })),
+                })?;
+            let cells: Vec<(String, String)> = keys
+                .iter()
+                .filter_map(|key| nb.code_of(key).map(|code| (key.clone(), code)))
+                .collect();
+            ok(v.kernels.run(&path, &k, cells))
+        }
+        "kernel.status" => {
+            let PathP { path } = params(p)?;
+            ok(v.kernels.status(&path))
+        }
+        "kernel.interrupt" => {
+            let PathP { path } = params(p)?;
+            ok(json!({ "ok": v.kernels.interrupt(&path) }))
+        }
+        "kernel.restart" => {
+            let PathP { path } = params(p)?;
+            ok(json!({ "ok": v.kernels.restart(&path) }))
+        }
+        "kernel.shutdown" => {
+            let PathP { path } = params(p)?;
+            ok(json!({ "ok": v.kernels.shutdown(&path) }))
+        }
+        "kernel.clear" => {
+            let KernelClearP { path, keys } = params(p)?;
+            let w = v.update_notebook(&path, |nb| {
+                let keys = keys.unwrap_or_else(|| nb.code_keys());
+                let mut changed = false;
+                for k in keys {
+                    changed |= nb.set_outputs(&k, vec![], None);
+                }
+                changed
+            })?;
+            ok(w)
         }
         "markdown.html" => {
             // Markdown to HTML; raw HTML in it is shown as text.

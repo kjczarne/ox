@@ -158,6 +158,18 @@ export const api = {
   write: (path: string, content: string, base_hash?: string | null, force = false, cells?: CellSpan[]): Promise<WriteResult> =>
     call("note.write", { path, content, base_hash, force, cells }),
   create: (path: string, content = ""): Promise<WriteResult> => call("note.create", { path, content }),
+  /** Jupyter kernels installed on this computer. */
+  kernelList: (): Promise<{ kernels: { name: string; display_name: string; language: string; dir: string }[] }> => call("kernel.list"),
+  /** Record the notebook's kernel (`metadata.kernelspec`). */
+  kernelSelect: (path: string, name: string): Promise<unknown> => call("kernel.select", { path, name }),
+  /** Run code cells (by key, as saved) in the notebook's kernel, starting it if needed. */
+  kernelRun: (path: string, keys: string[]): Promise<{ queued: string[]; kernel: string }> => call("kernel.run", { path, keys }),
+  kernelStatus: (path: string): Promise<{ state: string; kernel?: string; queued?: string[]; running?: string | null }> => call("kernel.status", { path }),
+  kernelInterrupt: (path: string): Promise<{ ok: boolean }> => call("kernel.interrupt", { path }),
+  kernelRestart: (path: string): Promise<{ ok: boolean }> => call("kernel.restart", { path }),
+  kernelShutdown: (path: string): Promise<{ ok: boolean }> => call("kernel.shutdown", { path }),
+  /** Clear outputs (of `keys`, or every code cell). */
+  kernelClear: (path: string, keys?: string[]): Promise<WriteResult> => call("kernel.clear", { path, keys }),
   meta: (path: string): Promise<NoteMeta> => call("note.meta", { path }),
   createFolder: (path: string): Promise<void> => call("folder.create", { path }),
   rename: (from: string, to: string): Promise<RenameResult> => call("file.rename", { from, to }),

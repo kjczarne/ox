@@ -85,6 +85,10 @@ enum Cmd {
         #[arg(long, short)]
         vault: Option<PathBuf>,
     },
+    /// A stand-in Jupyter kernel for Ox's own tests: prints the code it is given; `1/0` raises
+    /// an error and `fig` shows a Plotly figure.
+    #[command(hide = true)]
+    TestKernel { connection_file: PathBuf },
     /// Check notes' frontmatter, schemas and tags, like the MCP `validate` tool
     Validate {
         /// A note (default: every note)
@@ -373,6 +377,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::TestKernel { connection_file } => test_kernel(&connection_file),
         Cmd::Mcp { cmd: None, vault } => {
             ox_core::mcp::run_stdio(&vault_path(vault))?;
             Ok(())
@@ -538,4 +543,43 @@ fn main() -> Result<()> {
             }
         }
     }
+}
+
+/// `ox test-kernel`: jupyter-zmq-client's test kernel, with the answers Ox's tests expect.
+fn test_kernel(connection_file: &std::path::Path) -> Result<()> {
+    use jupyter_protocol::{DisplayData, ErrorOutput, JupyterMessageContent, Media, MediaType};
+    use jupyter_zmq_client::{CannedResponse, TestKernel, TestKernelConfig};
+    let config = TestKernelConfig::new()
+        .with_response(
+            "1/0",
+            CannedResponse {
+                outputs: vec![JupyterMessageContent::ErrorOutput(ErrorOutput {
+                    ename: "ZeroDivisionError".into(),
+                    evalue: "division by zero".into(),
+                    traceback: vec![
+                        "\u{1b}[0;31mZeroDivisionError\u{1b}[0m: division by zero".into(),
+                    ],
+                })],
+            },
+        )
+        .with_response(
+            "fig",
+            CannedResponse {
+                outputs: vec![JupyterMessageContent::DisplayData(DisplayData::new(
+                    Media::new(vec![
+                        MediaType::Other((
+                            "application/vnd.plotly.v1+json".into(),
+                            serde_json::json!({ "data": [{ "type": "bar", "y": [1, 3] }], "layout": { "height": 300 } }),
+                        )),
+                        MediaType::Plain("Figure()".into()),
+                    ]),
+                ))],
+            },
+        );
+    let rt = tokio::runtime::Runtime::new()?;
+    rt.block_on(async {
+        let h = TestKernel::start_from_file(connection_file, config).await?;
+        let _ = h.await;
+        Ok::<(), anyhow::Error>(())
+    })
 }

@@ -17,7 +17,7 @@ Reports with Python in them, run inside Ox, with their outputs kept. Two forms s
 - **A paired note:** `Report.md` stays plain Markdown with ordinary code blocks, and its outputs live in `Report.ipynb` beside it.
 - **A standalone notebook:** an `.ipynb` file (made in Jupyter, VS Code or Ox) is a note in its own right, with wikilinks, tags, tasks and search.
 
-The design below was agreed on 2026-11-28. Step 1 (notebooks without running) is built; see [Progress](#7-progress). Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
+The design below was agreed on 2026-11-28. Steps 1 (notebooks without running) and 2 (kernels) are built; see [Progress](#7-progress). Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
 
 ## 1. Decisions
 
@@ -242,4 +242,36 @@ What turned out differently from the design:
 - **pandas tables** are rebuilt from table elements only (`colspan` and `rowspan` kept, everything else dropped). Any other HTML goes in a sandboxed frame.
 - **Search settings.** The full-text index (which only ranks results) holds outputs unless the notebook's frontmatter says not to. The vault-wide `search_outputs` setting applies when results are matched, so changing it needs no reindex.
 - **ipywidgets** show a short note until step 4.
+
+**Step 2, kernels: done** (2026-11-28, branch `notebooks`).
+
+- **Core:** `crates/ox-core/src/kernel.rs`, using `jupyter-zmq-client` 3.0.1 and `jupyter-protocol` 2.0.4 (BSD-3-Clause; ZeroMQ in Rust, `ring` for the message signatures, no system libraries).
+- **RPC:** `kernel.list`, `kernel.select`, `kernel.run`, `kernel.status`, `kernel.interrupt`, `kernel.restart`, `kernel.shutdown` and `kernel.clear`. Progress goes out as `kernel` events.
+- **UI:**
+  - the toolbar above a notebook (`showPanel`);
+  - ▶ and the run state on each code cell's divider;
+  - Ctrl+Enter and Shift+Enter;
+  - the run commands in the Notebooks plugin;
+  - live outputs in `NotebookModel.applyKernel`.
+- **Tests:**
+  - a stand-in kernel: the core tests start their own test binary as the kernel (`fake_kernel_process`), and the e2e tests start a hidden `ox test-kernel` command. Both use jupyter-zmq-client's test kernel.
+  - `real_kernel`, an ignored test, runs ipykernel with pandas, matplotlib and plotly. It covers carriage returns, stderr, `clear_output` and errors, plus an interrupt. It passed against ipykernel in a scratch venv; Plotly also needs Python's `nbformat` package.
+- **Checked by hand** in headless Chrome against a real kernel: Run all, the table, the matplotlib figure and the Plotly chart.
+
+What turned out differently from the design, or was settled while building:
+
+- **Where outputs are written.** The core writes a cell's outputs into the notebook when the cell finishes (`Vault::update_notebook`); the editor reloads it like any change on disk. While a cell runs, its outputs reach the editor through events, sent at most every 120 ms.
+- **Saved before running.** Running saves the notebook first, and the kernel runs the code as saved. So cells are named by their keys, and a new cell has a key before it runs.
+- **Run keys.** Ctrl+Enter and Shift+Enter are keys of the notebook editor, not global hotkeys, so they shadow nothing elsewhere. The commands exist to bind other keys.
+- **Text as Jupyter shows it.** Printed text is settled as JupyterLab settles it: a carriage return starts the line again. Consecutive prints to one stream are one output.
+- **Kernel processes.**
+  - Each kernel runs in its own process group. An interrupt sends SIGINT to the group, as Jupyter does, or an `interrupt_request` for kernels that ask for messages.
+  - On Linux, a kernel gets a parent-death signal, so it stops however Ox ends.
+  - `ox serve` stops its kernels on Ctrl+C and on SIGTERM.
+  - `.ox/kernels/kernel-<ox pid>-<n>.{json,pid}` let a kernel whose Ox is gone be stopped when the vault next opens. Only a process whose command line names its connection file is stopped.
+- **Not done yet:**
+  - an idle timeout (kernels stop with the notebook's last tab);
+  - input (`input()` fails, `allow_stdin` is off);
+  - the agent or MCP running cells;
+  - closing the desktop app also relies on the parent-death signal on Linux; it has no shutdown hook of its own yet.
 

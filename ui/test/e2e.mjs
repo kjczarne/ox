@@ -56,6 +56,24 @@ put("Checklist.md", "# Checklist\n\nBuy milk\n- bread\n- [ ] eggs\n");
 put("Reports/Growth report.ipynb", readFileSync(join(here, "../../crates/ox-core/testdata/notebooks/jupyter.ipynb"), "utf8"));
 put("Field data.md", "# Field data\n\nUsed in [[Growth report]].\n");
 put(
+  "Reports/Run me.ipynb",
+  JSON.stringify(
+    {
+      cells: [
+        { cell_type: "markdown", id: "r0", metadata: {}, source: ["# Run me"] },
+        { cell_type: "code", execution_count: null, id: "r1", metadata: {}, outputs: [], source: ["hi"] },
+        { cell_type: "code", execution_count: null, id: "r2", metadata: {}, outputs: [], source: ["1/0"] },
+        { cell_type: "code", execution_count: null, id: "r3", metadata: {}, outputs: [], source: ["fig"] },
+      ],
+      metadata: {},
+      nbformat: 4,
+      nbformat_minor: 5,
+    },
+    null,
+    1,
+  ) + "\n",
+);
+put(
   "Reports/Chart.ipynb",
   JSON.stringify(
     {
@@ -201,7 +219,12 @@ async function waitFor(fn, what, timeout = 4000) {
   throw new Error(`timed out waiting for ${what} (last: ${JSON.stringify(last)?.slice(0, 200)})`);
 }
 
-const server = spawn(OX, ["serve", vault, "--port", String(PORT), "--token", "e2e"], { stdio: ["ignore", "pipe", "pipe"] });
+// A Jupyter kernel for the notebook tests: `ox test-kernel` (echoes code, `1/0` fails, `fig`
+// shows a Plotly chart), found through JUPYTER_PATH as Jupyter finds kernels.
+const jupyterDir = mkdtempSync(join(tmpdir(), "ox-e2e-jupyter-"));
+mkdirSync(join(jupyterDir, "kernels/oxtest"), { recursive: true });
+writeFileSync(join(jupyterDir, "kernels/oxtest/kernel.json"), JSON.stringify({ argv: [OX, "test-kernel", "{connection_file}"], display_name: "Test kernel", language: "python" }));
+const server = spawn(OX, ["serve", vault, "--port", String(PORT), "--token", "e2e"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, JUPYTER_PATH: jupyterDir } });
 let serverOut = "";
 server.stdout.on("data", (d) => (serverOut += d));
 server.stderr.on("data", (d) => (serverOut += d));
@@ -1615,6 +1638,42 @@ await check("search finds text in a notebook's outputs and opens the notebook", 
 await check("a Plotly chart saved in a notebook draws without a network", async () => {
   await openNote("chart.ipynb", "Chart.ipynb");
   await waitFor(() => page.$$eval(".pane.active .nb-plotly .main-svg", (s) => s.length > 0), "the chart", 15000);
+});
+
+const RUN = "Reports/Run me.ipynb";
+const runCells = () => JSON.parse(disk(RUN)).cells;
+
+await check("Ctrl+Enter runs a cell in a kernel, asking for the kernel the first time", async () => {
+  await openNote("run me", "Run me.ipynb");
+  // The tab shows this notebook once its text is in the editor.
+  await waitFor(() => cursorTo(/^hi$/), "cursor in the first code cell");
+  assert((await page.$eval(".pane.active .nb-toolbar", (t) => t.textContent)).includes("Choose a kernel"), "no kernel yet");
+  await chord(["Control"], "Enter");
+  await waitFor(async () => (await pickerRows()).includes("Test kernel (oxtest)"), "the kernel picker");
+  await press("Enter");
+  await waitFor(() => page.$$eval(".pane.active .nb-outputs", (o) => o.some((x) => x.textContent.includes("hi"))), "the printed output", 15000);
+  await waitFor(() => runCells()[1].outputs?.[0]?.text?.join("") === "hi" && runCells()[1].execution_count === 1, "the output saved", 5000);
+  assert(JSON.parse(disk(RUN)).metadata.kernelspec.name === "oxtest", "the kernel recorded in the notebook");
+  await waitFor(() => page.$eval(".pane.active .nb-kernel", (k) => k.textContent.includes("Test kernel") && k.textContent.includes("idle")), "the kernel idle in the bar");
+});
+
+await check("run all: an error stops nothing it should not, a chart draws, and outputs clear", async () => {
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .nb-toolbar button")].find((b) => b.textContent.includes("Run all")).click());
+  await waitFor(() => runCells()[3].execution_count != null && runCells()[3].outputs.length === 1, "every cell run", 15000);
+  const c = runCells();
+  assert(c[2].outputs[0].ename === "ZeroDivisionError", "the error saved");
+  assert(c[3].outputs[0].data["application/vnd.plotly.v1+json"], "the figure saved");
+  await cursorTo(/^fig$/);
+  await waitFor(() => page.$$eval(".pane.active .nb-plotly .main-svg", (s) => s.length > 0), "the chart", 15000);
+  await waitFor(() => page.$$eval(".pane.active .nb-run-error", (e) => e.length === 1), "the failed cell marked");
+  // Shift+Enter on the last cell runs it and adds a cell after it, as in Jupyter.
+  await chord(["Shift"], "Enter");
+  await waitFor(() => page.evaluate(() => {
+    const el = document.querySelector(".pane.active .cm-content");
+    return (el.cmTile ?? el.cmView).view.state.doc.toString().endsWith("fig\n```\n\n```python\n\n```");
+  }), "a new code cell after the last");
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .nb-toolbar button")].find((b) => b.textContent.includes("Clear outputs")).click());
+  await waitFor(() => runCells().every((x) => x.cell_type !== "code" || (x.outputs.length === 0 && x.execution_count === null)), "outputs cleared", 5000);
 });
 
 await check("workspace layout survives a reload", async () => {

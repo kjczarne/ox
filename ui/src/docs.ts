@@ -299,7 +299,11 @@ export function releaseDoc(doc: Doc, owner: object) {
   else doc.owners.delete(owner);
   if (doc.owners.size) return;
   const drop = () => {
-    if (!doc.owners.size && docs.get(doc.path) === doc) docs.delete(doc.path);
+    if (!doc.owners.size && docs.get(doc.path) === doc) {
+      docs.delete(doc.path);
+      // The notebook's last tab closed: its kernel stops.
+      if (doc.notebook) void api.kernelShutdown(doc.path).catch(() => {});
+    }
   };
   if (doc.dirty()) doc.save().then(drop);
   else drop();
@@ -347,3 +351,18 @@ export async function handleFileEvent(e: OxEvent) {
   d.setConflict(e.hash ?? "?");
   notify(`${e.path} changed on disk where you were editing. Use Compare to merge, or keep one version.`, "warn", 0);
 }
+
+/** A notebook's kernel reported progress: its open document shows it. */
+export function handleKernelEvent(e: OxEvent) {
+  const d = e.path ? docs.get(e.path) : undefined;
+  if (!d?.notebook || !e.data) return;
+  const before = d.notebook.kernelState.state;
+  d.notebook.applyKernel(e.data);
+  if (e.data.kind === "status" && e.data.state === "dead" && before !== "dead") {
+    notify(`The kernel of ${e.path} stopped${e.data.message ? `: ${String(e.data.message).split("\n").slice(-3).join(" ")}` : ""}`, "error", 0);
+  } else if (e.data.kind === "status" && e.data.message && e.data.state !== "dead") {
+    notify(String(e.data.message), "warn");
+  }
+  for (const v of d.views) v.dispatch({ effects: refreshOutputs.of(null) });
+}
+

@@ -2,12 +2,30 @@
 // blocks; see crates/ox-core/src/notebook.rs) and its cell map (editor/cells.ts). Dividers
 // between cells show each cell's kind and a menu; under each code cell go its saved outputs.
 
-import { RangeSetBuilder, StateField, type EditorState, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import { Prec, RangeSetBuilder, StateField, type EditorState, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, keymap, showPanel, WidgetType, type DecorationSet, type Panel } from "@codemirror/view";
 import { renderOutputs } from "../render/outputs";
 import { config } from "../state";
 import type { CellKind, CellSpan } from "../types";
-import { cellEnd, cellHistory, cellsField, insertCell, KIND_NAMES, mergeUp, refreshOutputs, setCells, setKind, setupFacet, type CellOutputs, type NotebookModel } from "./cells";
+import { cellEnd, cellHistory, cellsField, currentCell, insertCell, KIND_NAMES, mergeUp, refreshOutputs, setCells, setKind, setupFacet, type CellOutputs, type CellRun, type NotebookModel } from "./cells";
+
+export type RunWhat = "cell" | "cell-next" | "all" | "above" | "below";
+
+/** What the notebook's buttons and keys do. The Notebooks plugin fills this in: running needs
+ * the open document (saved first) and the core's kernels. */
+export interface NotebookActions {
+  /** Run the cell at `cell` (default: the cursor's), or all, or those above or below it. */
+  run(view: EditorView, what: RunWhat, cell?: number): void;
+  interrupt(view: EditorView): void;
+  restart(view: EditorView): void;
+  clear(view: EditorView): void;
+  chooseKernel(view: EditorView): void;
+}
+
+let actions: NotebookActions | null = null;
+export function setNotebookActions(a: NotebookActions | null) {
+  actions = a;
+}
 
 export * from "./cells";
 
@@ -63,24 +81,66 @@ function showMenu(view: EditorView, anchor: HTMLElement, index: number) {
   });
 }
 
+/** A cell's last run, as shown on its divider. */
+function runLabel(r: CellRun | undefined): string {
+  if (!r) return "";
+  const secs = r.ms != null ? (r.ms < 1000 ? `${r.ms} ms` : `${(r.ms / 1000).toFixed(1)} s`) : "";
+  switch (r.state) {
+    case "queued":
+      return "queued";
+    case "running":
+      return "running";
+    case "done":
+      return secs;
+    case "error":
+      return secs ? `error · ${secs}` : "error";
+    case "aborted":
+      return "not run";
+    default:
+      return "";
+  }
+}
+
 class DividerWidget extends WidgetType {
   constructor(
     readonly index: number,
     readonly kind: CellKind,
     readonly count: number | null,
+    readonly run: CellRun | undefined,
   ) {
     super();
   }
   eq(o: DividerWidget) {
-    return o.index === this.index && o.kind === this.kind && o.count === this.count;
+    return o.index === this.index && o.kind === this.kind && o.count === this.count && o.run?.state === this.run?.state && o.run?.ms === this.run?.ms;
   }
   toDOM(view: EditorView) {
     const el = document.createElement("div");
     el.className = `nb-divider nb-divider-${this.kind}`;
     el.dataset.cell = String(this.index);
+    if (this.kind === "code") {
+      const run = document.createElement("button");
+      run.type = "button";
+      run.className = "nb-run-btn";
+      run.textContent = "▶";
+      run.title = "Run this cell (Ctrl+Enter)";
+      run.setAttribute("aria-label", `Run cell ${this.index + 1}`);
+      run.onmousedown = (e) => e.preventDefault();
+      run.onclick = (e) => {
+        e.preventDefault();
+        actions?.run(view, "cell", this.index);
+      };
+      el.append(run);
+    }
     const label = document.createElement("span");
     label.className = "nb-kind";
     label.textContent = this.kind === "code" ? `${KIND_NAMES.code}${this.count != null ? ` [${this.count}]` : ""}` : KIND_NAMES[this.kind];
+    el.append(label);
+    if (this.run && this.kind === "code") {
+      const st = document.createElement("span");
+      st.className = `nb-run nb-run-${this.run.state}`;
+      st.textContent = runLabel(this.run);
+      el.append(st);
+    }
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "nb-cell-menu";
@@ -92,7 +152,7 @@ class DividerWidget extends WidgetType {
       e.preventDefault();
       showMenu(view, btn, this.index);
     };
-    el.append(label, btn);
+    el.append(btn);
     return el;
   }
   ignoreEvent() {
@@ -134,7 +194,8 @@ function build(state: EditorState): DecorationSet {
   const b = new RangeSetBuilder<Decoration>();
   cells.forEach((c, i) => {
     const out = c.kind === "code" && c.key ? model?.outputs.get(c.key) : undefined;
-    if (i > 0 || c.kind === "code") b.add(c.from, c.from, Decoration.widget({ widget: new DividerWidget(i, c.kind, out?.count ?? null), block: true, side: -1 }));
+    const run = c.key ? model?.runs.get(c.key) : undefined;
+    if (i > 0 || c.kind === "code") b.add(c.from, c.from, Decoration.widget({ widget: new DividerWidget(i, c.kind, out?.count ?? null, run), block: true, side: -1 }));
     if (out?.outputs.length) {
       const end = cellEnd(state.doc, cells, i);
       b.add(end, end, Decoration.widget({ widget: new OutputWidget(c.key!, out), block: true, side: 1 }));
@@ -152,6 +213,84 @@ const decorations = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+const STATE_NAMES: Record<string, string> = { off: "not running", starting: "starting…", idle: "idle", busy: "busy", dead: "stopped" };
+
+/** The bar above a notebook: its kernel and what it is doing, and run all, interrupt, restart
+ * and clear. */
+function toolbar(view: EditorView): Panel {
+  const dom = document.createElement("div");
+  dom.className = "nb-toolbar";
+  const kernel = document.createElement("button");
+  kernel.type = "button";
+  kernel.className = "nb-kernel";
+  kernel.title = "Choose the kernel (notebook:choose-kernel)";
+  kernel.onclick = () => actions?.chooseKernel(view);
+  const dot = document.createElement("span");
+  const name = document.createElement("span");
+  name.className = "nb-kernel-name";
+  const state = document.createElement("span");
+  state.className = "nb-kernel-state";
+  kernel.append(dot, name, state);
+  const button = (label: string, title: string, run: () => void) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn small";
+    b.textContent = label;
+    b.title = title;
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = run;
+    return b;
+  };
+  const runAll = button("▶ Run all", "Run every code cell (notebook:run-all)", () => actions?.run(view, "all"));
+  const stop = button("■ Interrupt", "Stop the cell that runs (notebook:interrupt)", () => actions?.interrupt(view));
+  const restart = button("↻ Restart", "Start the kernel again (notebook:restart)", () => actions?.restart(view));
+  const clear = button("Clear outputs", "Clear every cell's outputs (notebook:clear-outputs)", () => actions?.clear(view));
+  const spacer = document.createElement("span");
+  spacer.className = "spacer";
+  dom.append(kernel, spacer, runAll, stop, restart, clear);
+  const render = () => {
+    const m = view.state.facet(setupFacet)?.model;
+    if (!m) return;
+    const ks = m.kernelState;
+    dot.className = `nb-kernel-dot nb-kernel-${ks.state}`;
+    name.textContent = ks.name ?? m.kernel?.display_name ?? "Choose a kernel";
+    state.textContent = m.kernel || ks.name ? STATE_NAMES[ks.state] ?? ks.state : "";
+    stop.disabled = ks.state !== "busy";
+    restart.disabled = ks.state === "off" || ks.state === "dead";
+  };
+  render();
+  return {
+    dom,
+    top: true,
+    update(u) {
+      if (u.transactions.some((t) => t.effects.some((e) => e.is(refreshOutputs)))) render();
+    },
+  };
+}
+
+/** Ctrl+Enter runs the cell; Shift+Enter, in a code cell, runs it and moves to the next. */
+const runKeys = Prec.highest(
+  keymap.of([
+    {
+      key: "Mod-Enter",
+      run: (v) => {
+        if (!actions || currentCell(v) < 0) return false;
+        actions.run(v, "cell");
+        return true;
+      },
+    },
+    {
+      key: "Shift-Enter",
+      run: (v) => {
+        const i = currentCell(v);
+        if (!actions || i < 0 || v.state.field(cellsField)[i].kind !== "code") return false;
+        actions.run(v, "cell-next");
+        return true;
+      },
+    },
+  ]),
+);
+
 /** The editor side of a notebook: its cell map, dividers and outputs. `cells` is the map of the
  * text the view starts with. */
 export function notebookExtension(model: NotebookModel, cells: CellSpan[]): Extension {
@@ -160,6 +299,8 @@ export function notebookExtension(model: NotebookModel, cells: CellSpan[]): Exte
     cellsField,
     decorations,
     cellHistory,
+    runKeys,
+    showPanel.of(toolbar),
     EditorView.editorAttributes.of({ class: "ox-notebook" }),
   ];
 }

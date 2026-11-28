@@ -7,7 +7,7 @@ import { startCompletion } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
 import { api, RpcError } from "./api";
 import { register, runCommand } from "./commands";
-import { flushAll, getDoc, handleFileEvent, moveDocs, openDocs } from "./docs";
+import { flushAll, getDoc, handleFileEvent, handleKernelEvent, moveDocs, openDocs } from "./docs";
 import { linkAt } from "./editor/links";
 import { checklistAction, lineChanges, type Change } from "./editor/checklist";
 import { docKind, markdownLike, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
@@ -658,6 +658,9 @@ export async function handleEvent(e: OxEvent) {
       break;
     case "agent":
       emitAgentEvent(e);
+      break;
+    case "kernel":
+      handleKernelEvent(e);
       break;
   }
 }

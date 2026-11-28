@@ -89,6 +89,23 @@ impl J {
         }
     }
 
+    /// From serde_json (whose maps are sorted, as Jupyter writes them).
+    pub fn from_value(v: &serde_json::Value) -> J {
+        use serde_json::Value as V;
+        match v {
+            V::Null => J::Null,
+            V::Bool(b) => J::Bool(*b),
+            V::Number(n) => J::Num(n.clone()),
+            V::String(s) => J::Str(s.clone()),
+            V::Array(a) => J::Arr(a.iter().map(J::from_value).collect()),
+            V::Object(m) => J::Obj(
+                m.iter()
+                    .map(|(k, v)| (k.clone(), J::from_value(v)))
+                    .collect(),
+            ),
+        }
+    }
+
     pub fn to_value(&self) -> serde_json::Value {
         use serde_json::Value as V;
         match self {
@@ -322,7 +339,7 @@ pub fn text_of(v: Option<&J>) -> String {
 }
 
 /// Text as nbformat writes it: a list of lines, each but the last ending in `\n`.
-fn line_list(s: &str) -> J {
+pub fn line_list(s: &str) -> J {
     J::Arr(
         s.split_inclusive('\n')
             .map(|l| J::Str(l.to_string()))
@@ -700,6 +717,89 @@ impl Notebook {
             .collect()
     }
 
+    fn cell_mut(&mut self, key: &str) -> Option<&mut J> {
+        let J::Obj(root) = &mut self.root else {
+            return None;
+        };
+        let (_, J::Arr(cells)) = root.iter_mut().find(|(k, _)| k == "cells")? else {
+            return None;
+        };
+        cells
+            .iter_mut()
+            .enumerate()
+            .find(|(i, c)| key_of(c, *i) == key)
+            .map(|(_, c)| c)
+    }
+
+    /// The source of the code cell with `key`.
+    pub fn code_of(&self, key: &str) -> Option<String> {
+        self.cells()
+            .iter()
+            .enumerate()
+            .find(|(i, c)| key_of(c, *i) == key && kind_of(c) == CellKind::Code)
+            .map(|(_, c)| text_of(c.get("source")))
+    }
+
+    /// Keys of the code cells, in order.
+    pub fn code_keys(&self) -> Vec<String> {
+        self.cells()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| kind_of(c) == CellKind::Code)
+            .map(|(i, c)| key_of(c, i))
+            .collect()
+    }
+
+    /// Set a code cell's outputs and run number. Returns whether the cell was there and changed.
+    pub fn set_outputs(&mut self, key: &str, outputs: Vec<J>, count: Option<i64>) -> bool {
+        let Some(c) = self.cell_mut(key) else {
+            return false;
+        };
+        if kind_of(c) != CellKind::Code {
+            return false;
+        }
+        let before = c.clone();
+        c.set("outputs", J::Arr(outputs));
+        c.set(
+            "execution_count",
+            count.map(|n| J::Num(n.into())).unwrap_or(J::Null),
+        );
+        *c != before
+    }
+
+    /// The kernel the notebook asks for: `metadata.kernelspec.name`.
+    pub fn kernel_name(&self) -> Option<String> {
+        self.root
+            .get("metadata")?
+            .get("kernelspec")?
+            .get("name")?
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+
+    /// Record the kernel in `metadata.kernelspec`, as Jupyter does. Returns whether it changed.
+    pub fn set_kernelspec(&mut self, name: &str, display_name: &str, language: &str) -> bool {
+        let J::Obj(root) = &mut self.root else {
+            return false;
+        };
+        if !root.iter().any(|(k, _)| k == "metadata") {
+            root.push(("metadata".into(), J::Obj(vec![])));
+        }
+        let before = self.root.clone();
+        let spec = J::Obj(vec![
+            ("display_name".into(), J::Str(display_name.into())),
+            ("language".into(), J::Str(language.into())),
+            ("name".into(), J::Str(name.into())),
+        ]);
+        if let J::Obj(root) = &mut self.root
+            && let Some((_, md)) = root.iter_mut().find(|(k, _)| k == "metadata")
+        {
+            md.set("kernelspec", spec);
+        }
+        self.root != before
+    }
+
     /// What the editor needs besides the text: the cell map with each code cell's outputs.
     pub fn payload(&self) -> serde_json::Value {
         let view = self.view();
@@ -880,7 +980,7 @@ pub fn strip_ansi(s: &str) -> String {
 }
 
 /// What a line shows after carriage returns (progress bars rewrite their line).
-fn after_returns(s: &str) -> String {
+pub(crate) fn after_returns(s: &str) -> String {
     s.split('\n')
         .map(|l| l.rsplit('\r').find(|p| !p.is_empty()).unwrap_or(""))
         .collect::<Vec<_>>()
@@ -1325,6 +1425,58 @@ mod tests {
         );
         assert_eq!(src[4], "print(x)");
         assert!(Notebook::from_markdown("", "python").cells().is_empty());
+    }
+
+    #[test]
+    fn outputs_and_kernels_are_set_in_place() {
+        let mut nb = Notebook::parse(JUPYTER).unwrap();
+        assert_eq!(nb.kernel_name().as_deref(), Some("reports"));
+        assert_eq!(
+            nb.code_keys(),
+            ["9c0d1e2f", "3a4b5c6d", "7e8f9a0b", "1c2d3e4f", "9e0f1a2b"]
+        );
+        assert_eq!(nb.code_of("3a4b5c6d").as_deref(), Some("df.head()"));
+        assert_eq!(nb.code_of("5e6f7a8b"), None, "a Markdown cell has no code");
+        let out = J::Obj(vec![
+            ("name".into(), J::Str("stdout".into())),
+            ("output_type".into(), J::Str("stream".into())),
+            ("text".into(), line_list("42\n")),
+        ]);
+        assert!(nb.set_outputs("9e0f1a2b", vec![out], Some(5)));
+        let json = nb.to_json();
+        let changed: Vec<(&str, &str)> = JUPYTER
+            .lines()
+            .zip(json.lines())
+            .filter(|(a, b)| a != b)
+            .collect();
+        assert_eq!(
+            changed[0],
+            (
+                "   \"execution_count\": null,",
+                "   \"execution_count\": 5,"
+            )
+        );
+        assert!(json.contains("\"outputs\": [\n    {\n     \"name\": \"stdout\",\n     \"output_type\": \"stream\",\n     \"text\": [\n      \"42\\n\"\n     ]\n    }\n   ],"), "{json}");
+        assert!(
+            !nb.set_outputs(
+                "9e0f1a2b",
+                vec![nb.cells()[7].get("outputs").unwrap().as_arr().unwrap()[0].clone()],
+                Some(5)
+            ),
+            "the same again changes nothing"
+        );
+        // A notebook without a kernel gets one in Jupyter's place and shape.
+        let mut colab = Notebook::parse(COLAB).unwrap();
+        assert!(colab.set_kernelspec("reports", "Python 3 (reports)", "python"));
+        assert_eq!(colab.kernel_name().as_deref(), Some("reports"));
+        assert!(!colab.set_kernelspec("reports", "Python 3 (reports)", "python"));
+        let mut bare = Notebook::empty();
+        assert!(bare.set_kernelspec("python3", "Python 3", "python"));
+        assert!(
+            bare.to_json().contains(
+                "\"metadata\": {\n  \"kernelspec\": {\n   \"display_name\": \"Python 3\","
+            )
+        );
     }
 
     #[test]

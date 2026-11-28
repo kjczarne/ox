@@ -90,6 +90,13 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 
 | ID | Title | Default keys |
 | --- | --- | --- |
+| `notebook:run-cell` | Run the cell | Ctrl+Enter in a notebook |
+| `notebook:run-cell-next` | Run the cell and go to the next | Shift+Enter in a code cell |
+| `notebook:run-all`, `notebook:run-above`, `notebook:run-below` | Run all cells, those above, this one and those below | |
+| `notebook:interrupt`, `notebook:restart`, `notebook:restart-run-all` | Interrupt or restart the kernel | |
+| `notebook:shutdown-kernel` | Shut the kernel down | |
+| `notebook:clear-outputs` | Clear all outputs | |
+| `notebook:choose-kernel` | Choose the kernel | |
 | `notebook:split-cell` | Split the cell at the cursor | |
 | `notebook:merge-cell` | Merge the cell with the one above | |
 | `notebook:insert-code-below`, `notebook:insert-markdown-below` | Insert a code or Markdown cell below | |

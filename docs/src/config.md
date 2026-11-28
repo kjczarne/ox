@@ -173,6 +173,7 @@ Each plugin has a table with `enabled` and its options.
 | `enabled` | `true` | |
 | `search_outputs` | `true` | Search the outputs of notebooks' code cells; a notebook's `search-outputs: false` turns it off for that notebook |
 | `output_lines` | `40` | Fold printed text longer than this many lines |
+| `kernel_dirs` | `""` | More folders to find Jupyter kernels in, one per line (or a list) |
 
 **`[plugins.templates]`** ([Templates](daily.md#templates))
 

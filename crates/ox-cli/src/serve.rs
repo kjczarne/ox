@@ -70,6 +70,7 @@ pub async fn serve(
     ui_dir: Option<PathBuf>,
     open: bool,
 ) -> Result<()> {
+    let kernels_vault = vault.clone();
     let (tx, _) = broadcast::channel::<String>(16384);
     let sender = tx.clone();
     vault.subscribe(move |e| {
@@ -124,11 +125,33 @@ pub async fn serve(
         open_app_window(&url);
     }
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(stop_signal())
         .await?;
+    // Notebooks' kernels run in their own processes: stop them before leaving.
+    let v = kernels_vault.clone();
+    tokio::task::spawn_blocking(move || {
+        v.kernels
+            .shutdown_all_and_wait(std::time::Duration::from_secs(3))
+    })
+    .await?;
     Ok(())
+}
+
+/// Ctrl+C, or (on Unix) SIGTERM, as from `kill` or a service manager.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        let mut term =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async { match term.as_mut() { Some(t) => { t.recv().await; } None => std::future::pending::<()>().await } } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 async fn static_handler(State(st): State<AppState>, uri: Uri) -> Response {

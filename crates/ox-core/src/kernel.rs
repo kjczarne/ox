@@ -1,0 +1,1368 @@
+//! Jupyter kernels for notebooks: the kernels installed on this computer (Jupyter kernelspecs),
+//! one running kernel per notebook, its code cells run in order, and their outputs written into
+//! the notebook as each cell finishes. While a cell runs, its outputs stream to the editor as
+//! `kernel` events.
+//!
+//! The wire protocol comes from jupyter-zmq-client and jupyter-protocol (nteract's runtimed):
+//! ZeroMQ written in Rust, so no C library. Kernels live on a small tokio runtime of their own;
+//! the RPC calls (which run on blocking threads) hand work to it and return at once.
+//!
+//! A kernel is started only when a cell is run, in the notebook's folder, in its own process
+//! group (so Ctrl+C in a terminal running `ox serve` does not reach it, and an interrupt reaches
+//! everything it started). Its connection file and process ID are kept in `.ox/kernels/`, so a
+//! kernel left over from a crash is stopped the next time the vault opens.
+
+use crate::notebook::{J, Notebook, line_list};
+use crate::vault::{Event, Vault};
+use jupyter_protocol::{
+    ConnectionInfo, ExecuteRequest, ExecutionState, InterruptRequest, JupyterKernelspec,
+    JupyterMessage, JupyterMessageContent, KernelInfoRequest, ReplyStatus, ShutdownRequest,
+    Transport,
+};
+use jupyter_zmq_client as jz;
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, Instant};
+use tokio::io::AsyncBufReadExt;
+use tokio::sync::mpsc;
+
+// ---------------------------------------------------------------------------------------------
+// Installed kernels
+
+/// A kernel installed on this computer: a Jupyter kernelspec.
+#[derive(Serialize, Clone, Debug)]
+pub struct KernelInfo {
+    pub name: String,
+    pub display_name: String,
+    pub language: String,
+    /// The kernelspec's folder.
+    pub dir: PathBuf,
+    #[serde(skip)]
+    pub spec: JupyterKernelspec,
+}
+
+/// Where Jupyter keeps kernels (`<dir>/kernels/<name>/kernel.json`), in Jupyter's order:
+/// `$JUPYTER_PATH`, the user's data folder, `extra` (the vault's `kernel_dirs`), then the
+/// system's.
+pub fn data_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if let Some(p) = std::env::var_os("JUPYTER_PATH") {
+        out.extend(std::env::split_paths(&p).filter(|p| !p.as_os_str().is_empty()));
+    }
+    if let Some(d) = std::env::var_os("JUPYTER_DATA_DIR") {
+        out.push(PathBuf::from(d));
+    } else if cfg!(target_os = "macos") {
+        out.extend(home.as_ref().map(|h| h.join("Library/Jupyter")));
+    } else if cfg!(windows) {
+        out.extend(std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("jupyter")));
+    } else if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
+        out.push(PathBuf::from(x).join("jupyter"));
+    } else {
+        out.extend(home.as_ref().map(|h| h.join(".local/share/jupyter")));
+    }
+    out.extend(extra.iter().cloned());
+    if cfg!(windows) {
+        out.extend(std::env::var_os("PROGRAMDATA").map(|p| PathBuf::from(p).join("jupyter")));
+    } else {
+        out.push("/usr/local/share/jupyter".into());
+        out.push("/usr/share/jupyter".into());
+    }
+    out
+}
+
+/// The installed kernels; where two folders have a kernel of the same name, the first wins.
+pub fn list_kernels(extra: &[PathBuf]) -> Vec<KernelInfo> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for d in data_dirs(extra) {
+        // A data folder holding `kernels/`, or a folder of kernels itself.
+        let dir = if d.join("kernels").is_dir() {
+            d.join("kernels")
+        } else {
+            d.clone()
+        };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let name = e.file_name().to_string_lossy().to_string();
+            if seen.contains(&name) {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(e.path().join("kernel.json")) else {
+                continue;
+            };
+            let Ok(spec) = serde_json::from_str::<JupyterKernelspec>(&text) else {
+                continue;
+            };
+            seen.insert(name.clone());
+            out.push(KernelInfo {
+                name,
+                display_name: spec.display_name.clone(),
+                language: spec.language.clone(),
+                dir: e.path(),
+                spec,
+            });
+        }
+    }
+    out
+}
+
+/// `[plugins.notebook] kernel_dirs`: more folders to look for kernels in.
+pub fn extra_dirs(cfg: &crate::config::Config, root: &Path) -> Vec<PathBuf> {
+    let Some(v) = cfg
+        .plugins
+        .get("notebook")
+        .and_then(|p| p.get("kernel_dirs"))
+    else {
+        return vec![];
+    };
+    let list: Vec<String> = match v {
+        Value::String(s) => s.lines().map(str::to_string).collect(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect(),
+        _ => vec![],
+    };
+    list.iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            let p = match (s.strip_prefix("~/"), std::env::var_os("HOME")) {
+                (Some(rest), Some(h)) => PathBuf::from(h).join(rest),
+                _ => PathBuf::from(s),
+            };
+            if p.is_absolute() { p } else { root.join(p) }
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Outputs
+
+/// An output of a running cell. Printed text is kept as it came (carriage returns and all) until
+/// the cell finishes; other outputs are already in nbformat's form.
+#[derive(Clone, Debug)]
+enum Out {
+    Stream { name: String, text: String },
+    Data(J),
+}
+
+/// MIME types whose text nbformat stores as a list of lines.
+fn is_text_mime(mime: &str) -> bool {
+    mime.starts_with("text/") || mime == "image/svg+xml" || mime == "application/javascript"
+}
+
+/// A MIME bundle (`data`) in nbformat's form, from the message's JSON.
+fn bundle(v: Option<&Value>) -> J {
+    let Some(Value::Object(m)) = v else {
+        return J::Obj(vec![]);
+    };
+    let mut keys: Vec<&String> = m.keys().collect();
+    keys.sort();
+    J::Obj(
+        keys.into_iter()
+            .map(|k| {
+                let val = match &m[k] {
+                    Value::String(s) if is_text_mime(k) => line_list(s),
+                    other => J::from_value(other),
+                };
+                (k.clone(), val)
+            })
+            .collect(),
+    )
+}
+
+fn obj(v: Option<&Value>) -> J {
+    v.map(J::from_value).unwrap_or(J::Obj(vec![]))
+}
+
+/// An output message as nbformat stores it (`display_data`, `execute_result`, `error`), and
+/// its display ID if it can be updated later.
+fn data_output(content: &JupyterMessageContent) -> Option<(J, Option<String>)> {
+    let v = serde_json::to_value(content).ok()?;
+    let display_id = v
+        .get("transient")
+        .and_then(|t| t.get("display_id"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let out = match content {
+        JupyterMessageContent::DisplayData(_) => J::Obj(vec![
+            ("data".into(), bundle(v.get("data"))),
+            ("metadata".into(), obj(v.get("metadata"))),
+            ("output_type".into(), J::Str("display_data".into())),
+        ]),
+        JupyterMessageContent::ExecuteResult(_) => J::Obj(vec![
+            ("data".into(), bundle(v.get("data"))),
+            (
+                "execution_count".into(),
+                v.get("execution_count")
+                    .map(J::from_value)
+                    .unwrap_or(J::Null),
+            ),
+            ("metadata".into(), obj(v.get("metadata"))),
+            ("output_type".into(), J::Str("execute_result".into())),
+        ]),
+        JupyterMessageContent::ErrorOutput(e) => J::Obj(vec![
+            ("ename".into(), J::Str(e.ename.clone())),
+            ("evalue".into(), J::Str(e.evalue.clone())),
+            ("output_type".into(), J::Str("error".into())),
+            (
+                "traceback".into(),
+                J::Arr(e.traceback.iter().map(|l| J::Str(l.clone())).collect()),
+            ),
+        ]),
+        _ => return None,
+    };
+    Some((out, display_id))
+}
+
+/// Add printed text. Lines already ended are settled (a progress bar's last state); the line
+/// still being written keeps its carriage returns until more text comes.
+fn append_stream(text: &mut String, more: &str) {
+    text.push_str(more);
+    if text.contains('\r')
+        && let Some(i) = text.rfind('\n')
+    {
+        let (done, rest) = text.split_at(i + 1);
+        let settled = crate::notebook::after_returns(done);
+        *text = format!("{settled}{rest}");
+    }
+}
+
+impl Out {
+    /// For the editor: as nbformat has it, with printed text as it came.
+    fn to_value(&self) -> Value {
+        match self {
+            Out::Stream { name, text } => {
+                json!({ "name": name, "output_type": "stream", "text": text })
+            }
+            Out::Data(j) => j.to_value(),
+        }
+    }
+
+    /// For the file: printed text settled and in lines.
+    fn to_j(&self) -> J {
+        match self {
+            Out::Stream { name, text } => J::Obj(vec![
+                ("name".into(), J::Str(name.clone())),
+                ("output_type".into(), J::Str("stream".into())),
+                (
+                    "text".into(),
+                    line_list(&crate::notebook::after_returns(text)),
+                ),
+            ]),
+            Out::Data(j) => j.clone(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sessions
+
+enum Cmd {
+    Run(Vec<(String, String)>),
+    Interrupt,
+    Shutdown,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+struct SessionState {
+    /// starting, idle, busy
+    state: String,
+    queued: Vec<String>,
+    running: Option<String>,
+}
+
+struct Session {
+    id: u64,
+    path: Mutex<String>,
+    kernel: KernelInfo,
+    tx: mpsc::UnboundedSender<Cmd>,
+    state: Mutex<SessionState>,
+}
+
+/// The running kernels, one per notebook.
+#[derive(Default)]
+pub struct Kernels {
+    rt: OnceLock<tokio::runtime::Runtime>,
+    sessions: Mutex<HashMap<String, Arc<Session>>>,
+    vault: OnceLock<Weak<Vault>>,
+    next: AtomicU64,
+    /// Kernels whose task has not ended yet.
+    live: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Kernels {
+    /// The vault the kernels write outputs to and send events through (set when it opens).
+    pub fn set_vault(&self, v: Weak<Vault>) {
+        let _ = self.vault.set(v);
+    }
+
+    fn rt(&self) -> &tokio::runtime::Runtime {
+        self.rt.get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_name("ox-kernels")
+                .enable_all()
+                .build()
+                .expect("a runtime for kernels")
+        })
+    }
+
+    fn emit(&self, path: &str, data: Value) {
+        if let Some(v) = self.vault.get().and_then(Weak::upgrade) {
+            v.broadcast(Event::Kernel {
+                path: path.to_string(),
+                data,
+            });
+        }
+    }
+
+    /// What the notebook's kernel is doing.
+    pub fn status(&self, path: &str) -> Value {
+        match self.sessions.lock().get(path) {
+            Some(s) => {
+                let st = s.state.lock().clone();
+                json!({ "state": st.state, "kernel": s.kernel.display_name, "name": s.kernel.name,
+                        "queued": st.queued, "running": st.running })
+            }
+            None => json!({ "state": "off" }),
+        }
+    }
+
+    /// Run `cells` (key, code) in the notebook's kernel, starting it (or replacing a kernel of
+    /// another kind) first.
+    pub fn run(&self, path: &str, kernel: &KernelInfo, cells: Vec<(String, String)>) -> Value {
+        let s = {
+            let mut map = self.sessions.lock();
+            match map.get(path) {
+                Some(s) if s.kernel.name == kernel.name => s.clone(),
+                old => {
+                    if let Some(old) = old {
+                        let _ = old.tx.send(Cmd::Shutdown);
+                    }
+                    let s = self.start(path, kernel.clone());
+                    map.insert(path.to_string(), s.clone());
+                    s
+                }
+            }
+        };
+        let keys: Vec<String> = cells.iter().map(|(k, _)| k.clone()).collect();
+        s.state.lock().queued.extend(keys.iter().cloned());
+        let _ = s.tx.send(Cmd::Run(cells));
+        json!({ "queued": keys, "kernel": s.kernel.display_name })
+    }
+
+    fn start(&self, path: &str, kernel: KernelInfo) -> Arc<Session> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let s = Arc::new(Session {
+            id: self.next.fetch_add(1, Ordering::Relaxed),
+            path: Mutex::new(path.to_string()),
+            kernel,
+            tx,
+            state: Mutex::new(SessionState {
+                state: "starting".into(),
+                ..Default::default()
+            }),
+        });
+        self.emit(
+            path,
+            json!({ "kind": "status", "state": "starting", "kernel": s.kernel.display_name }),
+        );
+        let vault = self.vault.get().cloned().unwrap_or_default();
+        let sess = s.clone();
+        let live = self.live.clone();
+        live.fetch_add(1, Ordering::SeqCst);
+        self.rt().spawn(async move {
+            struct Live(Arc<std::sync::atomic::AtomicUsize>);
+            impl Drop for Live {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let _live = Live(live);
+            let result = drive(&sess, rx, &vault).await;
+            let path = sess.path.lock().clone();
+            let queued = std::mem::take(&mut sess.state.lock().queued);
+            if let Some(v) = vault.upgrade() {
+                {
+                    let mut map = v.kernels.sessions.lock();
+                    if map.get(&path).is_some_and(|x| x.id == sess.id) {
+                        map.remove(&path);
+                    }
+                }
+                for key in queued {
+                    v.kernels
+                        .emit(&path, json!({ "kind": "cell", "key": key, "state": "aborted" }));
+                }
+                let message = result.err();
+                v.kernels.emit(
+                    &path,
+                    json!({ "kind": "status", "state": if message.is_some() { "dead" } else { "off" },
+                            "kernel": sess.kernel.display_name, "message": message }),
+                );
+            }
+        });
+        s
+    }
+
+    /// Interrupt the cell that is running. Returns false if no kernel runs for the notebook.
+    pub fn interrupt(&self, path: &str) -> bool {
+        self.sessions
+            .lock()
+            .get(path)
+            .is_some_and(|s| s.tx.send(Cmd::Interrupt).is_ok())
+    }
+
+    /// Stop the notebook's kernel.
+    pub fn shutdown(&self, path: &str) -> bool {
+        let s = self.sessions.lock().remove(path);
+        s.is_some_and(|s| s.tx.send(Cmd::Shutdown).is_ok())
+    }
+
+    /// Stop the kernel and start a fresh one of the same kind. Returns false if none ran.
+    pub fn restart(&self, path: &str) -> bool {
+        let mut map = self.sessions.lock();
+        let Some(old) = map.remove(path) else {
+            return false;
+        };
+        let _ = old.tx.send(Cmd::Shutdown);
+        let s = self.start(path, old.kernel.clone());
+        map.insert(path.to_string(), s);
+        true
+    }
+
+    /// Notebooks renamed or moved: their kernels follow.
+    pub fn renamed(&self, moves: &[(String, String)]) {
+        let mut map = self.sessions.lock();
+        for (from, to) in moves {
+            if let Some(s) = map.remove(from) {
+                *s.path.lock() = to.clone();
+                map.insert(to.clone(), s);
+            }
+        }
+    }
+
+    /// Stop every kernel (when Ox closes).
+    pub fn shutdown_all(&self) {
+        for (_, s) in self.sessions.lock().drain() {
+            let _ = s.tx.send(Cmd::Shutdown);
+        }
+    }
+
+    /// Stop every kernel and wait (up to `timeout`) until they have stopped.
+    pub fn shutdown_all_and_wait(&self, timeout: Duration) {
+        self.shutdown_all();
+        let end = Instant::now() + timeout;
+        while self.live.load(Ordering::SeqCst) > 0 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// Stop kernels left running by an Ox that is gone (a crash), and remove their files.
+    pub fn cleanup_stale(root: &Path) {
+        let dir = root.join(".ox/kernels");
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(stem) = name
+                .strip_prefix("kernel-")
+                .and_then(|s| s.strip_suffix(".pid"))
+            else {
+                continue;
+            };
+            // kernel-<ox pid>-<n>: leave kernels of an Ox that still runs.
+            let owner: Option<u32> = stem.split('-').next().and_then(|p| p.parse().ok());
+            if owner.is_some_and(|o| o == std::process::id() || process_alive(o)) {
+                continue;
+            }
+            if let Some(pid) = std::fs::read_to_string(e.path())
+                .ok()
+                .and_then(|t| t.trim().parse::<u32>().ok())
+            {
+                stop_stale(pid, &format!("kernel-{stem}.json"));
+            }
+            let _ = std::fs::remove_file(e.path());
+            let _ = std::fs::remove_file(dir.join(format!("kernel-{stem}.json")));
+        }
+    }
+}
+
+impl Drop for Kernels {
+    fn drop(&mut self) {
+        self.shutdown_all();
+        if let Some(rt) = self.rt.take() {
+            // Give the kernels a moment to stop; kill_on_drop ends the rest.
+            rt.shutdown_timeout(Duration::from_secs(2));
+        }
+    }
+}
+
+#[cfg(unix)]
+fn process_alive(pid: u32) -> bool {
+    // Signal 0 checks that the process exists without touching it.
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[cfg(not(unix))]
+fn process_alive(_pid: u32) -> bool {
+    false
+}
+
+/// Stop a kernel from an earlier run, if the process with that ID is still that kernel (its
+/// command line names its connection file), so an unrelated process is never touched.
+#[cfg(target_os = "linux")]
+fn stop_stale(pid: u32, conn_file: &str) {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    if String::from_utf8_lossy(&cmdline).contains(conn_file) {
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGTERM);
+            libc::kill(pid as i32, libc::SIGTERM);
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn stop_stale(_pid: u32, _conn_file: &str) {}
+
+/// Outputs of cells finished in a session, by key, with their run number.
+type Finished = HashMap<String, (Vec<Out>, Option<i64>)>;
+
+/// One cell being run.
+struct Run {
+    key: String,
+    outputs: Vec<Out>,
+    count: Option<i64>,
+    started: Option<Instant>,
+    reply: Option<ReplyStatus>,
+    idle: bool,
+    /// clear_output(wait=True): clear when the next output comes.
+    clear_wait: bool,
+    /// Outputs changed since they were last sent to the editor.
+    dirty: bool,
+}
+
+fn err(what: &str, e: impl std::fmt::Display) -> String {
+    format!("{what}: {e}")
+}
+
+/// Start the kernel, connect, and serve the notebook's requests until it is shut down or dies.
+/// Returns an error message when the kernel could not start or stopped by itself.
+async fn drive(
+    sess: &Arc<Session>,
+    mut rx: mpsc::UnboundedReceiver<Cmd>,
+    vault: &Weak<Vault>,
+) -> Result<(), String> {
+    let (root, kernels_dir) = {
+        let v = vault.upgrade().ok_or("the vault closed")?;
+        (v.root().to_path_buf(), v.root().join(".ox/kernels"))
+    };
+    std::fs::create_dir_all(&kernels_dir).map_err(|e| err("cannot create .ox/kernels", e))?;
+    let emit = |data: Value| {
+        if let Some(v) = vault.upgrade() {
+            v.kernels.emit(&sess.path.lock(), data);
+        }
+    };
+    let set_state = |f: &dyn Fn(&mut SessionState)| f(&mut sess.state.lock());
+
+    // The connection file: five local ports and a random key that signs every message.
+    let ip: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+    let ports = jz::peek_ports(ip, 5)
+        .await
+        .map_err(|e| err("no free ports", e))?;
+    let info = ConnectionInfo {
+        ip: ip.to_string(),
+        transport: Transport::TCP,
+        shell_port: ports[0],
+        iopub_port: ports[1],
+        stdin_port: ports[2],
+        control_port: ports[3],
+        hb_port: ports[4],
+        key: uuid::Uuid::new_v4().simple().to_string(),
+        signature_scheme: "hmac-sha256".into(),
+        kernel_name: Some(sess.kernel.name.clone()),
+    };
+    let stem = format!("kernel-{}-{}", std::process::id(), sess.id);
+    let conn_file = kernels_dir.join(format!("{stem}.json"));
+    let pid_file = kernels_dir.join(format!("{stem}.pid"));
+    write_private(&conn_file, &serde_json::to_string_pretty(&info).unwrap())
+        .map_err(|e| err("cannot write the connection file", e))?;
+    struct Cleanup(PathBuf, PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(&self.1);
+        }
+    }
+    let _cleanup = Cleanup(conn_file.clone(), pid_file.clone());
+
+    // The kernel's process, in the notebook's folder.
+    let argv = &sess.kernel.spec.argv;
+    if argv.is_empty() {
+        return Err(format!("the kernel {} has no command", sess.kernel.name));
+    }
+    let fill = |a: &str| {
+        a.replace("{connection_file}", &conn_file.to_string_lossy())
+            .replace("{resource_dir}", &sess.kernel.dir.to_string_lossy())
+    };
+    let folder = crate::index::parent(&sess.path.lock()).to_string();
+    let mut cmd = tokio::process::Command::new(fill(&argv[0]));
+    cmd.args(argv[1..].iter().map(|a| fill(a)))
+        .current_dir(root.join(folder))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(env) = &sess.kernel.spec.env {
+        cmd.envs(env);
+    }
+    #[cfg(unix)]
+    cmd.process_group(0);
+    // On Linux the kernel also stops when Ox's process ends, however it ends (a crash, a kill).
+    #[cfg(target_os = "linux")]
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "could not start {} ({}): {e}",
+            sess.kernel.display_name, argv[0]
+        )
+    })?;
+    let pid = child.id();
+    if let Some(pid) = pid {
+        let _ = std::fs::write(&pid_file, pid.to_string());
+    }
+    // The last lines the kernel printed, to say why it stopped.
+    let tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let tail = tail.clone();
+        tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                let mut t = tail.lock();
+                t.push_back(l);
+                if t.len() > 12 {
+                    t.pop_front();
+                }
+            }
+        });
+    }
+    let why = |code: Option<std::process::ExitStatus>| {
+        let t: Vec<String> = tail.lock().iter().cloned().collect();
+        let status = code.map(|c| format!(" ({c})")).unwrap_or_default();
+        if t.is_empty() {
+            format!("the kernel stopped{status}")
+        } else {
+            format!("the kernel stopped{status}:\n{}", t.join("\n"))
+        }
+    };
+
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let identity = jz::peer_identity_for_session(&session_id).map_err(|e| err("connect", e))?;
+    let mut shell = jz::create_client_shell_connection_with_identity(&info, &session_id, identity)
+        .await
+        .map_err(|e| err("connect", e))?;
+    let mut iopub = jz::create_client_iopub_connection(&info, "", &session_id)
+        .await
+        .map_err(|e| err("connect", e))?;
+    let mut control = jz::create_client_control_connection(&info, &session_id)
+        .await
+        .map_err(|e| err("connect", e))?;
+
+    // Ready when the kernel answers and its broadcasts reach us (asking again until they do,
+    // as Jupyter does: a subscription takes a moment to join).
+    let ready = async {
+        loop {
+            shell
+                .send(KernelInfoRequest {}.into())
+                .await
+                .map_err(|e| err("connect", e))?;
+            if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_millis(700), iopub.read()).await
+            {
+                return Ok::<(), String>(());
+            }
+        }
+    };
+    tokio::select! {
+        r = ready => r?,
+        status = child.wait() => return Err(why(status.ok())),
+        _ = tokio::time::sleep(Duration::from_secs(120)) => {
+            return Err(format!("{} did not start within two minutes", sess.kernel.display_name));
+        }
+    }
+    set_state(&|s| s.state = "idle".into());
+    emit(json!({ "kind": "status", "state": "idle", "kernel": sess.kernel.display_name }));
+
+    let mut runs: HashMap<String, Run> = HashMap::new();
+    // Display IDs (outputs updated later, such as progress widgets) → (cell, output index).
+    let mut displays: HashMap<String, (String, usize)> = HashMap::new();
+    // Outputs of cells finished in this session, for display updates.
+    let mut finished: Finished = HashMap::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(120));
+
+    let cell_event = |run: &Run, state: &str| -> Value {
+        json!({ "kind": "cell", "key": run.key, "state": state, "execution_count": run.count,
+                "outputs": run.outputs.iter().map(Out::to_value).collect::<Vec<_>>() })
+    };
+
+    loop {
+        tokio::select! {
+            cmd = rx.recv() => match cmd {
+                Some(Cmd::Run(cells)) => {
+                    for (key, code) in cells {
+                        let msg: JupyterMessage = ExecuteRequest::new(code).into();
+                        let id = msg.header.msg_id.clone();
+                        shell.send(msg).await.map_err(|e| err("send", e))?;
+                        emit(json!({ "kind": "cell", "key": key, "state": "queued" }));
+                        runs.insert(id, Run { key, outputs: vec![], count: None, started: None, reply: None,
+                                              idle: false, clear_wait: false, dirty: false });
+                    }
+                }
+                Some(Cmd::Interrupt) => interrupt(&sess.kernel, &mut control, pid).await,
+                None | Some(Cmd::Shutdown) => {
+                    let _ = control.send(ShutdownRequest { restart: false }.into()).await;
+                    if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() {
+                        kill_group(pid);
+                        let _ = child.kill().await;
+                    }
+                    return Ok(());
+                }
+            },
+            m = shell.read() => {
+                let m = m.map_err(|e| err("read", e))?;
+                let Some(parent) = m.parent_header.as_ref().map(|h| h.msg_id.clone()) else { continue };
+                if let JupyterMessageContent::ExecuteReply(r) = &m.content
+                    && let Some(run) = runs.get_mut(&parent)
+                {
+                    if r.execution_count.value() > 0 {
+                        run.count = Some(r.execution_count.value() as i64);
+                    }
+                    run.reply = Some(r.status.clone());
+                    if matches!(r.status, ReplyStatus::Aborted) || run.idle {
+                        let run = runs.remove(&parent).unwrap();
+                        finish(sess, vault, run, &mut finished, &emit);
+                        if runs.is_empty() {
+                            set_state(&|st| { st.state = "idle".into(); st.running = None; });
+                            emit(json!({ "kind": "status", "state": "idle", "kernel": sess.kernel.display_name }));
+                        }
+                    }
+                }
+            },
+            m = iopub.read() => {
+                let m = m.map_err(|e| err("read", e))?;
+                let Some(parent) = m.parent_header.as_ref().map(|h| h.msg_id.clone()) else { continue };
+                if let JupyterMessageContent::UpdateDisplayData(u) = &m.content {
+                    let Some(id) = &u.transient.display_id else { continue };
+                    let Some((key, i)) = displays.get(id).cloned() else { continue };
+                    let fresh = JupyterMessageContent::DisplayData(jupyter_protocol::DisplayData {
+                        data: u.data.clone(), metadata: u.metadata.clone(), transient: None });
+                    let Some((j, _)) = data_output(&fresh) else { continue };
+                    if let Some(run) = runs.values_mut().find(|r| r.key == key) {
+                        if let Some(o) = run.outputs.get_mut(i) { *o = Out::Data(j); run.dirty = true; }
+                    } else if let Some((outs, count)) = finished.get_mut(&key)
+                        && let Some(o) = outs.get_mut(i)
+                    {
+                        *o = Out::Data(j);
+                        let (outs, count) = (outs.clone(), *count);
+                        persist(sess, vault, &key, &outs, count);
+                        emit(json!({ "kind": "cell", "key": key, "state": "done", "execution_count": count,
+                                     "outputs": outs.iter().map(Out::to_value).collect::<Vec<_>>() }));
+                    }
+                    continue;
+                }
+                let Some(run) = runs.get_mut(&parent) else { continue };
+                match &m.content {
+                    JupyterMessageContent::Status(s) => match s.execution_state {
+                        ExecutionState::Busy if run.started.is_none() => {
+                            run.started = Some(Instant::now());
+                            run.outputs.clear();
+                            let key = run.key.clone();
+                            set_state(&|st| {
+                                st.state = "busy".into();
+                                st.queued.retain(|k| *k != key);
+                                st.running = Some(key.clone());
+                            });
+                            emit(json!({ "kind": "status", "state": "busy", "kernel": sess.kernel.display_name }));
+                            emit(cell_event(run, "running"));
+                        }
+                        ExecutionState::Idle => {
+                            run.idle = true;
+                            if run.reply.is_some() {
+                                let run = runs.remove(&parent).unwrap();
+                                finish(sess, vault, run, &mut finished, &emit);
+                                if runs.is_empty() {
+                                    set_state(&|st| { st.state = "idle".into(); st.running = None; });
+                                    emit(json!({ "kind": "status", "state": "idle", "kernel": sess.kernel.display_name }));
+                                }
+                            }
+                        }
+                        _ => {}
+                    },
+                    JupyterMessageContent::ExecuteInput(i) => run.count = Some(i.execution_count.value() as i64),
+                    JupyterMessageContent::ClearOutput(c) => {
+                        if c.wait { run.clear_wait = true } else { run.outputs.clear(); run.dirty = true }
+                    }
+                    content => {
+                        if run.clear_wait {
+                            run.outputs.clear();
+                            run.clear_wait = false;
+                        }
+                        if let JupyterMessageContent::StreamContent(s) = content {
+                            let name = serde_json::to_value(&s.name).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "stdout".into());
+                            match run.outputs.last_mut() {
+                                Some(Out::Stream { name: n, text }) if *n == name => append_stream(text, &s.text),
+                                _ => {
+                                    let mut text = String::new();
+                                    append_stream(&mut text, &s.text);
+                                    run.outputs.push(Out::Stream { name, text });
+                                }
+                            }
+                            run.dirty = true;
+                        } else if let Some((j, display_id)) = data_output(content) {
+                            if let Some(id) = display_id {
+                                displays.insert(id, (run.key.clone(), run.outputs.len()));
+                            }
+                            run.outputs.push(Out::Data(j));
+                            run.dirty = true;
+                        }
+                    }
+                }
+            },
+            status = child.wait() => return Err(why(status.ok())),
+            _ = tick.tick() => {
+                for run in runs.values_mut().filter(|r| r.dirty) {
+                    run.dirty = false;
+                    emit(cell_event(run, "running"));
+                }
+            },
+        }
+    }
+}
+
+/// A cell is done: write its outputs into the notebook and tell the editor.
+fn finish(
+    sess: &Session,
+    vault: &Weak<Vault>,
+    run: Run,
+    finished: &mut Finished,
+    emit: &dyn Fn(Value),
+) {
+    {
+        let mut st = sess.state.lock();
+        st.queued.retain(|k| *k != run.key);
+        if st.running.as_deref() == Some(run.key.as_str()) {
+            st.running = None;
+        }
+    }
+    if matches!(run.reply, Some(ReplyStatus::Aborted)) {
+        emit(json!({ "kind": "cell", "key": run.key, "state": "aborted" }));
+        return;
+    }
+    persist(sess, vault, &run.key, &run.outputs, run.count);
+    let failed = matches!(run.reply, Some(ReplyStatus::Error))
+        || run.outputs.iter().any(|o| matches!(o, Out::Data(j) if j.get("output_type").and_then(J::as_str) == Some("error")));
+    emit(json!({
+        "kind": "cell", "key": run.key, "state": if failed { "error" } else { "done" },
+        "execution_count": run.count,
+        "ms": run.started.map(|t| t.elapsed().as_millis() as u64),
+        "outputs": run.outputs.iter().map(Out::to_value).collect::<Vec<_>>(),
+    }));
+    finished.insert(run.key, (run.outputs, run.count));
+}
+
+fn persist(sess: &Session, vault: &Weak<Vault>, key: &str, outputs: &[Out], count: Option<i64>) {
+    let Some(v) = vault.upgrade() else { return };
+    let path = sess.path.lock().clone();
+    let outs: Vec<J> = outputs.iter().map(Out::to_j).collect();
+    if let Err(e) = v.update_notebook(&path, |nb: &mut Notebook| nb.set_outputs(key, outs, count)) {
+        v.kernels.emit(
+            &path,
+            json!({ "kind": "status", "state": "idle", "kernel": sess.kernel.display_name,
+                    "message": format!("Outputs not saved: {e}") }),
+        );
+    }
+}
+
+async fn interrupt(
+    kernel: &KernelInfo,
+    control: &mut jz::ClientControlConnection,
+    pid: Option<u32>,
+) {
+    let by_message = kernel.spec.interrupt_mode.as_deref() == Some("message");
+    #[cfg(unix)]
+    if !by_message && let Some(pid) = pid {
+        // The kernel's whole process group, as Jupyter does.
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGINT);
+        }
+        return;
+    }
+    let _ = (by_message, pid);
+    let _ = control.send(InterruptRequest {}.into()).await;
+}
+
+fn kill_group(pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid {
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+    }
+    let _ = pid;
+}
+
+/// Write a file only its owner can read (the connection file holds the signing key).
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        f.write_all(text.as_bytes())
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kernels_are_found_in_jupyter_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let k = d.path().join("kernels/reports");
+        std::fs::create_dir_all(&k).unwrap();
+        std::fs::write(
+            k.join("kernel.json"),
+            r#"{"argv": ["python", "-m", "ipykernel_launcher", "-f", "{connection_file}"], "display_name": "Python 3 (reports)", "language": "python"}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(d.path().join("kernels/broken")).unwrap();
+        std::fs::write(d.path().join("kernels/broken/kernel.json"), "{").unwrap();
+        let found = list_kernels(&[d.path().to_path_buf()]);
+        let mine: Vec<&KernelInfo> = found
+            .iter()
+            .filter(|k| k.dir.starts_with(d.path()))
+            .collect();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(
+            (
+                mine[0].name.as_str(),
+                mine[0].display_name.as_str(),
+                mine[0].language.as_str()
+            ),
+            ("reports", "Python 3 (reports)", "python")
+        );
+        // A folder of kernels works as well as a data folder.
+        assert!(
+            list_kernels(&[d.path().join("kernels")])
+                .iter()
+                .any(|k| k.name == "reports")
+        );
+    }
+
+    /// Not a test: the kernel the tests below start, run as this test binary with
+    /// `OX_FAKE_KERNEL` set (see `fake_kernelspec`). Code is echoed back as printed text;
+    /// `1/0` raises an error and `fig` shows a Plotly figure.
+    #[test]
+    fn fake_kernel_process() {
+        if std::env::var_os("OX_FAKE_KERNEL").is_none() {
+            return;
+        }
+        let Some(conn) = std::env::args().find(|a| a.ends_with(".json")) else {
+            return;
+        };
+        use jupyter_protocol::{DisplayData, ErrorOutput, Media, MediaType};
+        use jz::{CannedResponse, TestKernel, TestKernelConfig};
+        let config = TestKernelConfig::new()
+            .with_response(
+                "1/0",
+                CannedResponse {
+                    outputs: vec![JupyterMessageContent::ErrorOutput(ErrorOutput {
+                        ename: "ZeroDivisionError".into(),
+                        evalue: "division by zero".into(),
+                        traceback: vec![
+                            "\u{1b}[0;31mZeroDivisionError\u{1b}[0m: division by zero".into(),
+                        ],
+                    })],
+                },
+            )
+            .with_response(
+                "fig",
+                CannedResponse {
+                    outputs: vec![JupyterMessageContent::DisplayData(DisplayData::new(
+                        Media::new(vec![
+                            MediaType::Other((
+                                "application/vnd.plotly.v1+json".into(),
+                                json!({ "data": [{ "type": "bar", "y": [1, 3] }], "layout": {} }),
+                            )),
+                            MediaType::Plain("Figure()".into()),
+                        ]),
+                    ))],
+                },
+            );
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let h = TestKernel::start_from_file(&conn, config).await.unwrap();
+            let _ = h.await;
+        });
+    }
+
+    /// A kernelspec folder whose kernel is `fake_kernel_process`.
+    fn fake_kernelspec(dir: &Path) {
+        let k = dir.join("kernels/fake");
+        std::fs::create_dir_all(&k).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let spec = json!({
+            "argv": [exe, "--exact", "kernel::tests::fake_kernel_process", "--nocapture", "{connection_file}"],
+            "display_name": "Fake kernel",
+            "language": "python",
+            "env": { "OX_FAKE_KERNEL": "1" },
+        });
+        std::fs::write(k.join("kernel.json"), spec.to_string()).unwrap();
+    }
+
+    #[test]
+    fn cells_run_in_a_kernel_and_their_outputs_are_saved() {
+        let d = tempfile::tempdir().unwrap();
+        let vault_dir = d.path().join("vault");
+        let jupyter = d.path().join("jupyter");
+        fake_kernelspec(&jupyter);
+        std::fs::create_dir_all(vault_dir.join(".ox")).unwrap();
+        std::fs::write(
+            vault_dir.join(".ox/config.toml"),
+            format!(
+                "[plugins.notebook]\nkernel_dirs = [{:?}]\n",
+                jupyter.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let mut nb = Notebook::from_markdown(
+            "# Run\n\n```python\nhi\n```\n\n```python\n1/0\n```\n\n```python\nfig\n```\n",
+            "python",
+        );
+        let keys = nb.code_keys();
+        nb.set_outputs(&keys[0], vec![line_list("stale")], Some(9));
+        std::fs::write(vault_dir.join("Run.ipynb"), nb.to_json()).unwrap();
+        let v = Vault::open(&vault_dir).unwrap();
+        let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let ev = events.clone();
+        v.subscribe(move |e| {
+            if let Event::Kernel { data, .. } = e {
+                ev.lock().push(data.clone());
+            }
+        });
+        let call = |m: &str, p: Value| crate::rpc::dispatch(&v, m, p);
+        // Without a kernel chosen, running asks for one.
+        let e = call("kernel.run", json!({ "path": "Run.ipynb", "keys": keys })).unwrap_err();
+        assert_eq!(e.code, "no_kernel");
+        let listed = call("kernel.list", json!({})).unwrap();
+        assert!(
+            listed["kernels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|k| k["name"] == "fake")
+        );
+        call(
+            "kernel.select",
+            json!({ "path": "Run.ipynb", "name": "fake" }),
+        )
+        .unwrap();
+        let r = call("kernel.run", json!({ "path": "Run.ipynb", "keys": keys })).unwrap();
+        assert_eq!(r["kernel"], "Fake kernel");
+        // Wait for the last cell's outputs in the file.
+        let read = || {
+            Notebook::parse(&std::fs::read_to_string(vault_dir.join("Run.ipynb")).unwrap()).unwrap()
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let cell = |nb: &Notebook, i: usize| {
+            nb.cells()
+                .iter()
+                .filter(|c| c.get("cell_type").and_then(J::as_str) == Some("code"))
+                .nth(i)
+                .unwrap()
+                .to_value()
+        };
+        loop {
+            let nb = read();
+            if cell(&nb, 2)["execution_count"] == 3 {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "cells did not run: {:?}",
+                events.lock()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let nb = read();
+        let (c0, c1, c2) = (cell(&nb, 0), cell(&nb, 1), cell(&nb, 2));
+        assert_eq!(c0["execution_count"], 1);
+        assert_eq!(
+            c0["outputs"],
+            json!([{ "name": "stdout", "output_type": "stream", "text": ["hi"] }]),
+            "the old output is replaced"
+        );
+        assert_eq!(c1["outputs"][0]["ename"], "ZeroDivisionError");
+        assert_eq!(
+            c2["outputs"][0]["data"]["application/vnd.plotly.v1+json"]["data"][0]["type"],
+            "bar"
+        );
+        assert_eq!(c2["outputs"][0]["data"]["text/plain"], json!(["Figure()"]));
+        assert!(Notebook::parse(&read().to_json()).is_ok());
+        // The editor heard every step.
+        let evs = events.lock().clone();
+        let states: Vec<String> = evs
+            .iter()
+            .filter(|e| e["kind"] == "cell" && e["key"] == keys[1])
+            .map(|e| e["state"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(states.first().map(String::as_str), Some("queued"));
+        assert_eq!(states.last().map(String::as_str), Some("error"));
+        assert!(
+            evs.iter()
+                .any(|e| e["kind"] == "status" && e["state"] == "idle")
+        );
+        assert_eq!(
+            call("kernel.status", json!({ "path": "Run.ipynb" })).unwrap()["state"],
+            "idle"
+        );
+        // Clearing outputs, then shutting the kernel down.
+        call("kernel.clear", json!({ "path": "Run.ipynb" })).unwrap();
+        assert!(read().cells().iter().all(|c| {
+            c.get("outputs")
+                .is_none_or(|o| o.as_arr().is_some_and(|a| a.is_empty()))
+        }));
+        assert_eq!(
+            call("kernel.shutdown", json!({ "path": "Run.ipynb" })).unwrap()["ok"],
+            true
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !events
+            .lock()
+            .iter()
+            .any(|e| e["kind"] == "status" && e["state"] == "off")
+        {
+            assert!(
+                Instant::now() < deadline,
+                "no shutdown: {:?}",
+                events.lock().last()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            call("kernel.status", json!({ "path": "Run.ipynb" })).unwrap()["state"],
+            "off"
+        );
+        assert!(
+            std::fs::read_dir(vault_dir.join(".ox/kernels"))
+                .unwrap()
+                .next()
+                .is_none(),
+            "its files are gone"
+        );
+    }
+
+    /// With a real Jupyter kernel: `OX_TEST_KERNEL_DIR` (a Jupyter data folder) and
+    /// `OX_TEST_KERNEL` (a Python kernel's name, with pandas, matplotlib and plotly).
+    /// `cargo test -p ox-core real_kernel -- --ignored`
+    #[test]
+    #[ignore]
+    fn real_kernel() {
+        let (Some(dir), Some(name)) = (
+            std::env::var_os("OX_TEST_KERNEL_DIR"),
+            std::env::var("OX_TEST_KERNEL").ok(),
+        ) else {
+            panic!("set OX_TEST_KERNEL_DIR and OX_TEST_KERNEL");
+        };
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join(".ox")).unwrap();
+        std::fs::write(
+            d.path().join(".ox/config.toml"),
+            format!(
+                "[plugins.notebook]\nkernel_dirs = [{:?}]\n",
+                dir.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let code = [
+            "import time, sys\nfor i in range(3):\n    print(f'step {i}', end='\\r', flush=True)\n    time.sleep(0.05)\nprint('done')\nprint('oops', file=sys.stderr)",
+            "import pandas as pd\ndf = pd.DataFrame({'site': ['Kraków', 'Gdańsk'], 'growth': [1.5, 2.1]})\ndf",
+            "import matplotlib\nmatplotlib.use('module://matplotlib_inline.backend_inline')\nimport matplotlib.pyplot as plt\nplt.plot([1, 2, 3])\nplt.show()",
+            "import plotly.express as px\npx.bar(df, x='site', y='growth')",
+            "from IPython.display import clear_output\nprint('first')\nclear_output()\nprint('second')",
+            "1/0",
+        ];
+        let md: String = code
+            .iter()
+            .map(|c| format!("```python\n{c}\n```\n\n"))
+            .collect();
+        let mut nb = Notebook::from_markdown(&md, "python");
+        nb.set_kernelspec(&name, "Python 3", "python");
+        std::fs::write(d.path().join("Real.ipynb"), nb.to_json()).unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let call = |m: &str, p: Value| crate::rpc::dispatch(&v, m, p);
+        let keys = nb.code_keys();
+        call("kernel.run", json!({ "path": "Real.ipynb", "keys": keys })).unwrap();
+        let read = || {
+            Notebook::parse(&std::fs::read_to_string(d.path().join("Real.ipynb")).unwrap()).unwrap()
+        };
+        let code_cells = |nb: &Notebook| {
+            nb.cells()
+                .iter()
+                .filter(|c| c.get("cell_type").and_then(J::as_str) == Some("code"))
+                .map(J::to_value)
+                .collect::<Vec<_>>()
+        };
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while code_cells(&read())[5]["outputs"]
+            .as_array()
+            .is_none_or(|a| a.is_empty())
+        {
+            assert!(
+                Instant::now() < deadline,
+                "timed out: {:#}",
+                read().to_json()
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let cells = code_cells(&read());
+        // A carriage return starts the line again, as Jupyter shows it.
+        assert_eq!(
+            cells[0]["outputs"][0]["text"],
+            json!(["done\n"]),
+            "{:#}",
+            cells[0]
+        );
+        assert_eq!(cells[0]["outputs"][1]["name"], "stderr");
+        assert!(
+            cells[1]["outputs"][0]["data"]["text/html"]
+                .to_string()
+                .contains("dataframe"),
+            "{:#}",
+            cells[1]
+        );
+        assert!(
+            cells[2]["outputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["data"]["image/png"].is_string()),
+            "{:#}",
+            cells[2]
+        );
+        assert!(
+            cells[3]["outputs"][0]["data"]["application/vnd.plotly.v1+json"]["data"].is_array(),
+            "{:#}",
+            cells[3]
+        );
+        assert_eq!(
+            cells[4]["outputs"],
+            json!([{ "name": "stdout", "output_type": "stream", "text": ["second\n"] }])
+        );
+        assert_eq!(cells[5]["outputs"][0]["ename"], "ZeroDivisionError");
+        // Interrupting a cell that sleeps.
+        let mut nb = read();
+        let mut md2 = String::new();
+        md2.push_str("```python\nimport time\ntime.sleep(30)\n```\n");
+        let n2 = Notebook::from_markdown(&md2, "python");
+        let k2 = n2.code_keys()[0].clone();
+        nb.root.set("cells", J::Arr(n2.cells().to_vec()));
+        std::fs::write(d.path().join("Real.ipynb"), nb.to_json()).unwrap();
+        call("kernel.run", json!({ "path": "Real.ipynb", "keys": [k2] })).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(
+            call("kernel.interrupt", json!({ "path": "Real.ipynb" })).unwrap()["ok"],
+            true
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while code_cells(&read())[0]["outputs"]
+            .as_array()
+            .is_none_or(|a| a.is_empty())
+        {
+            assert!(Instant::now() < deadline, "not interrupted");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(
+            code_cells(&read())[0]["outputs"][0]["ename"],
+            "KeyboardInterrupt"
+        );
+        call("kernel.shutdown", json!({ "path": "Real.ipynb" })).unwrap();
+    }
+
+    #[test]
+    fn outputs_in_nbformat() {
+        use jupyter_protocol::{DisplayData, ErrorOutput, Media, MediaType};
+        let mut text = String::new();
+        append_stream(&mut text, "a 10%\r");
+        append_stream(&mut text, "a 100%\nrows\r");
+        assert_eq!(
+            text, "a 100%\nrows\r",
+            "ended lines are settled; the last keeps its \\r"
+        );
+        let s = Out::Stream {
+            name: "stdout".into(),
+            text,
+        };
+        assert_eq!(
+            s.to_j(),
+            J::Obj(vec![
+                ("name".into(), J::Str("stdout".into())),
+                ("output_type".into(), J::Str("stream".into())),
+                ("text".into(), line_list("a 100%\nrows")),
+            ])
+        );
+        let d = DisplayData::new(Media::new(vec![
+            MediaType::Plain("<Figure>".into()),
+            MediaType::Html("<b>x</b>\n<i>y</i>".into()),
+        ]));
+        let (j, id) = data_output(&JupyterMessageContent::DisplayData(d)).unwrap();
+        assert_eq!(id, None);
+        let v = j.to_value();
+        assert_eq!(v["output_type"], "display_data");
+        assert_eq!(v["data"]["text/html"], json!(["<b>x</b>\n", "<i>y</i>"]));
+        assert_eq!(v["data"]["text/plain"], json!(["<Figure>"]));
+        let keys: Vec<String> = match &j {
+            J::Obj(m) => m.iter().map(|(k, _)| k.clone()).collect(),
+            _ => vec![],
+        };
+        assert_eq!(
+            keys,
+            ["data", "metadata", "output_type"],
+            "keys in Jupyter's order"
+        );
+        let e = ErrorOutput {
+            ename: "ZeroDivisionError".into(),
+            evalue: "division by zero".into(),
+            traceback: vec!["\u{1b}[0;31mZeroDivisionError\u{1b}[0m".into()],
+        };
+        let (j, _) = data_output(&JupyterMessageContent::ErrorOutput(e)).unwrap();
+        assert_eq!(
+            j.to_value()["traceback"][0],
+            "\u{1b}[0;31mZeroDivisionError\u{1b}[0m"
+        );
+    }
+}
