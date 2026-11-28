@@ -2,25 +2,32 @@
 
 Every command can be run from the palette (Ctrl+P), bound to keys in `.ox/keymap.toml`, mapped in the vimrc with `exmap`, or run with `:ox command:id`. The keys shown are Ox's defaults; your imported Obsidian hotkeys add to them.
 
+To read what a command does inside Ox, run **Help: explain a command** (`help:command`) and pick the command; the help window shows its keys and can run it.
+
 ## Finding and opening
 
 | ID | Command | Keys |
 | --- | --- | --- |
 | `palette:open` | Open command palette | Ctrl+P, F1 |
+| `help:command` | Help: explain a command | |
 | `switcher:open` | Quick switcher: open a note | Ctrl+O |
 | `outline:jump` | Jump to heading in this note | Ctrl+Shift+O |
 | `search:open` | Search in all notes (with the selected text) | Ctrl+Shift+F |
 | `filetree:focus` | Focus file tree | Ctrl+Shift+E |
 | `outline:focus` | Focus outline | |
 | `backlinks:focus`, `graph:focus`, `tags:focus` | Show backlinks, local graph, tags | |
-| `sidebar:toggle-left`, `sidebar:toggle-right` | Toggle the sidebars | |
-| `nav:back`, `nav:forward` | Back and forward in the tab's history | Ctrl+Alt+←, Ctrl+Alt+→ |
+| `sidebar:toggle-left`, `sidebar:toggle-right` | Show or hide a sidebar (also the buttons at the ends of the status bar) | |
+| `sidebar:show-left`, `sidebar:hide-left`, `sidebar:show-right`, `sidebar:hide-right` | Show or hide one sidebar | |
+| `sidebar:toggle-both` | Hide both sidebars, or show them again | |
+| `sidebar:reset` | Put every panel back in its first place | |
+| `nav:back`, `nav:forward` | Back and forward in the tab's history (also the ‹ › buttons and the mouse's side buttons) | Alt+←, Alt+→ (⌘[ and ⌘] on a Mac), Ctrl+Alt+←, Ctrl+Alt+→ |
 
 ## Notes and files
 
 | ID | Command | Keys |
 | --- | --- | --- |
 | `file:new` | New note (next to the current one, by default) | Ctrl+N |
+| `template:new-note` | New note from template | |
 | `file:new-folder` | New folder | |
 | `file:rename` | Rename note, updating links | F2 |
 | `file:move` | Move note to a folder, updating links | |
@@ -45,7 +52,7 @@ Every command can be run from the palette (Ctrl+P), bound to keys in `.ox/keymap
 | `fold:toggle`, `fold:all`, `fold:unfold-all` | Folding | |
 | `view:toggle-source` | Live preview ↔ Markdown source | Ctrl+E |
 | `view:toggle-reading` | Toggle reading view | |
-| `template:insert` | Insert template | |
+| `template:insert` | Insert template at the cursor | |
 | `frontmatter:insert-required` | Insert the schema's required frontmatter keys | |
 
 ## Panes and tabs
@@ -60,6 +67,8 @@ Every command can be run from the palette (Ctrl+P), bound to keys in `.ox/keymap
 | `tab:new`, `tab:close` | New tab, close tab | Ctrl+T, Ctrl+W |
 | `tab:next`, `tab:prev` | Switch tabs | Ctrl+Tab, Ctrl+Shift+Tab |
 | `tab:close-others` | Close other tabs in this pane | |
+| `tab:move-left`, `tab:move-right` | Move the tab along its tab bar (or drag it) | |
+| `tab:split-right`, `tab:split-down` | Move the tab into a new pane on the right or below (or drag it onto a pane's half) | |
 | `workspace:save`, `workspace:load`, `workspace:delete` | Named layouts | |
 
 ## Daily work
@@ -70,6 +79,17 @@ Every command can be run from the palette (Ctrl+P), bound to keys in `.ox/keymap
 | `daily:prev`, `daily:next` | Previous, next daily note | |
 | `timeline:open` | Open the Deadlines tab | |
 | `timeline:insert-block` | Insert a deadline timeline block | |
+| `calendar:show` | Show the calendar | |
+
+## Export
+
+| ID | Command |
+| --- | --- |
+| `export:note` | Export note… (choose the format and options) |
+| `export:gfm` | Export note as GitHub-Flavored Markdown |
+| `export:commonmark` | Export note as CommonMark |
+| `export:html` | Export note as HTML |
+| `export:pdf` | Export note as PDF |
 
 ## Tags, schemas and problems
 
@@ -79,10 +99,14 @@ Every command can be run from the palette (Ctrl+P), bound to keys in `.ox/keymap
 | `problems:note` | Show problems in this note |
 | `problems:vault` | Show problems in every note |
 
-## Terminal
+## Agents and terminal
 
 | ID | Command |
 | --- | --- |
+| `agent:show` | Show the agent chat |
+| `agent:new` | Start a new conversation |
+| `agent:stop` | Stop the agent's answer |
+| `agent:ask-selection` | Ask the agent about the selection |
 | `terminal:open` | Open a terminal |
 | `terminal:claude` | Start Claude Code in a terminal |
 | `terminal:focus` | Focus the terminal |
@@ -102,4 +126,4 @@ Every command can be run from the palette (Ctrl+P), bound to keys in `.ox/keymap
 | `keymap:show-conflicts` | Show hotkey conflicts | |
 | `theme:toggle`, `theme:light`, `theme:dark` | Theme | |
 
-The timeline and terminal commands exist while their plugins are on.
+Commands from plugins (calendar, templates, export, agent chat, deadline timeline and terminal) exist while their plugins are on.

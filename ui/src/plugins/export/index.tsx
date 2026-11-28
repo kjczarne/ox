@@ -1,0 +1,227 @@
+// The export plugin: the open note as GitHub-flavored Markdown, CommonMark, HTML or PDF, saved
+// to a folder outside the vault (Downloads by default). The core converts the note
+// (crates/ox-core/src/export.rs); this side typesets maths with KaTeX and draws Mermaid
+// diagrams before HTML and PDF are saved, so the files need nothing from the network.
+
+import katex from "katex";
+import { createResource, createSignal, For, onMount, Show } from "solid-js";
+import { api, RpcError } from "../../api";
+import { currentPath } from "../../actions";
+import type { PluginContext, PluginSpec } from "../../plugins";
+import { mermaidToSvg } from "../../render/mermaid";
+import { closeModal, notify, openModal } from "../../state";
+
+export type ExportFormat = "gfm" | "commonmark" | "html" | "pdf";
+
+export const FORMATS: { id: ExportFormat; name: string; desc: string }[] = [
+  { id: "gfm", name: "GitHub-Flavored Markdown", desc: "For GitHub, GitLab and most Markdown tools: tables, task lists, alerts and maths." },
+  { id: "commonmark", name: "CommonMark", desc: "Strict, portable Markdown. Callouts become quotes; tables and task lists stay as text." },
+  { id: "html", name: "HTML", desc: "One self-contained web page, with images, maths and diagrams inside it." },
+  { id: "pdf", name: "PDF", desc: "The HTML page printed by Chrome or Chromium." },
+];
+
+export interface ExportOptions {
+  frontmatter: boolean;
+  embeds: boolean;
+  queries: boolean;
+  title: boolean;
+}
+
+/** Typeset maths (as MathML, which needs no fonts) and draw Mermaid diagrams in an exported page. */
+export async function typeset(html: string): Promise<string> {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const el of doc.querySelectorAll<HTMLElement>("span.math")) {
+    const display = el.classList.contains("math-display");
+    el.innerHTML = katex.renderToString(el.textContent ?? "", { displayMode: display, throwOnError: false, strict: "ignore", output: "mathml" });
+  }
+  for (const code of doc.querySelectorAll<HTMLElement>("pre > code.language-mermaid")) {
+    const pre = code.parentElement!;
+    try {
+      const fig = doc.createElement("figure");
+      fig.className = "mermaid";
+      fig.innerHTML = await mermaidToSvg(code.textContent ?? "");
+      pre.replaceWith(fig);
+    } catch {
+      /* keep the diagram's source */
+    }
+  }
+  return `<!doctype html>\n${doc.documentElement.outerHTML}`;
+}
+
+/** Print through the system dialog (Save as PDF) when there is no browser to print with. */
+function printDialog(html: string) {
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
+  frame.srcdoc = html;
+  frame.onload = () => {
+    frame.contentWindow?.focus();
+    frame.contentWindow?.print();
+    setTimeout(() => frame.remove(), 60_000);
+  };
+  document.body.appendChild(frame);
+}
+
+export async function exportNote(path: string, format: ExportFormat, options: ExportOptions, folder: string) {
+  const r = await api.exportRender(path, format, options, folder);
+  let content = r.text;
+  if ((format === "html" || format === "pdf") && r.needs_render) content = await typeset(content);
+  try {
+    const saved = await api.exportSave(path, format, folder, content);
+    notify(`Exported ${r.title} to ${saved.path}`, "info", 9000, { label: "Open", run: () => void api.exportOpen(saved.path).catch((e) => notify(String(e.message ?? e), "warn")) });
+    return saved.path;
+  } catch (e) {
+    if (e instanceof RpcError && e.code === "no_browser") {
+      notify("No Chrome or Chromium was found to print the PDF. Choose “Save as PDF” in the print dialog.", "warn", 12000);
+      printDialog(content);
+      return null;
+    }
+    throw e;
+  }
+}
+
+function optionsOf(s: Record<string, any>): ExportOptions {
+  return { frontmatter: !!s.frontmatter, embeds: !!s.embeds, queries: !!s.queries, title: !!s.title };
+}
+
+function ExportDialog(props: { path: string; ctx: PluginContext; initial: ExportFormat }) {
+  const s = props.ctx.settings();
+  const [format, setFormat] = createSignal<ExportFormat>(props.initial);
+  const [opts, setOpts] = createSignal<ExportOptions>(optionsOf(s));
+  const [folder, setFolder] = createSignal<string>(s.folder ?? "");
+  const [busy, setBusy] = createSignal(false);
+  const [err, setErr] = createSignal("");
+  const [target] = createResource(
+    () => ({ f: format(), d: folder() }),
+    ({ f, d }) => api.exportTarget(props.path, f, d).catch((e) => ({ target: "", exists: false, browser: null, error: String(e.message ?? e) }) as any),
+  );
+  const md = () => format() === "gfm" || format() === "commonmark";
+  const go = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      await exportNote(props.path, format(), opts(), folder());
+      closeModal();
+    } catch (e) {
+      setErr(String((e as Error)?.message ?? e));
+    }
+    setBusy(false);
+  };
+  const box = (key: keyof ExportOptions, label: string, hint: string, show = true) => (
+    <Show when={show}>
+      <label class="export-option">
+        <input type="checkbox" checked={opts()[key]} onChange={(e) => setOpts((o) => ({ ...o, [key]: e.currentTarget.checked }))} />
+        <span>
+          {label}
+          <small>{hint}</small>
+        </span>
+      </label>
+    </Show>
+  );
+  let first!: HTMLInputElement;
+  onMount(() => first?.focus());
+  return (
+    <div
+      class="export-dialog"
+      role="dialog"
+      aria-label="Export note"
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") closeModal();
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !busy()) void go();
+      }}
+    >
+      <h2>Export {props.path.replace(/^.*\//, "").replace(/\.md$/i, "")}</h2>
+      <div class="export-formats" role="radiogroup" aria-label="Format">
+        <For each={FORMATS}>
+          {(f, i) => (
+            <label class="export-format" classList={{ on: format() === f.id }}>
+              <input ref={i() === 0 ? first : undefined} type="radio" name="export-format" value={f.id} checked={format() === f.id} onChange={() => setFormat(f.id)} />
+              <span>
+                <strong>{f.name}</strong>
+                <small>{f.desc}</small>
+              </span>
+            </label>
+          )}
+        </For>
+      </div>
+      <div class="export-options">
+        {box("embeds", "Copy embedded notes in", "![[Note]] on its own line becomes that note's text.")}
+        {box("queries", "Query results instead of queries", "tasks, query and timeline blocks become lists and tables as of now.")}
+        {box("frontmatter", "Keep the frontmatter", "The YAML block at the top.", md())}
+        {box("title", "Note name as the title", "A heading with the note's name at the top.", !md())}
+      </div>
+      <label class="export-folder">
+        <span>Folder</span>
+        <input value={folder()} placeholder="~/Downloads" spellcheck={false} onChange={(e) => setFolder(e.currentTarget.value)} />
+      </label>
+      <div class="export-target">
+        <Show when={target()} fallback={<span>…</span>}>
+          {(t) => (
+            <>
+              <code>{t().target || (t() as any).error}</code>
+              <Show when={t().exists}>
+                <span class="export-warn">This file exists and will be replaced.</span>
+              </Show>
+              <Show when={format() === "pdf" && !t().browser}>
+                <span class="export-warn">No Chrome or Chromium found: the print dialog opens instead.</span>
+              </Show>
+            </>
+          )}
+        </Show>
+      </div>
+      <Show when={err()}>
+        <pre class="settings-output error">{err()}</pre>
+      </Show>
+      <div class="dialog-buttons">
+        <button type="button" class="btn" onClick={() => closeModal()}>
+          Cancel
+        </button>
+        <button type="button" class="btn primary" disabled={busy()} onClick={() => void go()}>
+          {busy() ? "Exporting…" : "Export"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export const exportPlugin: PluginSpec = {
+  id: "export",
+  name: "Export",
+  description: "Export the open note as GitHub-flavored Markdown, CommonMark, HTML or PDF.",
+  defaultEnabled: true,
+  settings: [
+    { key: "folder", type: "text", name: "Export folder", desc: "Where exported files go. Empty: your Downloads folder.", default: "", placeholder: "~/Downloads" },
+    {
+      key: "format",
+      type: "select",
+      name: "Format chosen first",
+      default: "pdf",
+      options: FORMATS.map((f) => ({ value: f.id, label: f.name })),
+    },
+    { key: "embeds", type: "toggle", name: "Copy embedded notes in", desc: "![[Note]] on its own line becomes that note's text (three levels deep at most).", default: true },
+    { key: "queries", type: "toggle", name: "Query results instead of queries", desc: "tasks, query and timeline blocks become lists and tables of their results.", default: true },
+    { key: "frontmatter", type: "toggle", name: "Keep the frontmatter", desc: "In Markdown exports.", default: false },
+    { key: "title", type: "toggle", name: "Note name as the title", desc: "In HTML and PDF exports.", default: true },
+  ],
+  activate(ctx) {
+    const open = (initial?: ExportFormat) => {
+      const path = currentPath();
+      if (!path || !/\.md$/i.test(path)) return notify("Open a Markdown note to export", "warn");
+      openModal(() => <ExportDialog path={path} ctx={ctx} initial={initial ?? (ctx.settings().format as ExportFormat)} />);
+    };
+    const quick = (format: ExportFormat) => async () => {
+      const path = currentPath();
+      if (!path || !/\.md$/i.test(path)) return notify("Open a Markdown note to export", "warn");
+      const s = ctx.settings();
+      notify(`Exporting ${format === "pdf" ? "PDF" : format === "html" ? "HTML" : "Markdown"}…`);
+      await exportNote(path, format, optionsOf(s), s.folder ?? "");
+    };
+    ctx.registerCommand(
+      { id: "export:note", title: "Export note…", run: () => open() },
+      { id: "export:gfm", title: "Export note as GitHub-Flavored Markdown", run: quick("gfm") },
+      { id: "export:commonmark", title: "Export note as CommonMark", run: quick("commonmark") },
+      { id: "export:html", title: "Export note as HTML", run: quick("html") },
+      { id: "export:pdf", title: "Export note as PDF", run: quick("pdf") },
+    );
+  },
+};

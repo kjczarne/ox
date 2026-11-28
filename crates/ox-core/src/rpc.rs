@@ -115,6 +115,40 @@ struct DailyP {
 }
 
 #[derive(Deserialize)]
+struct ExportP {
+    path: String,
+    format: String,
+    #[serde(default)]
+    options: crate::export::Options,
+    #[serde(default)]
+    folder: String,
+}
+
+#[derive(Deserialize)]
+struct ExportSaveP {
+    /// The note exported (names the file).
+    path: String,
+    format: String,
+    #[serde(default)]
+    folder: String,
+    content: String,
+}
+
+fn export_format(s: &str) -> Result<crate::export::Format, RpcError> {
+    crate::export::Format::parse(s).ok_or_else(|| {
+        invalid(format!(
+            "unknown export format {s:?} (gfm, commonmark, html or pdf)"
+        ))
+    })
+}
+
+#[derive(Deserialize)]
+struct DailyRangeP {
+    from: String,
+    to: String,
+}
+
+#[derive(Deserialize)]
 struct AdjacentP {
     path: Option<String>,
     dir: i32,
@@ -126,6 +160,16 @@ struct TemplateP {
     #[serde(default)]
     title: String,
     date: Option<String>,
+    /// The note the template is for.
+    #[serde(default)]
+    path: String,
+    /// Leave `{{cursor}}`, `{{prompt:…}}`, `{{selection}}` and `{{clipboard}}` for the editor.
+    #[serde(default = "yes")]
+    interactive: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -797,6 +841,121 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let date = parse_day(&d.date)? + chrono::Duration::days(d.offset);
             Ok(json!({ "path": daily::path_for(&v.config().daily, date) }))
         }
+        "markdown.html" => {
+            // Markdown to HTML; raw HTML in it is shown as text.
+            #[derive(Deserialize)]
+            struct MdP {
+                text: String,
+            }
+            let m: MdP = params(p)?;
+            Ok(json!({ "html": crate::export::markdown_to_safe_html(&m.text) }))
+        }
+        "agent.models" => {
+            #[derive(Deserialize)]
+            struct ModelsP {
+                #[serde(default)]
+                url: String,
+            }
+            let m: ModelsP = params(p)?;
+            let models = crate::agent::models(&m.url).map_err(|e| RpcError {
+                code: "unreachable".into(),
+                message: e,
+                data: None,
+            })?;
+            Ok(json!({ "models": models }))
+        }
+        "agent.chat" => {
+            // Starts a turn; progress comes as `agent` events with this run ID.
+            let req: crate::agent::ChatRequest = params(p)?;
+            Ok(json!({ "run": crate::agent::start(v.arc(), req) }))
+        }
+        "agent.cancel" => {
+            #[derive(Deserialize)]
+            struct CancelP {
+                run: u64,
+            }
+            let c: CancelP = params(p)?;
+            Ok(json!({ "cancelled": crate::agent::cancel(c.run) }))
+        }
+        "export.render" => {
+            // The note as Markdown, or as an HTML document (for HTML and PDF).
+            let e: ExportP = params(p)?;
+            let format = export_format(&e.format)?;
+            let r = crate::export::render(v, &e.path, format, &e.options)?;
+            let target = crate::export::target(&e.folder, &e.path, format)?;
+            Ok(json!({
+                "title": r.title,
+                "text": r.text,
+                "needs_render": r.needs_render,
+                "target": target.to_string_lossy(),
+                "exists": target.exists(),
+            }))
+        }
+        "export.target" => {
+            let e: ExportP = params(p)?;
+            let format = export_format(&e.format)?;
+            let target = crate::export::target(&e.folder, &e.path, format)?;
+            Ok(json!({
+                "target": target.to_string_lossy(),
+                "exists": target.exists(),
+                "browser": crate::export::find_browser().map(|b| b.to_string_lossy().into_owned()),
+            }))
+        }
+        "export.save" => {
+            // Write what export.render produced (after the editor typeset maths); PDF prints it.
+            let e: ExportSaveP = params(p)?;
+            let format = export_format(&e.format)?;
+            let target = crate::export::target(&e.folder, &e.path, format)?;
+            crate::export::save(&target, format, &e.content).map_err(|m| RpcError {
+                code: if format == crate::export::Format::Pdf
+                    && crate::export::find_browser().is_none()
+                {
+                    "no_browser".into()
+                } else {
+                    "export_failed".into()
+                },
+                message: m,
+                data: None,
+            })?;
+            Ok(json!({ "path": target.to_string_lossy() }))
+        }
+        "export.open" => {
+            // Open an exported file (or its folder) with the system's default app.
+            #[derive(Deserialize)]
+            struct OpenP {
+                path: String,
+                #[serde(default)]
+                folder: bool,
+            }
+            let o: OpenP = params(p)?;
+            let path = std::path::PathBuf::from(&o.path);
+            let what = if o.folder {
+                path.parent().map(|d| d.to_path_buf()).unwrap_or(path)
+            } else {
+                path
+            };
+            if !what.is_absolute() || !what.exists() {
+                return Err(invalid(format!("{} does not exist", what.display())));
+            }
+            open::that_detached(&what).map_err(|e| invalid(e.to_string()))?;
+            Ok(json!({}))
+        }
+        "daily.list" => {
+            // Daily notes between two dates (inclusive), for the calendar.
+            let r: DailyRangeP = params(p)?;
+            let from = parse_day(&Some(r.from))?;
+            let to = parse_day(&Some(r.to))?;
+            let cfg = v.config();
+            let idx = v.index();
+            let notes: Vec<Value> = daily::all(&idx, &cfg.daily)
+                .range(from..=to)
+                .map(|(d, path)| {
+                    let size = idx.files.get(path).map(|e| e.size).unwrap_or(0);
+                    json!({ "date": d.format("%Y-%m-%d").to_string(), "path": path, "size": size })
+                })
+                .collect();
+            Ok(json!({ "notes": notes, "today": Vault::today().format("%Y-%m-%d").to_string() }))
+        }
         "daily.adjacent" => {
             let a: AdjacentP = params(p)?;
             let cfg = v.config();
@@ -814,7 +973,9 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             } else {
                 t.title
             };
-            Ok(json!({ "text": v.render_template(&t.template, &title, date)? }))
+            Ok(
+                json!({ "text": v.render_template(&t.template, &title, date, &t.path, t.interactive)? }),
+            )
         }
         "keymap.import_obsidian" => {
             let ImportP { force } = params(p)?;

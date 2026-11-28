@@ -20,6 +20,14 @@ export interface Config {
     readable_line_length: number;
   };
   files: { new_file_location: string; new_file_folder: string };
+  appearance: {
+    interface_font: string;
+    text_font: string;
+    mono_font: string;
+    text_size: number;
+    light: Record<"background" | "sidebar" | "text" | "accent" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6", string>;
+    dark: Record<"background" | "sidebar" | "text" | "accent" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6", string>;
+  };
   tasks: {
     format: string;
     set_done_date: boolean;
@@ -86,7 +94,7 @@ export interface NoteMeta {
 }
 
 export interface OxEvent {
-  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection" | "ui_request" | "term" | "term_exit";
+  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection" | "ui_request" | "term" | "term_exit" | "agent";
   path?: string;
   change?: "created" | "modified" | "removed";
   hash?: string | null;
@@ -98,9 +106,11 @@ export interface OxEvent {
   id?: number;
   method?: string;
   params?: any;
-  /** term: output, base64 */
-  data?: string;
+  /** term: output, base64; agent: what happened (`kind` and its fields) */
+  data?: any;
   code?: number | null;
+  /** agent: the chat turn */
+  run?: number;
 }
 
 export interface Diagnostic {

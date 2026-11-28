@@ -104,6 +104,12 @@ pub enum Event {
         id: u64,
         code: Option<u32>,
     },
+    /// Progress of an agent chat turn: `data.kind` is delta, thinking, tool_call,
+    /// tool_result, notice, done or error.
+    Agent {
+        run: u64,
+        data: Value,
+    },
 }
 
 #[derive(Serialize, Debug)]
@@ -158,6 +164,8 @@ pub struct Vault {
     mcp_url: RwLock<Option<String>>,
     /// Editor windows connected (they answer `ui_request`).
     ui_windows: std::sync::atomic::AtomicIsize,
+    /// This vault, for work that outlives a call (the agent's threads).
+    me: std::sync::Weak<Vault>,
 }
 
 #[derive(Default)]
@@ -295,7 +303,8 @@ impl Vault {
             index.insert(e);
         }
         let schemas_cfg = config.schemas.clone();
-        let vault = Arc::new(Vault {
+        let vault = Arc::new_cyclic(|me| Vault {
+            me: me.clone(),
             index: RwLock::new(index),
             config: RwLock::new(config),
             config_warnings: RwLock::new(warnings),
@@ -326,6 +335,11 @@ impl Vault {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// This vault as a shared handle.
+    pub fn arc(&self) -> Arc<Vault> {
+        self.me.upgrade().expect("the vault is alive while in use")
     }
 
     pub fn name(&self) -> String {
@@ -1248,12 +1262,15 @@ impl Vault {
         Local::now().date_naive()
     }
 
-    /// Render a template file for a note titled `title` dated `date`.
+    /// Render a template file for a note titled `title` dated `date` at `path` (may be "").
+    /// `interactive` leaves `{{cursor}}`, `{{prompt:…}}` and the like for the editor.
     pub fn render_template(
         &self,
         template_path: &str,
         title: &str,
         date: NaiveDate,
+        path: &str,
+        interactive: bool,
     ) -> Result<String> {
         let text = self.read(template_path)?.content;
         let cfg = self.config();
@@ -1263,6 +1280,8 @@ impl Vault {
             now: Local::now().naive_local(),
             date_format: &cfg.templates.date_format,
             time_format: &cfg.templates.time_format,
+            path,
+            interactive,
         };
         Ok(template::render(&text, &ctx))
     }
@@ -1301,7 +1320,7 @@ impl Vault {
         let content = if cfg.daily.template.is_empty() {
             String::new()
         } else {
-            match self.render_template(&cfg.daily.template, link_name(&path), date) {
+            match self.render_template(&cfg.daily.template, link_name(&path), date, &path, false) {
                 Ok(t) => t,
                 Err(Error::NotFound(_)) => String::new(),
                 Err(e) => return Err(e),

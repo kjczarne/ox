@@ -17,20 +17,22 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Code-block renderers | `tasks`, `query`, `timeline`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
 | HTML | HTML blocks in Markdown and `.html` notes render in sandboxed iframes, mounted only near the viewport, with heights cached by content hash; scripts only after opt-in. `![[report.html]]` embeds one | OX-8, OX-9, OX-10 |
 | Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf` | OX-4, OX-21 |
-| Navigation | Split panes, tabs, pinned panes, focus by direction, back/forward history, quick switcher, command palette, outline, file tree | OX-12, OX-14 to OX-17, OX-21 |
+| Navigation | Split panes, tabs you drag to reorder or onto half of a pane to split it, pinned panes, focus by direction, back and forward (buttons in each tab bar, Alt+arrows, mouse buttons), quick switcher, command palette with help for every command, outline, file tree | OX-12, OX-14 to OX-17, OX-21 |
+| Sidebars | Panels as tabs in sidebars of one or two sections; drag panels between sections and sidebars; hide either sidebar with buttons or commands; the arrangement is saved with the workspace | OX-12 |
 | Workspaces | Save, load and delete named layouts; the default layout pins today's daily note on the left | OX-13 |
 | Hotkeys | Every action is a command with a stable ID; `.ox/keymap.toml`; Obsidian's `hotkeys.json` is imported automatically; conflicts are reported | OX-16 |
 | Backlinks, graph, tags | Linked and unlinked mentions; a local graph to depth 3, filtered by tag or folder; a nested tag tree with counts | OX-18, OX-19, OX-31 |
-| Daily notes, templates | Today, previous and next (including notes filed in subfolders); `{{title}}`, `{{date}}`, `{{time}}` with formats and date arithmetic | OX-22, OX-23 |
+| Daily notes, templates | Today, previous and next (including notes filed in subfolders); a month calendar in the sidebar; a Templates plugin: insert, new note from a template, folder templates, `{{title}}`, `{{date}}` and `{{time}}` with formats and date arithmetic, `{{prompt:…}}`, `{{cursor}}`, `{{selection}}` and more | OX-22, OX-23 |
 | Tasks | Every task is indexed in the Tasks emoji format or the Dataview format your vault uses; `tasks` blocks accept the Tasks query language; complete, reschedule and edit from results; recurring tasks get their next occurrence | OX-24 to OX-27 |
 | Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML | OX-24, OX-28 |
 | Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo | OX-29 |
-| Settings, plugins | A Settings dialog (`Mod+,`) for editor options and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
+| Settings, plugins | A Settings dialog (`Mod+,`) for editor options, appearance (fonts, text size, and each theme's colours down to the heading levels) and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
+| Export | A note as GitHub-Flavored Markdown, CommonMark, self-contained HTML (typeset maths, drawn diagrams, embedded images) or PDF (printed by headless Chrome), from the app or `ox export`; Obsidian syntax and query blocks become plain Markdown | OX-11 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
 | Tags and schemas | A tag registry (`.ox/tags.yaml`) for completion and warnings; frontmatter schemas (JSON Schema 2020-12 in YAML) chosen by `kind:` or folder and tag rules; inline diagnostics, key and value completion, hover docs, inserting required keys; a list of every problem in the vault | OX-32 to OX-34, most of OX-35 |
-| Agents | An MCP server with the 12 tools of OX-36, reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes | OX-36 to OX-38 |
+| Agents | An MCP server with the 12 tools of OX-36, reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes; an agent chat panel on local models in Ollama, using the same tools and asking before it changes a note | OX-36 to OX-38, part of OX-40 |
 | External edits | Clean notes reload; a change on disk to a note with unsaved edits is merged when it touches other lines, and otherwise opens a side-by-side compare | OX-39 |
-| Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), "Save as HTML" (OX-11), the chat pane (OX-40); Hydrox (M5) | |
+| Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); Hydrox (M5) | |
 
 Open decisions from the design doc:
 
@@ -171,7 +173,7 @@ Tasks that wait for an unfinished task (`dependsOn`) are dimmed with ⛔, and an
 
 ## Settings and plugins
 
-`settings:open` (`Mod+,`) opens Settings: editor options, plugins, and the configuration files. Each change is written to `.ox/config.toml` at once, keeping the file's comments, so the file can still be edited by hand. Values that would not load (a word where a number belongs) are refused.
+`settings:open` (`Mod+,`) opens Settings: editor options, appearance, plugins, agents, and the configuration files. Each change is written to `.ox/config.toml` at once, keeping the file's comments, so the file can still be edited by hand. Values that would not load (a word where a number belongs) are refused.
 
 Under **Plugins**, each plugin has a switch and, when on, an Options page. A plugin's switch and settings are a table in `.ox/config.toml`:
 
@@ -188,7 +190,7 @@ dim_blocked = true
 default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
-A switched-off plugin's blocks show as code, its commands leave the palette, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands and views that are not files) is what outside plugins will use.
+Built-in plugins: Agent chat, Calendar, Deadline timeline, Export, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels and views that are not files) is what outside plugins will use.
 
 ## Tags and schemas
 
@@ -303,6 +305,7 @@ nmap <leader>t :today<CR>
 | ID | Command | Default |
 | --- | --- | --- |
 | `palette:open` | Open command palette | `Mod+P`, `F1` |
+| `help:command` | Explain a command picked in the palette | |
 | `switcher:open` | Quick switcher | `Mod+O` |
 | `search:open` | Search in all notes (with the selected text) | `Mod+Shift+F` |
 | `outline:jump` | Jump to heading in this note | `Mod+Shift+O` |
@@ -319,15 +322,20 @@ nmap <leader>t :today<CR>
 | `pane:focus-left` / `-right` / `-up` / `-down` / `-next` | Move focus between panes | |
 | `pane:close` / `pane:close-others` / `pane:toggle-pin` | Panes | |
 | `tab:new` / `tab:close` / `tab:close-others` | Tabs | `Mod+T`, `Mod+W` |
+| `tab:move-left` / `tab:move-right` / `tab:split-right` / `tab:split-down` | Move a tab along its bar or into a new pane (also by dragging the tab) | |
 | `tab:next` / `tab:prev` | Cycle tabs | `Ctrl+Tab`, `Ctrl+Shift+Tab` |
-| `nav:back` / `nav:forward` | History of the current tab | `Mod+Alt+←`, `Mod+Alt+→` |
+| `nav:back` / `nav:forward` | History of the current tab (also ‹ › in each tab bar and the mouse's side buttons) | `Alt+←`, `Alt+→` (`⌘[`, `⌘]` on macOS), `Mod+Alt+←`, `Mod+Alt+→` |
 | `editor:follow-link` / `-tab` / `-split` | Follow the link under the cursor | `Alt+Enter`, `Mod+Alt+Enter` |
 | `editor:insert-wikilink` / `editor:go-to-line` | Editing | |
 | `fold:toggle` / `fold:all` / `fold:unfold-all` | Folding | |
 | `daily:today` / `daily:prev` / `daily:next` | Daily notes | |
-| `template:insert` | Insert a template at the cursor | |
+| `template:insert` / `template:new-note` | Insert a template at the cursor; new note from a template (templates plugin) | |
+| `calendar:show` | The calendar panel (calendar plugin) | |
+| `export:note` / `export:gfm` / `export:commonmark` / `export:html` / `export:pdf` | Export the note (export plugin) | |
+| `agent:show` / `agent:new` / `agent:stop` / `agent:ask-selection` | Agent chat (agent plugin) | |
 | `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
-| `sidebar:toggle-left` / `sidebar:toggle-right` | Sidebars | |
+| `sidebar:toggle-left` / `sidebar:toggle-right` / `sidebar:toggle-both` | Hide or show sidebars (also the buttons at the ends of the status bar) | |
+| `sidebar:show-left` / `-hide-left` / `-show-right` / `-hide-right` / `sidebar:reset` | Sidebars | |
 | `theme:toggle` / `theme:light` / `theme:dark` | Theme | |
 | `settings:open` / `settings:plugins` | Settings | `Mod+,` |
 | `timeline:open` / `timeline:insert-block` | Deadlines tab; insert a `timeline` block (deadline timeline plugin) | |
@@ -350,6 +358,7 @@ ox find QUERY [-v VAULT]       search like the quick switcher, with timing
 ox init [VAULT] [--force]      write .ox/config.toml and .ox/keymap.toml
 ox rpc METHOD [JSON] [-v VAULT]  call one core method, e.g. ox rpc tasks.query '{"query":"not done"}'
 ox validate [NOTE] [-v VAULT]  frontmatter, schema and tag problems (exit 1 if any)
+ox export NOTE [-f gfm|commonmark|html|pdf] [-o FILE|-] [-v VAULT]   export a note
 ox mcp [-v VAULT]              the MCP server on stdin/stdout (what Claude Code runs)
 ox mcp install [-v VAULT] [--scope local|user|project] [--dry-run]   register it with Claude Code
 ox mcp status [-v VAULT]       whether an Ox is running for the vault
@@ -361,7 +370,8 @@ ox mcp status [-v VAULT]       whether an Ox is running for the vault
 crates/ox-core   vault and save path, parsers (Markdown, HTML, YAML, tasks), in-memory index,
                  link resolution and rename rewriting, tasks and the Tasks query language,
                  the deadline timeline, the query language, full-text search (SQLite FTS5), link graph, daily notes,
-                 tag registry, schemas and note checks, the MCP server, terminal sessions,
+                 tag registry, schemas and note checks, the MCP server, terminal sessions, export,
+                 the Ollama agent loop,
                  templates, hotkey import, file watcher, and the RPC dispatcher every client uses
 crates/ox-cli    the `ox` binary: CLI commands and `ox serve` (WebSocket JSON-RPC + UI)
 ui/              TypeScript + SolidJS + CodeMirror 6 + Vim; live preview, renderers, panes,
@@ -379,13 +389,16 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (76 tests): parser, links, rename, tasks and task edits, task
+cargo test             # core (88 tests): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
-                       # MCP tools and transports, instance discovery, terminal sessions
-cd ui && npm test      # UI (23 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
-                       # inline rendering, tables, date input, timeline dates and labels, merging
-cd ui && npm run e2e   # 56 end-to-end tests in headless Chrome against a throwaway vault
+                       # MCP tools and transports, instance discovery, terminal sessions,
+                       # export, the Ollama agent (against a pretend Ollama)
+cd ui && npm test      # UI (34 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # inline rendering, tables, date input, timeline dates and labels, merging,
+                       # sidebar panels, moving tabs and drop zones, the calendar, templates,
+                       # appearance, help coverage
+cd ui && npm run e2e   # 68 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

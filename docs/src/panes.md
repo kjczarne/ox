@@ -15,11 +15,45 @@ Split the active pane with `pane:split-right` (Ctrl+\\) or `pane:split-down` (Ct
 
 Middle-click a tab to close it.
 
+### Moving tabs
+
+Drag a tab to move it:
+
+- **Along its tab bar** to change the order. A line shows where it will go.
+- **Onto another pane's tab bar** to move it into that pane at that spot.
+- **Onto a pane:** the part of the pane the tab would take is highlighted. Near an edge (the outer quarter on each side), that half of the pane: dropping there splits the pane in two, with the tab in the new half. In the middle, the whole pane: the tab joins that pane's tabs.
+
+A tab keeps its note, history and unsaved edits when it moves, and a pane left without tabs closes. Files dragged from the file tree can be dropped on a pane the same way, to open them there or in a new half.
+
+From the keyboard, `tab:move-left` and `tab:move-right` change the order, and `tab:split-right` and `tab:split-down` move the active tab into a new pane beside or below. Unlike `pane:split-right`, which shows the note twice, these move it.
+
+## Back and forward
+
+Each tab remembers the notes it has shown. Go back and forward with:
+
+- the ‹ and › buttons at the left of the pane's tab bar,
+- Alt+← and Alt+→ (⌘[ and ⌘] on a Mac), or Ctrl+Alt+← and Ctrl+Alt+→ where your desktop does not take them for switching workspaces,
+- the back and forward buttons on a mouse that has them.
+
+The commands are `nav:back` and `nav:forward`. Obsidian's "Navigate back" and "Navigate forward" hotkeys map to them.
+
 ## Pinned panes
 
 Pin a pane with the pin icon in its tab bar or `pane:toggle-pin`. Notes you open from a pinned pane (by link, switcher or file tree) go to another pane, splitting one off if there is none, so the pinned note stays put.
 
 The default layout pins today's daily note on the left. `daily:prev` and `daily:next` in a pinned daily-note pane move that pane to the other day, and when you start Ox on a new day, a pinned daily note moves forward to today.
+
+## Sidebars
+
+Each sidebar holds panels as tabs: Files, Search and the Calendar on the left; Outline, Backlinks, Graph, Tags and the Agent chat on the right. A sidebar can be split into a top and a bottom section, each with its own tabs, so two panels show at once. The calendar starts in a section below the file tree.
+
+- **Move a panel:** drag its tab along the tab row to reorder it, onto another section or the other sidebar to move it there. While you drag, each section shows where the panel would go.
+- **Open a section below:** drag a panel's tab to **Open below** at the foot of a sidebar with one section. For example, drag Graph there to keep the outline on top and the local graph underneath.
+- **Resize:** drag the line between the two sections, or a sidebar's edge.
+- **Close a section:** move its last panel elsewhere.
+- **Hide a sidebar:** its ▣ button at the right end of the top tab row, the ▣ buttons at the ends of the status bar, or `sidebar:toggle-left` and `sidebar:toggle-right`. `sidebar:toggle-both` hides both for more room.
+
+The arrangement is saved with the workspace. `sidebar:reset` puts every panel back in its first place.
 
 ## Workspaces
 

@@ -99,6 +99,11 @@ async function answer(method: string, params: any): Promise<unknown> {
       await openPath(path, { leafId: leaf?.id, mode, target: typeof params?.line === "number" ? { line: params.line } : undefined, focus: false });
       return { opened: path };
     }
+    case "agent.approve": {
+      // The chat agent wants to change a note: the user decides.
+      const { approveAgentChange } = await import("./plugins/agent/approve");
+      return { approved: await approveAgentChange(params?.tool ?? "", params?.args ?? {}) };
+    }
     default:
       throw new Error(`unknown request ${method}`);
   }

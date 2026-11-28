@@ -3,20 +3,32 @@ import { api, onEvent } from "./api";
 import { advancePinnedDaily, applyConfigPayload, defaultLayout, focusActive, handleEvent, registerCommands, restoreWorkspace } from "./actions";
 import { flushAll } from "./docs";
 import { installKeymap } from "./keymap";
+import { installDragCleanup } from "./dnd";
 import { registerPlugin } from "./plugins";
+import { calendarPlugin } from "./plugins/calendar";
+import { agentPlugin } from "./plugins/agent";
+import { exportPlugin } from "./plugins/export";
+import { templatesPlugin } from "./plugins/templates";
 import { terminalPlugin } from "./plugins/terminal";
 import { timelinePlugin } from "./plugins/timeline";
 import { setFiles, setFolders, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
+import { registerBuiltinPanels } from "./components/Sidebar";
 import "katex/dist/katex.min.css";
 import "./styles.css";
 
 async function boot() {
   setTheme(theme());
   registerCommands();
+  registerBuiltinPanels();
   registerPlugin(timelinePlugin);
   registerPlugin(terminalPlugin);
+  registerPlugin(calendarPlugin);
+  registerPlugin(templatesPlugin);
+  registerPlugin(exportPlugin);
+  registerPlugin(agentPlugin);
   installKeymap();
+  installDragCleanup();
   onEvent((e) => void handleEvent(e));
 
   const info = await api.info();

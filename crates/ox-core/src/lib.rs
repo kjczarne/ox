@@ -1,9 +1,11 @@
 //! Ox core: vault access, parsing, the index, link maintenance and the RPC surface shared by
 //! the desktop app, `ox serve` and (later) the MCP server.
 
+pub mod agent;
 pub mod config;
 pub mod daily;
 pub mod dates;
+pub mod export;
 pub mod graph;
 pub mod hotkeys;
 pub mod index;

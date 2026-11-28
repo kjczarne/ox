@@ -13,6 +13,7 @@
 - [Editing and Vim](editing.md)
 - [Links, embeds and renames](links.md)
 - [Views and HTML](views.md)
+- [Exporting notes](export.md)
 
 # Finding things
 
@@ -36,6 +37,7 @@
 
 # Agents
 
+- [Agent chat](agent-chat.md)
 - [Claude Code and MCP](mcp.md)
 - [Terminal](terminal.md)
 - [Changes from outside Ox](external-edits.md)

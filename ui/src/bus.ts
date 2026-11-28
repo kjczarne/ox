@@ -46,3 +46,28 @@ export function emitFileEvent(e: OxEvent) {
   if (e.moves) for (const [a, b] of e.moves) for (const p of [a, b]) for (const f of [...(fileSubs.get(p) ?? [])]) f();
   emitIndexChange();
 }
+
+// Agent chat turns, by run. Events that come before anyone listens (the turn starts before the
+// call that started it returns) wait briefly.
+const agentSubs = new Map<number, (data: any) => void>();
+const agentEarly = new Map<number, any[]>();
+
+export function onAgentEvent(run: number, f: (data: any) => void): () => void {
+  agentSubs.set(run, f);
+  const early = agentEarly.get(run);
+  agentEarly.delete(run);
+  for (const d of early ?? []) f(d);
+  return () => {
+    if (agentSubs.get(run) === f) agentSubs.delete(run);
+  };
+}
+
+export function emitAgentEvent(e: OxEvent) {
+  if (e.run == null) return;
+  const f = agentSubs.get(e.run);
+  if (f) return f(e.data);
+  const list = agentEarly.get(e.run) ?? [];
+  if (!list.length) setTimeout(() => agentEarly.delete(e.run!), 10_000);
+  list.push(e.data);
+  agentEarly.set(e.run, list);
+}

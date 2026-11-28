@@ -9,6 +9,7 @@ import { register, unregister, type Command } from "./commands";
 import { refreshBlocks } from "./editor/livepreview";
 import { allEditors } from "./editor/tabeditor";
 import { registerRenderer, unregisterRenderer, type Renderer } from "./render/renderers";
+import { registerPanel, unregisterPanel, type PanelSpec } from "./sidebars";
 import { config } from "./state";
 
 export type SettingSpec = { key: string; name: string; desc?: string } & (
@@ -45,6 +46,8 @@ export interface PluginContext {
   registerRenderer(lang: string, r: Renderer): void;
   registerCommand(...cmds: Command[]): void;
   registerView(view: ViewSpec): void;
+  /** A sidebar panel (a tab in a sidebar section); `home` is where it first appears. */
+  registerPanel(panel: PanelSpec): void;
   /** Run when the plugin is switched off. */
   onDisable(fn: () => void): void;
 }
@@ -132,6 +135,10 @@ function activate(spec: PluginSpec) {
     registerView: (view) => {
       views.set(view.id, { view, plugin: spec.id });
       a.disposers.push(() => views.delete(view.id));
+    },
+    registerPanel: (panel) => {
+      registerPanel(panel);
+      a.disposers.push(() => unregisterPanel(panel.id));
     },
     onDisable: (fn) => a.disposers.push(fn),
   };

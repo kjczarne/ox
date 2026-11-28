@@ -3,12 +3,18 @@ import { api } from "../api";
 import { acquireDoc, getDoc, releaseDoc, type Doc } from "../docs";
 import { editorFor } from "../editor/tabeditor";
 import { bindingsFor, displayBinding } from "../keymap";
-import { activeLeaf, activeLeafId, closeTab, leafOfTab, markActive, selectTab, setTab, togglePin, type Leaf, type Tab } from "../layout";
+import { activeLeaf, activeLeafId, closeTab, findLeaf, leafOfTab, markActive, moveTab, moveTabToSplit, selectTab, setTab, togglePin, type Leaf, type Tab } from "../layout";
+import { draggingPath, draggingTab, endPaneDrag, setDraggingTab, zoneAt, type DropZone } from "../dnd";
 import { editorTick } from "../state";
-import { basename, editorMode, focusActive, handleOpenError, runCommand, saveSettings, stem, tabView } from "../actions";
+import { basename, editorMode, focusActive, handleOpenError, openPath, runCommand, saveSettings, stem, tabView } from "../actions";
 import { isViewPath, viewFor, viewOwner, viewTitle, type ViewSpec } from "../plugins";
 import { openMergeDialog } from "./MergeDialog";
 import { destroyEditor } from "../editor/tabeditor";
+
+function navKey(id: string): string {
+  const b = bindingsFor(id)[0];
+  return b ? ` (${displayBinding(b)})` : "";
+}
 
 function tabTitle(path: string | null, view?: Record<string, unknown>) {
   if (!path) return "New tab";
@@ -21,6 +27,9 @@ function docOf(path: string | null): Doc | undefined {
   return path ? getDoc(path) : undefined;
 }
 
+/** Where a dragged tab would land in a tab bar: before tab `at` of pane `leafId`. */
+const [tabDrop, setTabDrop] = createSignal<{ leafId: string; at: number } | null>(null);
+
 function TabButton(props: { leaf: Leaf; tab: Tab; index: number }) {
   const active = () => props.leaf.active === props.index;
   const doc = () => docOf(props.tab.path);
@@ -32,8 +41,25 @@ function TabButton(props: { leaf: Leaf; tab: Tab; index: number }) {
   return (
     <div
       class="tab"
-      classList={{ active: active(), dirty: !!doc()?.dirty(), conflict: !!doc()?.conflict(), deleted: !!doc()?.deleted() }}
+      classList={{
+        active: active(),
+        dirty: !!doc()?.dirty(),
+        conflict: !!doc()?.conflict(),
+        deleted: !!doc()?.deleted(),
+        "drop-before": tabDrop()?.leafId === props.leaf.id && tabDrop()?.at === props.index,
+        dragging: draggingTab()?.tabId === props.tab.id,
+      }}
       title={props.tab.path ?? ""}
+      draggable={true}
+      onDragStart={(e) => {
+        e.dataTransfer?.setData("text/x-ox-tab", props.tab.id);
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+        setDraggingTab({ tabId: props.tab.id, leafId: props.leaf.id });
+      }}
+      onDragEnd={() => {
+        setTabDrop(null);
+        endPaneDrag();
+      }}
       onMouseDown={(e) => {
         if (e.button === 1) {
           e.preventDefault();
@@ -290,14 +316,137 @@ function TabBody(props: { tab: Tab }) {
   );
 }
 
+const HINT: Record<DropZone, Record<string, string>> = {
+  left: { left: "0", top: "0", width: "50%", height: "100%" },
+  right: { left: "50%", top: "0", width: "50%", height: "100%" },
+  top: { left: "0", top: "0", width: "100%", height: "50%" },
+  bottom: { left: "0", top: "50%", width: "100%", height: "50%" },
+  center: { left: "0", top: "0", width: "100%", height: "100%" },
+};
+
+/** The overlay that shows where a dragged tab or file would go: a half of the pane, or the pane. */
+function PaneDrop(props: { leaf: Leaf }) {
+  const [zone, setZone] = createSignal<DropZone | null>(null);
+  // Nothing happens when a pane's only tab is dropped on that pane, or a tab on its own pane's middle.
+  const useful = (z: DropZone) => {
+    const t = draggingTab();
+    if (!t || t.leafId !== props.leaf.id) return true;
+    return z !== "center" && props.leaf.tabs.length > 1;
+  };
+  const over = (e: DragEvent) => {
+    if (!draggingTab() && !draggingPath()) return;
+    const z = zoneAt(e.clientX, e.clientY, (e.currentTarget as HTMLElement).getBoundingClientRect());
+    if (!useful(z)) {
+      setZone(null);
+      return;
+    }
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    if (zone() !== z) setZone(z);
+  };
+  const drop = async (e: DragEvent) => {
+    const z = zone();
+    const t = draggingTab();
+    const path = draggingPath();
+    setZone(null);
+    endPaneDrag();
+    if (!z) return;
+    e.preventDefault();
+    if (t) {
+      if (z === "center") moveTab(t.tabId, props.leaf.id, props.leaf.tabs.length);
+      else moveTabToSplit(t.tabId, props.leaf.id, z);
+      focusActive();
+    } else if (path) {
+      // A file from the tree: open it in this pane, or in a new pane on that side.
+      await openPath(path, { leafId: props.leaf.id, mode: props.leaf.tabs.length ? "tab" : "current" });
+      const leaf = findLeaf(props.leaf.id);
+      const opened = leaf?.tabs[leaf.active];
+      if (z !== "center" && opened) moveTabToSplit(opened.id, props.leaf.id, z);
+      focusActive();
+    }
+  };
+  return (
+    <div class="pane-drop" onDragOver={over} onDragLeave={() => setZone(null)} onDrop={(e) => void drop(e)}>
+      <Show when={zone()}>{(z) => <div class={`pane-drop-hint ${z()}`} style={HINT[z()]} />}</Show>
+    </div>
+  );
+}
+
 export function PaneView(props: { leaf: Leaf }) {
   const active = () => activeLeafId() === props.leaf.id;
   const tab = () => props.leaf.tabs[props.leaf.active];
+  let strip!: HTMLDivElement;
+  // Insert position from the pointer: before the first tab whose middle is right of it.
+  const insertAt = (x: number) => {
+    const tabs = [...strip.querySelectorAll<HTMLElement>(".tab")];
+    const i = tabs.findIndex((el) => {
+      const r = el.getBoundingClientRect();
+      return x < r.left + r.width / 2;
+    });
+    return i < 0 ? tabs.length : i;
+  };
+  const stripOver = (e: DragEvent) => {
+    if (!draggingTab()) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const at = insertAt(e.clientX);
+    const d = tabDrop();
+    if (!d || d.leafId !== props.leaf.id || d.at !== at) setTabDrop({ leafId: props.leaf.id, at });
+  };
+  const stripDrop = (e: DragEvent) => {
+    const t = draggingTab();
+    const at = insertAt(e.clientX);
+    setTabDrop(null);
+    endPaneDrag();
+    if (!t) return;
+    e.preventDefault();
+    moveTab(t.tabId, props.leaf.id, at);
+    focusActive();
+  };
   return (
     <div class="pane" classList={{ active: active(), pinned: props.leaf.pinned }} data-leaf={props.leaf.id} onMouseDown={() => markActive(props.leaf.id)}>
       <div class="tabbar">
-        <div class="tabs">
+        <div class="nav-btns">
+          <button
+            type="button"
+            class="nav-btn"
+            disabled={!tab()?.back.length}
+            title={`Back${navKey("nav:back")}`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              markActive(props.leaf.id);
+              void runCommand("nav:back");
+            }}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="nav-btn"
+            disabled={!tab()?.fwd.length}
+            title={`Forward${navKey("nav:forward")}`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              markActive(props.leaf.id);
+              void runCommand("nav:forward");
+            }}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+        <div
+          class="tabs"
+          ref={strip}
+          onDragOver={stripOver}
+          onDragLeave={(e) => !strip.contains(e.relatedTarget as Node) && setTabDrop(null)}
+          onDrop={stripDrop}
+        >
           <For each={props.leaf.tabs}>{(t, i) => <TabButton leaf={props.leaf} tab={t} index={i()} />}</For>
+          <span class="tabs-end" classList={{ "drop-before": tabDrop()?.leafId === props.leaf.id && tabDrop()?.at === props.leaf.tabs.length }} />
         </div>
         <button
           class="pin-btn"
@@ -313,6 +462,9 @@ export function PaneView(props: { leaf: Leaf }) {
       <div class="pane-body" tabIndex={-1}>
         <Show when={tab()} keyed fallback={<EmptyView />}>
           {(t) => <TabBody tab={t} />}
+        </Show>
+        <Show when={draggingTab() || draggingPath()}>
+          <PaneDrop leaf={props.leaf} />
         </Show>
       </div>
     </div>

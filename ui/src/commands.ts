@@ -9,6 +9,8 @@ export interface Command {
   run: (arg?: any) => unknown;
   /** Hidden from the palette (still runnable and bindable). */
   hidden?: boolean;
+  /** What the command does, for help:command (else the text in help.ts). */
+  help?: string;
 }
 
 const registry = new Map<string, Command>();

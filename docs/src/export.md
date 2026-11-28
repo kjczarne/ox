@@ -1,0 +1,54 @@
+# Exporting notes
+
+`export:note` exports the open note in one of four formats, to your Downloads folder unless you choose another:
+
+| Format | For | What you get |
+| --- | --- | --- |
+| GitHub-Flavored Markdown | GitHub, GitLab, and most Markdown tools | `Note.md` with tables, task lists, strikethrough, GitHub alerts and `$…$` maths |
+| CommonMark | Tools that follow the strict standard | `Note.md` in plain, portable Markdown |
+| HTML | Reading in a browser, sending by email, publishing | `Note.html`, one self-contained file with images, typeset maths and diagrams in it |
+| PDF | Printing and sharing | `Note.pdf`, the HTML page printed |
+
+The dialog shows where the file will go and warns when it would replace one. `export:gfm`, `export:commonmark`, `export:html` and `export:pdf` export straight away with the plugin's options.
+
+## What changes on the way out
+
+Your note stays as it is; the exported file is plain Markdown or HTML that other tools understand:
+
+| In the note | In the export |
+| --- | --- |
+| `[[Note]]`, `[[Note#Heading\|text]]` | A relative link, `[Note](Note.md)` or `[text](Folder/Note.md#heading)`. In HTML and PDF, which hold only this note, the text without a link. A link to a note that does not exist becomes its text. |
+| `![[Note]]` on a line of its own | The embedded note's text (or the section, for `![[Note#Heading]]`), copied in, three levels deep at most |
+| `![[photo.png\|300]]` | An image link (with its width); in HTML and PDF the image itself, inside the file |
+| `> [!warning] Title` callouts | GitHub alerts (`> [!WARNING]`) where GitHub has one (note, tip, important, warning, caution, and the callout types like them), else a quote with the title in bold; in HTML, a coloured box |
+| `==highlight==` | `<mark>highlight</mark>` |
+| `%%comments%%` and block IDs (` ^abc123`) | Removed |
+| Task statuses such as `[/]` or `[-]` | `[ ]` or `[x]`, by the status's type |
+| `tasks`, `query` and `timeline` blocks | Their results as of the export: task lists, tables and lists of deadlines |
+| Maths | Left as `$…$` in Markdown; typeset in HTML and PDF |
+| Mermaid diagrams | Left as code in Markdown (GitHub draws them); drawn in HTML and PDF |
+| Frontmatter | Left out, unless **Keep the frontmatter** is on (Markdown formats) |
+
+Code blocks and inline code are never changed.
+
+## Options
+
+| Option | Default |
+| --- | --- |
+| Copy embedded notes in | On |
+| Query results instead of queries | On |
+| Keep the frontmatter (Markdown) | Off |
+| Note name as the title (HTML and PDF) | On |
+| Export folder | Your Downloads folder |
+
+Set the defaults in Settings → Plugin options → Export, or under `[plugins.export]` in `.ox/config.toml`; the dialog can change them for one export.
+
+## PDF
+
+PDF export prints the HTML page with Chrome, Chromium, Edge or Brave, run in the background; set `OX_CHROME` to the browser's path if Ox does not find it. Without one, Ox opens the system's print dialog instead: choose **Save as PDF** there.
+
+The page uses your text and code fonts from [Appearance](settings.md#appearance) and the light theme's accent colour.
+
+## From the command line
+
+`ox export` does the same without the app; see [Command line](cli.md#exporting).

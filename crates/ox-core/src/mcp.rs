@@ -26,7 +26,7 @@ use std::time::Duration;
 pub const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const EDITOR_TIMEOUT: Duration = Duration::from_secs(4);
 
-const INSTRUCTIONS: &str = "Ox is the user's Markdown and HTML notes editor. These tools read and write the notes \
+pub const INSTRUCTIONS: &str = "Ox is the user's Markdown and HTML notes editor. These tools read and write the notes \
 in one vault (an Obsidian-style folder). Paths are relative to the vault root, e.g. `Daily/2026-11-27.md`; \
 read_note and the other note tools also accept a note name as a wikilink would (`Alpha`). \
 get_active_note and get_selection return what the user has open in Ox right now, including unsaved edits. \
@@ -249,6 +249,11 @@ fn task_line(t: &Value) -> String {
         t["line"].as_u64().unwrap_or(0) + 1
     );
     s
+}
+
+/// Run a tool for another client of the tools (the agent): its text, or the error's.
+pub fn call_tool_text(v: &Vault, name: &str, args: &Value) -> Result<String, String> {
+    call_tool(v, name, args).map_err(|e| e.0)
 }
 
 fn call_tool(v: &Vault, name: &str, args: &Value) -> ToolResult {

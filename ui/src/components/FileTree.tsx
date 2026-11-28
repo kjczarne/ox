@@ -4,6 +4,7 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { rank } from "../fuzzy";
 import { expanded, files, folders, notify, setExpanded } from "../state";
+import { endPaneDrag, setDraggingPath } from "../dnd";
 import type { FileInfo } from "../types";
 import { basename, currentPath, dirname, focusActive, joinPath, moveInteractive, newFolder, newNoteIn, onReveal, openPath, renameInteractive, renamePath, stem, trashPath } from "../actions";
 import { Highlighted } from "./modals";
@@ -260,7 +261,12 @@ export function FileTree() {
             classList={{ folder: r.folder, cursor: cursor() === r.path, current: currentPath() === r.path, drop: dropTarget() === r.path, [`kind-${r.kind}`]: !!r.kind }}
             style={{ "padding-left": `${8 + r.depth * 14}px` }}
             draggable={true}
-            onDragStart={(e) => e.dataTransfer?.setData("text/x-ox-path", r.path)}
+            onDragStart={(e) => {
+              e.dataTransfer?.setData("text/x-ox-path", r.path);
+              // Files (not folders) can also be dropped on a pane to open them there.
+              if (!r.folder) setDraggingPath(r.path);
+            }}
+            onDragEnd={() => endPaneDrag()}
             onDragOver={(e) => {
               e.preventDefault();
               e.stopPropagation();

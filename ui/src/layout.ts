@@ -254,6 +254,76 @@ export function closeLeaf(leafId: string): string[] {
   return removed;
 }
 
+/**
+ * Move a tab (keeping its editor, history and view state) to position `index` of pane
+ * `toLeafId`. A pane left empty closes. Returns false if nothing moved.
+ */
+export function moveTab(tabId: string, toLeafId: string, index: number): boolean {
+  const from = leafOfTab(tabId);
+  const to = findLeaf(toLeafId);
+  if (!from || !to) return false;
+  const old = from.tabs.findIndex((t) => t.id === tabId);
+  let at = Math.max(0, Math.min(index, to.tabs.length));
+  if (from.id === to.id) {
+    if (at > old) at--;
+    if (at === old) return false;
+  }
+  mutate((s) => {
+    const src = findIn(s.root, from.id) as Leaf;
+    const dst = findIn(s.root, to.id) as Leaf;
+    const i = src.tabs.findIndex((t) => t.id === tabId);
+    const [tab] = src.tabs.splice(i, 1);
+    if (src !== dst) {
+      if (src.active >= src.tabs.length) src.active = Math.max(0, src.tabs.length - 1);
+      else if (i < src.active) src.active--;
+    }
+    dst.tabs.splice(at, 0, tab);
+    dst.active = at;
+  });
+  if (from.id !== to.id && !findLeaf(from.id)?.tabs.length) closeLeaf(from.id);
+  markActive(to.id);
+  return true;
+}
+
+/**
+ * Move a tab into a new pane on one side of pane `targetId`, splitting it in half. Returns the
+ * new pane, or null when there is nothing to split (the tab is the target's only tab).
+ */
+export function moveTabToSplit(tabId: string, targetId: string, side: "left" | "right" | "top" | "bottom"): Leaf | null {
+  const from = leafOfTab(tabId);
+  const target = findLeaf(targetId);
+  if (!from || !target) return null;
+  if (from.id === target.id && from.tabs.length <= 1) return null;
+  const dir = side === "left" || side === "right" ? "row" : "column";
+  const before = side === "left" || side === "top";
+  const fresh = newLeaf([]);
+  mutate((s) => {
+    const src = findIn(s.root, from.id) as Leaf;
+    const i = src.tabs.findIndex((t) => t.id === tabId);
+    const [tab] = src.tabs.splice(i, 1);
+    if (src.active >= src.tabs.length) src.active = Math.max(0, src.tabs.length - 1);
+    else if (i < src.active) src.active--;
+    fresh.tabs.push(tab);
+    const node = findIn(s.root, targetId)!;
+    const p = parentOf(s.root, targetId);
+    if (p && p.parent.dir === dir) {
+      // Halve the target's share between the two.
+      const share = p.parent.sizes[p.index] / 2;
+      p.parent.sizes[p.index] = share;
+      const at = before ? p.index : p.index + 1;
+      p.parent.children.splice(at, 0, fresh);
+      p.parent.sizes.splice(at, 0, share);
+      return;
+    }
+    const split: Split = { type: "split", id: uid("s"), dir, children: before ? [fresh, node] : [node, fresh], sizes: [1, 1] };
+    if (!p) s.root = split;
+    else p.parent.children[p.index] = split;
+  });
+  if (from.id !== target.id && !findLeaf(from.id)?.tabs.length) closeLeaf(from.id);
+  markActive(fresh.id);
+  return findLeaf(fresh.id) ?? null;
+}
+
 export function togglePin(leafId: string) {
   mutate((s) => {
     const l = findIn(s.root, leafId) as Leaf | undefined;

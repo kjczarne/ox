@@ -10,7 +10,7 @@ import { register, runCommand } from "./commands";
 import { flushAll, getDoc, handleFileEvent, moveDocs, openDocs } from "./docs";
 import { linkAt } from "./editor/links";
 import { docKind, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
-import { emitFileEvent, emitIndexChange, emitTermEvent } from "./bus";
+import { emitAgentEvent, emitFileEvent, emitIndexChange, emitTermEvent } from "./bus";
 import { handleUiRequest, noteFocused } from "./bridge";
 import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
 import { openLintPanel } from "@codemirror/lint";
@@ -33,6 +33,8 @@ import {
   leafOfTab,
   leaves,
   markActive,
+  moveTab,
+  moveTabToSplit,
   navigateTab,
   navTarget,
   neighbour,
@@ -50,25 +52,16 @@ import {
   config,
   currentWorkspace,
   expanded,
-  leftTab,
   linkNames,
   namedWorkspaces,
-  rightTab,
   setCurrentWorkspace,
-  setLeftTab,
   setNamedWorkspaces,
-  setRightTab,
   setSearchQuery,
-  type RightTab,
   fileMap,
-  leftOpen,
-  leftWidth,
   modal,
   notify,
   pushRecent,
   recent,
-  rightOpen,
-  rightWidth,
   setConfig,
   setConnected,
   setCursorInfo,
@@ -76,22 +69,24 @@ import {
   setEditorTick,
   setExpanded,
   setFiles,
+  leftOpen,
+  rightOpen,
   setFolders,
   setLeftOpen,
-  setLeftWidth,
   setRecent,
   setRightOpen,
-  setRightWidth,
   setTheme,
   setVimMode,
   theme,
   vault,
 } from "./state";
 import type { ConfigPayload, FileKind, OxEvent } from "./types";
-import { confirmModal, pickFolder, pickFrom, pickHeading, pickTemplate, promptModal, showPalette, showSwitcher, showVaultProblems } from "./components/modals";
+import { confirmModal, pickFolder, pickFrom, pickHeading, promptModal, showCommandHelp, showHelpPicker, showPalette, showSwitcher, showVaultProblems } from "./components/modals";
 import { showSettings } from "./components/Settings";
 import { openTaskEditor } from "./components/TaskEditor";
 import { isViewPath, syncPlugins } from "./plugins";
+import { applyAppearance } from "./appearance";
+import { placeMissing, resetSides, restoreSide, showPanel, sideSnapshot } from "./sidebars";
 
 // ---------------------------------------------------------------------------------------------
 // Basics
@@ -240,8 +235,26 @@ export function notePathFor(name: string, folder = newNoteFolder()): string {
   return n.includes("/") ? n : joinPath(folder, n);
 }
 
+/** What a new, empty note starts with (the templates plugin's folder templates), if anything. */
+type NewNoteContent = (path: string) => Promise<{ text: string; cursor: number | null } | null>;
+let newNoteContent: NewNoteContent | null = null;
+export function setNewNoteContent(fn: NewNoteContent | null) {
+  newNoteContent = fn;
+}
+
 export async function createAndOpen(path: string, opts: OpenOpts = {}, content = "") {
+  let cursor: number | null = null;
   if (!fileMap().has(path)) {
+    if (!content && newNoteContent && /\.md$/i.test(path)) {
+      const r = await newNoteContent(path).catch((e) => {
+        notify(`Folder template not applied: ${(e as Error)?.message ?? e}`, "warn");
+        return null;
+      });
+      if (r) {
+        content = r.text;
+        cursor = r.cursor;
+      }
+    }
     try {
       await api.create(path, content);
       await refreshFiles();
@@ -250,6 +263,10 @@ export async function createAndOpen(path: string, opts: OpenOpts = {}, content =
     }
   }
   await openPath(path, opts);
+  if (cursor != null) {
+    const v = currentView();
+    if (v) v.dispatch({ selection: { anchor: Math.min(cursor, v.state.doc.length) }, scrollIntoView: true });
+  }
 }
 
 export async function openByName(name: string, opts: OpenOpts = {}) {
@@ -392,21 +409,6 @@ export async function dailyStep(dir: -1 | 1) {
   await openDaily(r.path);
 }
 
-export async function insertTemplate() {
-  const view = currentView();
-  const path = currentPath();
-  if (!view || !path) {
-    notify("Open a note to insert a template into", "warn");
-    return;
-  }
-  const tpl = await pickTemplate();
-  if (!tpl) return;
-  const { text } = await api.renderTemplate(tpl, stem(path));
-  const sel = view.state.selection.main;
-  view.dispatch({ changes: { from: sel.from, to: sel.to, insert: text }, selection: { anchor: sel.from + text.length } });
-  view.focus();
-}
-
 // ---------------------------------------------------------------------------------------------
 // Config, keymap, vimrc
 
@@ -422,6 +424,7 @@ export function applyConfigPayload(p: ConfigPayload, initial = false) {
   if (c.length) {
     notify(`Hotkey conflicts: ${c.map((x) => `${x.binding} → ${x.commands.join(", ")}`).join("; ")}`, "warn");
   }
+  applyAppearance(p.config.appearance);
   document.documentElement.style.setProperty(
     "--readable-width",
     p.config.editor.readable_line_length > 0 ? `calc(${p.config.editor.readable_line_length}ch + 56px)` : "none",
@@ -518,8 +521,8 @@ export function workspaceSnapshot() {
     version: 1,
     layout: serializeNode(layout.root),
     active: Math.max(0, ls.findIndex((l) => l.id === activeLeafId())),
-    left: { open: leftOpen(), width: leftWidth(), tab: leftTab() },
-    right: { open: rightOpen(), width: rightWidth(), tab: rightTab() },
+    left: sideSnapshot("left"),
+    right: sideSnapshot("right"),
     expanded: [...expanded()],
     recent: recent().slice(0, 30),
     theme: theme(),
@@ -548,16 +551,9 @@ export function restoreWorkspace(ws: any, full = true): boolean {
   replaceLayout(root);
   const ls = leaves();
   markActive(ls[Math.min(ws.active ?? 0, ls.length - 1)].id);
-  if (ws.left) {
-    setLeftOpen(!!ws.left.open);
-    if (ws.left.width) setLeftWidth(ws.left.width);
-    if (ws.left.tab === "files" || ws.left.tab === "search") setLeftTab(ws.left.tab);
-  }
-  if (ws.right) {
-    setRightOpen(!!ws.right.open);
-    if (ws.right.width) setRightWidth(ws.right.width);
-    if (["outline", "backlinks", "graph", "tags"].includes(ws.right.tab)) setRightTab(ws.right.tab);
-  }
+  if (ws.left) restoreSide("left", ws.left);
+  if (ws.right) restoreSide("right", ws.right);
+  placeMissing();
   if (full && ws.named && typeof ws.named === "object") setNamedWorkspaces(ws.named);
   if (full && typeof ws.current === "string") setCurrentWorkspace(ws.current);
   if (Array.isArray(ws.expanded)) setExpanded(new Set<string>(ws.expanded));
@@ -636,6 +632,9 @@ export async function handleEvent(e: OxEvent) {
     case "term":
     case "term_exit":
       emitTermEvent(e);
+      break;
+    case "agent":
+      emitAgentEvent(e);
       break;
   }
 }
@@ -804,8 +803,7 @@ function selectionText(): string {
 }
 
 export function openSearch(q?: string) {
-  setLeftOpen(true);
-  setLeftTab("search");
+  showPanel("search");
   if (q) setSearchQuery(q);
   // The pane renders synchronously, so focus now: keys typed right away must not be lost.
   const focus = () => {
@@ -817,10 +815,9 @@ export function openSearch(q?: string) {
   if (!focus()) requestAnimationFrame(focus);
 }
 
-function showRight(tab: RightTab) {
-  setRightOpen(true);
-  setRightTab(tab);
-  if (tab === "outline") requestAnimationFrame(() => document.querySelector<HTMLElement>(".outline input")?.focus());
+function showRight(id: string) {
+  showPanel(id);
+  if (id === "outline") requestAnimationFrame(() => document.querySelector<HTMLElement>(".outline input")?.focus());
 }
 
 // Named workspaces
@@ -876,6 +873,7 @@ async function deleteWorkspace() {
 export function registerCommands() {
   register(
     { id: "palette:open", title: "Open command palette", run: () => showPalette() },
+    { id: "help:command", title: "Help: explain a command", run: (id?: string) => (typeof id === "string" && id ? showCommandHelp(id) : showHelpPicker()) },
     { id: "switcher:open", title: "Quick switcher: open a note", run: () => showSwitcher() },
     { id: "outline:jump", title: "Jump to heading in this note", run: () => pickHeading() },
 
@@ -962,18 +960,64 @@ export function registerCommands() {
       title: "Close other tabs in this pane",
       run: () => onActive((l) => destroyTabs(closeOtherTabs(l.id))),
     },
+    {
+      id: "tab:move-left",
+      title: "Move tab left",
+      run: () => onActive((l) => l.tabs[l.active] && l.active > 0 && moveTab(l.tabs[l.active].id, l.id, l.active - 1)),
+    },
+    {
+      id: "tab:move-right",
+      title: "Move tab right",
+      run: () => onActive((l) => l.tabs[l.active] && l.active < l.tabs.length - 1 && moveTab(l.tabs[l.active].id, l.id, l.active + 2)),
+    },
+    {
+      id: "tab:split-right",
+      title: "Move tab to a new pane on the right",
+      run: () =>
+        onActive((l) => {
+          const t = l.tabs[l.active];
+          if (!t) return;
+          if (!moveTabToSplit(t.id, l.id, "right")) notify("The pane has only this tab; use Split right to show the note twice", "warn");
+          focusActive();
+        }),
+    },
+    {
+      id: "tab:split-down",
+      title: "Move tab to a new pane below",
+      run: () =>
+        onActive((l) => {
+          const t = l.tabs[l.active];
+          if (!t) return;
+          if (!moveTabToSplit(t.id, l.id, "bottom")) notify("The pane has only this tab; use Split down to show the note twice", "warn");
+          focusActive();
+        }),
+    },
     { id: "tab:next", title: "Next tab", run: () => stepTab(1) },
     { id: "tab:prev", title: "Previous tab", run: () => stepTab(-1) },
     { id: "nav:back", title: "Navigate back", run: () => navStep(-1) },
     { id: "nav:forward", title: "Navigate forward", run: () => navStep(1) },
 
-    { id: "sidebar:toggle-left", title: "Toggle left sidebar (files)", run: () => setLeftOpen((o) => !o) },
-    { id: "sidebar:toggle-right", title: "Toggle right sidebar (outline)", run: () => setRightOpen((o) => !o) },
+    { id: "sidebar:toggle-left", title: "Toggle left sidebar", run: () => setLeftOpen((o) => !o) },
+    { id: "sidebar:toggle-right", title: "Toggle right sidebar", run: () => setRightOpen((o) => !o) },
+    { id: "sidebar:show-left", title: "Show left sidebar", run: () => setLeftOpen(true) },
+    { id: "sidebar:hide-left", title: "Hide left sidebar", run: () => setLeftOpen(false) },
+    { id: "sidebar:show-right", title: "Show right sidebar", run: () => setRightOpen(true) },
+    { id: "sidebar:hide-right", title: "Hide right sidebar", run: () => setRightOpen(false) },
+    {
+      id: "sidebar:toggle-both",
+      title: "Toggle both sidebars",
+      run: () => {
+        const open = !(leftOpen() || rightOpen());
+        setLeftOpen(open);
+        setRightOpen(open);
+      },
+    },
+    { id: "sidebar:reset", title: "Reset sidebar layout", run: () => resetSides() },
     {
       id: "filetree:focus",
       title: "Focus file tree",
       run: () => {
-        setLeftOpen(true);
+        showPanel("files");
         requestAnimationFrame(() => document.querySelector<HTMLElement>(".filetree")?.focus());
       },
     },
@@ -981,7 +1025,7 @@ export function registerCommands() {
       id: "outline:focus",
       title: "Focus outline",
       run: () => {
-        setRightOpen(true);
+        showPanel("outline");
         requestAnimationFrame(() => document.querySelector<HTMLElement>(".outline input")?.focus());
       },
     },
@@ -1030,7 +1074,6 @@ export function registerCommands() {
     { id: "daily:today", title: "Open today's daily note", run: dailyToday },
     { id: "daily:prev", title: "Previous daily note", run: () => dailyStep(-1) },
     { id: "daily:next", title: "Next daily note", run: () => dailyStep(1) },
-    { id: "template:insert", title: "Insert template", run: insertTemplate },
 
     { id: "theme:toggle", title: "Toggle light and dark theme", run: () => setTheme(theme() === "dark" ? "light" : "dark") },
     { id: "theme:light", title: "Use light theme", run: () => setTheme("light") },
@@ -1097,7 +1140,7 @@ export function onReveal(h: (path: string) => void) {
   revealHandler = h;
 }
 export function revealInTree(path: string) {
-  setLeftOpen(true);
+  showPanel("files");
   revealHandler?.(path);
 }
 

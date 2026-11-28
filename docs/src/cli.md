@@ -25,6 +25,20 @@ ox validate [NOTE] [-v VAULT]
 - `ox find` searches note names, aliases and headings, like the quick switcher.
 - `ox validate` prints [problems](schemas.md#problems) as `path:line:column: severity: message`, for one note or every note, and exits with status 1 if there are any.
 
+## Exporting
+
+```text
+ox export NOTE [-f gfm|commonmark|html|pdf] [-o FILE] [-v VAULT]
+              [--frontmatter] [--no-embeds] [--no-queries] [--no-title]
+```
+
+Exports a note (a path or a name, as in a link) the way [Export](export.md) does in the app: GitHub-Flavored Markdown by default, to your Downloads folder unless `-o` names a file; `-o -` prints Markdown or HTML to standard output. Maths in HTML stays as TeX from the command line (the app typesets it), and PDF needs Chrome or Chromium.
+
+```sh
+ox export "Grant Proposal" -f pdf -o ~/Desktop/grant.pdf -v ~/notes
+ox export Daily/2026-11-27 -f commonmark -o - | wc -w
+```
+
 ## Setting up a vault
 
 ```text

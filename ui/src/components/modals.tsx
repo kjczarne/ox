@@ -3,7 +3,8 @@
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { api } from "../api";
-import { allCommands, recentCommandIds, runCommand } from "../commands";
+import { allCommands, getCommand, recentCommandIds, runCommand } from "../commands";
+import { HELP } from "../help";
 import { headingsOf } from "../editor/outline";
 import { rank } from "../fuzzy";
 import { bindingsFor, displayBinding } from "../keymap";
@@ -241,6 +242,90 @@ export function showPalette() {
   ));
 }
 
+/** Help text with `code` spans and paragraphs, as elements. */
+function HelpText(props: { text: string }) {
+  return (
+    <For each={props.text.split(/\n\s*\n/)}>
+      {(para) => (
+        <p>
+          <For each={para.split(/(`[^`]+`)/)}>{(part) => (part.startsWith("`") && part.endsWith("`") && part.length > 1 ? <code>{part.slice(1, -1)}</code> : <>{part}</>)}</For>
+        </p>
+      )}
+    </For>
+  );
+}
+
+export function showCommandHelp(id: string) {
+  const cmd = getCommand(id);
+  if (!cmd) return notify(`Unknown command: ${id}`, "warn");
+  const text = cmd.help ?? HELP[id] ?? `${cmd.title}. There is no longer description of this command yet.`;
+  const keys = bindingsFor(id);
+  openModal(() => {
+    let run!: HTMLButtonElement;
+    onMount(() => run.focus());
+    return (
+      <div
+        class="help-dialog"
+        role="dialog"
+        aria-label={`Help: ${cmd.title}`}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") closeModal();
+        }}
+      >
+        <h2>{cmd.title}</h2>
+        <div class="help-meta">
+          <code>{id}</code>
+          <Show when={keys.length} fallback={<span class="help-nokey">No key bound</span>}>
+            <For each={keys}>{(k) => <kbd>{displayBinding(k)}</kbd>}</For>
+          </Show>
+        </div>
+        <div class="help-text">
+          <HelpText text={text} />
+        </div>
+        <div class="dialog-buttons">
+          <button type="button" class="btn" onClick={() => showHelpPicker()}>
+            Another command…
+          </button>
+          <button type="button" class="btn" onClick={() => closeModal()}>
+            Close
+          </button>
+          <button
+            type="button"
+            class="btn primary"
+            ref={run}
+            onClick={() => {
+              closeModal(true);
+              setTimeout(() => void runCommand(id), 0);
+            }}
+          >
+            Run
+          </button>
+        </div>
+      </div>
+    );
+  });
+}
+
+/** The palette again, to pick the command to explain. */
+export function showHelpPicker() {
+  openModal(() => (
+    <Picker
+      placeholder="Help for which command?"
+      source={(q) => rank(allCommands(), q, (c) => `${c.title}  ${c.id}`).map((r) => ({ cmd: r.item, idx: r.indices }))}
+      row={({ cmd, idx }) => {
+        const titleIdx = idx.filter((i) => i < cmd.title.length);
+        const idIdx = idx.filter((i) => i >= cmd.title.length + 2).map((i) => i - cmd.title.length - 2);
+        return { label: cmd.title, labelIdx: titleIdx, detail: cmd.id, detailIdx: idIdx, icon: "?" };
+      }}
+      onPick={(item) => {
+        if (item) showCommandHelp(item.cmd.id);
+        else closeModal();
+      }}
+    />
+  ));
+}
+
 export function pickHeading() {
   const ed = currentEditor();
   if (!ed) {
@@ -303,12 +388,12 @@ export function pickFrom(title: string, items: string[]): Promise<string | null>
   });
 }
 
-export function pickTemplate(): Promise<string | null> {
+export function pickTemplate(placeholder = "Insert template"): Promise<string | null> {
   return new Promise((resolve) => {
     openModal(
       () => (
         <Picker
-          placeholder="Insert template"
+          placeholder={placeholder}
           source={async (q) => rank(await api.templates(), q, (p) => p.replace(/^.*\//, "").replace(/\.md$/, "")).map((r) => ({ p: r.item, idx: r.indices }))}
           row={({ p, idx }) => ({ label: p.replace(/^.*\//, "").replace(/\.md$/, ""), labelIdx: idx, detail: p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "" })}
           empty={() => "No templates (set templates.folder in .ox/config.toml, or add .ox/templates/)"}

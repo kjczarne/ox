@@ -19,8 +19,10 @@ export const DEFAULT_BINDINGS: Record<string, string[]> = {
   "tab:close": ["Mod+W"],
   "tab:next": ["Ctrl+Tab", "Ctrl+PageDown"],
   "tab:prev": ["Ctrl+Shift+Tab", "Ctrl+PageUp"],
-  "nav:back": ["Mod+Alt+ArrowLeft"],
-  "nav:forward": ["Mod+Alt+ArrowRight"],
+  // Alt+arrows as in browsers (Ctrl+Alt+arrows often switch desktops on Linux); on macOS,
+  // Option+arrows move by word, so ⌘[ and ⌘] instead.
+  "nav:back": ["Mod+Alt+ArrowLeft", isMac ? "Mod+[" : "Alt+ArrowLeft"],
+  "nav:forward": ["Mod+Alt+ArrowRight", isMac ? "Mod+]" : "Alt+ArrowRight"],
   "pane:split-right": ["Mod+\\"],
   "pane:split-down": ["Mod+Shift+\\"],
   "editor:follow-link": ["Alt+Enter"],
@@ -130,4 +132,13 @@ function handleKeydown(e: KeyboardEvent) {
 
 export function installKeymap() {
   window.addEventListener("keydown", handleKeydown, true);
+  // The mouse's back and forward buttons go through the tab's history (and never make the
+  // browser leave Ox).
+  const nav = (e: MouseEvent) => {
+    if (e.button !== 3 && e.button !== 4) return;
+    e.preventDefault();
+    if (e.type === "mouseup" && !modal()) void runCommand(e.button === 3 ? "nav:back" : "nav:forward");
+  };
+  window.addEventListener("mousedown", nav, true);
+  window.addEventListener("mouseup", nav, true);
 }

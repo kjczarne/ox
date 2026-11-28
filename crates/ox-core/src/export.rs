@@ -1,0 +1,1438 @@
+//! Exporting a note as GitHub-flavored Markdown, CommonMark, HTML or PDF.
+//!
+//! Obsidian syntax becomes plain Markdown on the way out: wikilinks become relative links (or
+//! text when the target does not exist), embedded notes are copied in, images become image
+//! links (or data URIs in HTML), callouts become GitHub alerts or quotes with a bold title,
+//! `==highlights==` become `<mark>`, comments and block IDs go, and `tasks`, `query` and
+//! `timeline` blocks are replaced by their results as lists and tables, as of the export.
+//!
+//! HTML is rendered from the GitHub-flavored result with pulldown-cmark into one standalone
+//! file. Maths is left as `<span class="math …">` for the editor to typeset (it does so
+//! before saving); PDF is that HTML printed by a headless Chrome or Chromium.
+
+use crate::index::FileKind;
+use crate::rpc;
+use crate::vault::{Error, Result, Vault};
+use base64::Engine;
+use regex::{Captures, Regex};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Gfm,
+    CommonMark,
+    Html,
+    Pdf,
+}
+
+impl Format {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s.to_ascii_lowercase().as_str() {
+            "gfm" | "github" | "markdown" | "md" => Self::Gfm,
+            "commonmark" | "cm" => Self::CommonMark,
+            "html" => Self::Html,
+            "pdf" => Self::Pdf,
+            _ => return None,
+        })
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Gfm | Self::CommonMark => "md",
+            Self::Html => "html",
+            Self::Pdf => "pdf",
+        }
+    }
+}
+
+/// Which Markdown the note is turned into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flavor {
+    Gfm,
+    CommonMark,
+    /// GitHub-flavored, on its way to HTML: links and images are written as HTML.
+    Html,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// Keep the YAML frontmatter (Markdown formats).
+    pub frontmatter: bool,
+    /// Copy embedded notes (`![[Note]]` on a line of its own) into the export.
+    pub embeds: bool,
+    /// Replace `tasks`, `query` and `timeline` blocks with their results.
+    pub queries: bool,
+    /// Start HTML and PDF with the note's name as a title.
+    pub title: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            frontmatter: false,
+            embeds: true,
+            queries: true,
+            title: true,
+        }
+    }
+}
+
+/// A note made ready for export.
+pub struct Rendered {
+    pub title: String,
+    /// The Markdown text, or the whole HTML document.
+    pub text: String,
+    /// HTML with maths or Mermaid diagrams for the editor to draw before saving.
+    pub needs_render: bool,
+}
+
+pub fn render(v: &Vault, path: &str, format: Format, opts: &Options) -> Result<Rendered> {
+    let content = v.read(path)?.content.replace("\r\n", "\n");
+    let title = title_of(v, path);
+    let flavor = match format {
+        Format::Gfm => Flavor::Gfm,
+        Format::CommonMark => Flavor::CommonMark,
+        Format::Html | Format::Pdf => Flavor::Html,
+    };
+    let (fm, body) = split_frontmatter(&content);
+    let mut conv = Conv {
+        v,
+        flavor,
+        opts,
+        root_dir: parent(path).to_string(),
+        depth: 0,
+    };
+    let md = conv.convert(body, path);
+    if flavor != Flavor::Html {
+        let mut text = String::new();
+        if opts.frontmatter
+            && let Some(fm) = fm
+        {
+            text.push_str("---\n");
+            text.push_str(fm);
+            if !fm.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str("---\n\n");
+        }
+        text.push_str(md.trim_start_matches('\n'));
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        return Ok(Rendered {
+            title,
+            text,
+            needs_render: false,
+        });
+    }
+    let body_html = markdown_to_html(&md);
+    let needs_render =
+        body_html.contains("class=\"math ") || body_html.contains("language-mermaid");
+    let show_title = opts.title && !starts_with_heading(&body_html, &title);
+    let cfg = v.config();
+    Ok(Rendered {
+        text: html_document(&title, &body_html, show_title, &cfg.appearance),
+        title,
+        needs_render,
+    })
+}
+
+fn title_of(v: &Vault, path: &str) -> String {
+    let idx = v.index();
+    idx.files
+        .get(path)
+        .and_then(|e| e.note.as_ref())
+        .and_then(|n| n.title.clone())
+        .unwrap_or_else(|| stem(path).to_string())
+}
+
+fn stem(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.').map(|(s, _)| s).unwrap_or(name)
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+}
+
+/// `(frontmatter, body)` of a note.
+fn split_frontmatter(text: &str) -> (Option<&str>, &str) {
+    let Some(rest) = text.strip_prefix("---\n") else {
+        return (None, text);
+    };
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" || line.trim_end() == "..." {
+            return (Some(&rest[..at]), &rest[at + line.len()..]);
+        }
+        at += line.len();
+    }
+    (None, text)
+}
+
+static FENCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\s{0,3})(`{3,}|~{3,})\s*(.*)$").unwrap());
+static CALLOUT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\s*)>\s?\[!([A-Za-z][\w-]*)\]([+-]?)\s*(.*)$").unwrap());
+static QUOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*)>( ?)(.*)$").unwrap());
+static EMBED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[\[([^\]\n]+)\]\]").unwrap());
+static WIKILINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]\n]+)\]\]").unwrap());
+static HIGHLIGHT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"==([^=\s](?:[^=]*[^=\s])?)==").unwrap());
+static BLOCK_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s\^[A-Za-z0-9-]+\s*$").unwrap());
+static TASK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\s*(?:[-*+]|\d+[.)])\s+)\[(.)\]").unwrap());
+static HEADING: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(#{1,6})\s+(.*?)\s*#*\s*$").unwrap());
+static SOLE_EMBED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*!\[\[([^\]\n]+)\]\]\s*$").unwrap());
+
+const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "avif"];
+
+struct Conv<'a> {
+    v: &'a Vault,
+    flavor: Flavor,
+    opts: &'a Options,
+    /// Folder of the exported note: relative links start here.
+    root_dir: String,
+    depth: u32,
+}
+
+/// A link written `target#sub|alias`.
+struct LinkParts<'s> {
+    target: &'s str,
+    sub: Option<&'s str>,
+    alias: Option<&'s str>,
+}
+
+fn link_parts(inner: &str) -> LinkParts<'_> {
+    let (rest, alias) = match inner.split_once('|') {
+        Some((a, b)) => (a, Some(b.trim())),
+        None => (inner, None),
+    };
+    let (target, sub) = match rest.split_once('#') {
+        Some((a, b)) => (a.trim(), Some(b.trim())),
+        None => (rest.trim(), None),
+    };
+    LinkParts { target, sub, alias }
+}
+
+impl Conv<'_> {
+    fn resolve(&self, target: &str, from: &str) -> Option<(String, FileKind)> {
+        let idx = self.v.index();
+        let p = idx.resolve(target, from)?;
+        let kind = idx.files.get(&p).map(|e| e.kind)?;
+        Some((p, kind))
+    }
+
+    fn convert(&mut self, text: &str, from: &str) -> String {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let mut out: Vec<String> = Vec::with_capacity(lines.len());
+        let mut in_comment = false;
+        let mut i = 0;
+        while i < lines.len() {
+            let line = lines[i];
+            if !in_comment && let Some(c) = FENCE.captures(line) {
+                let fence = c[2].to_string();
+                let lang = c[3]
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let mut j = i + 1;
+                while j < lines.len() {
+                    let t = lines[j].trim();
+                    if t.starts_with(&fence[..3])
+                        && t.chars().all(|ch| ch == fence.as_bytes()[0] as char)
+                        && t.len() >= fence.len()
+                    {
+                        break;
+                    }
+                    j += 1;
+                }
+                let end = j.min(lines.len() - 1);
+                if self.opts.queries && matches!(lang.as_str(), "tasks" | "query" | "timeline") {
+                    let body = lines[i + 1..j.min(lines.len())].join("\n");
+                    out.push(self.query_block(&lang, &body, from));
+                } else {
+                    out.extend(lines[i..=end].iter().map(|l| l.to_string()));
+                }
+                i = end + 1;
+                continue;
+            }
+            if !in_comment && line.trim() == "$$" {
+                let mut j = i + 1;
+                while j < lines.len() && lines[j].trim() != "$$" {
+                    j += 1;
+                }
+                let end = j.min(lines.len() - 1);
+                out.extend(lines[i..=end].iter().map(|l| l.to_string()));
+                i = end + 1;
+                continue;
+            }
+            let Some(line) = strip_comments(line, &mut in_comment) else {
+                i += 1;
+                continue;
+            };
+            if let Some(c) = CALLOUT.captures(&line) {
+                let indent = c[1].len();
+                let mut body = vec![];
+                let mut j = i + 1;
+                while j < lines.len() {
+                    match QUOTE.captures(lines[j]) {
+                        Some(q) if q[1].len() == indent => body.push(q[3].to_string()),
+                        _ => break,
+                    }
+                    j += 1;
+                }
+                let kind = c[2].to_ascii_lowercase();
+                let title = c[4].trim().to_string();
+                out.push(self.callout(&kind, &title, &body.join("\n"), from, &c[1]));
+                i = j;
+                continue;
+            }
+            if self.opts.embeds
+                && let Some(c) = SOLE_EMBED.captures(&line)
+                && let Some(text) = self.embed_note(&c[1], from)
+            {
+                out.push(String::new());
+                out.push(text);
+                out.push(String::new());
+                i += 1;
+                continue;
+            }
+            out.push(self.inline_line(&line, from));
+            i += 1;
+        }
+        out.join("\n")
+    }
+
+    /// Links, embeds, highlights, block IDs and task statuses on one line (code spans kept).
+    fn inline_line(&mut self, line: &str, from: &str) -> String {
+        let line = BLOCK_ID.replace(line, "");
+        let line = self.task_status(&line);
+        let mut out = String::new();
+        for (code, seg) in code_spans(&line) {
+            if code {
+                out.push_str(seg);
+                continue;
+            }
+            let s = EMBED
+                .replace_all(seg, |c: &Captures| self.embed_inline(&c[1], from))
+                .into_owned();
+            let s = WIKILINK
+                .replace_all(&s, |c: &Captures| self.wikilink(&c[1], from))
+                .into_owned();
+            // A line of only `=` underlines a heading.
+            if line.trim().chars().all(|c| c == '=') {
+                out.push_str(&s);
+            } else {
+                out.push_str(&HIGHLIGHT.replace_all(&s, "<mark>$1</mark>"));
+            }
+        }
+        out
+    }
+
+    /// Statuses other than `[ ]` and `[x]` become one of the two.
+    fn task_status(&self, line: &str) -> String {
+        let Some(c) = TASK.captures(line) else {
+            return line.to_string();
+        };
+        let sym = &c[2];
+        if sym == " " || sym == "x" {
+            return line.to_string();
+        }
+        let cfg = self.v.config();
+        let done = cfg
+            .tasks
+            .statuses
+            .iter()
+            .find(|s| s.symbol == sym)
+            .map(|s| s.kind == "DONE" || s.kind == "CANCELLED")
+            .unwrap_or(sym == "X");
+        format!(
+            "{}[{}]{}",
+            &c[1],
+            if done { "x" } else { " " },
+            &line[c.get(0).unwrap().end()..]
+        )
+    }
+
+    fn display(p: &LinkParts) -> String {
+        if let Some(a) = p.alias.filter(|a| !a.is_empty()) {
+            return a.to_string();
+        }
+        match (p.target.is_empty(), p.sub) {
+            (true, Some(s)) => s.trim_start_matches('^').to_string(),
+            (false, Some(s)) => format!("{} › {}", p.target, s.trim_start_matches('^')),
+            _ => p.target.to_string(),
+        }
+    }
+
+    fn wikilink(&self, inner: &str, from: &str) -> String {
+        let p = link_parts(inner);
+        let text = Self::display(&p);
+        let anchor = p
+            .sub
+            .filter(|s| !s.starts_with('^'))
+            .map(|s| slug(s.rsplit('#').next().unwrap_or(s)));
+        if p.target.is_empty() {
+            return match anchor {
+                Some(a) => format!("[{}](#{a})", escape_md(&text)),
+                None => escape_md(&text),
+            };
+        }
+        let Some((path, _)) = self.resolve(p.target, from) else {
+            return escape_md(&text);
+        };
+        if self.flavor == Flavor::Html {
+            // Only this note is exported, so other notes are not there to link to.
+            return format!(
+                "<span class=\"internal-link\" title=\"{}\">{}</span>",
+                escape_html(&path),
+                escape_html(&text)
+            );
+        }
+        let mut url = relative_url(&self.root_dir, &path);
+        if let Some(a) = anchor {
+            url.push('#');
+            url.push_str(&a);
+        }
+        format!("[{}]({url})", escape_md(&text))
+    }
+
+    fn embed_inline(&self, inner: &str, from: &str) -> String {
+        let p = link_parts(inner);
+        let Some((path, kind)) = self.resolve(p.target, from) else {
+            return escape_md(&Self::display(&p));
+        };
+        let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if kind == FileKind::Image || IMAGE_EXT.contains(&ext.as_str()) {
+            let width = p
+                .alias
+                .and_then(|a| a.split('x').next())
+                .and_then(|w| w.trim().parse::<u32>().ok());
+            let alt = p
+                .alias
+                .filter(|a| a.parse::<u32>().is_err() && !a.contains('x'))
+                .unwrap_or(stem(&path));
+            if self.flavor == Flavor::Html {
+                let src = self
+                    .data_uri(&path, &ext)
+                    .unwrap_or_else(|| relative_url(&self.root_dir, &path));
+                let w = width.map(|w| format!(" width=\"{w}\"")).unwrap_or_default();
+                return format!("<img src=\"{src}\" alt=\"{}\"{w}>", escape_html(alt));
+            }
+            let url = relative_url(&self.root_dir, &path);
+            if let (Some(w), Flavor::Gfm) = (width, self.flavor) {
+                return format!(
+                    "<img src=\"{url}\" alt=\"{}\" width=\"{w}\">",
+                    escape_html(alt)
+                );
+            }
+            return format!("![{}]({url})", escape_md(alt));
+        }
+        self.wikilink(inner, from)
+    }
+
+    fn data_uri(&self, path: &str, ext: &str) -> Option<String> {
+        let bytes = std::fs::read(self.v.root().join(path)).ok()?;
+        let mime = match ext {
+            "jpg" | "jpeg" => "image/jpeg",
+            "svg" => "image/svg+xml",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "bmp" => "image/bmp",
+            "avif" => "image/avif",
+            _ => "image/png",
+        };
+        Some(format!(
+            "data:{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ))
+    }
+
+    /// The text of an embedded note (or a section of it), converted, when the embed is a note.
+    fn embed_note(&mut self, inner: &str, from: &str) -> Option<String> {
+        let p = link_parts(inner);
+        let (path, kind) = self.resolve(p.target, from)?;
+        if kind != FileKind::Markdown || self.depth >= 3 {
+            return None;
+        }
+        let text = self.v.read(&path).ok()?.content.replace("\r\n", "\n");
+        let (_, body) = split_frontmatter(&text);
+        let part = match p.sub {
+            Some(s) => section(body, s)?,
+            None => body.to_string(),
+        };
+        self.depth += 1;
+        let converted = self.convert(part.trim_matches('\n'), &path);
+        self.depth -= 1;
+        Some(if self.flavor == Flavor::Html {
+            format!(
+                "<div class=\"embed\" title=\"{}\">\n\n{converted}\n\n</div>",
+                escape_html(&path)
+            )
+        } else {
+            converted
+        })
+    }
+
+    fn callout(&mut self, kind: &str, title: &str, body: &str, from: &str, indent: &str) -> String {
+        let default_title = {
+            let mut c = kind.chars();
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or_default()
+        };
+        let shown = if title.is_empty() {
+            default_title.clone()
+        } else {
+            title.to_string()
+        };
+        let inner = self.convert(body, from);
+        if self.flavor == Flavor::Html {
+            return format!(
+                "<div class=\"callout callout-{}\">\n<div class=\"callout-title\">{}</div>\n\n{inner}\n\n</div>",
+                escape_html(kind),
+                escape_html(&self.inline_line(&shown, from))
+            );
+        }
+        let quote = |s: &str| -> String {
+            s.split('\n')
+                .map(|l| {
+                    if l.is_empty() {
+                        format!("{indent}>")
+                    } else {
+                        format!("{indent}> {l}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut head = vec![];
+        let alert = if self.flavor == Flavor::Gfm {
+            github_alert(kind)
+        } else {
+            None
+        };
+        match alert {
+            Some(a) => {
+                head.push(format!("{indent}> [!{a}]"));
+                if !title.is_empty() && !title.eq_ignore_ascii_case(&default_title) {
+                    head.push(format!("{indent}> **{}**", self.inline_line(title, from)));
+                }
+            }
+            None => head.push(format!("{indent}> **{}**", self.inline_line(&shown, from))),
+        }
+        if inner.trim().is_empty() {
+            return head.join("\n");
+        }
+        if alert.is_none() {
+            head.push(format!("{indent}>"));
+        }
+        format!("{}\n{}", head.join("\n"), quote(&inner))
+    }
+
+    fn query_block(&mut self, lang: &str, body: &str, from: &str) -> String {
+        let method = match lang {
+            "tasks" => "tasks.query",
+            "query" => "query.run",
+            _ => "timeline.query",
+        };
+        let params = if lang == "timeline" {
+            json!({ "source": body, "path": from })
+        } else {
+            json!({ "query": body, "path": from })
+        };
+        let r = match rpc::dispatch(self.v, method, params) {
+            Ok(r) => r,
+            Err(e) => return format!("> {lang} block not exported: {}", e.message),
+        };
+        let mut lines: Vec<String> = vec![];
+        for e in r["errors"].as_array().into_iter().flatten() {
+            lines.push(format!("> {}", e.as_str().unwrap_or("")));
+        }
+        match lang {
+            "tasks" => {
+                for g in r["groups"].as_array().into_iter().flatten() {
+                    let names: Vec<&str> = g["names"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    if !names.is_empty() {
+                        lines.push(String::new());
+                        lines.push(format!("**{}**", names.join(" › ")));
+                        lines.push(String::new());
+                    }
+                    for t in g["tasks"].as_array().into_iter().flatten() {
+                        lines.push(self.task_line(t, from));
+                    }
+                }
+                if r["total"].as_u64() == Some(0) {
+                    lines.push("*No tasks.*".into());
+                }
+            }
+            "query" => lines.extend(self.query_result(&r, from)),
+            _ => {
+                for lane in r["lanes"].as_array().into_iter().flatten() {
+                    let rows = lane["rows"].as_array().cloned().unwrap_or_default();
+                    if rows.is_empty() {
+                        continue;
+                    }
+                    lines.push(String::new());
+                    lines.push(format!("**{}**", lane["name"].as_str().unwrap_or("")));
+                    lines.push(String::new());
+                    for row in &rows {
+                        lines.push(self.task_line(row, from));
+                    }
+                }
+                let later = r["later"].as_array().cloned().unwrap_or_default();
+                if !later.is_empty() {
+                    lines.push(String::new());
+                    lines.push("**Later**".into());
+                    lines.push(String::new());
+                    for row in &later {
+                        lines.push(self.task_line(row, from));
+                    }
+                }
+            }
+        }
+        let text = lines.join("\n");
+        format!("\n{}\n", text.trim_matches('\n'))
+    }
+
+    fn task_line(&mut self, t: &Value, from: &str) -> String {
+        let done = matches!(t["status_type"].as_str(), Some("DONE" | "CANCELLED"));
+        let mut s = format!(
+            "- [{}] {}",
+            if done { "x" } else { " " },
+            t["description"].as_str().unwrap_or("").trim()
+        );
+        for (label, key) in [
+            ("start", "start"),
+            ("scheduled", "scheduled"),
+            ("due", "due"),
+        ] {
+            if let Some(d) = t[key].as_str() {
+                s.push_str(&format!(" · {label} {d}"));
+            }
+        }
+        if let Some(p) = t["path"].as_str()
+            && p != from
+        {
+            s.push_str(&format!(" · [[{p}|{}]]", stem(p)));
+        }
+        self.inline_line(&s, from)
+    }
+
+    fn query_result(&mut self, r: &Value, from: &str) -> Vec<String> {
+        let mut out = vec![];
+        let kind = r["kind"].as_str().unwrap_or("list");
+        let columns: Vec<String> = r["columns"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| c.as_str().unwrap_or("").to_string())
+            .collect();
+        for g in r["groups"].as_array().into_iter().flatten() {
+            if !g["key"].is_null() {
+                out.push(String::new());
+                out.push(format!("**{}**", self.cell(&g["key"], from)));
+                out.push(String::new());
+            }
+            let rows = g["rows"].as_array().cloned().unwrap_or_default();
+            match kind {
+                "table" => {
+                    let width = rows
+                        .first()
+                        .map(|r| r["cells"].as_array().map(Vec::len).unwrap_or(0))
+                        .unwrap_or(columns.len());
+                    let with_file = columns.len() == width + 1;
+                    let header: Vec<String> =
+                        columns.iter().map(|c| c.replace('|', "\\|")).collect();
+                    out.push(format!("| {} |", header.join(" | ")));
+                    out.push(format!(
+                        "|{}|",
+                        vec![" --- "; header.len().max(1)].join("|")
+                    ));
+                    for row in &rows {
+                        let mut cells = vec![];
+                        if with_file && let Some(p) = row["path"].as_str() {
+                            cells.push(self.inline_line(&format!("[[{p}|{}]]", stem(p)), from));
+                        }
+                        for c in row["cells"].as_array().into_iter().flatten() {
+                            cells.push(self.cell(c, from).replace('|', "\\|").replace('\n', " "));
+                        }
+                        out.push(format!("| {} |", cells.join(" | ")));
+                    }
+                    out.push(String::new());
+                }
+                "task" => {
+                    for row in &rows {
+                        if !row["task"].is_null() {
+                            out.push(self.task_line(&row["task"], from));
+                        }
+                    }
+                }
+                _ => {
+                    for row in &rows {
+                        let cells: Vec<String> = row["cells"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|c| self.cell(c, from))
+                            .collect();
+                        let text = if cells.is_empty() {
+                            row["path"]
+                                .as_str()
+                                .map(|p| self.inline_line(&format!("[[{p}|{}]]", stem(p)), from))
+                                .unwrap_or_default()
+                        } else {
+                            cells.join(": ")
+                        };
+                        out.push(format!("- {text}"));
+                    }
+                }
+            }
+        }
+        if r["count"].as_u64() == Some(0) {
+            out.push("*No results.*".into());
+        }
+        out
+    }
+
+    fn cell(&mut self, v: &Value, from: &str) -> String {
+        match v {
+            Value::Null => String::new(),
+            Value::Bool(b) => if *b { "✓" } else { "✗" }.into(),
+            Value::Number(n) => n.to_string(),
+            Value::String(s) => self.inline_line(s, from),
+            Value::Array(a) => a
+                .iter()
+                .map(|x| self.cell(x, from))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Value::Object(o) => {
+                if let Some(p) = o.get("$link").and_then(Value::as_str) {
+                    let shown = o
+                        .get("display")
+                        .and_then(Value::as_str)
+                        .unwrap_or_else(|| stem(p));
+                    return self.inline_line(&format!("[[{p}|{shown}]]"), from);
+                }
+                o.iter()
+                    .map(|(k, x)| format!("{k}: {}", self.cell(x, from)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        }
+    }
+}
+
+/// Remove `%%comments%%`. Returns None for a line that was all comment.
+fn strip_comments(line: &str, in_comment: &mut bool) -> Option<String> {
+    if !line.contains("%%") {
+        return if *in_comment {
+            None
+        } else {
+            Some(line.to_string())
+        };
+    }
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(k) = rest.find("%%") {
+        if !*in_comment {
+            out.push_str(&rest[..k]);
+        }
+        *in_comment = !*in_comment;
+        rest = &rest[k + 2..];
+    }
+    if !*in_comment {
+        out.push_str(rest);
+    }
+    if out.trim().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// Split a line into `(is_code, text)` pieces at backtick code spans.
+fn code_spans(line: &str) -> Vec<(bool, &str)> {
+    let mut out = vec![];
+    let bytes = line.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let mut n = 0;
+            while i + n < bytes.len() && bytes[i + n] == b'`' {
+                n += 1;
+            }
+            let ticks = &line[i..i + n];
+            if let Some(close) = line[i + n..].find(ticks) {
+                let end = i + n + close + n;
+                if start < i {
+                    out.push((false, &line[start..i]));
+                }
+                out.push((true, &line[i..end]));
+                start = end;
+                i = end;
+                continue;
+            }
+            i += n;
+            continue;
+        }
+        i += 1;
+    }
+    if start < line.len() {
+        out.push((false, &line[start..]));
+    }
+    out
+}
+
+/// The lines of a section: `Heading` (or `H1#H2`) or `^block-id`.
+fn section(body: &str, sub: &str) -> Option<String> {
+    let lines: Vec<&str> = body.split('\n').collect();
+    if let Some(id) = sub.strip_prefix('^') {
+        let i = lines
+            .iter()
+            .position(|l| l.trim_end().ends_with(&format!("^{id}")))?;
+        let is_item = TASK.is_match(lines[i]) || lines[i].trim_start().starts_with(['-', '*', '+']);
+        let (mut a, mut b) = (i, i);
+        if !is_item {
+            while a > 0 && !lines[a - 1].trim().is_empty() {
+                a -= 1;
+            }
+            while b + 1 < lines.len() && !lines[b + 1].trim().is_empty() {
+                b += 1;
+            }
+        }
+        return Some(lines[a..=b].join("\n"));
+    }
+    let want = sub.rsplit('#').next().unwrap_or(sub).trim().to_lowercase();
+    let mut in_code = false;
+    let mut start: Option<(usize, usize)> = None;
+    for (i, l) in lines.iter().enumerate() {
+        if FENCE.is_match(l) {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code {
+            continue;
+        }
+        if let Some(c) = HEADING.captures(l) {
+            let level = c[1].len();
+            match start {
+                None if c[2].trim().to_lowercase() == want => start = Some((i, level)),
+                Some((s, lv)) if level <= lv => return Some(lines[s..i].join("\n")),
+                _ => {}
+            }
+        }
+    }
+    start.map(|(s, _)| lines[s..].join("\n"))
+}
+
+/// GitHub's alert for an Obsidian callout type, if it has one.
+fn github_alert(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "note" | "info" | "todo" | "abstract" | "summary" | "tldr" => "NOTE",
+        "tip" | "hint" | "success" | "check" | "done" => "TIP",
+        "important" => "IMPORTANT",
+        "warning" | "caution" | "attention" => "WARNING",
+        "danger" | "error" | "failure" | "fail" | "missing" | "bug" => "CAUTION",
+        _ => return None,
+    })
+}
+
+/// A heading's anchor as GitHub makes it: lower case, spaces to hyphens, punctuation dropped.
+pub fn slug(text: &str) -> String {
+    text.trim()
+        .to_lowercase()
+        .chars()
+        .filter_map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                Some(c)
+            } else if c == ' ' {
+                Some('-')
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// A link from folder `from_dir` to vault path `to`, percent-encoded for Markdown.
+fn relative_url(from_dir: &str, to: &str) -> String {
+    let a: Vec<&str> = from_dir.split('/').filter(|s| !s.is_empty()).collect();
+    let b: Vec<&str> = to.split('/').collect();
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let mut parts: Vec<String> = vec!["..".into(); a.len() - common];
+    parts.extend(b[common..].iter().map(|s| s.to_string()));
+    parts
+        .join("/")
+        .chars()
+        .map(|c| match c {
+            ' ' => "%20".into(),
+            '(' => "%28".into(),
+            ')' => "%29".into(),
+            '<' => "%3C".into(),
+            '>' => "%3E".into(),
+            '#' => "%23".into(),
+            '?' => "%3F".into(),
+            '%' => "%25".into(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+fn escape_md(s: &str) -> String {
+    s.replace('[', "\\[").replace(']', "\\]")
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn starts_with_heading(html: &str, title: &str) -> bool {
+    let h = html.trim_start();
+    h.starts_with("<h1")
+        && h.split_once('>')
+            .map(|(_, r)| {
+                r.trim_start()
+                    .to_lowercase()
+                    .starts_with(&escape_html(title).to_lowercase())
+            })
+            .unwrap_or(false)
+}
+
+/// GitHub-flavored Markdown to HTML, with GitHub-style IDs on headings.
+pub fn markdown_to_html(md: &str) -> String {
+    to_html(md, false)
+}
+
+/// Markdown from somewhere untrusted (a model's answer) to HTML: raw HTML is shown as text.
+pub fn markdown_to_safe_html(md: &str) -> String {
+    to_html(md, true)
+}
+
+fn to_html(md: &str, safe: bool) -> String {
+    use pulldown_cmark::{CowStr, Event, Options as O, Parser, Tag, TagEnd, html};
+    let opts = O::ENABLE_TABLES
+        | O::ENABLE_FOOTNOTES
+        | O::ENABLE_STRIKETHROUGH
+        | O::ENABLE_TASKLISTS
+        | O::ENABLE_MATH
+        | O::ENABLE_GFM;
+    let mut events: Vec<Event> = Parser::new_ext(md, opts)
+        .map(|e| match e {
+            Event::Html(t) | Event::InlineHtml(t) if safe => Event::Text(t),
+            // Links and images to javascript: and the like go nowhere.
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) if safe && !safe_url(&dest_url) => Event::Start(Tag::Link {
+                link_type,
+                dest_url: CowStr::from("#"),
+                title,
+                id,
+            }),
+            Event::Start(Tag::Image {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }) if safe && !safe_url(&dest_url) => Event::Start(Tag::Image {
+                link_type,
+                dest_url: CowStr::from(""),
+                title,
+                id,
+            }),
+            e => e,
+        })
+        .collect();
+    let mut used: HashMap<String, usize> = HashMap::new();
+    let mut i = 0;
+    while i < events.len() {
+        if let Event::Start(Tag::Heading { id: None, .. }) = &events[i] {
+            let mut text = String::new();
+            for e in &events[i + 1..] {
+                match e {
+                    Event::End(TagEnd::Heading(_)) => break,
+                    Event::Text(t) | Event::Code(t) => text.push_str(t),
+                    _ => {}
+                }
+            }
+            let base = slug(&text);
+            let n = used.entry(base.clone()).or_insert(0);
+            let id = if *n == 0 {
+                base.clone()
+            } else {
+                format!("{base}-{n}")
+            };
+            *n += 1;
+            if let Event::Start(Tag::Heading { id: slot, .. }) = &mut events[i] {
+                *slot = Some(CowStr::from(id));
+            }
+        }
+        i += 1;
+    }
+    let mut out = String::new();
+    html::push_html(&mut out, events.into_iter());
+    out
+}
+
+fn safe_url(u: &str) -> bool {
+    let l = u.trim().to_ascii_lowercase();
+    !l.contains(':')
+        || l.starts_with("http:")
+        || l.starts_with("https:")
+        || l.starts_with("mailto:")
+        || l.starts_with("ox-note:")
+}
+
+const CSS: &str = r#"
+:root { --text: #1f1f24; --muted: #6a6a75; --border: #e1e1e6; --code-bg: #f3f3f6; --accent: #5b4bc4; }
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--text); background: #fff; font: 16px/1.6 var(--font-text); }
+main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.6em 0 0.6em; }
+h1 { font-size: 1.9em; } h2 { font-size: 1.45em; } h3 { font-size: 1.2em; } h4 { font-size: 1.05em; }
+h5, h6 { font-size: 1em; color: var(--muted); }
+h1.title { margin-top: 0; }
+p, ul, ol, blockquote, table, pre { margin: 0 0 1em; }
+a { color: var(--accent); }
+.internal-link { color: var(--accent); }
+code, pre { font-family: var(--font-mono); font-size: 0.88em; }
+code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; }
+pre { background: var(--code-bg); padding: 0.9em 1em; border-radius: 6px; overflow-x: auto; }
+pre code { background: none; padding: 0; }
+blockquote { margin-left: 0; padding: 0.1em 1em; border-left: 3px solid var(--border); color: var(--muted); }
+table { border-collapse: collapse; }
+th, td { border: 1px solid var(--border); padding: 0.35em 0.7em; text-align: left; vertical-align: top; }
+th { background: var(--code-bg); }
+img { max-width: 100%; }
+mark { background: #fff3a3; color: inherit; padding: 0 0.1em; }
+hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
+li > input[type=checkbox] { margin: 0 0.45em 0 -1.3em; }
+ul:has(> li > input[type=checkbox]) { list-style: none; }
+.callout { border-left: 4px solid var(--c, #5b8def); background: color-mix(in srgb, var(--c, #5b8def) 8%, #fff); border-radius: 6px; padding: 0.7em 1em 0.1em; margin: 0 0 1em; }
+.callout-title { font-weight: 650; color: var(--c, #5b8def); margin-bottom: 0.4em; }
+.callout-tip, .callout-hint, .callout-success, .callout-check, .callout-done { --c: #2e9e5b; }
+.callout-warning, .callout-caution, .callout-attention, .callout-question, .callout-help, .callout-faq { --c: #d98a00; }
+.callout-danger, .callout-error, .callout-failure, .callout-fail, .callout-missing, .callout-bug { --c: #d64545; }
+.callout-example { --c: #8a5cf5; }
+.callout-quote, .callout-cite { --c: #8a8a96; }
+.embed { border-left: 2px solid var(--border); padding-left: 1em; margin: 0 0 1em; }
+.math-display { display: block; text-align: center; margin: 1em 0; overflow-x: auto; }
+.footnote-definition { font-size: 0.9em; color: var(--muted); }
+@media print { main { max-width: none; padding: 0; } a { color: inherit; } pre, blockquote, .callout, table, img { break-inside: avoid; } }
+"#;
+
+/// A whole HTML file: the body, the stylesheet and the note's fonts.
+pub fn html_document(
+    title: &str,
+    body: &str,
+    show_title: bool,
+    ap: &crate::config::AppearanceConfig,
+) -> String {
+    let font = |v: &str, fallback: &str| {
+        if v.trim().is_empty() {
+            fallback.to_string()
+        } else {
+            format!("{}, {fallback}", v.trim())
+        }
+    };
+    let text_font = font(
+        &ap.text_font,
+        "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Noto Sans\", sans-serif",
+    );
+    let mono_font = font(
+        &ap.mono_font,
+        "ui-monospace, \"SFMono-Regular\", Menlo, Consolas, monospace",
+    );
+    let accent = if ap.light.accent.is_empty() {
+        "#5b4bc4"
+    } else {
+        &ap.light.accent
+    };
+    let t = escape_html(title);
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Ox\">\n<title>{t}</title>\n<style>:root {{ --font-text: {text_font}; --font-mono: {mono_font}; }}{CSS}:root {{ --accent: {accent}; }}</style>\n</head>\n<body>\n<main>\n{}{body}</main>\n</body>\n</html>\n",
+        if show_title {
+            format!("<h1 class=\"title\">{t}</h1>\n")
+        } else {
+            String::new()
+        }
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files and PDF
+
+/// The folder exports go to by default: Downloads, else the home folder.
+pub fn default_folder() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let dl = home.join("Downloads");
+    if dl.is_dir() { dl } else { home }
+}
+
+/// `~` expanded; empty means the default folder.
+pub fn expand_folder(folder: &str) -> PathBuf {
+    let f = folder.trim();
+    if f.is_empty() {
+        return default_folder();
+    }
+    if let Some(rest) = f.strip_prefix("~")
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
+    {
+        return PathBuf::from(home).join(rest.trim_start_matches(['/', '\\']));
+    }
+    PathBuf::from(f)
+}
+
+/// Where an export of `note` goes: `<folder>/<note name>.<ext>`.
+pub fn target(folder: &str, note: &str, format: Format) -> Result<PathBuf> {
+    let dir = expand_folder(folder);
+    if !dir.is_absolute() {
+        return Err(Error::Invalid(format!(
+            "the export folder must be a full path, not {folder:?}"
+        )));
+    }
+    let name: String = stem(note)
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    Ok(dir.join(format!("{name}.{}", format.extension())))
+}
+
+/// Chrome, Chromium, Edge or Brave, for printing PDFs. `OX_CHROME` names one explicitly.
+pub fn find_browser() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("OX_CHROME")
+        .map(PathBuf::from)
+        .filter(|p| p.exists())
+    {
+        return Some(p);
+    }
+    let names = [
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+        "microsoft-edge",
+        "microsoft-edge-stable",
+        "brave-browser",
+        "chrome",
+    ];
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            for n in names {
+                for cand in [dir.join(n), dir.join(format!("{n}.exe"))] {
+                    if cand.is_file() {
+                        return Some(cand);
+                    }
+                }
+            }
+        }
+    }
+    let fixed = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/snap/bin/chromium",
+    ];
+    fixed.iter().map(PathBuf::from).find(|p| p.is_file())
+}
+
+/// Print an HTML document to a PDF file with a headless browser.
+pub fn print_pdf(html: &str, out: &Path) -> std::result::Result<(), String> {
+    let browser = find_browser().ok_or_else(|| {
+        "no Chrome, Chromium, Edge or Brave found (set OX_CHROME to one)".to_string()
+    })?;
+    let work = std::env::temp_dir().join(format!(
+        "ox-export-{}-{:x}",
+        std::process::id(),
+        rand_suffix()
+    ));
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let page = work.join("page.html");
+        std::fs::write(&page, html).map_err(|e| e.to_string())?;
+        let tmp_out = work.join("out.pdf");
+        let mut child = Command::new(&browser)
+            .arg("--headless")
+            .arg("--disable-gpu")
+            .arg("--no-first-run")
+            .arg("--no-default-browser-check")
+            .arg("--disable-extensions")
+            .arg("--no-pdf-header-footer")
+            .arg(format!(
+                "--user-data-dir={}",
+                work.join("profile").display()
+            ))
+            .arg(format!("--print-to-pdf={}", tmp_out.display()))
+            .arg(format!("file://{}", page.display()))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("could not start {}: {e}", browser.display()))?;
+        let started = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if started.elapsed() > Duration::from_secs(90) => {
+                    let _ = child.kill();
+                    return Err("the browser took too long to print".into());
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        if !tmp_out.is_file() {
+            let mut err = String::new();
+            if let Some(mut s) = child.stderr.take() {
+                use std::io::Read;
+                let _ = s.read_to_string(&mut err);
+            }
+            let last = err
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("no output");
+            return Err(format!("the browser printed no PDF ({last})"));
+        }
+        if let Some(dir) = out.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(&tmp_out, out).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+fn rand_suffix() -> u64 {
+    use std::hash::{BuildHasher, RandomState};
+    RandomState::new().hash_one(Instant::now())
+}
+
+/// Write an export: text for Markdown and HTML, a printed PDF for PDF.
+pub fn save(out: &Path, format: Format, content: &str) -> std::result::Result<(), String> {
+    match format {
+        Format::Pdf => print_pdf(content, out),
+        _ => {
+            if let Some(dir) = out.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(out, content).map_err(|e| e.to_string())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vault(files: &[(&str, &str)]) -> (tempfile::TempDir, std::sync::Arc<Vault>) {
+        let d = tempfile::tempdir().unwrap();
+        for (p, t) in files {
+            let path = d.path().join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, t).unwrap();
+        }
+        let v = Vault::open(d.path()).unwrap();
+        (d, v)
+    }
+
+    fn md(v: &Vault, path: &str, f: Format) -> String {
+        render(v, path, f, &Options::default()).unwrap().text
+    }
+
+    #[test]
+    fn links_embeds_and_marks() {
+        let (_d, v) = vault(&[
+            (
+                "Notes/A.md",
+                "---\ntags: [x]\n---\n# A\nSee [[B]] and [[Projects/C#Plan|the plan]] and [[Missing]].\n==important== `[[code]]` ^abc\n%%hidden%%\nKept %%gone%% here\n![[pic.png|200]]\n",
+            ),
+            ("Notes/B.md", "B text"),
+            ("Projects/C.md", "# Plan\nDo it."),
+            ("Notes/pic.png", "PNG"),
+        ]);
+        let out = md(&v, "Notes/A.md", Format::Gfm);
+        assert!(!out.contains("tags:"), "frontmatter dropped: {out}");
+        assert!(
+            out.contains("See [B](B.md) and [the plan](../Projects/C.md#plan) and Missing."),
+            "{out}"
+        );
+        assert!(out.contains("<mark>important</mark> `[[code]]`\n"), "{out}");
+        assert!(
+            !out.contains("hidden") && out.contains("Kept  here"),
+            "{out}"
+        );
+        assert!(
+            out.contains("<img src=\"pic.png\" alt=\"pic\" width=\"200\">"),
+            "{out}"
+        );
+        let cm = md(&v, "Notes/A.md", Format::CommonMark);
+        assert!(cm.contains("![pic](pic.png)"), "{cm}");
+    }
+
+    #[test]
+    fn callouts() {
+        let (_d, v) = vault(&[
+            (
+                "A.md",
+                "> [!warning] Mind the gap\n> Text [[B]]\n\n> [!quote]\n> Words\n",
+            ),
+            ("B.md", ""),
+        ]);
+        let g = md(&v, "A.md", Format::Gfm);
+        assert!(
+            g.contains("> [!WARNING]\n> **Mind the gap**\n> Text [B](B.md)"),
+            "{g}"
+        );
+        assert!(g.contains("> **Quote**\n>\n> Words"), "{g}");
+        let c = md(&v, "A.md", Format::CommonMark);
+        assert!(c.contains("> **Mind the gap**\n>\n> Text [B](B.md)"), "{c}");
+        let h = render(&v, "A.md", Format::Html, &Options::default())
+            .unwrap()
+            .text;
+        assert!(h.contains("<div class=\"callout callout-warning\">\n<div class=\"callout-title\">Mind the gap</div>"), "{h}");
+        assert!(
+            h.contains("<span class=\"internal-link\" title=\"B.md\">B</span>"),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn embedded_notes_and_sections() {
+        let (_d, v) = vault(&[
+            ("A.md", "Before\n![[B#Two]]\nAfter ![[B]] inline\n"),
+            (
+                "B.md",
+                "# One\nfirst\n## Two\nsecond [[A]]\n# Three\nthird\n",
+            ),
+        ]);
+        let out = md(&v, "A.md", Format::Gfm);
+        assert!(
+            out.contains("Before\n\n## Two\nsecond [A](A.md)\n\nAfter [B](B.md) inline"),
+            "{out}"
+        );
+        assert!(!out.contains("third"), "{out}");
+    }
+
+    #[test]
+    fn query_blocks_become_lists() {
+        let (_d, v) = vault(&[
+            (
+                "A.md",
+                "```tasks\nnot done\n```\n```js\n[[NotALink]]\n```\n",
+            ),
+            (
+                "T.md",
+                "- [ ] Write it 📅 2026-12-01\n- [x] Done one\n- [/] Halfway\n",
+            ),
+        ]);
+        let out = md(&v, "A.md", Format::Gfm);
+        assert!(
+            out.contains("- [ ] Write it · due 2026-12-01 · [T](T.md)"),
+            "{out}"
+        );
+        assert!(out.contains("- [ ] Halfway"), "{out}");
+        assert!(!out.contains("Done one"), "{out}");
+        assert!(
+            out.contains("```js\n[[NotALink]]\n```"),
+            "code untouched: {out}"
+        );
+        let tasks = md(&v, "T.md", Format::Gfm);
+        assert!(
+            tasks.contains("- [ ] Halfway"),
+            "custom status mapped: {tasks}"
+        );
+    }
+
+    #[test]
+    fn html_document() {
+        let (_d, v) = vault(&[(
+            "Note.md",
+            "## Intro\nMaths $x^2$ and ~~old~~.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- [x] done\n",
+        )]);
+        let r = render(&v, "Note.md", Format::Html, &Options::default()).unwrap();
+        assert!(r.needs_render);
+        let h = &r.text;
+        assert!(
+            h.starts_with("<!doctype html>")
+                && h.contains("<title>Note</title>")
+                && h.contains("<h1 class=\"title\">Note</h1>"),
+            "{h}"
+        );
+        assert!(h.contains("<h2 id=\"intro\">Intro</h2>"), "{h}");
+        assert!(h.contains("class=\"math math-inline\""), "{h}");
+        assert!(
+            h.contains("<del>old</del>")
+                && h.contains("<table>")
+                && h.contains("type=\"checkbox\""),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn safe_html_for_model_answers() {
+        let h = markdown_to_safe_html(
+            "Hi <script>alert(1)</script> [x](javascript:alert(1)) [n](ox-note:Alpha) **b**",
+        );
+        assert!(
+            !h.contains("<script>") && h.contains("&lt;script&gt;"),
+            "{h}"
+        );
+        assert!(
+            h.contains("href=\"#\"")
+                && h.contains("href=\"ox-note:Alpha\"")
+                && h.contains("<strong>b</strong>"),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn paths_and_slugs() {
+        assert_eq!(
+            relative_url("Daily", "Projects/My Plan (v2).md"),
+            "../Projects/My%20Plan%20%28v2%29.md"
+        );
+        assert_eq!(relative_url("", "a.md"), "a.md");
+        assert_eq!(slug("Hello, World: 2!"), "hello-world-2");
+        let t = target("/tmp/out", "Daily/2026-11-27.md", Format::Pdf).unwrap();
+        assert_eq!(t, PathBuf::from("/tmp/out/2026-11-27.pdf"));
+        assert!(target("relative", "a.md", Format::Gfm).is_err());
+    }
+}

@@ -37,6 +37,33 @@ Ox's settings live in `.ox/config.toml` in the vault. Every key is optional: a k
 | `new_file_location` | `"current"` | Where new notes go: `"current"` (the active note's folder), `"root"` or `"folder"` |
 | `new_file_folder` | `""` | The folder, with `"folder"` |
 
+## appearance
+
+Fonts and colours, also set in Settings → Appearance; see [Appearance](settings.md#appearance). Empty values keep Ox's own.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `interface_font` | `""` | Font for menus, sidebars, tabs and dialogs: a family name or a CSS font list |
+| `text_font` | `""` | Font for note text |
+| `mono_font` | `""` | Font for code and the source view |
+| `text_size` | `0` | Note text size in pixels (`0`: 16) |
+
+`[appearance.light]` and `[appearance.dark]` hold each theme's colours as `#rrggbb`: `background`, `sidebar`, `text`, `accent`, and `h1` to `h6` for the six heading levels. A value that is not a colour is reported, and the whole `[appearance]` table is then ignored until it is fixed.
+
+```toml
+[appearance]
+text_font = "Literata"
+text_size = 17
+
+[appearance.light]
+background = "#fbf8f1"
+h1 = "#8f3f00"
+
+[appearance.dark]
+h1 = "#f5c2e7"
+h2 = "#89b4fa"
+```
+
 ## tasks
 
 | Key | Default | Meaning |
@@ -112,6 +139,48 @@ Each plugin has a table with `enabled` and its options.
 | `placement` | `"right"` | Where new terminals open: `"right"`, `"down"` or `"tab"` |
 | `font_size` | `13` | In pixels |
 | `scrollback` | `5000` | Lines |
+
+**`[plugins.calendar]`** ([Daily notes](daily.md#the-calendar))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `week_start` | `"monday"` | `"monday"` or `"sunday"` |
+| `week_numbers` | `true` | ISO week numbers beside each week |
+| `confirm_create` | `true` | Ask before creating a daily note for a day that has none |
+| `words_per_dot` | `250` | One dot per so many words (up to five); `0` shows one dot for any note |
+
+**`[plugins.templates]`** ([Templates](daily.md#templates))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `folder_templates` | `""` | Rules, one per line: `Folder = Template` |
+| `folder_templates_on` | `true` | Use the rules |
+
+**`[plugins.export]`** ([Exporting notes](export.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `folder` | `""` | Where exports go (`""`: your Downloads folder; `~` works) |
+| `format` | `"pdf"` | The format the export dialog starts with: `"gfm"`, `"commonmark"`, `"html"` or `"pdf"` |
+| `embeds` | `true` | Copy embedded notes in |
+| `queries` | `true` | Replace `tasks`, `query` and `timeline` blocks with their results |
+| `frontmatter` | `false` | Keep the frontmatter (Markdown formats) |
+| `title` | `true` | The note's name as a title (HTML and PDF) |
+
+**`[plugins.agent]`** ([Agent chat](agent-chat.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `provider` | `"ollama"` | Where the model runs (Ollama for now) |
+| `url` | `"http://localhost:11434"` | Ollama's address |
+| `model` | `""` | The model (the first one Ollama lists, when empty) |
+| `allow_writes` | `true` | Offer the tool that writes notes; each change is asked for |
+| `include_note` | `true` | Send the open note's text with each question |
+| `num_ctx` | `16384` | The model's context window in tokens (`0`: the model's default) |
 
 ## Other files in `.ox/`
 

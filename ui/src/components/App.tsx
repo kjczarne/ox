@@ -1,4 +1,4 @@
-import { createEffect, For, Match, Show, Switch } from "solid-js";
+import { createEffect, For, Show } from "solid-js";
 import { getDoc } from "../docs";
 import { layout } from "../layout";
 import {
@@ -8,49 +8,17 @@ import {
   dismissNotice,
   editorTick,
   leftOpen,
-  leftTab,
-  rightTab,
-  setLeftTab,
-  setRightTab,
-  leftWidth,
   modal,
   notices,
   pendingKeys,
   rightOpen,
-  rightWidth,
-  setLeftWidth,
-  setRightWidth,
   vault,
   vimMode,
 } from "../state";
 import { currentPath, runCommand, scheduleSaveWorkspace, workspaceSnapshot } from "../actions";
 import { problemCounts } from "../editor/notecheck";
-import { FileTree } from "./FileTree";
-import { Outline } from "./Outline";
-import { BacklinksPane, GraphPane, SearchPane, TagsPane } from "./Panes";
 import { NodeView } from "./PaneTree";
-
-function SideResizer(props: { side: "left" | "right" }) {
-  const onDown = (e: MouseEvent) => {
-    e.preventDefault();
-    const start = e.clientX;
-    const w0 = props.side === "left" ? leftWidth() : rightWidth();
-    document.body.classList.add("resizing-col");
-    const move = (ev: MouseEvent) => {
-      const d = ev.clientX - start;
-      const w = Math.max(160, Math.min(600, props.side === "left" ? w0 + d : w0 - d));
-      (props.side === "left" ? setLeftWidth : setRightWidth)(w);
-    };
-    const up = () => {
-      document.body.classList.remove("resizing-col");
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  };
-  return <div class="side-resizer" onMouseDown={onDown} />;
-}
+import { Sidebar, SidebarIcon } from "./Sidebar";
 
 function StatusBar() {
   const doc = () => {
@@ -61,6 +29,15 @@ function StatusBar() {
   const mode = () => vimMode().split("-")[0];
   return (
     <div class="statusbar">
+      <button
+        type="button"
+        class="status-side-toggle"
+        classList={{ on: leftOpen() }}
+        title={`${leftOpen() ? "Hide" : "Show"} the left sidebar (sidebar:toggle-left)`}
+        onClick={() => void runCommand("sidebar:toggle-left")}
+      >
+        <SidebarIcon side="left" />
+      </button>
       <span class={`vim-mode ${mode()}`}>{mode().toUpperCase()}</span>
       <Show when={pendingKeys()}>
         <span class="pending">{pendingKeys()} …</span>
@@ -100,6 +77,15 @@ function StatusBar() {
         )}
       </Show>
       <span class="status-vault">{vault()?.name}</span>
+      <button
+        type="button"
+        class="status-side-toggle"
+        classList={{ on: rightOpen() }}
+        title={`${rightOpen() ? "Hide" : "Show"} the right sidebar (sidebar:toggle-right)`}
+        onClick={() => void runCommand("sidebar:toggle-right")}
+      >
+        <SidebarIcon side="right" />
+      </button>
     </div>
   );
 }
@@ -109,53 +95,11 @@ export function App() {
   return (
     <div class="app">
       <div class="main">
-        <Show when={leftOpen()}>
-          <aside class="sidebar left" style={{ width: `${leftWidth()}px` }}>
-            <div class="side-tabs">
-              <button classList={{ on: leftTab() === "files" }} onClick={() => setLeftTab("files")}>
-                Files
-              </button>
-              <button classList={{ on: leftTab() === "search" }} onClick={() => setLeftTab("search")}>
-                Search
-              </button>
-            </div>
-            <Show when={leftTab() === "files"} fallback={<SearchPane />}>
-              <FileTree />
-            </Show>
-          </aside>
-          <SideResizer side="left" />
-        </Show>
+        <Sidebar side="left" />
         <div class="workspace">
           <NodeView node={layout.root} />
         </div>
-        <Show when={rightOpen()}>
-          <SideResizer side="right" />
-          <aside class="sidebar right" style={{ width: `${rightWidth()}px` }}>
-            <div class="side-tabs">
-              <For each={["outline", "backlinks", "graph", "tags"] as const}>
-                {(t) => (
-                  <button classList={{ on: rightTab() === t }} onClick={() => setRightTab(t)}>
-                    {t[0].toUpperCase() + t.slice(1)}
-                  </button>
-                )}
-              </For>
-            </div>
-            <Switch>
-              <Match when={rightTab() === "outline"}>
-                <Outline />
-              </Match>
-              <Match when={rightTab() === "backlinks"}>
-                <BacklinksPane />
-              </Match>
-              <Match when={rightTab() === "graph"}>
-                <GraphPane />
-              </Match>
-              <Match when={rightTab() === "tags"}>
-                <TagsPane />
-              </Match>
-            </Switch>
-          </aside>
-        </Show>
+        <Sidebar side="right" />
       </div>
       <StatusBar />
       <Show when={modal()} keyed>

@@ -25,6 +25,8 @@ If nothing matches, Enter creates the note.
 
 Ctrl+P or F1 (`palette:open`) lists every command with its ID and hotkey, the ones you used recently first. Type part of a name or an ID (`daily:`) to filter. The [command list](commands.md) has them all.
 
+**Help: explain a command** (`help:command`) opens the palette again to pick a command, then shows what it does, its keys and its ID in a window; **Run** runs it and **Another command…** picks the next one. Plugins' commands have help too.
+
 ## Outline
 
 The **Outline** tab in the right sidebar lists the active note's headings, follows the cursor, and filters as you type in its box. Click a heading, or select it with the arrow keys and press Enter, to jump there. `outline:focus` puts the cursor in its filter.

@@ -2,9 +2,11 @@
 
 Ox has an [MCP](https://modelcontextprotocol.io/) server, so Claude Code (or any MCP client) can work with your notes and with what you have open in Ox: "summarise the note I'm in", "add these tasks to today's daily note", "which of my projects have no owner?".
 
+The same tools also power the [agent chat](agent-chat.md), which runs on a local model in Ollama inside Ox.
+
 ## Setting it up
 
-Register Ox with Claude Code once per vault, either from Settings → Claude Code → **Add**, or from a terminal:
+Register Ox with Claude Code once per vault, either from Settings → Agents → **Add**, or from a terminal:
 
 ```sh
 ox mcp install --vault ~/notes

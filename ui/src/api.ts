@@ -167,9 +167,10 @@ export const api = {
     call("links.complete", { q, from }),
   dailyOpen: (date?: string, offset = 0): Promise<{ path: string; created: boolean }> => call("daily.open", { date, offset }),
   dailyPath: (date?: string, offset = 0): Promise<{ path: string }> => call("daily.path", { date, offset }),
+  dailyList: (from: string, to: string): Promise<{ notes: { date: string; path: string; size: number }[]; today: string }> => call("daily.list", { from, to }),
   dailyAdjacent: (path: string | null, dir: number): Promise<{ path: string | null }> => call("daily.adjacent", { path, dir }),
   templates: (): Promise<string[]> => call("template.list"),
-  renderTemplate: (template: string, title: string): Promise<{ text: string }> => call("template.render", { template, title }),
+  renderTemplate: (template: string, title: string, path = "", interactive = true): Promise<{ text: string }> => call("template.render", { template, title, path, interactive }),
   importObsidianKeymap: (force = false): Promise<{ path: string; imported: number; skipped: string[] }> => call("keymap.import_obsidian", { force }),
   saveWorkspace: (workspace: unknown): Promise<void> => call("workspace.save", { workspace }),
   ensureConfig: (file: "config" | "keymap" | "vimrc"): Promise<{ path: string; created: boolean }> => call("config.ensure", { file }),
@@ -204,6 +205,16 @@ export const api = {
   termResize: (id: number, cols: number, rows: number): Promise<void> => call("term.resize", { id, cols, rows }),
   termAttach: (id: number): Promise<{ buffer: string; alive: boolean }> => call("term.attach", { id }),
   termClose: (id: number): Promise<{ closed: boolean }> => call("term.close", { id }),
+  exportRender: (path: string, format: string, options: object, folder: string): Promise<{ title: string; text: string; needs_render: boolean; target: string; exists: boolean }> =>
+    call("export.render", { path, format, options, folder }),
+  exportTarget: (path: string, format: string, folder: string): Promise<{ target: string; exists: boolean; browser: string | null }> => call("export.target", { path, format, folder }),
+  exportSave: (path: string, format: string, folder: string, content: string): Promise<{ path: string }> => call("export.save", { path, format, folder, content }),
+  exportOpen: (path: string, folder = false): Promise<void> => call("export.open", { path, folder }),
+  markdownHtml: (text: string): Promise<{ html: string }> => call("markdown.html", { text }),
+  agentModels: (url: string): Promise<{ models: string[] }> => call("agent.models", { url }),
+  agentChat: (req: { url: string; model: string; messages: unknown[]; context: string; allow_writes: boolean; num_ctx: number; temperature?: number }): Promise<{ run: number }> =>
+    call("agent.chat", req),
+  agentCancel: (run: number): Promise<{ cancelled: boolean }> => call("agent.cancel", { run }),
   mcpStatus: (): Promise<McpStatus> => call("mcp.status"),
   mcpInstall: (scope = "local", name = "ox"): Promise<{ output: string }> => call("mcp.install", { scope, name }),
 };

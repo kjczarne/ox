@@ -7,7 +7,8 @@ import { api, call } from "../api";
 import { openPath, runCommand, saveSettings } from "../actions";
 import type { McpStatus, TagRegistryInfo } from "../types";
 import { allPlugins, getPlugin, pluginEnabled, pluginSettings, type SettingSpec } from "../plugins";
-import { closeModal, config, openModal } from "../state";
+import { closeModal, config, openModal, theme } from "../state";
+import { applyAppearance, COLOR_KEYS } from "../appearance";
 
 export function Toggle(props: { on: boolean; label: string; onChange: (on: boolean) => void }) {
   return (
@@ -136,6 +137,129 @@ function EditorSection() {
   );
 }
 
+const BUILTIN: Record<"light" | "dark", Record<(typeof COLOR_KEYS)[number], string>> = {
+  light: { background: "#ffffff", sidebar: "#f3f3f6", text: "#1f1f24", accent: "#5b4bc4", h1: "#1f1f24", h2: "#1f1f24", h3: "#1f1f24", h4: "#1f1f24", h5: "#6a6a75", h6: "#6a6a75" },
+  dark: { background: "#1b1b1f", sidebar: "#18181b", text: "#dcdce2", accent: "#9d8df7", h1: "#dcdce2", h2: "#dcdce2", h3: "#dcdce2", h4: "#dcdce2", h5: "#9a9aa6", h6: "#9a9aa6" },
+};
+const COLOR_NAMES: Record<(typeof COLOR_KEYS)[number], string> = {
+  background: "Background",
+  sidebar: "Sidebars and status bar",
+  text: "Text",
+  accent: "Accent (links, tags, selection)",
+  h1: "Heading 1",
+  h2: "Heading 2",
+  h3: "Heading 3",
+  h4: "Heading 4",
+  h5: "Heading 5",
+  h6: "Heading 6",
+};
+
+/** `#abc` → `#aabbcc`, which colour inputs need. */
+function hex6(c: string): string {
+  const h = c.replace(/^#/, "");
+  if (h.length === 3 || h.length === 4) return `#${[...h.slice(0, 3)].map((x) => x + x).join("")}`;
+  return `#${h.slice(0, 6)}`;
+}
+
+function AppearanceSection() {
+  const ap = () => config()?.appearance;
+  // While a colour picker is open, show the colour without writing the file on every move.
+  const preview = (theme: "light" | "dark", key: string, value: string) => {
+    const a = ap();
+    if (a) applyAppearance({ ...a, [theme]: { ...a[theme], [key]: value } });
+  };
+  const fontRow = (key: "interface_font" | "text_font" | "mono_font", name: string, desc: string, sample: string, placeholder: string) => (
+    <Row name={name} desc={desc} onReset={ap()?.[key] ? () => void save({ [`appearance.${key}`]: null }) : undefined}>
+      <span class="font-setting">
+        <input
+          value={ap()?.[key] ?? ""}
+          placeholder={placeholder}
+          spellcheck={false}
+          aria-label={name}
+          onChange={(e) => void save({ [`appearance.${key}`]: e.currentTarget.value.trim() || null })}
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        />
+        <span class="font-sample" style={{ "font-family": `var(${sample})` }}>
+          Aa Bb 0123
+        </span>
+      </span>
+    </Row>
+  );
+  return (
+    <>
+      <h2>Appearance</h2>
+      <p class="settings-note">Fonts and colours for this vault, stored under [appearance] in .ox/config.toml. Leave a value empty to keep Ox's own.</p>
+      {fontRow("interface_font", "Interface font", "Menus, sidebars, tabs and dialogs.", "--font-ui", "Inter, system-ui")}
+      {fontRow("text_font", "Text font", "The text of your notes.", "--font-text", "Inter, system-ui")}
+      {fontRow("mono_font", "Code font", "Code blocks, inline code and the source view.", "--font-mono", "JetBrains Mono, monospace")}
+      <Row name="Text size" desc="Size of note text in pixels." onReset={ap()?.text_size ? () => void save({ "appearance.text_size": null }) : undefined}>
+        <SettingControl
+          spec={{ key: "text_size", type: "number", name: "Text size", default: 16, min: 8, max: 48, unit: "px" }}
+          value={ap()?.text_size || 16}
+          onChange={(v) => void save({ "appearance.text_size": v === 16 ? null : v })}
+        />
+      </Row>
+      <h3 class="settings-sub">Colours</h3>
+      <p class="settings-note">
+        Each theme has its own colours. Shades for hover, borders and selection follow from the ones you pick. The theme on screen now is {theme()}; switch with{" "}
+        <button type="button" class="btn small" onClick={() => runCommand("theme:toggle")}>
+          Toggle theme
+        </button>
+      </p>
+      <div class="color-table" role="table">
+        <div class="color-head" role="row">
+          <span />
+          <span>Light</span>
+          <span>Dark</span>
+        </div>
+        <For each={COLOR_KEYS}>
+          {(key) => (
+            <div class="color-row" role="row">
+              <span class="color-name">{COLOR_NAMES[key]}</span>
+              <For each={["light", "dark"] as const}>
+                {(t) => {
+                  const value = () => ap()?.[t]?.[key] ?? "";
+                  return (
+                    <span class="color-cell" classList={{ set: !!value() }}>
+                      <input
+                        type="color"
+                        value={hex6(value() || BUILTIN[t][key])}
+                        aria-label={`${COLOR_NAMES[key]}, ${t} theme`}
+                        onInput={(e) => preview(t, key, e.currentTarget.value)}
+                        onChange={(e) => void save({ [`appearance.${t}.${key}`]: e.currentTarget.value })}
+                      />
+                      <code>{value() || "default"}</code>
+                      <Show when={value()}>
+                        <button type="button" class="btn small setting-reset" title="Back to the default" onClick={() => void save({ [`appearance.${t}.${key}`]: null })}>
+                          ↺
+                        </button>
+                      </Show>
+                    </span>
+                  );
+                }}
+              </For>
+            </div>
+          )}
+        </For>
+      </div>
+      <div class="settings-actions">
+        <For each={["light", "dark"] as const}>
+          {(t) => (
+            <button
+              type="button"
+              class="btn small"
+              disabled={!COLOR_KEYS.some((k) => ap()?.[t]?.[k])}
+              onClick={() => void save(Object.fromEntries(COLOR_KEYS.map((k) => [`appearance.${t}.${k}`, null])))}
+            >
+              Reset {t} colours
+            </button>
+          )}
+        </For>
+      </div>
+    </>
+  );
+}
+
 function PluginsSection(props: { open: (id: string) => void }) {
   return (
     <>
@@ -220,7 +344,7 @@ function FilesSection() {
   );
 }
 
-function AgentsSection() {
+function AgentsSection(props: { open?: (section: string) => void }) {
   const [st, setSt] = createSignal<McpStatus | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [out, setOut] = createSignal<{ ok: boolean; text: string } | null>(null);
@@ -240,9 +364,56 @@ function AgentsSection() {
     closeModal(false);
     void runCommand(id);
   };
+  const [ollama, setOllama] = createSignal<{ ok: boolean; text: string } | null>(null);
+  const agentOn = () => pluginEnabled("agent");
+  const checkOllama = async () => {
+    setOllama(null);
+    try {
+      const r = await api.agentModels(pluginSettings("agent").url);
+      setOllama({ ok: true, text: r.models.length ? `Reachable. Models: ${r.models.join(", ")}` : "Reachable, but no models yet: ollama pull qwen3" });
+    } catch (e) {
+      setOllama({ ok: false, text: String((e as Error)?.message ?? e) });
+    }
+  };
+  onMount(() => {
+    if (agentOn()) void checkOllama();
+  });
   return (
     <>
-      <h2>Claude Code</h2>
+      <h2>Agents</h2>
+      <p class="settings-note">
+        Two ways to work with an AI agent on this vault: Claude Code in a terminal beside your notes, or the Agent chat panel on a local model in Ollama. Both use
+        the same note tools.
+      </p>
+      <h3 class="settings-sub">Ollama (Agent chat panel)</h3>
+      <Row name="Agent chat" desc={agentOn() ? "A chat panel in the right sidebar (agent:show). Model, address and permissions are in its options." : "The Agent chat plugin is off."}>
+        <Show
+          when={agentOn()}
+          fallback={
+            <button type="button" class="btn small" onClick={() => void save({ "plugins.agent.enabled": true })}>
+              Turn on
+            </button>
+          }
+        >
+          <button type="button" class="btn small" onClick={() => props.open?.("plugin:agent")}>
+            Options
+          </button>
+          <button type="button" class="btn small" onClick={() => go("agent:show")}>
+            Open chat
+          </button>
+        </Show>
+      </Row>
+      <Show when={agentOn()}>
+        <Row name="Ollama" desc={ollama()?.text ?? "Checking…"}>
+          <span class="setting-status" classList={{ ok: !!ollama()?.ok }}>
+            {ollama() ? (ollama()!.ok ? "On" : "Off") : "…"}
+          </span>
+          <button type="button" class="btn small" onClick={() => void checkOllama()}>
+            Check
+          </button>
+        </Row>
+      </Show>
+      <h3 class="settings-sub">Claude Code</h3>
       <p class="settings-note">
         Ox's MCP server lets Claude Code search and read your notes, see the note and selection you have open (with unsaved edits), open notes for you and write
         notes, which appear here at once.
@@ -372,9 +543,10 @@ function SettingsDialog(props: { initial?: string }) {
       <nav class="settings-nav">
         <div class="settings-nav-head">Options</div>
         <NavButton id="editor" label="Editor" />
+        <NavButton id="appearance" label="Appearance" />
         <NavButton id="plugins" label="Plugins" />
         <NavButton id="tags" label="Tags and schemas" />
-        <NavButton id="agents" label="Claude Code" />
+        <NavButton id="agents" label="Agents" />
         <NavButton id="files" label="Files and hotkeys" />
         <Show when={options().length}>
           <div class="settings-nav-head">Plugin options</div>
@@ -386,6 +558,9 @@ function SettingsDialog(props: { initial?: string }) {
           <Match when={section() === "editor"}>
             <EditorSection />
           </Match>
+          <Match when={section() === "appearance"}>
+            <AppearanceSection />
+          </Match>
           <Match when={section() === "plugins"}>
             <PluginsSection open={(id) => go(`plugin:${id}`)} />
           </Match>
@@ -396,7 +571,7 @@ function SettingsDialog(props: { initial?: string }) {
             <TagsSchemasSection />
           </Match>
           <Match when={section() === "agents"}>
-            <AgentsSection />
+            <AgentsSection open={go} />
           </Match>
           <Match when={section().startsWith("plugin:")}>
             <Show when={pluginEnabled(section().slice(7))} fallback={<p class="settings-note">This plugin is off. Turn it on under Plugins.</p>}>

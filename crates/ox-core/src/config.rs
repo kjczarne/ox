@@ -15,8 +15,99 @@ pub struct Config {
     pub files: FilesConfig,
     pub tasks: TasksConfig,
     pub schemas: SchemasConfig,
+    pub appearance: AppearanceConfig,
     /// Plugin switches and settings: `[plugins.<id>]` with `enabled` and the plugin's keys.
     pub plugins: std::collections::BTreeMap<String, Value>,
+}
+
+/// Fonts and colours. Empty values keep the built-in theme's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct AppearanceConfig {
+    /// Font for menus, sidebars and tabs (a CSS font-family list).
+    pub interface_font: String,
+    /// Font for note text.
+    pub text_font: String,
+    /// Font for code and the source view.
+    pub mono_font: String,
+    /// Note text size in pixels (0 = 16).
+    pub text_size: u32,
+    pub light: ThemeColors,
+    pub dark: ThemeColors,
+}
+
+/// Colours for one theme, as `#rrggbb`. Empty: the built-in colour.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct ThemeColors {
+    pub background: String,
+    pub sidebar: String,
+    pub text: String,
+    pub accent: String,
+    pub h1: String,
+    pub h2: String,
+    pub h3: String,
+    pub h4: String,
+    pub h5: String,
+    pub h6: String,
+}
+
+impl ThemeColors {
+    pub fn entries(&self) -> [(&'static str, &str); 10] {
+        [
+            ("background", &self.background),
+            ("sidebar", &self.sidebar),
+            ("text", &self.text),
+            ("accent", &self.accent),
+            ("h1", &self.h1),
+            ("h2", &self.h2),
+            ("h3", &self.h3),
+            ("h4", &self.h4),
+            ("h5", &self.h5),
+            ("h6", &self.h6),
+        ]
+    }
+}
+
+impl AppearanceConfig {
+    /// Problems with the colours and sizes, as messages.
+    pub fn check(&self) -> Vec<String> {
+        let mut out = vec![];
+        for (theme, c) in [("light", &self.light), ("dark", &self.dark)] {
+            for (k, v) in c.entries() {
+                if !v.is_empty() && !is_hex_color(v) {
+                    out.push(format!(
+                        "appearance.{theme}.{k}: {v:?} is not a colour like #1f1f24"
+                    ));
+                }
+            }
+        }
+        if self.text_size != 0 && !(8..=48).contains(&self.text_size) {
+            out.push(format!(
+                "appearance.text_size: {} is outside 8–48",
+                self.text_size
+            ));
+        }
+        for (k, v) in [
+            ("interface_font", &self.interface_font),
+            ("text_font", &self.text_font),
+            ("mono_font", &self.mono_font),
+        ] {
+            if v.contains([';', '{', '}', '<', '>']) {
+                out.push(format!(
+                    "appearance.{k}: a font list cannot contain ; {{ }} < or >"
+                ));
+            }
+        }
+        out
+    }
+}
+
+pub fn is_hex_color(s: &str) -> bool {
+    let Some(h) = s.strip_prefix('#') else {
+        return false;
+    };
+    matches!(h.len(), 3 | 4 | 6 | 8) && h.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Task handling, compatible with the Obsidian Tasks plugin (and imported from its settings).
@@ -409,7 +500,14 @@ pub fn load(root: &Path) -> (Config, Vec<String>) {
     };
     merge(&mut merged, user);
     match merged.try_into::<Config>() {
-        Ok(c) => (c, vec![]),
+        Ok(mut c) => {
+            let warnings = c.appearance.check();
+            if !warnings.is_empty() {
+                // Bad values would end up in the stylesheet: drop the whole section.
+                c.appearance = AppearanceConfig::default();
+            }
+            (c, warnings)
+        }
         Err(e) => (base, vec![format!(".ox/config.toml: {e}")]),
     }
 }
@@ -487,6 +585,9 @@ pub fn with_values(
     if let (_, Some(e)) = crate::timeline::Settings::from_config(&cfg) {
         return Err(e);
     }
+    if let Some(e) = cfg.appearance.check().into_iter().next() {
+        return Err(e);
+    }
     Ok(out)
 }
 
@@ -520,6 +621,7 @@ pub fn to_toml(c: &Config) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn obsidian_then_user() {
@@ -566,6 +668,40 @@ mod tests {
         assert_eq!(w.len(), 1);
         assert_eq!(c.daily.folder, "Daily");
         assert!(to_toml(&c).contains("[daily]"));
+    }
+
+    #[test]
+    fn appearance_is_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".ox")).unwrap();
+        std::fs::write(
+            root.join(".ox/config.toml"),
+            "[appearance]\ntext_font = \"Georgia\"\ntext_size = 18\n[appearance.dark]\nh1 = \"#f5c2e7\"\n",
+        )
+        .unwrap();
+        let (c, w) = load(root);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.appearance.text_size, 18);
+        assert_eq!(c.appearance.dark.h1, "#f5c2e7");
+        assert_eq!(c.appearance.light.h1, "");
+        // A bad colour is refused when written, and dropped (with a warning) when loaded.
+        let mut v = serde_json::Map::new();
+        v.insert("appearance.light.background".into(), json!("red; }"));
+        assert!(
+            with_values(root, None, &v)
+                .unwrap_err()
+                .contains("not a colour")
+        );
+        std::fs::write(
+            root.join(".ox/config.toml"),
+            "[appearance.light]\nbackground = \"url(x)\"\n",
+        )
+        .unwrap();
+        let (c, w) = load(root);
+        assert_eq!(w.len(), 1);
+        assert_eq!(c.appearance, AppearanceConfig::default());
+        assert!(is_hex_color("#abc") && is_hex_color("#AABBCCDD") && !is_hex_color("abc"));
     }
 
     #[test]

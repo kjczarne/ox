@@ -5,9 +5,10 @@ Ctrl+, (`settings:open`) opens Settings. Every change is saved at once to `.ox/c
 | Section | Has |
 | --- | --- |
 | Editor | Vim, line numbers, line wrapping, readable line length, tab size, autosave delay |
+| Appearance | Fonts, text size, and the colours of each theme; see [Appearance](#appearance) |
 | Plugins | Each plugin's switch, and a link to its options |
 | Tags and schemas | The [tag registry](tags.md) and the loaded [schemas](schemas.md), and the problems list |
-| Claude Code | The [MCP server](mcp.md)'s status, a button to register Ox with Claude Code, and the command it runs |
+| Agents | The [agent chat](agent-chat.md) and whether Ollama answers; the [MCP server](mcp.md)'s status, a button to register Ox with Claude Code, and the command it runs |
 | Files and hotkeys | Opens `.ox/config.toml`, the hotkeys file and the vimrc; imports Obsidian hotkeys; reloads them all |
 | Plugin options | One page per plugin that is on |
 
@@ -19,7 +20,11 @@ Plugins are optional features built into Ox. Each can be switched off, which rem
 
 | Plugin | Adds | On by default |
 | --- | --- | --- |
+| Agent chat | A chat panel for an AI agent on a local model in Ollama; see [Agent chat](agent-chat.md) | yes |
+| Calendar | A month calendar in the left sidebar; see [Daily notes](daily.md#the-calendar) | yes |
 | Deadline timeline | The `timeline` block and the Deadlines tab; see [Deadline timeline](timeline.md) | yes |
+| Export | Exports to Markdown, HTML and PDF; see [Exporting notes](export.md) | yes |
+| Templates | Inserting templates, notes from templates and folder templates; see [Templates](daily.md#templates) | yes |
 | Terminal | Terminal tabs and Claude Code beside your notes; see [Terminal](terminal.md) | yes |
 
 A plugin's switch and options are a table in `.ox/config.toml`:
@@ -34,6 +39,16 @@ enabled = false
 ```
 
 Each plugin's options are listed on its page and in the [configuration reference](config.md#plugins). On a plugin's options page, the ↺ button next to a changed option puts it back to the default.
+
+## Appearance
+
+Settings → Appearance sets the fonts and colours for the vault, saved under `[appearance]` in `.ox/config.toml`:
+
+- **Interface font**, **Text font** and **Code font:** a font installed on your computer, by name (`IBM Plex Sans`), or a CSS list (`"Iowan Old Style", Georgia, serif`). A sample beside each field shows the font in use.
+- **Text size:** the size of note text.
+- **Colours:** the background, the sidebars and status bar, the text, the accent (links, tags, selection) and each of the six heading levels, separately for the light and the dark theme. Shades for hover, borders and selection follow from the colours you pick. A colour changes on screen while you choose it and is saved when you close the picker; ↺ goes back to Ox's colour, and **Reset light colours** or **Reset dark colours** clears a whole theme.
+
+`theme:toggle` switches between the two themes; Ox remembers which one you use.
 
 ## Editing the files directly
 

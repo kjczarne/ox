@@ -4,6 +4,7 @@
 // OX_BIN to use another ox binary.
 
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -83,7 +84,41 @@ put(
   ".ox/schemas/project.yaml",
   "type: object\nrequired: [status, owner]\nproperties:\n  status:\n    description: Where the project stands\n    enum: [planned, active, done]\n  owner:\n    type: string\n    description: Who runs it\n  budget: {type: number}\n",
 );
-put(".ox/config.toml", '[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n');
+// A pretend Ollama for the agent chat: it reads a note with a tool, then answers; asked to
+// write, it calls write_note (which Ox asks the user about).
+const ollamaCalls = [];
+const ollama = createServer((req, res) => {
+  let body = "";
+  req.on("data", (d) => (body += d));
+  req.on("end", () => {
+    if (req.url === "/api/tags") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ models: [{ name: "fake:1b" }] }));
+    }
+    const msg = JSON.parse(body);
+    ollamaCalls.push(msg);
+    const last = msg.messages[msg.messages.length - 1];
+    const line = (m, done) => JSON.stringify({ model: "fake:1b", message: { role: "assistant", ...m }, done }) + "\n";
+    res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+    if (last.role === "user" && /write/i.test(last.content)) {
+      res.end(line({ content: "", tool_calls: [{ function: { name: "write_note", arguments: { path: "Agent/Reply.md", content: "Hi from the agent\n" } } }] }, true));
+    } else if (last.role === "user") {
+      res.end(line({ content: "", tool_calls: [{ function: { name: "read_note", arguments: { path: "Gamma" } } }] }, true));
+    } else {
+      res.write(line({ content: "Gamma links to " }, false));
+      setTimeout(() => res.end(line({ content: last.content.includes("Gamma") ? "[[Gamma]], as read." : "done." }, true)), 50);
+    }
+  });
+});
+await new Promise((r) => ollama.listen(0, "127.0.0.1", r));
+const exportDir = mkdtempSync(join(tmpdir(), "ox-e2e-export-"));
+put(
+  ".ox/config.toml",
+  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n`,
+);
+put("Templates/Person.md", "---\ntags: [person]\n---\n# {{title}}\n\nMet on {{date}}.\n");
+put("Templates/Standup.md", "## Standup with {{prompt:Who?|the team}}\n- {{cursor}}\n");
+put("Export Me.md", "# Export Me\n\nSee [[Gamma]] and ==this==.\n\n> [!note] Box\n> Inside\n\nMaths $x^2$ here.\n");
 put("Checks.md", "---\nkind: project\nstatus: paused\n---\n# Checks\n\nSee #nonsense/x here.\n");
 
 // ---------------------------------------------------------------------------------------------
@@ -916,7 +951,10 @@ await check("Settings shows the MCP server and the tag registry", async () => {
   await chord(["Control"], ",");
   await page.waitForSelector(".settings");
   await page.click('.settings-nav-item[data-section="agents"]');
-  await waitFor(() => page.$eval(".settings .setting-status", (e) => e.textContent === "On").catch(() => false), "MCP on");
+  const mcpStatus = () =>
+    page.evaluate(() => [...document.querySelectorAll(".settings .setting-row")].find((r) => r.querySelector(".setting-name")?.textContent === "MCP server")?.querySelector(".setting-status")?.textContent);
+  await waitFor(async () => (await mcpStatus()) === "On", "MCP on");
+  await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".settings .setting-desc")].some((d) => d.textContent.includes("fake:1b"))), "Ollama reachable");
   const cmd = await page.$eval(".settings-code", (e) => e.textContent);
   assert(cmd.startsWith("claude mcp add --scope local ox -- ") && cmd.includes(" mcp --vault "), cmd);
   await page.click('.settings-nav-item[data-section="tags"]');
@@ -924,6 +962,272 @@ await check("Settings shows the MCP server and the tag registry", async () => {
   const desc = await page.$eval(".settings .setting-desc", (e) => e.textContent);
   assert(desc.startsWith("6 tags in .ox/tags.yaml"), desc);
   await press("Escape");
+});
+
+// ---------------------------------------------------------------------------------------------
+// Sidebars, navigation, calendar, help, templates, export, appearance, agent chat
+
+const focusUnpinned = async () => {
+  await press("Escape");
+  const id = (await state()).panes.find((p) => !p.pinned)?.id;
+  await page.click(`[data-leaf="${id}"] .tabbar`);
+  await sleep(100);
+};
+const sideTabs = (side) => page.$$eval(`.sidebar.${side} .side-section`, (secs) => secs.map((s) => [...s.querySelectorAll(".side-tab-list button")].map((b) => b.textContent)));
+
+await check("sidebars hide and show with the status bar buttons and commands", async () => {
+  await press("Escape");
+  const [leftBtn, rightBtn] = await page.$$(".status-side-toggle");
+  await leftBtn.click();
+  await waitFor(async () => !(await page.$(".sidebar.left")), "left hidden");
+  await leftBtn.click();
+  await waitFor(async () => !!(await page.$(".sidebar.left")), "left shown");
+  await page.click(".sidebar.right .side-collapse");
+  await waitFor(async () => !(await page.$(".sidebar.right")), "right hidden by its own button");
+  await rightBtn.click();
+  await waitFor(async () => !!(await page.$(".sidebar.right")), "right shown");
+  await palette("hide left sidebar");
+  await waitFor(async () => !(await page.$(".sidebar.left")), "left hidden by command");
+  await palette("show left sidebar");
+  await waitFor(async () => !!(await page.$(".sidebar.left")), "left shown by command");
+});
+
+await check("the calendar sits under the files, and a panel dragged to the foot of a sidebar opens below", async () => {
+  const left = await sideTabs("left");
+  assert(JSON.stringify(left) === JSON.stringify([["Files", "Search"], ["Calendar"]]), JSON.stringify(left));
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    const tab = [...document.querySelectorAll(".sidebar.right .side-tab-list button")].find((b) => b.textContent === "Graph");
+    tab.dispatchEvent(new DragEvent("dragstart", { dataTransfer: dt, bubbles: true }));
+    window.__dt = dt;
+  });
+  await waitFor(async () => !!(await page.$(".sidebar.right .panel-drop-zone.below")), "drop zone");
+  await page.evaluate(() => {
+    const z = document.querySelector(".sidebar.right .panel-drop-zone.below");
+    z.dispatchEvent(new DragEvent("dragover", { dataTransfer: window.__dt, bubbles: true, cancelable: true }));
+    z.dispatchEvent(new DragEvent("drop", { dataTransfer: window.__dt, bubbles: true, cancelable: true }));
+  });
+  await waitFor(async () => JSON.stringify((await sideTabs("right"))[1]) === '["Graph"]', "graph below");
+  assert((await sideTabs("right"))[0][0] === "Outline", "outline stays on top");
+  assert(await page.$(".sidebar.right .side-section:nth-of-type(2) .graph-pane, .sidebar.right .side-section ~ .side-section .graph-pane"), "graph drawn below");
+});
+
+await check("back and forward: the tab bar's buttons and Alt+arrows", async () => {
+  await focusUnpinned();
+  await openNote("Gamma", "Gamma");
+  await openNote("Beta", "Beta");
+  await page.click(".pane.active .nav-btn:first-child");
+  await waitTab("Gamma");
+  await editorFocused();
+  await chord(["Alt"], "ArrowRight");
+  await waitTab("Beta");
+  await chord(["Alt"], "ArrowLeft");
+  await waitTab("Gamma");
+  assert(!(await page.$eval(".pane.active .nav-btn:last-child", (b) => b.disabled)), "forward is possible");
+});
+
+await check("clicking a calendar day opens its daily note in the active tab, after asking to create it", async () => {
+  const day = TODAY.slice(0, 8) + (TODAY.endsWith("-01") ? "02" : "01");
+  await focusUnpinned();
+  const tabsBefore = await page.$$eval(".pane.active .tab", (t) => t.length);
+  await page.click(`.cal-day[data-date="${day}"]`);
+  await page.waitForSelector(".prompt-title");
+  assert((await page.$eval(".prompt-title", (e) => e.textContent)).startsWith("Create the daily note"), "asks first");
+  await press("y");
+  await waitTab(day);
+  assert((await page.$$eval(".pane.active .tab", (t) => t.length)) === tabsBefore, "same tab, not a new one");
+  assert(disk(`Daily/${day}.md`).includes(`# ${day}`), "made from the daily template");
+  await waitFor(() => page.$eval(`.cal-day[data-date="${day}"]`, (e) => e.classList.contains("has-note") && e.classList.contains("open")), "marked in the calendar");
+});
+
+await check("help explains a command picked in the palette", async () => {
+  await palette("help: explain");
+  await waitFor(async () => !!(await page.$(".picker-input")) && (await page.$eval(".picker-input", (e) => e.placeholder)).startsWith("Help for which"), "help picker");
+  await type("navigate back");
+  await sleep(100);
+  await press("Enter");
+  await page.waitForSelector(".help-dialog");
+  const text = await page.$eval(".help-dialog", (e) => e.textContent);
+  assert(text.includes("Navigate back") && text.includes("nav:back") && text.includes("Alt+") && text.includes("mouse"), text);
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".help-dialog")), "closed");
+});
+
+await check("templates: a new note from a template asks its question and puts the cursor at {{cursor}}", async () => {
+  await focusUnpinned();
+  await palette("new note from template");
+  await waitFor(async () => (await pickerRows()).includes("Standup"), "template listed");
+  await type("standup");
+  await press("Enter");
+  await page.waitForSelector(".prompt input");
+  await type("Standup Notes");
+  await press("Enter");
+  await waitFor(() => page.evaluate(() => document.querySelector(".prompt-title")?.textContent === "Who?"), "the template's question");
+  assert((await page.$eval(".prompt input", (e) => e.value)) === "the team", "default answer");
+  await page.$eval(".prompt input", (e) => e.select());
+  await type("Ann");
+  await press("Enter");
+  await waitTab("Standup Notes");
+  // New notes go next to the open note.
+  const path = await page.$eval(".status-path", (e) => e.textContent);
+  assert(path.endsWith("Standup Notes.md"), path);
+  await editorFocused();
+  await type("iDone");
+  await press("Escape");
+  await waitFor(() => existsSync(join(vault, path)) && disk(path) === "## Standup with Ann\n- Done\n", "typed at the cursor", 5000);
+});
+
+await check("templates: a new note in a folder with a folder template starts from it", async () => {
+  await chord(["Control"], "o");
+  await page.waitForSelector(".picker-input");
+  await type("People/Zed Ray");
+  await sleep(200);
+  await chord(["Alt"], "Enter");
+  await waitTab("Zed Ray");
+  await waitFor(() => existsSync(join(vault, "People/Zed Ray.md")) && disk("People/Zed Ray.md").includes("# Zed Ray\n\nMet on " + TODAY), "folder template applied");
+});
+
+await check("export: GitHub-flavored Markdown, HTML with typeset maths, and PDF", async () => {
+  await openNote("Export Me", "Export Me");
+  await palette("export note as github");
+  await waitFor(() => existsSync(join(exportDir, "Export Me.md")), "Markdown written", 8000);
+  const md = readFileSync(join(exportDir, "Export Me.md"), "utf8");
+  assert(md.includes("See [Gamma](Gamma.md) and <mark>this</mark>.") && md.includes("> [!NOTE]\n> **Box**\n> Inside"), md);
+  await palette("export note as html");
+  await waitFor(() => existsSync(join(exportDir, "Export Me.html")), "HTML written", 8000);
+  const html = readFileSync(join(exportDir, "Export Me.html"), "utf8");
+  assert(html.includes("<math") && html.includes('class="callout callout-note"') && html.includes("<title>Export Me</title>"), html.slice(0, 400));
+  await palette("export note…");
+  await page.waitForSelector(".export-dialog");
+  await page.click('.export-format input[value="pdf"]');
+  await page.click(".export-dialog .btn.primary");
+  await waitFor(() => existsSync(join(exportDir, "Export Me.pdf")), "PDF printed", 60000);
+  assert(readFileSync(join(exportDir, "Export Me.pdf")).subarray(0, 5).toString() === "%PDF-", "a PDF");
+});
+
+await check("appearance: a heading colour applies at once and is saved per theme", async () => {
+  await openNote("Export Me", "Export Me");
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="appearance"]');
+  await page.waitForSelector(".color-table");
+  await page.evaluate(() => {
+    const input = document.querySelector('input[aria-label="Heading 1, light theme"]');
+    input.value = "#aa0000";
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await waitFor(() => /\[appearance\.light\]\s*\nh1 = "#aa0000"/.test(configToml()), "saved to config.toml", 5000);
+  await press("Escape");
+  await waitFor(() => page.evaluate(() => getComputedStyle(document.querySelector(".pane.active .cm-h1")).color === "rgb(170, 0, 0)"), "heading recoloured");
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="appearance"]');
+  await page.click(".color-cell.set .setting-reset");
+  await waitFor(() => !configToml().includes("#aa0000"), "reset");
+  await press("Escape");
+});
+
+await check("the agent chat answers from the notes through Ollama, and asks before writing", async () => {
+  await palette("agent: show the chat");
+  await page.waitForSelector(".agent-box");
+  await waitFor(() => page.$eval(".agent-model", (e) => e.value === "fake:1b"), "model from the options");
+  await page.focus(".agent-box");
+  await type("What does Gamma link to?");
+  await press("Enter");
+  await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".agent-msg.assistant .agent-text")].some((e) => e.textContent.includes("Gamma links to Gamma, as read."))), "answer", 8000);
+  assert(await page.$eval(".agent-tool summary", (e) => e.textContent.includes("read_note")), "tool shown");
+  assert(await page.$('.agent-msg.assistant a[href="ox-note:Gamma"]'), "wikilink became a link");
+  const first = ollamaCalls[0];
+  assert(first.model === "fake:1b" && first.messages[0].content.includes("Open note: Export Me.md"), "context sent");
+  assert(first.tools.some((t) => t.function.name === "write_note"), "writes offered (they are asked for)");
+  await page.focus(".agent-box");
+  await type("Please write a reply note");
+  await press("Enter");
+  await page.waitForSelector(".agent-approve");
+  assert((await page.$eval(".agent-approve", (e) => e.textContent)).includes("Agent/Reply.md"), "shows what changes");
+  await page.click(".agent-approve .btn.primary");
+  await waitFor(() => existsSync(join(vault, "Agent/Reply.md")) && disk("Agent/Reply.md") === "Hi from the agent\n", "written after allowing", 8000);
+});
+
+await check("tabs: drag to reorder, onto a pane's lower half to split it, and back into a tab bar", async () => {
+  await focusUnpinned();
+  await openNote("Gamma", "Gamma");
+  await palette("new tab");
+  await openNote("Beta", "Beta");
+  const leafId = (await state()).active.id;
+  const titles = (id) => page.$$eval(`[data-leaf="${id}"] .tab .tab-title`, (els) => els.map((e) => e.textContent));
+  const before = await titles(leafId);
+  // Fire HTML drag events the way the browser does (headless Chrome cannot drag with the mouse).
+  const drag = (fromSel, toSel, where) =>
+    page.evaluate(
+      async (fromSel, toSel, where) => {
+        const dt = new DataTransfer();
+        const from = document.querySelector(fromSel);
+        from.dispatchEvent(new DragEvent("dragstart", { dataTransfer: dt, bubbles: true }));
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const to = document.querySelector(toSel);
+        const r = to.getBoundingClientRect();
+        const at = { clientX: r.left + r.width * where[0], clientY: r.top + r.height * where[1] };
+        to.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+        await new Promise((r) => requestAnimationFrame(r));
+        const hint = document.querySelector(".pane-drop-hint")?.className ?? null;
+        window.__dragInfo = { from: from.textContent, fromClass: from.className, to: to.className, marker: [...document.querySelectorAll(".drop-before")].map((e) => e.className) };
+        to.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+        from.dispatchEvent(new DragEvent("dragend", { dataTransfer: dt, bubbles: true }));
+        return hint;
+      },
+      fromSel,
+      toSel,
+      where,
+    );
+  // The last tab to the front of the bar.
+  const last = before.length;
+  await drag(`[data-leaf="${leafId}"] .tab:nth-child(${last})`, `[data-leaf="${leafId}"] .tab:first-child`, [0.1, 0.5]);
+  const moved = before[last - 1];
+  const reordered = await titles(leafId);
+  assert(reordered[0] === moved && reordered.length === before.length, JSON.stringify({ before, reordered, info: await page.evaluate(() => window.__dragInfo) }));
+  // That tab onto the pane's lower half: a new pane below with it.
+  const panes = (await state()).panes.length;
+  const hint = await drag(`[data-leaf="${leafId}"] .tab:first-child`, `[data-leaf="${leafId}"] .pane-drop`, [0.5, 0.9]);
+  assert(hint?.includes("bottom"), `bottom half shown: ${hint}`);
+  await waitFor(async () => (await state()).panes.length === panes + 1, "a new pane");
+  const st = await state();
+  assert(st.active.tab === moved && st.active.id !== leafId, `${moved} in the new pane, active`);
+  const box = (id) => page.$eval(`[data-leaf="${id}"]`, (e) => (({ top, bottom, left }) => ({ top, bottom, left }))(e.getBoundingClientRect()));
+  const above = await box(leafId);
+  const below = await box(st.active.id);
+  assert(below.top >= above.bottom - 2 && Math.abs(below.left - above.left) < 2, `stacked below the old pane: ${JSON.stringify({ above, below })}`);
+  assert(!(await titles(leafId)).includes(moved), "moved, not copied");
+  // And back into the first pane's tab bar: the emptied pane closes.
+  await drag(`[data-leaf="${st.active.id}"] .tab:first-child`, `[data-leaf="${leafId}"] .tabs`, [0.99, 0.5]);
+  await waitFor(async () => (await state()).panes.length === panes, "pane closed again");
+  assert((await titles(leafId)).includes(moved), `${moved} back in the bar`);
+  assert(!(await page.$(".pane-drop")), "no drop overlay left behind");
+});
+
+await check("a file dragged from the tree onto a pane's right half opens in a new pane there", async () => {
+  await palette("focus file tree");
+  await page.waitForSelector(".tree-row.kind-markdown");
+  await focusUnpinned();
+  const panes = (await state()).panes.length;
+  const leafId = (await state()).active.id;
+  const name = await page.evaluate(async (leafId) => {
+    const dt = new DataTransfer();
+    // The first note at the top level of the tree.
+    const row = [...document.querySelectorAll(".tree-row.kind-markdown")].find((r) => r.style.paddingLeft === "8px");
+    row.dispatchEvent(new DragEvent("dragstart", { dataTransfer: dt, bubbles: true }));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const to = document.querySelector(`[data-leaf="${leafId}"] .pane-drop`);
+    const r = to.getBoundingClientRect();
+    const at = { clientX: r.right - 10, clientY: r.top + r.height / 2 };
+    to.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+    to.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+    row.dispatchEvent(new DragEvent("dragend", { dataTransfer: dt, bubbles: true }));
+    return row.querySelector(".tree-name").textContent.trim();
+  }, leafId);
+  await waitFor(async () => (await state()).panes.length === panes + 1 && (await activeTab()) === name, `${name} opened in a new pane`);
+  await palette("close pane");
+  await waitFor(async () => (await state()).panes.length === panes, "closed again");
 });
 
 await check("workspace layout survives a reload", async () => {
@@ -935,6 +1239,8 @@ await check("workspace layout survives a reload", async () => {
   const after = await state();
   assert(after.panes[0].pinned && after.panes[0].tab === TODAY, "pinned daily note restored");
   assert(existsSync(join(vault, ".ox/workspace.json")), "workspace.json written");
+  const right = await sideTabs("right");
+  assert(right.length === 2 && right[1].includes("Graph"), `sidebar sections restored: ${JSON.stringify(right)}`);
 });
 
 await check("no errors in the page", async () => {
@@ -947,6 +1253,8 @@ await check("no errors in the page", async () => {
 if (process.env.OX_E2E_SCREENSHOT) await page.screenshot({ path: process.env.OX_E2E_SCREENSHOT });
 await browser.close();
 server.kill();
+ollama.close();
+rmSync(exportDir, { recursive: true, force: true });
 if (!process.env.OX_E2E_KEEP) rmSync(vault, { recursive: true, force: true });
 log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

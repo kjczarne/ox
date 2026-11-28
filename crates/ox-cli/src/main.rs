@@ -92,6 +92,34 @@ enum Cmd {
         #[arg(long, short)]
         vault: Option<PathBuf>,
     },
+    /// Export a note as GitHub-flavored Markdown, CommonMark, HTML or PDF
+    ///
+    /// HTML keeps maths as TeX (the editor typesets it when exporting from the app); PDF needs
+    /// Chrome or Chromium (or OX_CHROME).
+    Export {
+        /// The note, as a vault path or a name
+        note: String,
+        /// gfm, commonmark, html or pdf
+        #[arg(long, short, default_value = "gfm")]
+        format: String,
+        /// Output file (default: the note's name in your Downloads folder); `-` prints to stdout
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+        #[arg(long, short)]
+        vault: Option<PathBuf>,
+        /// Keep the YAML frontmatter (Markdown formats)
+        #[arg(long)]
+        frontmatter: bool,
+        /// Leave embedded notes as links instead of copying them in
+        #[arg(long)]
+        no_embeds: bool,
+        /// Keep tasks/query/timeline blocks as code instead of their results
+        #[arg(long)]
+        no_queries: bool,
+        /// No title heading (HTML and PDF)
+        #[arg(long)]
+        no_title: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -413,6 +441,48 @@ fn main() -> Result<()> {
                 Some(p) => println!("Claude Code: {}", p.display()),
                 None => println!("Claude Code: not found on PATH"),
             }
+            Ok(())
+        }
+        Cmd::Export {
+            note,
+            format,
+            output,
+            vault,
+            frontmatter,
+            no_embeds,
+            no_queries,
+            no_title,
+        } => {
+            use ox_core::export;
+            let v = open_vault(vault)?;
+            let fmt = export::Format::parse(&format).with_context(|| {
+                format!("unknown format {format:?}: use gfm, commonmark, html or pdf")
+            })?;
+            let path = {
+                let idx = v.index();
+                idx.resolve(&note, "")
+                    .with_context(|| format!("no note {note:?} in {}", v.root().display()))?
+            };
+            let opts = export::Options {
+                frontmatter,
+                embeds: !no_embeds,
+                queries: !no_queries,
+                title: !no_title,
+            };
+            let r = export::render(&v, &path, fmt, &opts)?;
+            if output.as_deref() == Some(std::path::Path::new("-")) {
+                if fmt == export::Format::Pdf {
+                    bail!("a PDF cannot go to stdout: give a file with --output");
+                }
+                print!("{}", r.text);
+                return Ok(());
+            }
+            let out = match output {
+                Some(o) => o,
+                None => export::target("", &path, fmt)?,
+            };
+            export::save(&out, fmt, &r.text).map_err(anyhow::Error::msg)?;
+            eprintln!("Exported {path} to {}", out.display());
             Ok(())
         }
         Cmd::Validate { path, vault } => {

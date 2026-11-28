@@ -41,3 +41,18 @@ export function renderMermaid(el: HTMLElement, src: string) {
     }
   });
 }
+
+/** A diagram as SVG in the light theme, for exports. */
+export async function mermaidToSvg(src: string): Promise<string> {
+  mod ??= import("mermaid").then((m) => m.default);
+  const m = await mod;
+  m.initialize({ startOnLoad: false, securityLevel: "strict", theme: "default", fontFamily: "inherit" });
+  configured = "";
+  const id = `ox-mermaid-export-${n++}`;
+  try {
+    return (await m.render(id, src)).svg;
+  } finally {
+    document.getElementById(id)?.remove();
+    document.getElementById(`d${id}`)?.remove();
+  }
+}
