@@ -9,9 +9,9 @@ updated: 2026-11-28
 status: proposed
 ---
 
-# Ox Proposals: Templates, Citations, 3DMD, ipywidgets
+# Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1, 2 and 3 are built; proposal 4 was shelved from the notebooks plan. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1, 2 and 3 are built; proposal 4 was shelved from the notebooks plan; proposal 5 was added on 2026-11-28. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
@@ -19,6 +19,7 @@ Features proposed after M4 and the first round of UI changes, kept here to pick 
 | 2 | Citations and Zotero | built 2026-11-28 | — (now OX-56–60 in the design doc) |
 | 3 | 3DMD (depth-tagged Markdown) | built 2026-11-28 | — (now OX-47–51 in the design doc) |
 | 4 | ipywidgets in notebooks | about a week | Widgets in Ox's page or in sandboxed frames; which widget packages; saving widget state |
+| 5 | Ox on Android | about 1–2 weeks | What the phone version is for; how it reaches the vault; how the vault gets onto the phone; settings per device |
 
 Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here.
 
@@ -327,3 +328,89 @@ Shelved on 2026-11-28 from step 4 of [the notebooks plan](NOTEBOOKS.md), after s
 - **Size.** The html-manager and the controls add roughly 1–2 MB, so they must load in their own chunk.
 - **Linked views** must stay in step across outputs and across views of the same notebook in split panes.
 
+## 5. Ox on Android
+
+Proposed on 2026-11-28: an APK of Ox for the user's phone, built from the same code.
+
+### 5.1 Today
+
+- **The desktop app** is a Tauri 2 shell (`desktop/`, about 100 lines in `src/main.rs`). It has one command, `rpc`, which calls `rpc::dispatch` on the core running in the same process, so the UI talks to the core exactly as it does through `ox serve`. Tauri 2 also builds Android apps. The shell is a binary, though, and Android needs it as a library.
+- **The UI** (SolidJS and CodeMirror) is made for a keyboard and a wide screen: split panes, two sidebars, Vim, a hotkey for every command. Android's WebView is Chromium, like the headless Chrome of the end-to-end tests.
+- **Parts of the core that assume a desktop:**
+  - the terminal (`portable-pty`, Claude Code);
+  - Jupyter kernels (Python and Jupyter on the machine);
+  - PDF export (Chrome or Chromium);
+  - opening files and links in other apps (the `open` crate);
+  - Zotero's database;
+  - the MCP server and `ox mcp`;
+  - agent chat, which expects Ollama on the same machine.
+
+  The rest (notes, links, tasks, queries, search, templates, Bases, Kanban, citations from a file, 3DMD, export to Markdown and HTML) is plain Rust over files.
+- **The build machine** has no Android SDK or NDK and no Rust Android targets. Java 25 is installed, but Android's Gradle plugin may need Java 17 or 21. All of these install into the home folder without `sudo`.
+
+### 5.2 Proposal
+
+**The app.** Build an APK from the same `desktop/` crate with Tauri 2's Android target:
+
+- the shell as a library, with a mobile entry point;
+- the Android project that `tauri android init` generates (`desktop/gen/android`);
+- signed with a key of the user's own, installed over USB (`adb install`) or by copying the APK.
+
+**A core without the desktop parts.** A `desktop` Cargo feature (on by default) gates the terminal, kernels, PDF export, Zotero's database, the MCP server and opening other apps. The Android build leaves it off.
+
+- The core says which features it has, and the UI hides the commands, panels and plugins that need missing ones.
+- Notebooks still open, with their saved outputs; they just do not run.
+- Agent chat stays possible when its Ollama address points to another machine.
+
+**Reaching the vault.** The vault is a real folder in shared storage (`/storage/emulated/0/…`), read with ordinary file access. This needs the "All files access" permission (`MANAGE_EXTERNAL_STORAGE`), which a sideloaded app may have. The first run asks for the permission, then for the vault's folder.
+
+- Rejected for now: Android's Storage Access Framework. It hands out `content://` URIs, not paths, so every file access in the core (`std::fs`, the watcher, SQLite's index) would need a layer of its own. The Play Store would require it.
+
+**Changes made by other apps** (the sync app, Obsidian) may not reach the file watcher in shared storage. Ox rescans when the app comes back to the foreground, which is cheap with the index's modification times, and on a slow timer while it is open. Saves still carry the hash of what they were based on, so nothing is overwritten silently.
+
+**Settings per device.** `.ox/config.toml` and `.ox/workspace.json` travel with the vault, but a phone wants other values (Vim off, one pane, a larger font) and its own layout. Settings and the layout for one device live in the app's private storage, outside the vault, over the vault's settings. Obsidian likewise keeps `workspace-mobile.json` apart.
+
+**A phone layout**, below about 700 px wide:
+
+- one pane, with tabs as a list;
+- the file tree, outline, backlinks, tags and calendar as drawers from the edges;
+- a bottom bar for the switcher, search, today's note and the command palette;
+- live preview by default, with source view a tap away;
+- Vim off.
+
+The same layout serves a narrow desktop window, so it can be tested in headless Chrome at phone size with touch emulated.
+
+### 5.3 Steps
+
+1. **Toolchain** in the home folder: the Android command-line tools, platform and NDK, a JDK 17 or 21, and `rustup target add aarch64-linux-android`. A `make android` target builds the APK. About half a day.
+2. **The first APK:**
+   - the shell as a library, with the Android project;
+   - the core's `desktop` feature;
+   - All files access, and a vault picked by its path;
+   - reading and editing notes in the current layout.
+
+   Checked on the phone. 1–2 days.
+3. **Rescans** on resume and on a timer; device settings and layout outside the vault. About a day.
+4. **The phone layout.** 3–5 days.
+5. **Tests and the guide:** end-to-end checks at phone size (headless Chrome, touch emulation), a check on the phone, and a guide page on installing and syncing. About a day.
+
+### 5.4 Decisions
+
+- **What the phone version is for:** reading and quick capture (today's note, tasks, the switcher and search), or full editing as on the desktop. Recommended: both in one pane, with the desktop-only parts off; widen later.
+- **How the app reaches the vault:** All files access (recommended for an app installed by hand), or the Storage Access Framework (needed for the Play Store, and a much larger change).
+- **How the vault gets onto the phone:**
+  - beside Obsidian on the phone, with Ox reading the folder that Obsidian Sync keeps up to date, if that folder is in shared storage;
+  - Syncthing;
+  - git.
+
+  This needs to know whether Obsidian runs on the phone and where its vault is. It is also the design document's open decision on syncing.
+- **Which settings are per device**, and where they live. Recommended: the editor (Vim, font size, line numbers) and the layout, in the app's private storage.
+- **Distribution:** installed by hand only (recommended), or F-Droid or the Play Store later.
+
+### 5.5 Risks
+
+- **Typing on a touch keyboard.** Composition (Gboard's suggestions) and selection handles in CodeMirror next to live preview's widgets, which change the text around the cursor, need testing on the phone.
+- **Two writers.** With Obsidian and Ox both open on a phone (or Sync writing while Ox edits), changes from outside Ox may arrive late. Ox's merge of changes from disk and its save hashes guard against lost edits, but the rescan must run before a save.
+- **Speed.** Indexing a few thousand notes and building the full-text index take a fraction of a second on the desktop and will be several times slower on a phone. Both already run in the background.
+- **Being stopped.** Android stops apps in the background without warning. Autosave must flush when the app is paused, and the index must be rebuilt (or loaded from `.ox/index.sqlite`) on return.
+- **Dependencies** (`jupyter-zmq-client`, `portable-pty`, Chrome-based export) must either compile for Android or be gated by the `desktop` feature from the start, so the Android build does not break as the desktop grows.

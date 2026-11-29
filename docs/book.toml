@@ -11,6 +11,7 @@ create-missing = false
 [output.html]
 default-theme = "light"
 preferred-dark-theme = "navy"
+additional-css = ["theme/ox.css"]
 no-section-label = true
 
 [output.html.search]

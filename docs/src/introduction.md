@@ -1,3 +1,5 @@
+<p class="ox-logo"><img class="ox-logo-light" src="images/ox-mark-light.svg" alt=""><img class="ox-logo-dark" src="images/ox-mark-dark.svg" alt=""></p>
+
 # Ox
 
 Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens an existing Obsidian vault in place, with no import step, and keeps working with the same files, so Obsidian and Ox can be used side by side while you switch.

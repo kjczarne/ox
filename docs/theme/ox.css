@@ -1,0 +1,19 @@
+/* The logo on the introduction: the mark for light themes, or for dark ones. */
+.ox-logo {
+  margin: 0.5em 0 -0.5em;
+}
+.ox-logo img {
+  width: 88px;
+  height: 88px;
+}
+.ox-logo .ox-logo-dark,
+html.coal .ox-logo .ox-logo-light,
+html.navy .ox-logo .ox-logo-light,
+html.ayu .ox-logo .ox-logo-light {
+  display: none;
+}
+html.coal .ox-logo .ox-logo-dark,
+html.navy .ox-logo .ox-logo-dark,
+html.ayu .ox-logo .ox-logo-dark {
+  display: inline;
+}

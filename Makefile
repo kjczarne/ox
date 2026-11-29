@@ -49,10 +49,12 @@ docs: $(MDBOOK)
 docs-serve: $(MDBOOK)
 	$(MDBOOK) serve docs --open
 
-# The favicon and app icons, from the logo in assets/logo (needs ImageMagick with SVG support).
+# The favicon, the app icons and the guide's logo, from the logo in assets/logo (needs ImageMagick with SVG support).
 icons:
 	cp assets/logo/ox-icon.svg ui/public/ox.svg
 	cp assets/logo/ox-icon.svg docs/theme/favicon.svg
+	cp assets/logo/ox-mark-light.svg docs/src/images/ox-mark-light.svg
+	cp assets/logo/ox-mark-dark.svg docs/src/images/ox-mark-dark.svg
 	magick -background none -density 1200 assets/logo/ox-icon.svg -resize 32x32 PNG32:desktop/icons/32x32.png
 	magick -background none -density 1200 assets/logo/ox-icon.svg -resize 128x128 PNG32:desktop/icons/128x128.png
 	magick -background none -density 1200 assets/logo/ox-icon.svg -resize 512x512 PNG32:desktop/icons/icon.png
