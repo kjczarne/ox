@@ -169,6 +169,16 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-54 | Questions: `prompt()` and `choose()` are asked by the editor in rounds, until the template asks nothing new; the clipboard is read only if the template uses it. When Ox renders on its own (a new daily note), each question takes its default. | S |
 | OX-55 | A template is rendered in full before any note is made: a mistake shows a notice naming the template and line and makes no note, and a template that runs too long is stopped. | S |
 
+**Citations** — added 2026-11-28 from proposal 2 in [PROPOSALS.md](PROPOSALS.md), when it was implemented.
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-56 | A reference library: Zotero's database, always read from a copy (Zotero's file is never opened), with keys from Better BibTeX's database, then Zotero's Citation Key field, else made as Better BibTeX makes them; or a BibLaTeX, BibTeX or CSL JSON file when one is set and exists. Read again when its files change; first settings from the Citations plugin. | S |
+| OX-57 | Pandoc citations (`[@key]`, with prefixes, locators, suffixes and `-@`) and links to literature notes (`[[@key]]`, when the key is in the library) are citations: shown in live preview and reading view as a CSL style writes them (APA by default, 80 styles by name or a `.csl` file), with the reference and abstract on hover; unknown keys underlined; `[@` and `[[@` complete from the library. Plugins add completions and handle links to notes not yet made (`registerCompletionSource`, `registerLinkHandler`). | S |
+| OX-58 | Literature notes: following a citation, or a link to a missing literature note, or `citations:open-note`, opens it, making it from the Citations plugin's template and variables (or Ox's own); a reference opens in Zotero with a `zotero://` link. | S |
+| OX-59 | A citation links to its literature note for backlinks, the graph and queries (`FROM [[@key]]`, `file.inlinks`). HTML and PDF exports format citations and add the references (at the end or a `[bibliography]` line); Markdown exports write Pandoc citations and the cited references as CSL JSON beside the file. | S |
+| OX-60 | MCP and agent chat tools `find_reference` and `get_reference`, so agents cite by key from the library. | S |
+
 ## Architecture
 
 ```mermaid
@@ -248,6 +258,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 
 - **Depth (3DMD):** OX-47–51, built 2026-11-28 (proposal 3).
 - **Templates with logic:** OX-52–55, built 2026-11-28 (proposal 1).
+- **Citations:** OX-56–60, built 2026-11-28 (proposal 2).
 
 **Acceptance tests (end-to-end):**
 

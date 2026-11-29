@@ -29,6 +29,7 @@ Your note stays as it is; the exported file is plain Markdown or HTML that other
 | Mermaid diagrams | Left as code in Markdown (GitHub draws them); drawn in HTML and PDF |
 | Frontmatter | Left out, unless **Keep the frontmatter** is on (Markdown formats) |
 | [Depth tags](depth.md) (`{d2}`, `{sd3}`…`{e}`) | The note at the tab's depth (or the dialog's **Depth**, or `--depth`), tags removed; without a depth, all of it, tags removed |
+| [Citations](citations.md): `[@key]`, and `[[@key]]` links to a reference in the library | In HTML and PDF, formatted in the citation style, with the references at the end (or at a `[bibliography]` line). In Markdown, Pandoc citations (`[@key]`), with the references as CSL JSON beside the export (`Note.json`) and named in the frontmatter if it is kept. |
 
 Code blocks and inline code are never changed, except code blocks a plugin draws, which HTML and PDF show drawn.
 
@@ -42,6 +43,7 @@ Drawn blocks are pictures of the block at the moment of export: nothing in them 
 | Query results instead of queries | On |
 | Keep the frontmatter (Markdown) | Off |
 | Note name as the title (HTML and PDF) | On |
+| Format citations | On |
 | Export folder | Your Downloads folder |
 
 Set the defaults in Settings → Plugin options → Export, or under `[plugins.export]` in `.ox/config.toml`; the dialog can change them for one export.

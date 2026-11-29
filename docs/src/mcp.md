@@ -33,6 +33,8 @@ Then start Claude Code in the vault, for example with `terminal:claude` in Ox, a
 | `backlinks` | Notes linking to a note, and optionally unlinked mentions |
 | `query` | Runs a [query](queries.md) |
 | `query_tasks` | Runs a [Tasks query](tasks.md#the-tasks-block) |
+| `find_reference` | Searches the [reference library](citations.md) by author, title, year or key |
+| `get_reference` | One reference by key: its details, formatted reference, abstract and literature note |
 | `get_active_note` | The note you were last in, with your unsaved edits, the cursor line and the other open notes |
 | `get_selection` | The text you have selected there |
 | `open_note` | Opens a note in Ox for you, beside the note you were in |

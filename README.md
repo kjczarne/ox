@@ -30,11 +30,12 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Databases | Obsidian Bases: `.base` files, `base` blocks and embeds open as tables and cards, with filters, formulas, sorting and grouping evaluated by the core in Bases' expression language; sorting and grouping from the view are saved into the base, and property cells are edited in place, written to each note's frontmatter | beyond the design doc |
 | Kanban | Boards in the Obsidian Kanban plugin's format (read and written unchanged): drag cards and lists, complete lists, due dates; cards are tasks on the deadline timeline, and a board opens the timeline with one lane per list | beyond the design doc |
 | Depth (3DMD) | [3DMarkdown](https://github.com/kjczarne/3dmd) depth tags: a tab shows a note at a level of detail (deeper blocks and text hidden, Alt+D), exports and agents' `read_note` work at a depth, `.3dmd` files are notes; rendering tested against the reference implementation | OX-47–51 |
+| Citations | References from Zotero (read from a copy of its database, with Better BibTeX's keys) or a `.bib` or CSL JSON file: `[@key]` and `[[@key]]` links show as formatted citations (APA, or any CSL style), with the reference and abstract on hover; `[@` and `[[@` complete from the library; following one makes its literature note from the Citations plugin's template; citations are backlinks; exports format them with a bibliography, or write Pandoc citations and a CSL JSON file | OX-56–60 |
 | Notebooks | Jupyter notebooks (`.ipynb`) are notes: Markdown cells with links, tags, tasks and headings; code cells with their saved outputs (text, pandas tables, images, Plotly charts); edited as one document with cell commands, and saved back cell by cell in the file's own layout; outputs are searchable. Cells run in your installed Jupyter kernels (Ctrl+Enter, Shift+Enter, run all, interrupt, restart), with outputs streaming in and saved into the notebook. A Markdown note with `jupyter:` in its frontmatter runs too: its Python blocks are cells, its outputs go in a notebook beside it that Ox keeps (out of the switcher and search, moved and trashed with the note), and edited blocks show *code changed* ([memory/NOTEBOOKS.md](memory/NOTEBOOKS.md)) | beyond the design doc |
 | Export | A note as GitHub-Flavored Markdown, CommonMark, self-contained HTML (typeset maths, drawn diagrams, embedded images, and task, query and timeline blocks drawn as in the note) or PDF (printed by headless Chrome), from the app or `ox export`; Obsidian syntax and query blocks become plain Markdown | OX-11 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
 | Tags and schemas | A tag registry (`.ox/tags.yaml`) for completion and warnings; frontmatter schemas (JSON Schema 2020-12 in YAML) chosen by `kind:` or folder and tag rules; inline diagnostics, key and value completion, hover docs, inserting required keys; a list of every problem in the vault | OX-32 to OX-34, most of OX-35 |
-| Agents | An MCP server with the 12 tools of OX-36, reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes; an agent chat panel on local models in Ollama, using the same tools and asking before it changes a note | OX-36 to OX-38, part of OX-40 |
+| Agents | An MCP server with the 12 tools of OX-36 and two for references (OX-60), reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes; an agent chat panel on local models in Ollama, using the same tools and asking before it changes a note | OX-36 to OX-38, part of OX-40 |
 | External edits | Clean notes reload; a change on disk to a note with unsaved edits is merged when it touches other lines, and otherwise opens a side-by-side compare | OX-39 |
 | Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); Hydrox (M5) | |
 
@@ -194,7 +195,7 @@ dim_blocked = true
 default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
-Built-in plugins: 3DMD (depth), Agent chat, Calendar, Database, Deadline timeline, Export, Kanban, Notebooks, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions and status bar items) is what outside plugins will use.
+Built-in plugins: 3DMD (depth), Agent chat, Calendar, Citations, Database, Deadline timeline, Export, Kanban, Notebooks, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
 
 ## Tags and schemas
 
@@ -341,6 +342,7 @@ nmap <leader>t :today<CR>
 | `database:new` / `database:insert-block` | A database for the folder; a `base` block (database plugin) | |
 | `kanban:new` / `kanban:timeline` | A new board; the board on the timeline (Kanban plugin) | |
 | `depth:set` / `deeper` / `shallower` / `all` / `repair` | A note at a level of detail (3DMD plugin) | `Alt+D` (set) |
+| `citations:insert` / `open-note` / `open-in-zotero` / `reload` | Cite a reference; open its literature note; show it in Zotero; read the library again (citations plugin) | |
 | `notebook:run-cell` / `run-all` / `interrupt` / `restart` / `choose-kernel` … | Running notebook cells in a Jupyter kernel | `Mod+Enter`, `Shift+Enter` in a notebook |
 | `notebook:split-cell` / `merge-cell` / `insert-code-below` / `to-code` … | Notebook cells (Notebooks plugin) | |
 | `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
@@ -402,7 +404,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (131 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (140 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -412,16 +414,18 @@ cargo test             # core (131 tests, and one with a real kernel: see kernel
                        # kernels (found as Jupyter finds them; cells run in a stand-in kernel),
                        # paired notes (sidecars matched, kept, moved; outputs searched with the note),
                        # 3DMD (rendering against the reference implementation's output, export at a depth),
-                       # Jinja templates (placeholders translated, questions, lookups, errors by line)
-cd ui && npm test      # UI (53 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # Jinja templates (placeholders translated, questions, lookups, errors by line),
+                       # citations (Pandoc syntax, a Zotero database, BibLaTeX and CSL JSON, APA and IEEE,
+                       # literature notes, backlinks, queries, export, the reference tools)
+cd ui && npm test      # UI (56 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
                        # Jinja template's rounds of questions),
                        # appearance, help coverage, Kanban boards (read and written unchanged),
                        # database cells, sorting and cell edits, notebook cells (the cell map
                        # through edits, split, merge, kinds, undo), paired notes' blocks and hashes,
-                       # terminal colours, outputs, 3DMD lines and depths
-cd ui && npm run e2e   # 89 end-to-end tests in headless Chrome against a throwaway vault
+                       # terminal colours, outputs, 3DMD lines and depths, citations in notes
+cd ui && npm run e2e   # 91 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

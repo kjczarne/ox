@@ -80,6 +80,38 @@ pub struct ParsedNote {
     /// A notebook that holds a note's outputs (a sidecar): the note's file name beside it.
     #[serde(skip)]
     pub paired: Option<String>,
+    /// Pandoc citations (`[@key]`): each cited key, with where its `@key` is.
+    #[serde(skip)]
+    pub cites: Vec<CiteSpan>,
+}
+
+/// One key cited in a note: `@key` at bytes `start..end`, on a zero-based line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CiteSpan {
+    pub key: String,
+    pub line: u32,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The keys a note cites, with their lines (for the index and backlinks).
+pub fn cite_spans(text: &str) -> Vec<CiteSpan> {
+    let mut out = Vec::new();
+    let mut line = 0u32;
+    let mut at = 0usize;
+    for g in crate::cite::scan(text) {
+        for it in g.items {
+            line += text[at..it.key_start].matches('\n').count() as u32;
+            at = it.key_start;
+            out.push(CiteSpan {
+                key: it.key,
+                line,
+                start: it.key_start,
+                end: it.key_end,
+            });
+        }
+    }
+    out
 }
 
 static INLINE_FIELD_LINE: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -774,6 +806,9 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
         };
     }
     note.items = lists.items;
+    if text.contains("@") {
+        note.cites = cite_spans(text);
+    }
     note
 }
 

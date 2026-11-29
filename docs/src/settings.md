@@ -28,6 +28,7 @@ Plugins are optional features built into Ox. Each can be switched off, which rem
 | Kanban | Boards in the Obsidian Kanban plugin's format, tied to the deadline timeline; see [Kanban boards](kanban.md) | yes |
 | Notebooks | Cell commands for Jupyter notebooks, and their settings; see [Notebooks](notebooks.md) | yes |
 | 3DMD (depth) | Notes shown, exported and read by agents at a level of detail; see [Depth (3DMD)](depth.md) | yes |
+| Citations | Citations from Zotero or a `.bib` file, shown formatted, with the reference on hover; see [Citations](citations.md) | yes |
 | Templates | Inserting templates, notes from templates and folder templates; see [Templates](daily.md#templates) | yes |
 | Terminal | Terminal tabs and Claude Code beside your notes; see [Terminal](terminal.md) | yes |
 

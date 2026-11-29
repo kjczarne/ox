@@ -11,7 +11,8 @@ import { flushAll, getDoc, handleFileEvent, handleKernelEvent, moveDocs, openDoc
 import { linkAt } from "./editor/links";
 import { checklistAction, lineChanges, type Change } from "./editor/checklist";
 import { docKind, markdownLike, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
-import { emitAgentEvent, emitFileEvent, emitIndexChange, emitTermEvent } from "./bus";
+import { linkHandlersList } from "./editor/pluginext";
+import { emitAgentEvent, emitFileEvent, emitIndexChange, emitLibraryChange, emitTermEvent } from "./bus";
 import { handleUiRequest, noteFocused } from "./bridge";
 import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
 import { openLintPanel } from "@codemirror/lint";
@@ -302,9 +303,29 @@ export async function followLinkAt(view: EditorView, pos: number, mode: FollowMo
   const leaf = leafOfTab(TabEditor.of(view)?.tabId ?? "");
   if (leaf) markActive(leaf.id);
   if (r.path) await openPath(r.path, { mode, target });
-  else if (link.kind === "wiki") await createAndOpen(notePathFor(link.target, from ? dirname(from) : ""), { mode });
+  else if (link.kind === "wiki") await openUnresolved(link.target, from, mode);
   else notify(`No file at ${link.target}`, "warn");
   return true;
+}
+
+/** Follow a wikilink to a note that does not exist: a plugin may make it (a literature note
+ * from its template); otherwise an empty note next to the linking one. */
+async function openUnresolved(target: string, from: string, mode: FollowMode | OpenMode | undefined) {
+  for (const h of linkHandlersList()) {
+    let p: string | null = null;
+    try {
+      p = await h(target, from);
+    } catch (e) {
+      notify(`${(e as Error)?.message ?? e}`, "error");
+      return;
+    }
+    if (p) {
+      await refreshFiles();
+      await openPath(p, { mode });
+      return;
+    }
+  }
+  await createAndOpen(notePathFor(target, from ? dirname(from) : ""), { mode });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -665,6 +686,9 @@ export async function handleEvent(e: OxEvent) {
     case "kernel":
       handleKernelEvent(e);
       break;
+    case "library":
+      emitLibraryChange();
+      break;
   }
 }
 
@@ -744,7 +768,7 @@ export async function followTarget(target: string, from: string, opts: { markdow
   }
   const r = await api.resolve(t, from, !!opts.markdown);
   if (r.path) await openPath(r.path, { mode: opts.mode, target: target_ });
-  else if (!opts.markdown) await createAndOpen(notePathFor(t, from ? dirname(from) : ""), { mode: opts.mode });
+  else if (!opts.markdown) await openUnresolved(t, from, opts.mode);
   else notify(`No file at ${t}`, "warn");
 }
 

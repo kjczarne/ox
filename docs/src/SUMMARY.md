@@ -15,6 +15,7 @@
 - [Views and HTML](views.md)
 - [Notebooks](notebooks.md)
 - [Depth (3DMD)](depth.md)
+- [Citations](citations.md)
 - [Exporting notes](export.md)
 
 # Finding things

@@ -122,6 +122,20 @@ pub enum Event {
         path: String,
         data: Value,
     },
+    /// The reference library was read again (it changed, or its settings did).
+    Library {
+        count: usize,
+    },
+}
+
+#[derive(Default)]
+struct LibraryState {
+    lib: Option<Arc<crate::library::Library>>,
+    source: Option<crate::library::Source>,
+    error: Option<String>,
+    notes: Vec<String>,
+    checked: Option<Instant>,
+    loading: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -187,6 +201,10 @@ pub struct Vault {
     ui_windows: std::sync::atomic::AtomicIsize,
     /// This vault, for work that outlives a call (the agent's threads).
     me: std::sync::Weak<Vault>,
+    /// The reference library for citations.
+    library: Mutex<LibraryState>,
+    /// The citation style, with the settings it was loaded for.
+    cite_style: Mutex<Option<(String, String, Arc<crate::library::CiteStyle>)>>,
 }
 
 #[derive(Default)]
@@ -206,6 +224,16 @@ pub struct SearchResult {
 
 pub fn is_hidden(rel: &str) -> bool {
     rel.split('/').any(|s| s.starts_with('.'))
+}
+
+/// A note named in the settings, with `.md` added when it has no extension.
+fn config_note_path(s: &str) -> String {
+    let s = s.trim().trim_start_matches('/');
+    if s.to_ascii_lowercase().ends_with(".md") {
+        s.to_string()
+    } else {
+        format!("{s}.md")
+    }
 }
 
 /// A file's name as a sidecar records its note: the base name, extension included.
@@ -349,7 +377,15 @@ impl Vault {
             kernels: crate::kernel::Kernels::default(),
             mcp_url: RwLock::new(None),
             ui_windows: std::sync::atomic::AtomicIsize::new(0),
+            library: Mutex::new(LibraryState::default()),
+            cite_style: Mutex::new(None),
             root,
+        });
+        vault.index.write().cite_name = vault.config.read().citations.note_name.clone();
+        // The library is read in the background, so it is ready when a note first needs it.
+        let v = vault.clone();
+        std::thread::spawn(move || {
+            v.library();
         });
         vault.kernels.set_vault(Arc::downgrade(&vault));
         crate::kernel::Kernels::cleanup_stale(&vault.root);
@@ -393,7 +429,17 @@ impl Vault {
     pub fn reload_config(&self) {
         let (c, w) = config::load(&self.root);
         let schemas_changed = c.schemas != self.config.read().schemas;
+        let citations_changed = c.citations != self.config.read().citations;
+        if c.citations.note_name != self.index.read().cite_name {
+            let mut idx = self.index.write();
+            idx.cite_name = c.citations.note_name.clone();
+            idx.version += 1;
+        }
         *self.config.write() = c;
+        if citations_changed {
+            // Read again on next use, from wherever the settings now point.
+            self.library.lock().checked = Some(Instant::now() - std::time::Duration::from_secs(60));
+        }
         *self.config_warnings.write() = w;
         if schemas_changed {
             self.reload_schemas();
@@ -1664,6 +1710,216 @@ impl Vault {
         self.read(&found).ok().map(|r| (found, r.content))
     }
 
+    /// The reference library: read the first time it is asked for, then read again (in the
+    /// background) when its files change or the settings point elsewhere. None when there is no
+    /// library, or it could not be read (see [`Vault::library_status`]).
+    pub fn library(&self) -> Option<Arc<crate::library::Library>> {
+        let mut st = self.library.lock();
+        if st.checked.is_none() {
+            self.load_library(&mut st);
+            return st.lib.clone();
+        }
+        let due = st
+            .checked
+            .is_some_and(|t| t.elapsed() > std::time::Duration::from_secs(3));
+        if due && !st.loading {
+            st.checked = Some(Instant::now());
+            let (src, _) = crate::library::find_source(&self.root, &self.config().citations);
+            let stale = src != st.source || st.lib.as_ref().is_some_and(|l| l.changed());
+            if stale {
+                st.loading = true;
+                let v = self.arc();
+                std::thread::spawn(move || {
+                    let mut st = v.library.lock();
+                    v.load_library(&mut st);
+                    let count = st.lib.as_ref().map_or(0, |l| l.len());
+                    drop(st);
+                    v.emit(Event::Library { count });
+                });
+            }
+        }
+        st.lib.clone()
+    }
+
+    fn load_library(&self, st: &mut LibraryState) {
+        let (src, notes) = crate::library::find_source(&self.root, &self.config().citations);
+        st.notes = notes;
+        st.checked = Some(Instant::now());
+        st.loading = false;
+        match &src {
+            None => {
+                st.lib = None;
+                st.error = None;
+            }
+            Some(s) => match crate::library::Library::load(s) {
+                Ok(l) => {
+                    st.lib = Some(Arc::new(l));
+                    st.error = None;
+                }
+                // Keep what was read before (a copy taken mid-write can fail); say why.
+                Err(e) => st.error = Some(e),
+            },
+        }
+        st.source = src;
+    }
+
+    /// Read the library again now.
+    pub fn reload_library(&self) {
+        let count = {
+            let mut st = self.library.lock();
+            self.load_library(&mut st);
+            st.lib.as_ref().map_or(0, |l| l.len())
+        };
+        self.emit(Event::Library { count });
+    }
+
+    /// Where the library comes from, how many references it has, and what went wrong.
+    pub fn library_status(&self) -> Value {
+        let lib = self.library();
+        let st = self.library.lock();
+        let cfg = self.config().citations;
+        let style = self.cite_style().err();
+        serde_json::json!({
+            "source": st.source.as_ref().map(|s| s.describe()),
+            "count": lib.as_ref().map_or(0, |l| l.len()),
+            "error": st.error,
+            "notes": st.notes,
+            "warnings": lib.as_ref().map(|l| l.warnings.clone()).unwrap_or_default(),
+            "style": cfg.style,
+            "style_error": style,
+            "notes_folder": cfg.notes_folder,
+            "note_name": cfg.note_name,
+        })
+    }
+
+    /// The citation style from the settings (loaded once per setting).
+    pub fn cite_style(&self) -> std::result::Result<Arc<crate::library::CiteStyle>, String> {
+        let cfg = self.config().citations;
+        let mut cache = self.cite_style.lock();
+        if let Some((s, l, style)) = cache.as_ref()
+            && *s == cfg.style
+            && *l == cfg.locale
+        {
+            return Ok(style.clone());
+        }
+        let style = Arc::new(crate::library::CiteStyle::load(
+            &self.root,
+            &cfg.style,
+            &cfg.locale,
+        )?);
+        *cache = Some((cfg.style.clone(), cfg.locale.clone(), style.clone()));
+        Ok(style)
+    }
+
+    /// The citation key a literature note's name stands for (`@smith2020` → `smith2020`).
+    pub fn cite_key_of(&self, name: &str) -> Option<String> {
+        let pattern = self.config().citations.note_name;
+        let name = name.rsplit('/').next().unwrap_or(name);
+        let name = name.strip_suffix(".md").unwrap_or(name);
+        let (pre, post) = pattern.split_once("{{citekey}}")?;
+        let key = name.strip_prefix(pre)?.strip_suffix(post)?;
+        (!key.is_empty()).then(|| key.to_string())
+    }
+
+    /// The literature note for a reference: the one there is, or a new one made from the
+    /// literature note template. Returns its path and whether it was made.
+    pub fn literature_note(&self, key: &str) -> Result<(String, bool)> {
+        let lib = self
+            .library()
+            .ok_or_else(|| Error::Invalid("there is no reference library".into()))?;
+        let r = lib
+            .get(key)
+            .ok_or_else(|| Error::NotFound(format!("@{key} in the library")))?
+            .clone();
+        if let Some(p) = self.index().resolve_cite(key, "") {
+            return Ok((p, false));
+        }
+        let cfg = self.config();
+        let name = cfg.citations.note_name.replace("{{citekey}}", key);
+        let folder = cfg.citations.notes_folder.trim_matches('/');
+        let path = if folder.is_empty() {
+            format!("{name}.md")
+        } else {
+            format!("{folder}/{name}.md")
+        };
+        let template = self.literature_template();
+        let text = crate::library::fill_note_template(&template, &r);
+        let out = self.render_template_text(
+            &cfg.citations.note_template,
+            &text,
+            &name,
+            Vault::today(),
+            &path,
+            &template::Inputs {
+                extra: [(
+                    "ref".to_string(),
+                    serde_json::to_value(&r).unwrap_or_default(),
+                )]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            },
+        )?;
+        self.create(&path, &out)?;
+        Ok((path, true))
+    }
+
+    /// The literature note template: `[citations] note_template`, else the Citations plugin's.
+    fn literature_template(&self) -> String {
+        let cfg = self.config().citations;
+        if !cfg.note_template.trim().is_empty() {
+            let p = config_note_path(&cfg.note_template);
+            if let Ok(r) = self.read(&p) {
+                return r.content;
+            }
+        }
+        std::fs::read_to_string(
+            self.root
+                .join(".obsidian/plugins/obsidian-citation-plugin/data.json"),
+        )
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| {
+            v.get("literatureNoteContentTemplate")?
+                .as_str()
+                .map(str::to_string)
+        })
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| crate::library::DEFAULT_NOTE_TEMPLATE.to_string())
+    }
+
+    /// Render a template's text (already read) with either engine, on its own.
+    fn render_template_text(
+        &self,
+        name: &str,
+        text: &str,
+        title: &str,
+        date: NaiveDate,
+        path: &str,
+        inputs: &template::Inputs,
+    ) -> Result<String> {
+        let cfg = self.config();
+        let ctx = template::Ctx {
+            title,
+            date,
+            now: Local::now().naive_local(),
+            date_format: &cfg.templates.date_format,
+            time_format: &cfg.templates.time_format,
+            path,
+            interactive: false,
+        };
+        let name = if name.is_empty() {
+            "literature note template"
+        } else {
+            name
+        };
+        template::render_with(name, text, &ctx, inputs, || {
+            Arc::new(TemplateLookup(self.arc()))
+        })
+        .map(|o| o.text.unwrap_or_default())
+        .map_err(Error::Invalid)
+    }
+
     /// Template notes: `.ox/templates/` and the configured templates folder.
     pub fn templates(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -1940,6 +2196,174 @@ mod tests {
             "# 2026-11-26\ndate: 2026-11-26\nprev: [[2026-11-25]]"
         );
         assert!(!v.daily_open(date).unwrap().1);
+    }
+
+    #[test]
+    fn citations_from_the_library() {
+        use serde_json::json;
+        let refs = r#"[
+          { "id": "smith2020", "type": "article-journal", "title": "Deep \"learning\" for proteins",
+            "author": [{ "family": "Smith", "given": "Ann" }, { "family": "Jones", "given": "Bo" }],
+            "issued": { "date-parts": [[2020]] }, "container-title": "Nature", "DOI": "10.1000/xyz" },
+          { "id": "doe2021", "type": "book", "title": "A book", "author": [{ "family": "Doe", "given": "Cy" }],
+            "issued": { "date-parts": [[2021]] }, "publisher": "MIT Press", "abstract": "All about it." }
+        ]"#;
+        let (d, v) = vault(&[
+            (
+                ".ox/config.toml",
+                "[citations]\nlibrary = \"refs.json\"\nnotes_folder = \"Literature\"\nnote_template = \"T/Lit\"\n",
+            ),
+            ("refs.json", refs),
+            (
+                "T/Lit.md",
+                "---\ntitle: \"{{title}}\"\nauthors: {{authorString}}\nmade: {{date}}\n---\n# {{title}}\n{{abstract}} {{unknown}}\n",
+            ),
+            ("Literature/@smith2020.md", "# Smith\n"),
+            (
+                "Essay.md",
+                "# Essay\nAs shown [@smith2020, p. 3]. See [[@doe2021]] and [[@doe2021|The book]].\n\n[bibliography]\n",
+            ),
+            ("Other.md", "Mail [me@example.com] and `[@smith2020]`.\n"),
+        ]);
+        let st = v.library_status();
+        assert_eq!(st["count"], 2, "{st}");
+        assert!(st["source"].as_str().unwrap().ends_with("refs.json"));
+        // A citation is a link to the literature note: backlinks, the graph and queries see it.
+        let bl = crate::rpc::dispatch(
+            &v,
+            "links.backlinks",
+            json!({ "path": "Literature/@smith2020.md" }),
+        )
+        .unwrap();
+        assert_eq!(bl.as_array().unwrap().len(), 1, "{bl}");
+        assert_eq!(bl[0]["path"], "Essay.md");
+        assert_eq!(bl[0]["items"][0]["ranges"], json!([[10, 20]]));
+        let q = crate::rpc::dispatch(
+            &v,
+            "query.run",
+            json!({ "query": "LIST FROM [[@smith2020]]" }),
+        )
+        .unwrap();
+        assert_eq!(q["count"], 1, "{q}");
+        // Completing `[[@do` offers the reference, which has no note yet.
+        let c = crate::rpc::dispatch(
+            &v,
+            "links.complete",
+            json!({ "q": "@do", "from": "Essay.md" }),
+        )
+        .unwrap();
+        assert_eq!(
+            (c[0]["kind"].as_str(), c[0]["link"].as_str()),
+            (Some("reference"), Some("@doe2021"))
+        );
+        assert_eq!(c[0]["detail"], "Doe 2021 · A book");
+        // Rendering what a note cites, in order.
+        let r = crate::rpc::dispatch(
+            &v,
+            "cite.render",
+            json!({ "groups": ["[@smith2020, p. 3]", "[@doe2021]", "[@nobody]"] }),
+        )
+        .unwrap();
+        assert_eq!(r["citations"][0]["text"], "(Smith & Jones, 2020, p. 3)");
+        assert_eq!(r["citations"][1]["text"], "(Doe, 2021)");
+        assert!(r["citations"][2].is_null());
+        assert_eq!(r["unknown"], json!(["nobody"]));
+        // A literature note from the template: the reference's variables, then Ox's.
+        let (p, made) = v.literature_note("doe2021").unwrap();
+        assert_eq!((p.as_str(), made), ("Literature/@doe2021.md", true));
+        let today = Vault::today().format("%Y-%m-%d").to_string();
+        assert_eq!(
+            fs::read_to_string(d.path().join(&p)).unwrap(),
+            format!(
+                "---\ntitle: \"A book\"\nauthors: Cy Doe\nmade: {today}\n---\n# A book\nAll about it. {{{{unknown}}}}\n"
+            )
+        );
+        assert_eq!(
+            v.literature_note("smith2020").unwrap(),
+            ("Literature/@smith2020.md".into(), false)
+        );
+        assert!(v.literature_note("nobody").is_err());
+        let (p, _) = {
+            // Quotes in a title are escaped inside a quoted YAML value.
+            v.trash("Literature/@smith2020.md").unwrap();
+            v.literature_note("smith2020").unwrap()
+        };
+        assert!(
+            fs::read_to_string(d.path().join(&p))
+                .unwrap()
+                .starts_with("---\ntitle: \"Deep \\\"learning\\\" for proteins\"\n")
+        );
+        // HTML export: formatted citations, the bibliography at its marker.
+        let opts = crate::export::Options::default();
+        let html = crate::export::render(&v, "Essay.md", crate::export::Format::Html, &opts)
+            .unwrap()
+            .text;
+        assert!(
+            html.contains(">(Smith &amp; Jones, 2020, p. 3)</span>"),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "The book <span class=\"citation\" data-cites=\"doe2021\">(Doe, 2021)</span>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("<div class=\"references\">") && !html.contains("[bibliography]"),
+            "{html}"
+        );
+        assert!(html.contains("<i>A book</i>"), "{html}");
+        // Markdown export: Pandoc citations, and the references beside it.
+        let md_opts = crate::export::Options {
+            frontmatter: true,
+            ..Default::default()
+        };
+        let md = crate::export::render(&v, "Essay.md", crate::export::Format::Gfm, &md_opts)
+            .unwrap()
+            .text;
+        assert!(
+            md.starts_with("---\nbibliography: \"Essay.json\"\n---\n"),
+            "{md}"
+        );
+        assert!(
+            md.contains("As shown [@smith2020, p. 3]. See [@doe2021] and The book [@doe2021]."),
+            "{md}"
+        );
+        let out = d.path().join("out/Essay.md");
+        fs::create_dir_all(out.parent().unwrap()).unwrap();
+        let refs_file = crate::export::save_references(&v, &out, crate::export::Format::Gfm, &md)
+            .unwrap()
+            .unwrap();
+        let written: Value = serde_json::from_str(&fs::read_to_string(refs_file).unwrap()).unwrap();
+        assert_eq!(written.as_array().unwrap().len(), 2);
+        let plain = crate::export::Options {
+            citations: false,
+            ..Default::default()
+        };
+        let md = crate::export::render(&v, "Essay.md", crate::export::Format::Gfm, &plain)
+            .unwrap()
+            .text;
+        // Without citations, a link to a literature note stays a link.
+        assert!(
+            md.contains("See [@doe2021](Literature/@doe2021.md) and [The book](Literature/@doe2021.md)."),
+            "{md}"
+        );
+        // Agents find references, and get one by key.
+        let found =
+            crate::mcp::call_tool_text(&v, "find_reference", &json!({ "query": "proteins" }))
+                .unwrap();
+        assert!(found.starts_with("@smith2020 — Smith & Jones 2020 · Deep \"learning\" for proteins. Nature (literature note: Literature/@smith2020.md)"), "{found}");
+        let got =
+            crate::mcp::call_tool_text(&v, "get_reference", &json!({ "key": "@doe2021" })).unwrap();
+        assert!(
+            got.contains("Publisher: MIT Press")
+                && got.contains("Reference (apa): Doe, C. (2021). A book. MIT Press.")
+                && got.contains("Abstract: All about it."),
+            "{got}"
+        );
+        assert!(
+            crate::mcp::call_tool_text(&v, "get_reference", &json!({ "key": "nope" })).is_err()
+        );
     }
 
     #[test]

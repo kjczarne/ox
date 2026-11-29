@@ -126,6 +126,9 @@ enum Cmd {
         /// 3DMD: render at this depth (untagged content and depth N or less, tags removed)
         #[arg(long)]
         depth: Option<u32>,
+        /// Leave citations as written: no formatting, no bibliography, no references file
+        #[arg(long)]
+        no_citations: bool,
     },
 }
 
@@ -461,6 +464,7 @@ fn main() -> Result<()> {
             no_queries,
             no_title,
             depth,
+            no_citations,
         } => {
             use ox_core::export;
             let v = open_vault(vault)?;
@@ -478,6 +482,7 @@ fn main() -> Result<()> {
                 queries: !no_queries,
                 title: !no_title,
                 depth,
+                citations: !no_citations,
             };
             let r = export::render(&v, &path, fmt, &opts)?;
             if output.as_deref() == Some(std::path::Path::new("-")) {
@@ -493,6 +498,12 @@ fn main() -> Result<()> {
             };
             export::save(&out, fmt, &r.text).map_err(anyhow::Error::msg)?;
             eprintln!("Exported {path} to {}", out.display());
+            if !no_citations
+                && let Some(refs) =
+                    export::save_references(&v, &out, fmt, &r.text).map_err(anyhow::Error::msg)?
+            {
+                eprintln!("The cited references are in {}", refs.display());
+            }
             Ok(())
         }
         Cmd::Validate { path, vault } => {

@@ -29,10 +29,10 @@ ox validate [NOTE] [-v VAULT]
 
 ```text
 ox export NOTE [-f gfm|commonmark|html|pdf] [-o FILE] [--depth N] [-v VAULT]
-              [--frontmatter] [--no-embeds] [--no-queries] [--no-title]
+              [--frontmatter] [--no-embeds] [--no-queries] [--no-title] [--no-citations]
 ```
 
-Exports a note (a path or a name, as in a link) the way [Export](export.md) does in the app: GitHub-Flavored Markdown by default, to your Downloads folder unless `-o` names a file; `-o -` prints Markdown or HTML to standard output. From the command line, maths in HTML stays as TeX and `tasks`, `query` and `timeline` blocks are lists and tables (the app typesets and draws them), and PDF needs Chrome or Chromium.
+Exports a note (a path or a name, as in a link) the way [Export](export.md) does in the app: GitHub-Flavored Markdown by default, to your Downloads folder unless `-o` names a file; `-o -` prints Markdown or HTML to standard output. From the command line, maths in HTML stays as TeX and `tasks`, `query` and `timeline` blocks are lists and tables (the app typesets and draws them), and PDF needs Chrome or Chromium. A Markdown export that cites references writes them beside it as CSL JSON; `--no-citations` leaves citations as written (see [Citations](citations.md#exporting)).
 
 ```sh
 ox export "Grant Proposal" -f pdf -o ~/Desktop/grant.pdf -v ~/notes

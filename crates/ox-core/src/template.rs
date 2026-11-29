@@ -57,6 +57,9 @@ pub struct Inputs {
     pub selection: Option<String>,
     /// The clipboard's text, once a template has asked for it.
     pub clipboard: Option<String>,
+    /// More variables for Jinja templates (`ref`, the reference of a literature note).
+    #[serde(skip)]
+    pub extra: HashMap<String, serde_json::Value>,
 }
 
 #[derive(Serialize, Debug)]

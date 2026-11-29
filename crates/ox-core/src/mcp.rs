@@ -99,6 +99,20 @@ pub fn tools() -> Vec<Value> {
             true,
         ),
         tool(
+            "find_reference",
+            "Find references",
+            "Search the reference library (Zotero, or the vault's .bib or CSL JSON file) by author, title, year or key. Cite a result in a note as [@key], or [@key, p. 12] for a page; never invent a reference.",
+            json!({ "type": "object", "properties": { "query": { "type": "string" }, "limit": { "type": "integer", "default": 10 } }, "required": ["query"] }),
+            true,
+        ),
+        tool(
+            "get_reference",
+            "Get a reference",
+            "One reference by its citation key: authors, title, year, where it appeared, DOI, URL, abstract, the formatted reference, and its literature note if there is one.",
+            json!({ "type": "object", "properties": { "key": { "type": "string", "description": "The citation key, with or without @" } }, "required": ["key"] }),
+            true,
+        ),
+        tool(
             "get_active_note",
             "Active note",
             "The note the user has open in Ox (the last note they were in), with its current text including unsaved edits, the cursor line, and the other open notes.",
@@ -379,6 +393,86 @@ fn call_tool(v: &Vault, name: &str, args: &Value) -> ToolResult {
                     }
                 }
             }
+            Ok(out)
+        }
+        "find_reference" => {
+            let q = req_str(args, "query")?;
+            let limit = uint_arg(args, "limit").unwrap_or(10).clamp(1, 50) as usize;
+            let lib = v.library().ok_or_else(|| {
+                ToolError(
+                    "there is no reference library (see [citations] in .ox/config.toml)".into(),
+                )
+            })?;
+            let hits = lib.search(q, limit);
+            if hits.is_empty() {
+                return Ok(format!(
+                    "No references match {q:?} in {} references",
+                    lib.len()
+                ));
+            }
+            let idx = v.index();
+            let mut out = String::new();
+            for r in hits {
+                let _ = write!(out, "@{} — {}", r.key, crate::library::short_detail(r));
+                if let Some(c) = &r.container {
+                    let _ = write!(out, ". {c}");
+                }
+                if let Some(n) = idx.resolve_cite(&r.key, "") {
+                    let _ = write!(out, " (literature note: {n})");
+                }
+                out.push('\n');
+            }
+            Ok(out)
+        }
+        "get_reference" => {
+            let key = req_str(args, "key")?.trim_start_matches('@');
+            let lib = v
+                .library()
+                .ok_or_else(|| ToolError("there is no reference library".into()))?;
+            let r = lib.get(key).ok_or_else(|| {
+                ToolError(format!("@{key} is not in the library; use find_reference"))
+            })?;
+            let mut out = format!("@{}\nTitle: {}\n", r.key, r.title);
+            if !r.authors.is_empty() {
+                let _ = writeln!(out, "Authors: {}", r.authors.join("; "));
+            }
+            for (label, val) in [
+                ("Date", &r.date),
+                ("In", &r.container),
+                ("Volume", &r.volume),
+                ("Issue", &r.issue),
+                ("Pages", &r.page),
+                ("Publisher", &r.publisher),
+                ("DOI", &r.doi),
+                ("URL", &r.url),
+            ] {
+                if let Some(x) = val {
+                    let _ = writeln!(out, "{label}: {x}");
+                }
+            }
+            let _ = writeln!(out, "Type: {}", r.kind);
+            if let Ok(style) = v.cite_style()
+                && let Some(h) = lib.entry_html(&style, key)
+            {
+                let _ = writeln!(
+                    out,
+                    "Reference ({}): {}",
+                    style.name,
+                    crate::library::html_to_text(&h)
+                );
+            }
+            match v.index().resolve_cite(key, "") {
+                Some(n) => {
+                    let _ = writeln!(out, "Literature note: {n}");
+                }
+                None => {
+                    let _ = writeln!(out, "Literature note: none yet");
+                }
+            }
+            if let Some(a) = &r.abstract_ {
+                let _ = writeln!(out, "\nAbstract: {a}");
+            }
+            let _ = writeln!(out, "\nCite it as [@{}].", r.key);
             Ok(out)
         }
         "outline" => {
@@ -1271,6 +1365,8 @@ mod tests {
                 "backlinks",
                 "query",
                 "query_tasks",
+                "find_reference",
+                "get_reference",
                 "get_active_note",
                 "get_selection",
                 "open_note",

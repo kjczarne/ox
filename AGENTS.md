@@ -6,7 +6,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 
 | Path | What it is |
 | --- | --- |
-| `memory/DESIGN_DOC.md` | What Ox is and does: requirements (`OX-1` … `OX-55`), architecture, milestones, open decisions |
+| `memory/DESIGN_DOC.md` | What Ox is and does: requirements (`OX-1` … `OX-60`), architecture, milestones, open decisions |
 | `memory/PROPOSALS.md`, `memory/<FEATURE>.md` | Proposals: features being planned, not yet built (see below) |
 | `docs/src/` | The user guide (mdBook); `SUMMARY.md` lists its pages |
 | `README.md` | Status, features, commands, architecture, development |
@@ -72,7 +72,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
   - Every action is a command with an ID, a palette entry and help text, and may have a default hotkey.
   - Wherever a click opens a note, middle-click (and Ctrl+click) opens it in a new tab.
 - **Untrusted content is sandboxed.** HTML, query views and code outputs render in frames without same-origin access, so they cannot reach the vault or the API token.
-- **Built-in plugins use the public plugin API** (`registerRenderer`, `registerCommand`, `registerView`, `registerPanel`, `registerFileView`, settings), the same one outside plugins will use.
+- **Built-in plugins use the public plugin API** (`registerRenderer`, `registerCommand`, `registerView`, `registerPanel`, `registerFileView`, `registerEditorExtension`, `registerCompletionSource`, `registerLinkHandler`, `registerStatusItem`, settings), the same one outside plugins will use.
 
 ## The user's vault and machine
 

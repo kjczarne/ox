@@ -126,6 +126,46 @@ const transport = createTransport();
 export const call = (method: string, params?: unknown) => transport.call(method, params);
 export const onEvent = (h: Handler) => transport.onEvent(h);
 
+/** Where the reference library comes from, and what went wrong reading it. */
+export interface CiteStatus {
+  source: string | null;
+  count: number;
+  error: string | null;
+  notes: string[];
+  warnings: string[];
+  style: string;
+  style_error: string | null;
+  notes_folder: string;
+  note_name: string;
+}
+export interface CiteHit {
+  key: string;
+  title: string;
+  authors: string[];
+  year: string | null;
+  container: string | null;
+  kind: string;
+  detail: string;
+  note: string | null;
+}
+export interface CiteReference {
+  key: string;
+  missing?: boolean;
+  kind?: string;
+  title?: string;
+  authors?: string[];
+  author_string?: string;
+  year?: string | null;
+  container?: string | null;
+  doi?: string | null;
+  url?: string | null;
+  abstract?: string | null;
+  zotero?: string | null;
+  generated_key?: boolean;
+  note?: string | null;
+  /** The formatted reference, as HTML (escaped). */
+  entry?: string | null;
+}
 /** Something a Jinja template asks: a question, one of a list, or the clipboard. */
 export interface TemplateQuestion {
   key: string;
@@ -209,7 +249,7 @@ export const api = {
   switcher: (q: string, opts: { recent?: string[]; limit?: number; headings?: boolean; notes_only?: boolean } = {}): Promise<{ hits: Hit[]; ms: number }> =>
     call("switcher.query", { q, ...opts }),
   resolve: (target: string, from: string, markdown = false): Promise<{ path: string | null }> => call("links.resolve", { target, from, markdown }),
-  complete: (q: string, from: string): Promise<{ path: string; name: string; kind: string; alias: string | null; link: string; indices: number[] }[]> =>
+  complete: (q: string, from: string): Promise<{ path: string | null; name: string; kind: string; alias: string | null; link: string; indices: number[]; detail?: string }[]> =>
     call("links.complete", { q, from }),
   dailyOpen: (date?: string, offset = 0): Promise<{ path: string; created: boolean }> => call("daily.open", { date, offset }),
   dailyPath: (date?: string, offset = 0): Promise<{ path: string }> => call("daily.path", { date, offset }),
@@ -218,6 +258,13 @@ export const api = {
   templates: (): Promise<string[]> => call("template.list"),
   renderTemplate: (template: string, title: string, path = "", interactive = true, inputs: TemplateInputs = { answers: {} }): Promise<RenderedTemplate> =>
     call("template.render", { template, title, path, interactive, ...inputs }),
+  citeStatus: (): Promise<CiteStatus> => call("cite.status"),
+  citeReload: (): Promise<CiteStatus> => call("cite.reload"),
+  citeSearch: (q: string, limit = 50): Promise<CiteHit[]> => call("cite.search", { q, limit }),
+  citeGet: (keys: string[]): Promise<CiteReference[]> => call("cite.get", { keys }),
+  citeRender: (groups: string[]): Promise<{ citations: ({ text: string; html: string } | null)[]; unknown: string[]; library: boolean }> => call("cite.render", { groups }),
+  citeNote: (key: string): Promise<{ path: string; created: boolean }> => call("cite.note", { key }),
+  citeZotero: (key: string): Promise<{ uri: string }> => call("cite.zotero", { key }),
   importObsidianKeymap: (force = false): Promise<{ path: string; imported: number; skipped: string[] }> => call("keymap.import_obsidian", { force }),
   saveWorkspace: (workspace: unknown): Promise<void> => call("workspace.save", { workspace }),
   ensureConfig: (file: "config" | "keymap" | "vimrc"): Promise<{ path: string; created: boolean }> => call("config.ensure", { file }),

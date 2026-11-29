@@ -4158,3 +4158,54 @@ h5.ox-group {
 .export-depth select {
   margin-left: auto;
 }
+
+/* Citations */
+
+.cm-ox-cite {
+  color: var(--link);
+  cursor: pointer;
+}
+.cm-ox-cite:hover {
+  text-decoration: underline;
+}
+.cm-ox-cite-unknown {
+  text-decoration: underline wavy var(--danger);
+  text-underline-offset: 3px;
+}
+.ox-cite-card {
+  max-width: 460px;
+  max-height: 360px;
+  overflow: auto;
+  padding: 8px 10px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.ox-cite-item + .ox-cite-item {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.ox-cite-entry a {
+  color: var(--link);
+  word-break: break-all;
+}
+.ox-cite-abstract {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.ox-cite-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ox-cite-key {
+  margin-left: auto;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ox-cite-missing {
+  color: var(--danger);
+}

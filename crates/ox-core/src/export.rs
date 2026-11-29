@@ -74,6 +74,10 @@ pub struct Options {
     /// 3DMD: the depth to render at (depth.rs). Without one, a note with depth tags is exported
     /// whole, with its tags removed.
     pub depth: Option<u32>,
+    /// Citations: formatted with a bibliography (HTML and PDF), or as Pandoc citations with a
+    /// CSL JSON file of the references beside the export (Markdown). `[[@key]]` links to a
+    /// reference in the library count as citations.
+    pub citations: bool,
 }
 
 impl Default for Options {
@@ -84,6 +88,7 @@ impl Default for Options {
             queries: true,
             title: true,
             depth: None,
+            citations: true,
         }
     }
 }
@@ -115,23 +120,35 @@ pub fn render(v: &Vault, path: &str, format: Format, opts: &Options) -> Result<R
         Format::Html | Format::Pdf => Flavor::Html,
     };
     let (fm, body) = split_frontmatter(&content);
+    let lib = if opts.citations { v.library() } else { None };
     let mut conv = Conv {
         v,
         flavor,
         opts,
+        lib: lib.clone(),
         root_dir: parent(path).to_string(),
         depth: 0,
     };
-    let md = conv.convert(body, path);
+    let mut md = conv.convert(body, path);
     if flavor != Flavor::Html {
         let mut text = String::new();
-        if opts.frontmatter
-            && let Some(fm) = fm
-        {
+        // Pandoc finds the references in the file written beside the export.
+        let cited = lib
+            .as_ref()
+            .is_some_and(|l| crate::cite::keys(&md).iter().any(|k| l.get(k).is_some()));
+        let bib_line = format!(
+            "bibliography: \"{}.json\"\n",
+            stem(path).replace('"', "\\\"")
+        );
+        if opts.frontmatter && (fm.is_some() || cited) {
+            let fm = fm.unwrap_or("");
             text.push_str("---\n");
             text.push_str(fm);
-            if !fm.ends_with('\n') {
+            if !fm.is_empty() && !fm.ends_with('\n') {
                 text.push('\n');
+            }
+            if cited && !fm.lines().any(|l| l.starts_with("bibliography:")) {
+                text.push_str(&bib_line);
             }
             text.push_str("---\n\n");
         }
@@ -144,6 +161,9 @@ pub fn render(v: &Vault, path: &str, format: Format, opts: &Options) -> Result<R
             text,
             needs_render: false,
         });
+    }
+    if let Some(lib) = &lib {
+        md = cite_html(v, lib, &md);
     }
     let body_html = markdown_to_html(&md);
     let needs_render = body_html.contains("class=\"math ")
@@ -214,6 +234,8 @@ struct Conv<'a> {
     v: &'a Vault,
     flavor: Flavor,
     opts: &'a Options,
+    /// The reference library, when citations are exported as citations.
+    lib: Option<std::sync::Arc<crate::library::Library>>,
     /// Folder of the exported note: relative links start here.
     root_dir: String,
     depth: u32,
@@ -405,6 +427,17 @@ impl Conv<'_> {
 
     fn wikilink(&self, inner: &str, from: &str) -> String {
         let p = link_parts(inner);
+        // `[[@key]]` for a reference in the library is a citation: `[@key]`, after its alias.
+        if p.sub.is_none()
+            && let Some(lib) = &self.lib
+            && let Some(key) = self.v.cite_key_of(p.target)
+            && lib.get(&key).is_some()
+        {
+            return match p.alias.filter(|a| !a.is_empty()) {
+                Some(a) => format!("{} [@{key}]", escape_md(a)),
+                None => format!("[@{key}]"),
+            };
+        }
         let text = Self::display(&p);
         let anchor = p
             .sub
@@ -1293,6 +1326,88 @@ fn rand_suffix() -> u64 {
 }
 
 /// Write an export: text for Markdown and HTML, a printed PDF for PDF.
+/// Citations in Markdown on its way to HTML, formatted in the vault's style, with the
+/// bibliography at a `[bibliography]` line or at the end.
+fn cite_html(v: &Vault, lib: &crate::library::Library, md: &str) -> String {
+    let groups = crate::cite::scan(md);
+    if groups.is_empty() {
+        return md.to_string();
+    }
+    let Ok(style) = v.cite_style() else {
+        return md.to_string();
+    };
+    let items: Vec<Vec<crate::cite::Item>> = groups.iter().map(|g| g.items.clone()).collect();
+    let out = lib.render(&style, &items);
+    let mut text = String::with_capacity(md.len());
+    let mut at = 0;
+    for (g, r) in groups.iter().zip(&out.citations) {
+        let Some(r) = r else { continue };
+        text.push_str(&md[at..g.start]);
+        let keys: Vec<&str> = g.items.iter().map(|i| i.key.as_str()).collect();
+        text.push_str(&format!(
+            "<span class=\"citation\" data-cites=\"{}\">{}</span>",
+            keys.join(" ").replace('"', "&quot;"),
+            r.html
+        ));
+        at = g.end;
+    }
+    text.push_str(&md[at..]);
+    if out.bibliography.is_empty() {
+        return text;
+    }
+    let entries: String = out
+        .bibliography
+        .iter()
+        .map(|(k, h)| {
+            format!(
+                "<div class=\"csl-entry\" id=\"ref-{}\">{h}</div>\n",
+                k.replace('"', "")
+            )
+        })
+        .collect();
+    let block = format!("<div class=\"references\">\n{entries}</div>\n");
+    match text.lines().position(|l| l.trim() == "[bibliography]") {
+        Some(n) => text
+            .lines()
+            .enumerate()
+            .map(|(i, l)| {
+                if i == n {
+                    block.trim_end().to_string()
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => format!("{}\n\n## References\n\n{block}", text.trim_end()),
+    }
+}
+
+/// For a Markdown export: the cited references as CSL JSON beside it (`Note.json`), so Pandoc
+/// or Quarto can format them. Returns the file written, if any.
+pub fn save_references(
+    v: &Vault,
+    out: &Path,
+    format: Format,
+    content: &str,
+) -> std::result::Result<Option<PathBuf>, String> {
+    if !matches!(format, Format::Gfm | Format::CommonMark) {
+        return Ok(None);
+    }
+    let keys = crate::cite::keys(content);
+    let Some(lib) = v.library().filter(|_| !keys.is_empty()) else {
+        return Ok(None);
+    };
+    let json = lib.csl_json(&keys);
+    if json.as_array().is_none_or(|a| a.is_empty()) {
+        return Ok(None);
+    }
+    let path = out.with_extension("json");
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text + "\n").map_err(|e| e.to_string())?;
+    Ok(Some(path))
+}
+
 pub fn save(out: &Path, format: Format, content: &str) -> std::result::Result<(), String> {
     match format {
         Format::Pdf => print_pdf(content, out),

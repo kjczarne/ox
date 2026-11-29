@@ -571,14 +571,143 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 recent: &[],
             };
             let hits = switcher::query(&idx, &c.q, &opts);
-            let out: Vec<Value> = hits
+            let mut out: Vec<Value> = Vec::new();
+            // `[[@smi…`: references from the library first, with or without a literature note.
+            let mut keys = std::collections::HashSet::new();
+            let pattern = v.config().citations.note_name;
+            let prefix = pattern.split("{{citekey}}").next().unwrap_or("");
+            if !prefix.is_empty()
+                && let Some(key_q) = c.q.strip_prefix(prefix)
+                && let Some(lib) = v.library()
+            {
+                for r in lib.search(key_q, opts.limit) {
+                    keys.insert(r.key.clone());
+                    let note = idx.resolve_cite(&r.key, &c.from);
+                    let name = pattern.replace("{{citekey}}", &r.key);
+                    let link = match &note {
+                        Some(p) => idx.link_text(p, &c.from),
+                        None => name.clone(),
+                    };
+                    out.push(json!({ "path": note, "name": name, "kind": "reference", "file_kind": "markdown", "alias": null, "link": link, "indices": [], "detail": crate::library::short_detail(r) }));
+                }
+            }
+            for h in hits {
+                if v.cite_key_of(&h.name).is_some_and(|k| keys.contains(&k)) {
+                    continue;
+                }
+                let link = idx.link_text(&h.path, &c.from);
+                out.push(json!({ "path": h.path, "name": h.name, "kind": h.kind, "file_kind": h.file_kind, "alias": if h.kind == "alias" { h.detail.clone() } else { None }, "link": link, "indices": h.indices }));
+            }
+            out.truncate(opts.limit);
+            Ok(json!(out))
+        }
+        "cite.status" => Ok(v.library_status()),
+        "cite.reload" => {
+            v.reload_library();
+            Ok(v.library_status())
+        }
+        "cite.search" => {
+            #[derive(Deserialize)]
+            struct SearchRefP {
+                #[serde(default)]
+                q: String,
+                limit: Option<usize>,
+            }
+            let s: SearchRefP = params(p)?;
+            let Some(lib) = v.library() else {
+                return Ok(json!([]));
+            };
+            let idx = v.index();
+            let out: Vec<Value> = lib
+                .search(&s.q, s.limit.unwrap_or(50))
                 .into_iter()
-                .map(|h| {
-                    let link = idx.link_text(&h.path, &c.from);
-                    json!({ "path": h.path, "name": h.name, "kind": h.kind, "file_kind": h.file_kind, "alias": if h.kind == "alias" { h.detail.clone() } else { None }, "link": link, "indices": h.indices })
+                .map(|r| json!({ "key": r.key, "title": r.title, "authors": r.authors, "year": r.year, "container": r.container, "kind": r.kind, "detail": crate::library::short_detail(r), "note": idx.resolve_cite(&r.key, "") }))
+                .collect();
+            Ok(json!(out))
+        }
+        "cite.get" => {
+            #[derive(Deserialize)]
+            struct KeysP {
+                keys: Vec<String>,
+            }
+            let k: KeysP = params(p)?;
+            let lib = v.library();
+            let style = v.cite_style().ok();
+            let idx = v.index();
+            let out: Vec<Value> = k
+                .keys
+                .iter()
+                .map(|key| {
+                    let Some(r) = lib.as_ref().and_then(|l| l.get(key)) else {
+                        return json!({ "key": key, "missing": true });
+                    };
+                    let mut j = serde_json::to_value(r).unwrap_or_default();
+                    j["note"] = json!(idx.resolve_cite(key, ""));
+                    j["entry"] = json!(
+                        style
+                            .as_ref()
+                            .and_then(|s| lib.as_ref()?.entry_html(s, key))
+                    );
+                    j
                 })
                 .collect();
             Ok(json!(out))
+        }
+        "cite.render" => {
+            // Citations as a note has them, in order: each a bracket's text (`[see @a, p. 3]`).
+            #[derive(Deserialize)]
+            struct RenderP {
+                groups: Vec<String>,
+            }
+            let r: RenderP = params(p)?;
+            let parsed: Vec<Vec<crate::cite::Item>> = r
+                .groups
+                .iter()
+                .map(|g| {
+                    crate::cite::group_at(g, 0)
+                        .map(|g| g.items)
+                        .unwrap_or_default()
+                })
+                .collect();
+            let Some(lib) = v.library() else {
+                return Ok(
+                    json!({ "citations": vec![Value::Null; parsed.len()], "unknown": [], "library": false }),
+                );
+            };
+            let style = v.cite_style().map_err(invalid)?;
+            let out = lib.render(&style, &parsed);
+            let mut unknown: Vec<&str> = parsed
+                .iter()
+                .flatten()
+                .map(|i| i.key.as_str())
+                .filter(|k| lib.get(k).is_none())
+                .collect();
+            unknown.sort();
+            unknown.dedup();
+            Ok(json!({ "citations": out.citations, "unknown": unknown, "library": true }))
+        }
+        "cite.note" => {
+            #[derive(Deserialize)]
+            struct KeyP {
+                key: String,
+            }
+            let k: KeyP = params(p)?;
+            let (path, created) = v.literature_note(&k.key)?;
+            Ok(json!({ "path": path, "created": created }))
+        }
+        "cite.zotero" => {
+            // Show a reference in Zotero.
+            #[derive(Deserialize)]
+            struct KeyP {
+                key: String,
+            }
+            let k: KeyP = params(p)?;
+            let uri = v
+                .library()
+                .and_then(|l| l.get(&k.key).and_then(|r| r.zotero.clone()))
+                .ok_or_else(|| invalid(format!("@{} is not in a Zotero library", k.key)))?;
+            open::that_detached(&uri).map_err(|e| invalid(e.to_string()))?;
+            Ok(json!({ "uri": uri }))
         }
         "links.backlinks" => {
             let PathP { path } = params(p)?;
@@ -1223,7 +1352,11 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 message: m,
                 data: None,
             })?;
-            Ok(json!({ "path": target.to_string_lossy() }))
+            let references =
+                crate::export::save_references(v, &target, format, &e.content).map_err(invalid)?;
+            Ok(
+                json!({ "path": target.to_string_lossy(), "references": references.map(|p| p.to_string_lossy().into_owned()) }),
+            )
         }
         "export.open" => {
             // Open an exported file (or its folder) with the system's default app.

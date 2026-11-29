@@ -19,6 +19,20 @@ Ox's settings live in `.ox/config.toml` in the vault. Every key is optional: a k
 | `date_format` | `"YYYY-MM-DD"` | Format of `{{date}}` |
 | `time_format` | `"HH:mm"` | Format of `{{time}}` |
 
+## citations
+
+The reference library and how citations look; see [Citations](citations.md). The Citations plugin's settings in Obsidian give `library`, `notes_folder` and `note_name` their first values.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `library` | `""` | A BibLaTeX, BibTeX or CSL JSON file (a vault path, an absolute path or `~/…`); used when it exists |
+| `zotero` | `""` | Zotero's data folder (`""`: found as Zotero finds it; `"off"`: never read Zotero) |
+| `notes_folder` | `"References"` | Where literature notes go |
+| `note_name` | `"@{{citekey}}"` | A literature note's name |
+| `note_template` | `""` | Template for literature notes (`""`: the Citations plugin's) |
+| `style` | `"apa"` | A citation style's name, or a `.csl` file |
+| `locale` | `"en-US"` | The language of citations and bibliographies |
+
 ## editor
 
 | Key | Default | Meaning |

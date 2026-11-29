@@ -86,6 +86,17 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `database:new` | New database for this folder | |
 | `database:insert-block` | Insert database block | |
 
+## Citations
+
+| Command | Does | Default key |
+| --- | --- | --- |
+| `citations:insert` | Cite a reference from the library: `[@key]` | |
+| `citations:open-note` | Open the literature note of the citation at the cursor, making it from the template if need be | |
+| `citations:open-in-zotero` | Show the citation's reference in Zotero | |
+| `citations:reload` | Read the reference library again | |
+
+See [Citations](citations.md).
+
 ## Depth (3DMD)
 
 | ID | Title | Default keys |

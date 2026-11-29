@@ -982,12 +982,19 @@ impl<'a> Env<'a> {
             let mut inlinks: HashMap<String, Vec<String>> = HashMap::new();
             for (src, e) in &self.ctx.index.files {
                 if let Some(n) = &e.note {
-                    for l in &n.links {
-                        if let Some(t) = links::resolve_link(self.ctx.index, l, src) {
-                            let v = inlinks.entry(t).or_default();
-                            if !v.contains(src) {
-                                v.push(src.clone());
-                            }
+                    let cited = n
+                        .cites
+                        .iter()
+                        .filter_map(|c| self.ctx.index.resolve_cite(&c.key, src));
+                    for t in n
+                        .links
+                        .iter()
+                        .filter_map(|l| links::resolve_link(self.ctx.index, l, src))
+                        .chain(cited)
+                    {
+                        let v = inlinks.entry(t).or_default();
+                        if !v.contains(src) {
+                            v.push(src.clone());
                         }
                     }
                 }
@@ -1613,6 +1620,8 @@ fn in_source(env: &mut Env, s: &Source, e: &FileEntry) -> bool {
             e.note.as_ref().is_some_and(|n| {
                 n.links.iter().any(|l| {
                     links::resolve_link(env.ctx.index, l, &e.path).as_deref() == Some(t.as_str())
+                }) || n.cites.iter().any(|c| {
+                    env.ctx.index.resolve_cite(&c.key, &e.path).as_deref() == Some(t.as_str())
                 })
             })
         }

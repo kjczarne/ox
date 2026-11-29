@@ -27,6 +27,18 @@ export function emitIndexChange() {
   }, 250);
 }
 
+// The reference library was read again (citations redraw).
+const librarySubs = new Set<Fn>();
+
+export function onLibraryChange(f: Fn): () => void {
+  librarySubs.add(f);
+  return () => librarySubs.delete(f);
+}
+
+export function emitLibraryChange() {
+  for (const f of [...librarySubs]) f();
+}
+
 // Terminal output and exits, by session.
 const termSubs = new Map<number, (e: OxEvent) => void>();
 

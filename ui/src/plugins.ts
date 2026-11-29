@@ -4,7 +4,19 @@
 // renderers, commands and views (tabs that are not files, opened as `ox:<view-id>`); switching
 // it off removes them again.
 
-import { addEditorExtension, pluginExtensions, pluginSlot, removeEditorExtension, type EditorExtensionFactory } from "./editor/pluginext";
+import type { CompletionSource } from "@codemirror/autocomplete";
+import {
+  addCompletionSource,
+  addEditorExtension,
+  addLinkHandler,
+  pluginExtensions,
+  pluginSlot,
+  removeCompletionSource,
+  removeEditorExtension,
+  removeLinkHandler,
+  type EditorExtensionFactory,
+  type LinkHandler,
+} from "./editor/pluginext";
 import { createSignal } from "solid-js";
 import { register, unregister, type Command } from "./commands";
 import { refreshBlocks } from "./editor/livepreview";
@@ -69,6 +81,11 @@ export interface PluginContext {
   /** A CodeMirror extension for every editor (made per editor, from its path and tab). It is
    * removed from the editors when the plugin is switched off. */
   registerEditorExtension(f: EditorExtensionFactory): void;
+  /** Completions in Markdown editors (offered when no earlier source applies). */
+  registerCompletionSource(source: CompletionSource): void;
+  /** Make the note a wikilink names when it does not exist yet (return its path, or null to
+   * leave it to Ox). */
+  registerLinkHandler(handler: LinkHandler): void;
   /** An item in the status bar, shown while `render` returns something (it may read signals). */
   registerStatusItem(item: StatusItem): void;
   /** Run when the plugin is switched off. */
@@ -185,6 +202,14 @@ function activate(spec: PluginSpec) {
         removeEditorExtension(spec.id, f);
         refreshEditorExtensions();
       });
+    },
+    registerCompletionSource: (source) => {
+      addCompletionSource(spec.id, source);
+      a.disposers.push(() => removeCompletionSource(spec.id, source));
+    },
+    registerLinkHandler: (handler) => {
+      addLinkHandler(spec.id, handler);
+      a.disposers.push(() => removeLinkHandler(spec.id, handler));
     },
     registerStatusItem: (item) => {
       setStatusItems((s) => [...s.filter((x) => x.id !== item.id), item]);

@@ -42,6 +42,16 @@ pub fn build(index: &Index) -> LinkGraph {
                 }
             }
         }
+        // A citation links to its literature note, when there is one.
+        for c in &n.cites {
+            if let Some(t) = index.resolve_cite(&c.key, src) {
+                g.out
+                    .entry(src.clone())
+                    .or_default()
+                    .push((t.clone(), c.line));
+                g.inc.entry(t).or_default().push((src.clone(), c.line));
+            }
+        }
     }
     g
 }
@@ -227,6 +237,14 @@ pub fn backlinks(root: &Path, index: &Index, g: &LinkGraph, path: &str) -> Vec<M
             let start = line_starts[l as usize];
             let mut ranges = Vec::new();
             if let Some(n) = &note {
+                for c in n.cites.iter().filter(|c| c.line == l) {
+                    if index.resolve_cite(&c.key, &src).as_deref() == Some(path)
+                        && c.start >= start
+                        && c.end <= start + raw.len()
+                    {
+                        ranges.push((utf16(&raw[..c.start - start]), utf16(&raw[..c.end - start])));
+                    }
+                }
                 for link in n.links.iter().filter(|k| k.line == l) {
                     if links::resolve_link(index, link, &src).as_deref() == Some(path)
                         && link.start >= start

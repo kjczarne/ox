@@ -151,7 +151,7 @@ export interface NoteMeta {
 }
 
 export interface OxEvent {
-  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection" | "ui_request" | "term" | "term_exit" | "agent" | "kernel";
+  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection" | "ui_request" | "term" | "term_exit" | "agent" | "kernel" | "library";
   path?: string;
   change?: "created" | "modified" | "removed";
   hash?: string | null;
@@ -166,6 +166,8 @@ export interface OxEvent {
   /** term: output, base64; agent: what happened (`kind` and its fields) */
   data?: any;
   code?: number | null;
+  /** library: how many references it has now */
+  count?: number;
   /** agent: the chat turn */
   run?: number;
 }

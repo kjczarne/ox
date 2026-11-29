@@ -192,6 +192,8 @@ pub struct Index {
     lower_paths: HashMap<String, String>,
     /// Bumped on every change, so derived data (the link graph) knows when to rebuild.
     pub version: u64,
+    /// A literature note's name for a citation key (`@{{citekey}}`; empty means that).
+    pub cite_name: String,
 }
 
 impl Index {
@@ -300,6 +302,16 @@ impl Index {
             .get(&p.to_lowercase())
             .or_else(|| self.lower_paths.get(&md.to_lowercase()))
             .cloned()
+    }
+
+    /// The literature note a citation key stands for, if there is one.
+    pub fn resolve_cite(&self, key: &str, from: &str) -> Option<String> {
+        let pattern = if self.cite_name.is_empty() {
+            "@{{citekey}}"
+        } else {
+            self.cite_name.as_str()
+        };
+        self.resolve(&pattern.replace("{{citekey}}", key), from)
     }
 
     /// Resolve a link target written in note `from`, Obsidian style: exact vault path, then path

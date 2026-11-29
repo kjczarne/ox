@@ -27,6 +27,8 @@ export interface ExportOptions {
   embeds: boolean;
   queries: boolean;
   title: boolean;
+  /** Citations formatted with a bibliography (HTML, PDF), or Pandoc citations and a CSL JSON file (Markdown). */
+  citations: boolean;
   /** 3DMD: the depth to export at (null: all of it, tags removed). */
   depth?: number | null;
 }
@@ -92,7 +94,7 @@ export async function exportNote(path: string, format: ExportFormat, options: Ex
 }
 
 function optionsOf(s: Record<string, any>): ExportOptions {
-  return { frontmatter: !!s.frontmatter, embeds: !!s.embeds, queries: !!s.queries, title: !!s.title };
+  return { frontmatter: !!s.frontmatter, embeds: !!s.embeds, queries: !!s.queries, title: !!s.title, citations: s.citations !== false };
 }
 
 function ExportDialog(props: { path: string; ctx: PluginContext; initial: ExportFormat }) {
@@ -120,7 +122,7 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
     }
     setBusy(false);
   };
-  const box = (key: "frontmatter" | "embeds" | "queries" | "title", label: string, hint: string, show = true) => (
+  const box = (key: "frontmatter" | "embeds" | "queries" | "title" | "citations", label: string, hint: string, show = true) => (
     <Show when={show}>
       <label class="export-option">
         <input type="checkbox" checked={opts()[key]} onChange={(e) => setOpts((o) => ({ ...o, [key]: e.currentTarget.checked }))} />
@@ -163,6 +165,11 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
         {box("queries", "Query results instead of queries", md() ? "tasks, query and timeline blocks become lists and tables as of now." : "tasks, query and timeline blocks drawn as they look in the note now.")}
         {box("frontmatter", "Keep the frontmatter", "The YAML block at the top.", md())}
         {box("title", "Note name as the title", "A heading with the note's name at the top.", !md())}
+        {box(
+          "citations",
+          "Format citations",
+          md() ? "[@key] and [[@key]] become Pandoc citations, with the references in a CSL JSON file beside the export." : "Citations in the citation style, with the references at the end (or at a [bibliography] line).",
+        )}
         <Show when={levels()?.length}>
           <label class="export-option export-depth">
             <span>
@@ -232,6 +239,7 @@ export const exportPlugin: PluginSpec = {
     { key: "queries", type: "toggle", name: "Query results instead of queries", desc: "tasks, query and timeline blocks become their results: drawn as in the note in HTML and PDF, lists and tables in Markdown.", default: true },
     { key: "frontmatter", type: "toggle", name: "Keep the frontmatter", desc: "In Markdown exports.", default: false },
     { key: "title", type: "toggle", name: "Note name as the title", desc: "In HTML and PDF exports.", default: true },
+    { key: "citations", type: "toggle", name: "Format citations", desc: "HTML and PDF: citations in the citation style, with the references at the end. Markdown: Pandoc citations, with a CSL JSON file of the references beside the export.", default: true },
   ],
   activate(ctx) {
     const open = (initial?: ExportFormat) => {

@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod bases;
+pub mod cite;
 pub mod config;
 pub mod daily;
 pub mod dates;
@@ -14,6 +15,7 @@ pub mod index;
 pub mod instance;
 pub mod jinja;
 pub mod kernel;
+pub mod library;
 pub mod links;
 pub mod lint;
 pub mod mcp;

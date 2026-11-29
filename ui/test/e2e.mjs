@@ -173,7 +173,7 @@ await new Promise((r) => ollama.listen(0, "127.0.0.1", r));
 const exportDir = mkdtempSync(join(tmpdir(), "ox-e2e-export-"));
 put(
   ".ox/config.toml",
-  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n`,
+  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n`,
 );
 put("Templates/Person.md", "---\ntags: [person]\n---\n# {{title}}\n\nMet on {{date}}.\n");
 put("Templates/Standup.md", "## Standup with {{prompt:Who?|the team}}\n- {{cursor}}\n");
@@ -186,6 +186,15 @@ put("Templates/Broken.md", "---\nox-template: jinja\n---\n# {{ title }}\n{% if %
 put("Triage/Board.md", "---\nlead: Bo\n---\n- [ ] Fix the login\n- [x] Old one\n");
 put("Export Me.md", "# Export Me\n\nSee [[Gamma]] and ==this==.\n\n> [!note] Box\n> Inside\n\nMaths $x^2$ here.\n\n```timeline\npath includes Deadlines/Plan\n```\n\n```tasks\nnot done\npath includes Todo\n```\n");
 put("Checks.md", "---\nkind: project\nstatus: paused\n---\n# Checks\n\nSee #nonsense/x here.\n");
+// A reference library (CSL JSON; Zotero is off) and a note citing it both ways.
+put(
+  "refs.json",
+  JSON.stringify([
+    { id: "smith2020", type: "article-journal", title: "Deep learning for proteins", author: [{ family: "Smith", given: "Ann" }, { family: "Jones", given: "Bo" }], issued: { "date-parts": [[2020]] }, "container-title": "Nature", abstract: "Proteins, learned deeply." },
+    { id: "doe2021", type: "book", title: "A book", author: [{ family: "Doe", given: "Cy" }], issued: { "date-parts": [[2021]] }, publisher: "MIT Press" },
+  ]),
+);
+put("Cites.md", "# Cites\n\nAs shown [@smith2020, p. 3]. See [[@doe2021]] and [@nobody].\n\nMore:\n");
 
 // ---------------------------------------------------------------------------------------------
 // Harness
@@ -815,14 +824,17 @@ await check("the task editor changes fields in the line's own format", async () 
   await waitFor(() => page.$eval(".task-editor .line-preview", (e, v) => e.textContent.includes(v), `[due:: ${plus(9)}]`), "preview shows the new date");
   await press("Enter");
   await waitFor(() => planLine(2) === `- [ ] beta follow-up #proj/a  [due:: ${plus(9)}]  [dependsOn:: alpha]`, `saved (${planLine(2)})`);
-  assert(!(await page.$(".modal")), "editor closed");
+  // The file is written before the editor hears back and closes the dialog.
+  await waitFor(async () => !(await page.$(".modal")), "editor closed");
 });
 
 await check("Settings: switching the timeline plugin off shows the code; on draws it again", async () => {
   await chord(["Control"], ",");
   await page.waitForSelector(".settings");
   await page.click('.settings-nav-item[data-section="plugins"]');
-  await page.click('.plugin-row[data-plugin="timeline"] .switch');
+  // The switch itself: earlier checks' notices can be stacked over where it is on screen.
+  const flip = () => page.$eval('.plugin-row[data-plugin="timeline"] .switch', (s) => s.click());
+  await flip();
   await waitFor(() => /\[plugins\.timeline\]\s*\nenabled = false/.test(configToml()), "enabled = false written");
   await press("Escape");
   await waitFor(async () => !(await page.$(".pane.active .ox-timeline-block")), "block gone");
@@ -830,7 +842,7 @@ await check("Settings: switching the timeline plugin off shows the code; on draw
   await chord(["Control"], ",");
   await page.waitForSelector(".settings");
   await page.click('.settings-nav-item[data-section="plugins"]');
-  await page.click('.plugin-row[data-plugin="timeline"] .switch');
+  await flip();
   await waitFor(() => configToml().includes("enabled = true"), "enabled = true written");
   await press("Escape");
   await waitFor(async () => (await tlRows()).length === 3, "block drawn again", 6000);
@@ -1604,6 +1616,55 @@ await check("the file tree's right-click menu: new note and new folder in a fold
   await type("Sub");
   await press("Enter");
   await waitFor(() => existsSync(join(vault, "Projects/Sub")), "the folder made");
+});
+
+await check("citations: [@key] and [[@key]] show as the style writes them, with the reference on hover; an unknown key is marked", async () => {
+  await openNote("cites", "Cites");
+  await page.evaluate(() => document.activeElement?.blur());
+  await waitFor(
+    async () => JSON.stringify(await page.$$eval(".pane.active .cm-ox-cite", (c) => c.map((x) => x.textContent))) === JSON.stringify(["(Smith & Jones, 2020, p. 3)", "(Doe, 2021)"]),
+    "formatted citations",
+  );
+  await waitFor(() => page.$$eval(".pane.active .cm-ox-cite-unknown", (u) => u.length === 1 && u[0].textContent === "@nobody"), "the unknown key underlined");
+  // Its first piece: in a narrow pane the citation wraps, and its box's middle is between lines.
+  const box = await page.$eval(".pane.active .cm-ox-cite", (c) => {
+    const r = c.getClientRects()[0];
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  });
+  // A pointer moves a little while it rests on something; one jump does not always count as a hover.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2, { steps: 2 });
+  const card = await waitFor(() => page.$eval(".ox-cite-card", (c) => c.textContent).catch(() => null), "the hover card");
+  assert(card.includes("Smith, A., & Jones, B. (2020). Deep learning for proteins.") && card.includes("Proteins, learned deeply.") && card.includes("Make note"), card);
+  await page.mouse.move(5, 5);
+});
+
+await check("citations: following [[@key]] makes the literature note from its template; [@ completes from the library", async () => {
+  await openNote("cites", "Cites");
+  await page.evaluate(() => document.activeElement?.blur());
+  const doe = await waitFor(() => page.$$(".pane.active .cm-ox-cite").then((c) => c[1] ?? null), "the link drawn as a citation");
+  await doe.click();
+  await waitTab("@doe2021");
+  await waitFor(() => existsSync(join(vault, "Literature/@doe2021.md")), "the literature note made");
+  const note = disk("Literature/@doe2021.md");
+  assert(note.startsWith('---\ntitle: "A book"\nauthors: Cy Doe\nyear: 2021\n') && note.includes("# A book"), note);
+  // Back in the note, `[@` completes from the library.
+  await openNote("cites", "Cites");
+  await editorFocused();
+  await page.evaluate(() => {
+    const el = document.querySelector(".pane.active .cm-content");
+    const v = (el.cmTile ?? el.cmView).view;
+    const at = v.state.doc.toString().indexOf("More:");
+    v.dispatch({ selection: { anchor: at } });
+    v.focus();
+  });
+  await press("A");
+  await type(" [@smi");
+  await waitFor(() => page.$$eval(".cm-tooltip-autocomplete li", (l) => l.some((x) => x.textContent.includes("@smith2020") && x.textContent.includes("Smith & Jones 2020"))), "the reference offered");
+  await sleep(150); // completions ignore Enter for 75 ms after they appear
+  await press("Enter");
+  await press("Escape");
+  await waitFor(() => disk("Cites.md").includes("More: [@smith2020]"), "the citation inserted", 5000);
 });
 
 await check("3DMD: a note at a depth hides what is tagged deeper, and exports as shown", async () => {

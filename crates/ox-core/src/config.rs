@@ -16,6 +16,7 @@ pub struct Config {
     pub tasks: TasksConfig,
     pub schemas: SchemasConfig,
     pub appearance: AppearanceConfig,
+    pub citations: CitationsConfig,
     /// Plugin switches and settings: `[plugins.<id>]` with `enabled` and the plugin's keys.
     pub plugins: std::collections::BTreeMap<String, Value>,
 }
@@ -328,6 +329,42 @@ impl Default for DailyConfig {
     }
 }
 
+/// The reference library and how citations look (`[citations]`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct CitationsConfig {
+    /// A BibLaTeX, BibTeX or CSL JSON file: a vault path, an absolute path or `~/…`. Read
+    /// instead of Zotero when set and present.
+    pub library: String,
+    /// Zotero's data folder (with `zotero.sqlite`); empty finds it as Zotero does, `off` never
+    /// reads Zotero.
+    pub zotero: String,
+    /// Where literature notes go.
+    pub notes_folder: String,
+    /// A literature note's name, with `{{citekey}}` for the key.
+    pub note_name: String,
+    /// The template for new literature notes; empty uses the Citations plugin's template.
+    pub note_template: String,
+    /// A CSL style: a name (`apa`, `ieee`, `nature`, `chicago-author-date`, …) or a `.csl` file.
+    pub style: String,
+    /// The language of citations and bibliographies (`en-US`, `de-DE`, …).
+    pub locale: String,
+}
+
+impl Default for CitationsConfig {
+    fn default() -> Self {
+        Self {
+            library: String::new(),
+            zotero: String::new(),
+            notes_folder: "References".into(),
+            note_name: "@{{citekey}}".into(),
+            note_template: String::new(),
+            style: "apa".into(),
+            locale: "en-US".into(),
+        }
+    }
+}
+
 impl Default for TemplatesConfig {
     fn default() -> Self {
         Self {
@@ -440,6 +477,18 @@ pub fn from_obsidian(root: &Path) -> Config {
     }
     if let Some(t) = read_json(&ob.join("plugins/obsidian-tasks-plugin/data.json")) {
         import_tasks(&mut c.tasks, &t);
+    }
+    // The Citations plugin: its library export, literature note folder and name.
+    if let Some(t) = read_json(&ob.join("plugins/obsidian-citation-plugin/data.json")) {
+        if let Some(v) = str_of(&t, "citationExportPath") {
+            c.citations.library = v.to_string();
+        }
+        if let Some(v) = str_of(&t, "literatureNoteFolder") {
+            c.citations.notes_folder = v.trim_matches('/').to_string();
+        }
+        if let Some(v) = str_of(&t, "literatureNoteTitleTemplate") {
+            c.citations.note_name = v.to_string();
+        }
     }
     c
 }

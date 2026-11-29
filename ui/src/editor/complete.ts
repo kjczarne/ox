@@ -33,11 +33,13 @@ export function wikilinkSource(pathOf: PathOf) {
         from,
         filter: false,
         options: hits.map((h, i) => {
-          const folder = h.path.includes("/") ? h.path.slice(0, h.path.lastIndexOf("/")) : "";
+          const path = h.path ?? "";
+          const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
           const text = h.alias ? `${h.link}|${h.alias}` : h.link;
           return {
             label: h.alias ?? h.name,
-            detail: h.alias ? `→ ${h.name}` : folder,
+            // A reference from the library (`[[@…`) says whose and what it is.
+            detail: h.detail ?? (h.alias ? `→ ${h.name}` : folder),
             apply: insertLink(text),
             boost: -i,
           };

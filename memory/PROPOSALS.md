@@ -11,12 +11,12 @@ status: proposed
 
 # Ox Proposals: Templates, Citations, 3DMD, ipywidgets
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 and 3 are built; proposal 4 was shelved from the notebooks plan. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1, 2 and 3 are built; proposal 4 was shelved from the notebooks plan. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
 | 1 | A stronger template engine (MiniJinja) | built 2026-11-28 | — (now OX-52–55 in the design doc) |
-| 2 | Citations and Zotero | about a week | Default citation style; Zotero live features or file only |
+| 2 | Citations and Zotero | built 2026-11-28 | — (now OX-56–60 in the design doc) |
 | 3 | 3DMD (depth-tagged Markdown) | built 2026-11-28 | — (now OX-47–51 in the design doc) |
 | 4 | ipywidgets in notebooks | about a week | Widgets in Ox's page or in sandboxed frames; which widget packages; saving widget state |
 
@@ -118,6 +118,23 @@ date: {{ date("YYYY-MM-DD") }}
 - Vault lookups in a template that runs on every new daily note must stay fast; the index makes them cheap, but `query()` over the whole vault should be measured.
 
 ## 2. Citations and Zotero
+
+**Status: implemented** on 2026-11-28, and added to [the design document](DESIGN_DOC.md) as OX-56–60.
+
+- **Decisions** (2026-11-28):
+  - **Library:** Zotero's own database, read from a copy (never the live file), with keys from Better BibTeX's database, then Zotero's Citation Key field. A `.bib` or CSL JSON file is read instead when one is set and exists. Reason: an export file is often missing or stale, and Better BibTeX does not always answer, so an export-only design could show nothing.
+  - **Default style:** APA.
+  - **Zotero-running features** (local API, the Better BibTeX picker): not now.
+  - **Bare `@key`:** not a citation; only bracketed citations count, as recommended.
+  - **`[[@key]]` links are citations too.** Notes often cite by linking to the literature note, `[[@key]]` or `[[@key|alias]]`, rather than with Pandoc's `[@key]`. A link whose key is in the library shows as a citation, completes from the library, creates its literature note from the template when followed, and exports as a citation; it stays a link for backlinks and renames. `[@key]` works as proposed.
+- **Different from the plan:**
+  - The core reads Zotero's database (see the decision above) instead of a Better BibTeX export; the export file is still read when it exists. A library of about a thousand references is read in about 50 ms.
+  - Keys: Better BibTeX's database first, then Zotero's Citation Key field, then a key made by Better BibTeX's default formula for items with neither. A work in both the personal and a group library is cited from the personal one.
+  - hayagriva renders both kinds of library (CSL JSON items, and BibLaTeX entries). It has no per-item prefix or suffix, so Ox renders such citations item by item and joins them with the style's delimiter. Its HTML output does not escape text, so Ox writes the HTML itself. One fix for hayagriva 0.10: it writes "(2023,)" for a date with only a year.
+  - There is no separate "Cited in" list: a citation is a link to the literature note, so citing notes are among its linked mentions, with the citation highlighted.
+  - Ctrl+click on a citation opens a new tab, as everywhere in Ox; Zotero is a button on the hover card and `citations:open-in-zotero`, not Ctrl+click.
+  - Markdown exports write CSL JSON (which Pandoc and Quarto read) beside the export rather than a `.bib` file, since a Zotero library has no `.bib` to copy.
+  - The plugin API gained `registerCompletionSource` (CodeMirror allows one completion list per editor) and `registerLinkHandler` (to make a literature note when a link to one is followed).
 
 ### 2.1 Today
 

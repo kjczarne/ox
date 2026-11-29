@@ -20,6 +20,7 @@ import { wikilinkSource } from "./complete";
 import { linkAt } from "./links";
 import { markdownSupport } from "./lang";
 import { noteChecks, noteCompletionSource } from "./notecheck";
+import { pluginCompletions } from "./pluginext";
 import { oxHighlight, oxTheme } from "./theme";
 
 export type FollowMode = "current" | "tab" | "split-right";
@@ -132,7 +133,7 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
     if (doc?.notebook) ext.push(notebookExtension(doc.notebook, doc.cells() ?? doc.notebook.spans, kind === "notebook" ? fileMap().get(path)?.paired_with : null));
     ext.push(
       languageSlot.of(markdownSupport()),
-      autocompletion({ override: [wikilinkSource(env.pathOf), noteCompletionSource(env.pathOf)], icons: false, activateOnTyping: true }),
+      autocompletion({ override: [wikilinkSource(env.pathOf), noteCompletionSource(env.pathOf), pluginCompletions], icons: false, activateOnTyping: true }),
       noteChecks(env.pathOf),
       codeBlocks,
       previewSlot.of(previewExtension(path, mode)),

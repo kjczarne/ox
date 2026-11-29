@@ -757,17 +757,26 @@ pub fn render(
         (None, true) => Value::from_object(Clipboard(asked.clone())),
         (None, false) => Value::from(""),
     };
-    let vars = Value::from_pairs([
-        ("title", Value::from(ctx.title)),
-        ("path", Value::from(here.as_str())),
-        ("folder", Value::from(folder)),
-        ("filename", Value::from(filename)),
-        ("today", Value::from(now.format("%Y-%m-%d").to_string())),
-        ("now", Value::from(now.format("%Y-%m-%dT%H:%M").to_string())),
-        ("selection", Value::from(selection)),
-        ("clipboard", clipboard),
-        ("this", Note::value(here.clone(), &lookup)),
-    ]);
+    let mut vars: Vec<(String, Value)> = inputs
+        .extra
+        .iter()
+        .map(|(k, v)| (k.clone(), from_json(v)))
+        .collect();
+    vars.extend(
+        [
+            ("title", Value::from(ctx.title)),
+            ("path", Value::from(here.as_str())),
+            ("folder", Value::from(folder)),
+            ("filename", Value::from(filename)),
+            ("today", Value::from(now.format("%Y-%m-%d").to_string())),
+            ("now", Value::from(now.format("%Y-%m-%dT%H:%M").to_string())),
+            ("selection", Value::from(selection)),
+            ("clipboard", clipboard),
+            ("this", Note::value(here.clone(), &lookup)),
+        ]
+        .map(|(k, v)| (k.to_string(), v)),
+    );
+    let vars = Value::from_pairs(vars);
 
     let rendered = env
         .template_from_named_str(name, &prepare(text))
