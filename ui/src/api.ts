@@ -240,6 +240,8 @@ export const api = {
   kernelShutdown: (path: string): Promise<{ ok: boolean }> => call("kernel.shutdown", { path }),
   /** Clear outputs (of `keys`, or every code cell). */
   kernelClear: (path: string, keys?: string[]): Promise<WriteResult> => call("kernel.clear", { path, keys }),
+  /** A comm message (widgets) to the notebook's kernel; `ok` is false when none runs. */
+  kernelComm: (m: { path: string; msg_id: string; msg_type: string; comm_id: string; target_name?: string; data: Record<string, unknown>; metadata?: Record<string, unknown>; buffers?: string[] }): Promise<{ ok: boolean }> => call("kernel.comm", m),
   meta: (path: string): Promise<NoteMeta> => call("note.meta", { path }),
   createFolder: (path: string): Promise<void> => call("folder.create", { path }),
   rename: (from: string, to: string): Promise<RenameResult> => call("file.rename", { from, to }),

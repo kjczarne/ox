@@ -86,9 +86,14 @@ enum Cmd {
         vault: Option<PathBuf>,
     },
     /// A stand-in Jupyter kernel for Ox's own tests: prints the code it is given; `1/0` raises
-    /// an error and `fig` shows a Plotly figure.
+    /// an error and `fig` shows a Plotly figure. With --widgets, `widgets` shows a slider that
+    /// prints into an Output widget.
     #[command(hide = true)]
-    TestKernel { connection_file: PathBuf },
+    TestKernel {
+        connection_file: PathBuf,
+        #[arg(long)]
+        widgets: bool,
+    },
     /// Check notes' frontmatter, schemas and tags, like the MCP `validate` tool
     Validate {
         /// A note (default: every note)
@@ -383,7 +388,13 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::TestKernel { connection_file } => test_kernel(&connection_file),
+        Cmd::TestKernel {
+            connection_file,
+            widgets: true,
+        } => ox_core::testkernel::run(&connection_file).map_err(anyhow::Error::msg),
+        Cmd::TestKernel {
+            connection_file, ..
+        } => test_kernel(&connection_file),
         Cmd::Mcp { cmd: None, vault } => {
             ox_core::mcp::run_stdio(&vault_path(vault))?;
             Ok(())

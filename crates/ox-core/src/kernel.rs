@@ -14,10 +14,11 @@
 
 use crate::notebook::{J, Notebook, line_list};
 use crate::vault::{Event, Vault};
+use crate::widgets::{Captured, Widgets};
 use jupyter_protocol::{
-    ConnectionInfo, ExecuteRequest, ExecutionState, InterruptRequest, JupyterKernelspec,
-    JupyterMessage, JupyterMessageContent, KernelInfoRequest, ReplyStatus, ShutdownRequest,
-    Transport,
+    CommClose, CommId, CommMsg, CommOpen, ConnectionInfo, ExecuteRequest, ExecutionState,
+    InterruptRequest, JupyterKernelspec, JupyterMessage, JupyterMessageContent, KernelInfoRequest,
+    ReplyStatus, ShutdownRequest, Transport,
 };
 use jupyter_zmq_client as jz;
 use parking_lot::Mutex;
@@ -234,7 +235,7 @@ fn data_output(content: &JupyterMessageContent) -> Option<(J, Option<String>)> {
 
 /// Add printed text. Lines already ended are settled (a progress bar's last state); the line
 /// still being written keeps its carriage returns until more text comes.
-fn append_stream(text: &mut String, more: &str) {
+pub(crate) fn append_stream(text: &mut String, more: &str) {
     text.push_str(more);
     if text.contains('\r')
         && let Some(i) = text.rfind('\n')
@@ -279,6 +280,48 @@ enum Cmd {
     Run(Vec<(String, String)>),
     Interrupt,
     Shutdown,
+    /// A comm message from the page (widgets) to the kernel.
+    Comm(CommOut),
+}
+
+/// A comm message from the page: `comm_open`, `comm_msg` or `comm_close`. The page chooses the
+/// message ID, so it can match the kernel's answers to it.
+#[derive(Debug, Clone)]
+pub struct CommOut {
+    pub msg_id: String,
+    pub msg_type: String,
+    pub comm_id: String,
+    pub target_name: String,
+    pub data: serde_json::Map<String, Value>,
+    pub metadata: Value,
+    pub buffers: Vec<Vec<u8>>,
+}
+
+impl CommOut {
+    fn message(&self) -> Option<JupyterMessage> {
+        let comm_id = CommId(self.comm_id.clone());
+        let data = self.data.clone();
+        let mut m: JupyterMessage = match self.msg_type.as_str() {
+            "comm_open" => CommOpen {
+                comm_id,
+                target_name: self.target_name.clone(),
+                data,
+                target_module: None,
+            }
+            .into(),
+            "comm_msg" => CommMsg { comm_id, data }.into(),
+            "comm_close" => CommClose { comm_id, data }.into(),
+            _ => return None,
+        };
+        if !self.msg_id.is_empty() {
+            m.header.msg_id = self.msg_id.clone();
+        }
+        if !self.metadata.is_null() {
+            m.metadata = self.metadata.clone();
+        }
+        m.buffers = self.buffers.iter().map(|b| b.clone().into()).collect();
+        Some(m)
+    }
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -298,6 +341,8 @@ struct Session {
     kernel: KernelInfo,
     tx: mpsc::UnboundedSender<Cmd>,
     state: Mutex<SessionState>,
+    /// Its widgets, from the comm messages relayed both ways.
+    widgets: Mutex<Widgets>,
 }
 
 /// The running kernels, one per notebook.
@@ -391,6 +436,7 @@ impl Kernels {
                 state: "starting".into(),
                 ..Default::default()
             }),
+            widgets: Mutex::new(Widgets::default()),
         });
         self.emit(
             path,
@@ -409,6 +455,8 @@ impl Kernels {
             }
             let _live = Live(live);
             let result = drive(&sess, rx, &vault).await;
+            // The widgets as they were when the kernel stopped stay in the notebook.
+            persist_widgets(&sess, &vault);
             let path = sess.path.lock().clone();
             let queued = std::mem::take(&mut sess.state.lock().queued);
             if let Some(v) = vault.upgrade() {
@@ -431,6 +479,26 @@ impl Kernels {
             }
         });
         s
+    }
+
+    /// Send a comm message from the page (widgets) to the notebook's kernel. Returns false if no
+    /// kernel runs for it.
+    pub fn comm(&self, path: &str, msg: CommOut) -> bool {
+        self.sessions
+            .lock()
+            .get(path)
+            .is_some_and(|s| s.tx.send(Cmd::Comm(msg)).is_ok())
+    }
+
+    /// Put the state of the widgets the notebook's outputs show into it: from its running
+    /// kernel, else the state saved before, without widgets no output shows any more. Returns
+    /// whether that changed the notebook.
+    pub fn save_widgets_into(&self, path: &str, nb: &mut Notebook) -> bool {
+        let session = self.sessions.lock().get(path).cloned();
+        match session {
+            Some(s) => save_widgets(&s.widgets.lock(), nb),
+            None => save_widgets(&Widgets::default(), nb),
+        }
     }
 
     /// Interrupt the cell that is running. Returns false if no kernel runs for the notebook.
@@ -740,6 +808,11 @@ async fn drive(
     // Outputs of cells finished in this session, for display updates.
     let mut finished: Finished = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(120));
+    // Comm messages the page sent: it waits for the kernel to be idle after each (widgets
+    // throttle their updates by it).
+    let mut page_msgs: HashSet<String> = HashSet::new();
+    let buffers_of =
+        |m: &JupyterMessage| -> Vec<Vec<u8>> { m.buffers.iter().map(|b| b.to_vec()).collect() };
 
     let cell_event = |run: &Run, state: &str| -> Value {
         json!({ "kind": "cell", "key": run.key, "state": state, "execution_count": run.count,
@@ -760,6 +833,22 @@ async fn drive(
                     }
                 }
                 Some(Cmd::Interrupt) => interrupt(&sess.kernel, &mut control, pid).await,
+                Some(Cmd::Comm(c)) => {
+                    {
+                        let mut w = sess.widgets.lock();
+                        match c.msg_type.as_str() {
+                            "comm_open" if c.target_name == crate::widgets::TARGET => w.open(&c.comm_id, &c.data, &c.buffers),
+                            "comm_msg" => { w.message(&c.comm_id, &c.data, &c.buffers, false); }
+                            "comm_close" => w.close(&c.comm_id),
+                            _ => {}
+                        }
+                    }
+                    if let Some(msg) = c.message() {
+                        if page_msgs.len() > 10_000 { page_msgs.clear(); }
+                        page_msgs.insert(msg.header.msg_id.clone());
+                        shell.send(msg).await.map_err(|e| err("send", e))?;
+                    }
+                }
                 None | Some(Cmd::Shutdown) => {
                     let _ = control.send(ShutdownRequest { restart: false }.into()).await;
                     if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() {
@@ -791,7 +880,52 @@ async fn drive(
             },
             m = iopub.read() => {
                 let m = m.map_err(|e| err("read", e))?;
-                let Some(parent) = m.parent_header.as_ref().map(|h| h.msg_id.clone()) else { continue };
+                let parent = m.parent_header.as_ref().map(|h| h.msg_id.clone());
+                // Widgets: comm messages go to the page, and the core keeps their state.
+                match &m.content {
+                    JupyterMessageContent::CommOpen(c) => {
+                        if c.target_name == crate::widgets::TARGET {
+                            sess.widgets.lock().open(&c.comm_id.0, &c.data, &buffers_of(&m));
+                        }
+                        emit(comm_event(&m, &c.data));
+                        continue;
+                    }
+                    JupyterMessageContent::CommMsg(c) => {
+                        let data = sess.widgets.lock().message(&c.comm_id.0, &c.data, &buffers_of(&m), true);
+                        if let Some(data) = data { emit(comm_event(&m, &data)); }
+                        continue;
+                    }
+                    JupyterMessageContent::CommClose(c) => {
+                        sess.widgets.lock().close(&c.comm_id.0);
+                        emit(comm_event(&m, &c.data));
+                        continue;
+                    }
+                    JupyterMessageContent::Status(s)
+                        if matches!(s.execution_state, ExecutionState::Idle)
+                            && parent.as_ref().is_some_and(|p| page_msgs.remove(p)) =>
+                    {
+                        emit(json!({ "kind": "comm_idle", "msg_id": parent }));
+                        continue;
+                    }
+                    _ => {}
+                }
+                // What code inside an Output widget prints or shows goes to the widget.
+                let capture = parent.as_ref().and_then(|p| sess.widgets.lock().capturing(p));
+                if let Some(comm) = capture {
+                    let c = match &m.content {
+                        JupyterMessageContent::StreamContent(st) => Some(Captured::Stream {
+                            name: serde_json::to_value(&st.name).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "stdout".into()),
+                            text: st.text.clone(),
+                        }),
+                        JupyterMessageContent::ClearOutput(c) => Some(Captured::Clear { wait: c.wait }),
+                        other => data_output(other).map(|(j, _)| Captured::Output(j.to_value())),
+                    };
+                    if let Some(c) = c {
+                        sess.widgets.lock().capture(&comm, c);
+                        continue;
+                    }
+                }
+                let Some(parent) = parent else { continue };
                 if let JupyterMessageContent::UpdateDisplayData(u) = &m.content {
                     let Some(id) = &u.transient.display_id else { continue };
                     let Some((key, i)) = displays.get(id).cloned() else { continue };
@@ -875,6 +1009,21 @@ async fn drive(
                     run.dirty = false;
                     emit(cell_event(run, "running"));
                 }
+                // Outputs captured by Output widgets: to the page, and to the kernel (as
+                // JupyterLab's page sends them, so `out.outputs` has them).
+                let captured = sess.widgets.lock().take_dirty();
+                for (comm_id, outputs) in captured {
+                    let data = json!({ "method": "update", "state": { "outputs": outputs }, "buffer_paths": [] });
+                    let c = CommOut {
+                        msg_id: String::new(), msg_type: "comm_msg".into(), comm_id: comm_id.clone(),
+                        target_name: String::new(), data: data.as_object().cloned().unwrap_or_default(),
+                        metadata: Value::Null, buffers: vec![],
+                    };
+                    let Some(msg) = c.message() else { continue };
+                    emit(json!({ "kind": "comm", "msg_type": "comm_msg", "comm_id": comm_id, "data": data,
+                                 "metadata": {}, "buffers": [], "msg_id": msg.header.msg_id, "parent": null }));
+                    shell.send(msg).await.map_err(|e| err("send", e))?;
+                }
             },
         }
     }
@@ -934,7 +1083,7 @@ fn persist(
     let paired = target.is_some();
     let file = target.unwrap_or_else(|| path.clone());
     let result = v.update_notebook(&file, |nb: &mut Notebook| {
-        let changed = nb.set_outputs(key, outs, count);
+        let changed = nb.set_outputs(key, outs, count) | save_widgets(&sess.widgets.lock(), nb);
         // A sidecar records which code made the outputs, and that Ox wrote it.
         if paired {
             if let Some(code) = code {
@@ -951,6 +1100,53 @@ fn persist(
                     "message": format!("Outputs not saved: {e}") }),
         );
     }
+}
+
+/// The state of the widgets `nb`'s outputs show, saved in it. Returns whether it changed.
+fn save_widgets(w: &Widgets, nb: &mut Notebook) -> bool {
+    let roots = nb.widget_roots();
+    let old = nb.widget_state();
+    let state = w.saved(&roots, old.as_ref());
+    nb.set_widget_state(state.as_ref())
+}
+
+/// The kernel stopped: keep its widgets' last state in the notebook.
+fn persist_widgets(sess: &Session, vault: &Weak<Vault>) {
+    if sess.widgets.lock().is_empty() {
+        return;
+    }
+    let Some(v) = vault.upgrade() else { return };
+    let file = sess
+        .target
+        .lock()
+        .clone()
+        .unwrap_or_else(|| sess.path.lock().clone());
+    let paired = sess.target.lock().is_some();
+    let _ = v.update_notebook(&file, |nb: &mut Notebook| {
+        let changed = save_widgets(&sess.widgets.lock(), nb);
+        if changed && paired {
+            nb.seal();
+        }
+        changed
+    });
+}
+
+/// A comm message from the kernel, as the page gets it.
+fn comm_event(m: &JupyterMessage, data: &serde_json::Map<String, Value>) -> Value {
+    let (msg_type, comm_id, target) = match &m.content {
+        JupyterMessageContent::CommOpen(c) => {
+            ("comm_open", c.comm_id.0.clone(), c.target_name.clone())
+        }
+        JupyterMessageContent::CommMsg(c) => ("comm_msg", c.comm_id.0.clone(), String::new()),
+        JupyterMessageContent::CommClose(c) => ("comm_close", c.comm_id.0.clone(), String::new()),
+        _ => ("", String::new(), String::new()),
+    };
+    let buffers: Vec<Vec<u8>> = m.buffers.iter().map(|b| b.to_vec()).collect();
+    json!({
+        "kind": "comm", "msg_type": msg_type, "comm_id": comm_id, "target_name": target,
+        "data": data, "metadata": m.metadata, "buffers": crate::widgets::encode_buffers(&buffers),
+        "msg_id": m.header.msg_id, "parent": m.parent_header.as_ref().map(|h| h.msg_id.clone()),
+    })
 }
 
 async fn interrupt(
@@ -1042,12 +1238,16 @@ mod tests {
     /// `1/0` raises an error and `fig` shows a Plotly figure.
     #[test]
     fn fake_kernel_process() {
-        if std::env::var_os("OX_FAKE_KERNEL").is_none() {
+        let Some(kind) = std::env::var_os("OX_FAKE_KERNEL") else {
             return;
-        }
+        };
         let Some(conn) = std::env::args().find(|a| a.ends_with(".json")) else {
             return;
         };
+        if kind == "widgets" {
+            crate::testkernel::run(Path::new(&conn)).unwrap();
+            return;
+        }
         use jupyter_protocol::{DisplayData, ErrorOutput, Media, MediaType};
         use jz::{CannedResponse, TestKernel, TestKernelConfig};
         let config = TestKernelConfig::new()
@@ -1086,16 +1286,202 @@ mod tests {
 
     /// A kernelspec folder whose kernel is `fake_kernel_process`.
     fn fake_kernelspec(dir: &Path) {
-        let k = dir.join("kernels/fake");
+        fake_kernelspec_as(dir, "fake", "1");
+    }
+
+    /// A kernelspec that runs this test binary as a kernel: jupyter-zmq-client's test kernel,
+    /// or (`kind` "widgets") Ox's stand-in widget kernel.
+    fn fake_kernelspec_as(dir: &Path, name: &str, kind: &str) {
+        let k = dir.join("kernels").join(name);
         std::fs::create_dir_all(&k).unwrap();
         let exe = std::env::current_exe().unwrap();
         let spec = json!({
             "argv": [exe, "--exact", "kernel::tests::fake_kernel_process", "--nocapture", "{connection_file}"],
-            "display_name": "Fake kernel",
+            "display_name": if kind == "widgets" { "Widget kernel" } else { "Fake kernel" },
             "language": "python",
-            "env": { "OX_FAKE_KERNEL": "1" },
+            "env": { "OX_FAKE_KERNEL": kind },
         });
         std::fs::write(k.join("kernel.json"), spec.to_string()).unwrap();
+    }
+
+    #[test]
+    fn widgets_are_relayed_both_ways_and_saved() {
+        let d = tempfile::tempdir().unwrap();
+        let vault_dir = d.path().join("vault");
+        let jupyter = d.path().join("jupyter");
+        fake_kernelspec_as(&jupyter, "wk", "widgets");
+        std::fs::create_dir_all(vault_dir.join(".ox")).unwrap();
+        std::fs::write(
+            vault_dir.join(".ox/config.toml"),
+            format!(
+                "[plugins.notebook]\nkernel_dirs = [{:?}]\n",
+                jupyter.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let nb = Notebook::from_markdown("# W\n\n```python\nwidgets\n```\n", "python");
+        std::fs::write(vault_dir.join("W.ipynb"), nb.to_json()).unwrap();
+        let v = Vault::open(&vault_dir).unwrap();
+        let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let ev = events.clone();
+        v.subscribe(move |e| {
+            if let Event::Kernel { data, .. } = e {
+                ev.lock().push(data.clone());
+            }
+        });
+        let call = |m: &str, p: Value| crate::rpc::dispatch(&v, m, p);
+        let read = || {
+            Notebook::parse(&std::fs::read_to_string(vault_dir.join("W.ipynb")).unwrap()).unwrap()
+        };
+        let wait = |what: &str, ok: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !ok() {
+                assert!(Instant::now() < deadline, "{what}: {:#?}", events.lock());
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        };
+        // Sending to a notebook with no kernel says so.
+        let page = |id: &str, comm: &str, data: Value| json!({ "path": "W.ipynb", "msg_id": id, "msg_type": "comm_msg", "comm_id": comm, "data": data });
+        let r = call("kernel.comm", page("p0", "slider1", json!({}))).unwrap();
+        assert_eq!(r["ok"], false);
+        call("kernel.select", json!({ "path": "W.ipynb", "name": "wk" })).unwrap();
+        call(
+            "kernel.run",
+            json!({ "path": "W.ipynb", "keys": nb.code_keys() }),
+        )
+        .unwrap();
+        wait("the widgets show", &|| read().widget_roots().len() == 2);
+        // The kernel opened the models; the page heard, with the protocol version.
+        let opens: Vec<Value> = events
+            .lock()
+            .iter()
+            .filter(|e| e["kind"] == "comm" && e["msg_type"] == "comm_open")
+            .cloned()
+            .collect();
+        assert_eq!(opens.len(), 5);
+        assert_eq!(opens[2]["comm_id"], "slider1");
+        assert_eq!(opens[2]["target_name"], "jupyter.widget");
+        assert_eq!(opens[2]["metadata"]["version"], "2.1.0");
+        assert_eq!(opens[2]["data"]["state"]["value"], 3);
+        // As ipywidgets sends them: a style's view is the base StyleView.
+        assert_eq!(
+            opens[1]["data"]["state"]["_view_name"], "StyleView",
+            "{:#}",
+            opens[1]
+        );
+        assert_eq!(
+            opens[1]["data"]["state"]["_view_module"],
+            "@jupyter-widgets/base"
+        );
+        // Saved with the outputs: what they show and what that refers to.
+        let saved = read().widget_state().unwrap();
+        let ids: HashSet<String> = saved["state"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(
+            ids,
+            ["lay1", "sty1", "slider1", "outlay1", "out1"]
+                .map(String::from)
+                .into()
+        );
+        assert_eq!(saved["state"]["slider1"]["state"]["value"], 3);
+
+        // The page moves the slider: the kernel echoes it, prints into the Output widget (which
+        // the core captures and sends to both sides), and the page hears it went idle.
+        let r = call(
+            "kernel.comm",
+            page(
+                "p1",
+                "slider1",
+                json!({ "method": "update", "state": { "value": 7 }, "buffer_paths": [] }),
+            ),
+        )
+        .unwrap();
+        assert_eq!(r["ok"], true);
+        let has = |f: &dyn Fn(&Value) -> bool| events.lock().iter().any(f);
+        wait("the slider's print reaches the Output widget", &|| {
+            has(&|e| {
+                e["comm_id"] == "out1" && e["data"]["state"]["outputs"][0]["text"] == "n = 7\n"
+            })
+        });
+        wait("the page hears the kernel is idle", &|| {
+            has(&|e| e["kind"] == "comm_idle" && e["msg_id"] == "p1")
+        });
+        assert!(has(&|e| e["comm_id"] == "slider1"
+            && e["data"]["method"] == "echo_update"
+            && e["parent"] == "p1"));
+        // The print went to the widget, not to the cell.
+        let cell_outs = read().cells()[1].get("outputs").unwrap().to_value();
+        assert_eq!(cell_outs.as_array().unwrap().len(), 2, "{cell_outs}");
+        // The kernel got the captured outputs too, and its echo is not sent back to the page.
+        call(
+            "kernel.comm",
+            json!({ "path": "W.ipynb", "msg_id": "c1", "msg_type": "comm_open", "comm_id": "ctl",
+                    "target_name": "jupyter.widget.control", "data": {}, "metadata": { "version": "1.0.0" } }),
+        )
+        .unwrap();
+        call(
+            "kernel.comm",
+            page("c2", "ctl", json!({ "method": "request_states" })),
+        )
+        .unwrap();
+        wait("the kernel sends every widget's state", &|| {
+            has(&|e| e["data"]["method"] == "update_states")
+        });
+        let states = events
+            .lock()
+            .iter()
+            .find(|e| e["data"]["method"] == "update_states")
+            .unwrap()["data"]["states"]
+            .clone();
+        assert_eq!(states["slider1"]["state"]["value"], 7);
+        assert_eq!(states["out1"]["state"]["outputs"][0]["text"], "n = 7\n");
+        assert!(!has(
+            &|e| e["comm_id"] == "out1" && e["data"]["method"] == "echo_update"
+        ));
+
+        // Saving the notebook from the editor saves the widgets as they are now.
+        let text = read().view().text;
+        call("note.write", json!({ "path": "W.ipynb", "content": text })).unwrap();
+        let saved = read().widget_state().unwrap();
+        assert_eq!(saved["state"]["slider1"]["state"]["value"], 7);
+        assert_eq!(
+            saved["state"]["out1"]["state"]["outputs"][0]["text"],
+            "n = 7\n"
+        );
+        assert!(saved["state"].get("ctl").is_none());
+
+        // The page moves it again and the kernel stops: the last state stays.
+        call(
+            "kernel.comm",
+            page(
+                "p2",
+                "slider1",
+                json!({ "method": "update", "state": { "value": 9 }, "buffer_paths": [] }),
+            ),
+        )
+        .unwrap();
+        wait("idle again", &|| {
+            has(&|e| e["kind"] == "comm_idle" && e["msg_id"] == "p2")
+        });
+        call("kernel.shutdown", json!({ "path": "W.ipynb" })).unwrap();
+        wait("the state is saved when the kernel stops", &|| {
+            read()
+                .widget_state()
+                .is_some_and(|s| s["state"]["slider1"]["state"]["value"] == 9)
+        });
+        // The editor gets it to show the widgets without a kernel.
+        let payload = call("note.read", json!({ "path": "W.ipynb" })).unwrap();
+        assert_eq!(
+            payload["notebook"]["widgets"]["state"]["slider1"]["state"]["value"],
+            9
+        );
+        // Clearing the outputs drops the state.
+        call("kernel.clear", json!({ "path": "W.ipynb" })).unwrap();
+        assert!(read().widget_state().is_none());
     }
 
     #[test]

@@ -130,7 +130,7 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
     // Notebooks, and notes paired with one (`jupyter:` in their frontmatter). A sidecar shown
     // on its own is read-only.
     const doc = getDoc(path);
-    if (doc?.notebook) ext.push(notebookExtension(doc.notebook, doc.cells() ?? doc.notebook.spans, kind === "notebook" ? fileMap().get(path)?.paired_with : null));
+    if (doc?.notebook) ext.push(notebookExtension(doc.notebook, doc.cells() ?? doc.notebook.spans, kind === "notebook" ? fileMap().get(path)?.paired_with : null, doc.widgetSource));
     ext.push(
       languageSlot.of(markdownSupport()),
       autocompletion({ override: [wikilinkSource(env.pathOf), noteCompletionSource(env.pathOf), pluginCompletions], icons: false, activateOnTyping: true }),

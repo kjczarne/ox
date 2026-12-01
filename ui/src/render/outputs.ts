@@ -8,10 +8,14 @@ import { ansiToHtml, collapseReturns, escapeHtml } from "./ansi";
 import { joinText, mergeStreams, pickMime, PLOTLY, WIDGET } from "./outputdata";
 import { createFrame, releaseFrame } from "./frames";
 import { renderMath } from "./math";
+import { renderWidget, type WidgetSource } from "./widgethost";
 
 export interface OutputOptions {
   /** Longer text folds after this many lines. */
   maxLines: number;
+  /** The notebook the outputs belong to, to show its widgets; without it, widget outputs show
+   * a note. */
+  widgets?: WidgetSource;
 }
 
 /** Draw `outputs` into `el`. Returns a cleanup for frames and charts. */
@@ -67,6 +71,8 @@ function renderOne(box: HTMLElement, o: NbOutput, opts: OutputOptions): (() => v
   if (!mime) return;
   const value = data[mime];
   if (WIDGET in data && (mime === "text/plain" || mime === WIDGET)) {
+    const id = (data[WIDGET] as { model_id?: string } | undefined)?.model_id;
+    if (opts.widgets && id) return renderWidget(box, opts.widgets, id);
     const note = document.createElement("div");
     note.className = "nb-widget-note";
     note.textContent = "An interactive widget: it shows when the notebook runs.";

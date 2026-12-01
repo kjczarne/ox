@@ -842,6 +842,71 @@ impl Notebook {
         self.root != before
     }
 
+    /// The widgets the code cells' outputs show (their model IDs), in order.
+    pub fn widget_roots(&self) -> Vec<String> {
+        let mut out = vec![];
+        for c in self.cells() {
+            for o in c.get("outputs").and_then(J::as_arr).unwrap_or(&[]) {
+                if let Some(id) = o
+                    .get("data")
+                    .and_then(|d| d.get(crate::widgets::VIEW_MIME))
+                    .and_then(|v| v.get("model_id"))
+                    .and_then(J::as_str)
+                    && !out.iter().any(|x| x == id)
+                {
+                    out.push(id.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// The saved widget state (`metadata.widgets`), as JupyterLab saves it.
+    pub fn widget_state(&self) -> Option<serde_json::Value> {
+        self.root
+            .get("metadata")?
+            .get("widgets")?
+            .get(crate::widgets::STATE_MIME)
+            .map(J::to_value)
+    }
+
+    /// Save the widget state, or remove it (None). Returns whether the notebook changed.
+    pub fn set_widget_state(&mut self, state: Option<&serde_json::Value>) -> bool {
+        if self.widget_state().as_ref() == state {
+            return false;
+        }
+        let J::Obj(root) = &mut self.root else {
+            return false;
+        };
+        if !root.iter().any(|(k, _)| k == "metadata") {
+            if state.is_none() {
+                return false;
+            }
+            root.push(("metadata".into(), J::Obj(vec![])));
+        }
+        let Some((_, md)) = root.iter_mut().find(|(k, _)| k == "metadata") else {
+            return false;
+        };
+        match state {
+            Some(s) => {
+                let mut w = md.get("widgets").cloned().unwrap_or(J::Obj(vec![]));
+                w.set(crate::widgets::STATE_MIME, J::from_value(s));
+                md.set("widgets", w);
+            }
+            None => {
+                let rest = md.get("widgets").cloned().map(|mut w| {
+                    w.remove(crate::widgets::STATE_MIME);
+                    w
+                });
+                match rest {
+                    Some(J::Obj(m)) if !m.is_empty() => md.set("widgets", J::Obj(m)),
+                    _ => md.remove("widgets"),
+                }
+            }
+        }
+        true
+    }
+
     /// What the editor needs besides the text: the cell map with each code cell's outputs.
     pub fn payload(&self) -> serde_json::Value {
         let view = self.view();
@@ -870,7 +935,8 @@ impl Notebook {
             .get("metadata")
             .and_then(|m| m.get("kernelspec"))
             .map(J::to_value);
-        serde_json::json!({ "language": self.language(), "kernel": kernel, "cells": cells })
+        serde_json::json!({ "language": self.language(), "kernel": kernel, "cells": cells,
+                            "widgets": self.widget_state() })
     }
 
     /// Text of each code cell's outputs, for search: (the cell's last line in the text view,

@@ -85,6 +85,24 @@ struct KernelRunP {
     on_changed: Option<String>,
 }
 
+/// A comm message from the page (widgets) to the notebook's kernel.
+#[derive(Deserialize)]
+struct KernelCommP {
+    path: String,
+    msg_id: String,
+    msg_type: String,
+    comm_id: String,
+    #[serde(default)]
+    target_name: String,
+    #[serde(default)]
+    data: serde_json::Map<String, Value>,
+    #[serde(default)]
+    metadata: Value,
+    /// Binary buffers, base64.
+    #[serde(default)]
+    buffers: Option<Value>,
+}
+
 #[derive(Deserialize)]
 struct KernelClearP {
     path: String,
@@ -1249,6 +1267,20 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let PathP { path } = params(p)?;
             ok(json!({ "ok": v.kernels.shutdown(&path) }))
         }
+        "kernel.comm" => {
+            let c: KernelCommP = params(p)?;
+            let buffers = crate::widgets::decode_buffers(c.buffers.as_ref()).map_err(invalid)?;
+            let msg = crate::kernel::CommOut {
+                msg_id: c.msg_id,
+                msg_type: c.msg_type,
+                comm_id: c.comm_id,
+                target_name: c.target_name,
+                data: c.data,
+                metadata: c.metadata,
+                buffers,
+            };
+            ok(json!({ "ok": v.kernels.comm(&c.path, msg) }))
+        }
         "kernel.clear" => {
             let KernelClearP { path, keys } = params(p)?;
             let w = v.update_notebook(&path, |nb| {
@@ -1257,7 +1289,8 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 for k in keys {
                     changed |= nb.set_outputs(&k, vec![], None);
                 }
-                changed
+                // Widgets no output shows any more are not kept.
+                changed | v.kernels.save_widgets_into(&path, nb)
             })?;
             ok(w)
         }

@@ -5,20 +5,20 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-11-28
+updated: 2026-12-01
 status: proposed
 ---
 
 # Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1, 2 and 3 are built; proposal 4 was shelved from the notebooks plan; proposal 5 was added on 2026-11-28. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1, 2, 3 and 4 are built (4 was shelved from the notebooks plan and built on 2026-12-01); proposal 5 was added on 2026-11-28. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
 | 1 | A stronger template engine (MiniJinja) | built 2026-11-28 | — (now OX-52–55 in the design doc) |
 | 2 | Citations and Zotero | built 2026-11-28 | — (now OX-56–60 in the design doc) |
 | 3 | 3DMD (depth-tagged Markdown) | built 2026-11-28 | — (now OX-47–51 in the design doc) |
-| 4 | ipywidgets in notebooks | about a week | Widgets in Ox's page or in sandboxed frames; which widget packages; saving widget state |
+| 4 | ipywidgets in notebooks | built 2026-12-01 | — (now OX-61–63 in the design doc) |
 | 5 | Ox on Android | about 1–2 weeks | What the phone version is for; how it reaches the vault; how the vault gets onto the phone; settings per device |
 
 Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here.
@@ -279,6 +279,31 @@ Steps 1–2 take about 2 days, steps 3–4 about 2 days, plus half a day for tes
 ## 4. ipywidgets in notebooks
 
 Shelved on 2026-11-28 from step 4 of [the notebooks plan](NOTEBOOKS.md), after steps 1–3 (notebooks as notes, kernels, paired notes) were built.
+
+**Status: implemented** on 2026-12-01, and added to [the design document](DESIGN_DOC.md) as OX-61–63. Widgets in exports wait for exports of notebook outputs (step 5 of [the notebooks plan](NOTEBOOKS.md)), which are not built yet.
+
+- **The spike** (2026-12-01):
+  - **Size.** ipywidgets 8's base, manager and controls build to a chunk of 670 KB minified (197 KB gzipped) and 43 KB of CSS, loaded the first time a notebook shows a widget. Ox's main bundle does not grow.
+  - **Plotly's FigureWidget is an anywidget now** (Plotly 6 and later, with the `anywidget` package). The kernel sends its JavaScript in the widget's state (`_esm`): 5 MB for each FigureWidget, mostly plotly.js. Other newer packages work the same way.
+  - **ipywidgets 8.1.9** speaks widget protocol 2.1, which echoes every update back to the page (`echo_update`), and answers `request_states` on its control comm, so a page that opens later gets every widget's state in one message.
+- **Decisions** (2026-12-01), taken from the recommendations below:
+  - **Where widget code runs:** in Ox's page, with the bundled ipywidgets 8 controls and Output only. The content of HTML widgets and of descriptions that allow HTML is sanitised.
+  - **Other widget packages:** anywidget-based widgets (Plotly's FigureWidget among them) run in a sandboxed frame per view, so code from the kernel never runs in Ox's page. Classic packages that need JavaScript from npm or a CDN (ipyleaflet, bqplot) show as unsupported.
+  - **Saving widget state:** automatically, kept small. The core keeps the state from the messages it relays and writes it whenever it writes the notebook and when the kernel stops. It saves only widgets shown in outputs (and what they refer to), not every widget the kernel made. anywidget code (`_esm`) is left out, so those widgets show a note when no kernel runs.
+- **Built:**
+  - **Core.** `widgets.rs` keeps a kernel's widget state from the comm messages relayed both ways (state, binary buffers by path), captures Output widgets' outputs, and makes the saved state (`metadata.widgets`). In `kernel.rs`, `Cmd::Comm` and the `kernel.comm` RPC send the page's messages; comm messages from the kernel go out as `kernel` events with `kind: "comm"`, and the page hears when the kernel is idle after each of its messages (`comm_idle`). `testkernel.rs` is a stand-in kernel that speaks widgets (`ox test-kernel --widgets`), for the core tests and the e2e tests.
+  - **UI.** `render/widgethost.ts` (main bundle) routes comm events to one manager per open notebook and draws widget outputs; `render/widgets/` (its own chunk) holds the manager on `@jupyter-widgets/base-manager`, the controls with sanitised HTML views (`sanitize.ts`), an Output view drawn with Ox's output renderer, KaTeX for maths in labels, and anywidget views in frames (`anywidget.ts`).
+- **Different from the plan, or settled while building:**
+  - **Not `@jupyter-widgets/html-manager`.** It brings JupyterLab's output area and rendermime (and ipywidgets 7's packages); Ox's manager subclasses `base-manager` directly and draws Output widgets with its own output renderer. The chunk is 682 KB (201 KB gzipped).
+  - **The core captures Output widgets' outputs,** not the page: it sees every message first, so `with out:` output never reaches the cell, and it sends the captured outputs to the page and back to the kernel (as JupyterLab's page does, so `out.outputs` has them), echoes excluded.
+  - **Messages from the page go one after another.** `ox serve` runs each call on its own thread, so a comm's open could reach the kernel after its first message; the page waits for each `kernel.comm` call before the next.
+  - **A notebook asks whether its kernel runs when it opens,** so after a page reload the bar is right and widgets come from the running kernel (`request_states`), not from the saved state.
+  - **anywidget frames replay.** anywidget runs a widget's `initialize` when the model is made; a frame starts later (Plotly's code is 5 MB), so the model keeps its first state and its changes, and a new frame replays them after `initialize`, before `render`. Without this, `fig.data[0].y = …` run straight after showing the figure was lost.
+  - **Keys from frames.** Inside an anywidget's frame, Escape returns to the note and chords the widget does not handle go to Ox (otherwise a click in the frame left Ox's shortcuts dead).
+  - **Outputs that did not change keep their views** when the notebook is read again (after a cell finishes, say), so live widgets are not drawn again under the cursor.
+  - **No `comm_info_request`.** The manager asks the kernel for its widgets through ipywidgets' control comm; nothing needed `comm_info`.
+  - **Saving on demand.** The state is written with the notebook; saving a notebook with no text changes writes nothing, so the latest slider positions reach the file when a cell finishes, the notebook is saved after an edit, or the kernel stops.
+  - **Checked** with ipywidgets 8.1.9, Plotly 7.2 and anywidget 0.11 against a real ipykernel (sliders, `jslink`, `interact`, Output widgets, buttons, HTML and HTMLMath, a FigureWidget updated from Python, reload while the kernel runs, the dark theme) in headless Chrome, and with the stand-in kernel in WebKitGTK.
 
 ### 4.1 Today
 

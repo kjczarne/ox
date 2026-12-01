@@ -5,6 +5,7 @@
 
 import { invertedEffects } from "@codemirror/commands";
 import { Facet, StateEffect, StateField, type EditorState, type Text, type Transaction, type TransactionSpec } from "@codemirror/state";
+import type { WidgetState } from "../render/widgethost";
 import type { CellKind, CellSpan, NbOutput, NotebookPayload } from "../types";
 
 /** What the cell edits need from an editor (an EditorView has it all). */
@@ -128,6 +129,8 @@ export class NotebookModel {
   sidecar: "none" | "ours" | "other" = "none";
   /** A paired note's code that made each cell's outputs (hashes), to tell when it changed. */
   ran = new Map<string, string>();
+  /** The widget state saved in the notebook. */
+  widgets: WidgetState | null = null;
 
   constructor(p: NotebookPayload) {
     this.update(p);
@@ -137,12 +140,22 @@ export class NotebookModel {
     this.language = p.language || "python";
     this.kernel = p.kernel;
     this.spans = p.cells.map(({ kind, start, key }) => ({ kind, start, key }));
+    // Outputs that did not change keep their object, so their views (live widgets among them)
+    // are not drawn again.
+    const before = this.outputs;
+    const same = (a: CellOutputs | undefined, count: number | null, outputs: NbOutput[]) => !!a && a.count === count && JSON.stringify(a.outputs) === JSON.stringify(outputs);
     this.outputs = new Map();
     this.ran = new Map();
     this.paired = p.paired ?? null;
     this.sidecar = p.sidecar ?? "none";
+    this.widgets = p.widgets ?? null;
     for (const c of p.cells) {
-      if (c.kind === "code" && c.key) this.outputs.set(c.key, { count: c.execution_count ?? null, outputs: c.outputs ?? [] });
+      if (c.kind === "code" && c.key) {
+        const count = c.execution_count ?? null;
+        const outputs = c.outputs ?? [];
+        const old = before.get(c.key);
+        this.outputs.set(c.key, same(old, count, outputs) ? old! : { count, outputs });
+      }
       if (c.key && c.ran) this.ran.set(c.key, c.ran);
     }
   }
@@ -167,6 +180,8 @@ export class NotebookModel {
 
 interface Setup {
   model: NotebookModel;
+  /** The notebook's widgets (live, or from the saved state). */
+  widgets?: import("../render/widgethost").WidgetSource;
   cells: CellSpan[];
 }
 

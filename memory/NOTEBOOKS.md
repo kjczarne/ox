@@ -6,7 +6,7 @@ tags:
   - proposals
   - notebooks
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-01
 status: in progress
 ---
 
@@ -17,7 +17,7 @@ Reports with Python in them, run inside Ox, with their outputs kept. Two forms s
 - **A paired note:** `Report.md` stays plain Markdown with ordinary code blocks, and its outputs live in `Report.ipynb` beside it.
 - **A standalone notebook:** an `.ipynb` file (made in Jupyter, VS Code or Ox) is a note in its own right, with wikilinks, tags, tasks and search.
 
-The design below was agreed on 2026-11-28. Steps 1 (notebooks without running), 2 (kernels) and 3 (paired notes) are built; step 4 (ipywidgets) is shelved as proposal 4 in [PROPOSALS.md](PROPOSALS.md); step 5 (export, embeds, options, converting) is still to do. See [Progress](#7-progress). Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
+The design below was agreed on 2026-11-28. Steps 1 (notebooks without running), 2 (kernels) and 3 (paired notes) are built; step 4 (ipywidgets) was built on 2026-12-01 as proposal 4 in [PROPOSALS.md](PROPOSALS.md); step 5 (export, embeds, options, converting) is still to do. See [Progress](#7-progress). Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
 
 ## 1. Decisions
 
@@ -153,7 +153,7 @@ A new `notebook.rs` reads and writes nbformat 4.
 
 ### 3.5 ipywidgets
 
-Shelved (step 4); the current version of this is proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks).
+Built on 2026-12-01 as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks), which records what was built and how it differs from what follows.
 
 
 - **The channel.** Widgets need Jupyter's comm messages: the core relays them between the kernel and the UI.
@@ -195,7 +195,7 @@ Shelved (step 4); the current version of this is proposal 4 in [PROPOSALS.md](PR
    - Opting in, writing and reading the sidecar, matching outputs and "code changed".
    - The greyed-out read-only sidecar, moving with its note, Unpair, and the edge cases in 3.2.
    - 3–4 days.
-4. **ipywidgets.** Shelved on 2026-11-28; it is now proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks).
+4. **ipywidgets.** Shelved on 2026-11-28 as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks); built 2026-12-01 (OX-61–63). Exporting widgets (from their saved state) goes with step 5.
 5. **Export, embeds and options.** Export with outputs, embedding outputs by label, `#|` options, and the converting commands. 3–4 days.
 
 ## 5. Small details to settle while building
@@ -306,3 +306,4 @@ What turned out differently from the design, or was settled while building:
 - **Cell-structure commands don't apply to a note.** Split, merge and changing a cell's kind do nothing in a note, whose cells are its code blocks. Inserting a code cell adds a Python block.
 - **The converting commands** (notebook to note plus sidecar, and back) are still to come, in step 5.
 
+**Step 4, ipywidgets: done** (2026-12-01, branch `notebooks`), as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks), where the details are. Widgets in exports come with step 5.

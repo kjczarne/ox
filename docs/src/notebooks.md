@@ -22,7 +22,7 @@ A notebook opens as one document. Markdown cells are text, code cells are code b
 | Images (matplotlib and others) | The image |
 | Markdown, LaTeX, JSON | Rendered Markdown, a formula, formatted JSON |
 | Other HTML | In a sandboxed frame, as HTML blocks are |
-| ipywidgets | A note that the widget shows when the notebook runs |
+| ipywidgets | The widget: live while the kernel runs, from its saved state when it does not (see [Widgets](#widgets)) |
 
 The first cell, when it is a raw cell holding YAML between `---` lines, is the notebook's frontmatter (the way Quarto reads notebooks): its `tags`, `aliases` and other properties work as in a Markdown note.
 
@@ -78,6 +78,23 @@ While cells run, each one's line shows queued, running, and then how long it too
 - **Clear outputs** (`notebook:clear-outputs`) removes every cell's outputs and run numbers.
 
 A kernel starts when you first run a cell and stops when the notebook's last tab closes (`notebook:shutdown-kernel` stops it sooner), or when Ox quits. It runs in the notebook's folder, so relative paths (`pd.read_csv("data.csv")`) find files next to it. Code cannot ask for input (`input()` fails), as in a notebook run without a browser.
+
+## Widgets
+
+[ipywidgets](https://ipywidgets.readthedocs.io) work as in JupyterLab: sliders, dropdowns, buttons, `interact`, Output widgets, boxes and tabs show under their cells, and talk to the kernel while it runs.
+
+```python
+import ipywidgets as widgets
+
+@widgets.interact(x=(0, 10))
+def square(x=4):
+    print(x * x)
+```
+
+- **Which widgets.** ipywidgets 8's own widgets (install `ipywidgets` 8 in the kernel's environment), and widgets built on [anywidget](https://anywidget.dev), among them Plotly's `go.FigureWidget`. Widgets from other packages that need their own JavaScript (ipyleaflet, bqplot, ipydatagrid) show a message instead, as do widgets from ipywidgets 7.
+- **Linked widgets stay in step:** a widget shown in two outputs, or in two panes, is one widget; `jslink` works.
+- **Safety.** ipywidgets' own widgets run in Ox's page, with the HTML of HTML widgets and descriptions cleaned first: no scripts, event handlers, frames or forms, and links and images only to web addresses. An anywidget's code comes from the kernel, so it runs in a sandboxed frame of its own, which cannot reach your notes. In such a frame, Escape goes back to the note, and Ox's shortcuts (Ctrl+P and the like) still work.
+- **Saved with the notebook.** Ox keeps the state of the widgets shown in outputs and writes it into the notebook (`metadata.widgets`, as JupyterLab writes it) when the notebook is saved, when a cell finishes, and when the kernel stops. With no kernel running (after Ox restarts, or in a notebook from elsewhere) widgets show as they were left, with what Output widgets printed; you can move them, but nothing runs until you run the cell again. An anywidget's code is not saved, so it shows a message until its cell runs again. For a note that runs, the state goes into its outputs notebook.
 
 ## Notes that run
 

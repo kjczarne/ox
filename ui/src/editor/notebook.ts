@@ -5,6 +5,7 @@
 import { EditorState, Prec, RangeSetBuilder, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, keymap, showPanel, WidgetType, type DecorationSet, type Panel } from "@codemirror/view";
 import { renderOutputs } from "../render/outputs";
+import type { WidgetSource } from "../render/widgethost";
 import { config } from "../state";
 import type { CellKind, CellSpan } from "../types";
 import { Facet } from "@codemirror/state";
@@ -194,12 +195,13 @@ class OutputWidget extends WidgetType {
   eq(o: OutputWidget) {
     return o.key === this.key && o.out === this.out && o.stale === this.stale;
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const el = document.createElement("div");
     el.className = `nb-outputs${this.stale ? " nb-stale" : ""}`;
     el.dataset.key = this.key;
     const lines = Number(config()?.plugins?.notebook?.output_lines) || 40;
-    cleanups.set(el, renderOutputs(el, this.out.outputs, { maxLines: lines }));
+    const widgets = view.state.facet(setupFacet)?.widgets;
+    cleanups.set(el, renderOutputs(el, this.out.outputs, { maxLines: lines, widgets }));
     return el;
   }
   destroy(dom: HTMLElement) {
@@ -343,10 +345,10 @@ const runKeys = Prec.highest(
 
 /** The editor side of a notebook: its cell map, dividers and outputs. `cells` is the map of the
  * text the view starts with. */
-export function notebookExtension(model: NotebookModel, cells: CellSpan[], sidecarFor?: string | null): Extension {
+export function notebookExtension(model: NotebookModel, cells: CellSpan[], sidecarFor?: string | null, widgets?: WidgetSource): Extension {
   return [
     ...(sidecarFor ? [sidecarOf.of(sidecarFor), EditorState.readOnly.of(true)] : []),
-    setupFacet.of({ model, cells }),
+    setupFacet.of({ model, cells, widgets }),
     cellsField,
     decorations,
     cellHistory,

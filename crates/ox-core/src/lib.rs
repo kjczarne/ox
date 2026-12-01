@@ -31,9 +31,12 @@ pub mod taskquery;
 pub mod tasks;
 pub mod template;
 pub mod term;
+#[doc(hidden)]
+pub mod testkernel;
 pub mod timeline;
 pub mod vault;
 pub mod watch;
+pub mod widgets;
 pub mod yamlw;
 
 pub use vault::{Event, Vault};

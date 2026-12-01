@@ -9,6 +9,7 @@ import { api, RpcError } from "./api";
 import { cellsAtLines, cellsField, cellsFromSpans, NotebookModel, refreshOutputs, setCells, spansFromCells } from "./editor/notebook";
 import { merge3 } from "./merge3";
 import { config, notify } from "./state";
+import { disposeWidgets, widgetEvent, widgetKernelState, type CommEvent, type WidgetSource } from "./render/widgethost";
 import type { CellSpan, NotebookPayload, OxEvent } from "./types";
 
 /** Marks transactions that mirror another view or the disk, so they are not echoed back. */
@@ -53,6 +54,15 @@ export class Doc {
   private setVersion: Setter<number>;
   /** For a notebook: its language and outputs; the text is its text view. */
   notebook: NotebookModel | null = null;
+  /** For a notebook: whether its kernel already runs (asked once, when the doc opens). */
+  kernelKnown: Promise<void> = Promise.resolve();
+  /** For a notebook: where its widgets come from (render/widgethost.ts). */
+  readonly widgetSource: WidgetSource = {
+    path: () => this.path,
+    saved: () => this.notebook?.widgets ?? null,
+    live: () => ["idle", "busy"].includes(this.notebook?.kernelState.state ?? "off"),
+    ready: () => this.kernelKnown,
+  };
 
   constructor(
     public path: string,
@@ -327,7 +337,22 @@ export async function acquireDoc(path: string, owner: object): Promise<Doc> {
     let p = loading.get(path);
     if (!p) {
       p = api.read(path).then((r) => {
-        const d = docs.get(path) ?? new Doc(path, r.content, r.hash, r.notebook);
+        let d = docs.get(path);
+        if (!d) {
+          d = new Doc(path, r.content, r.hash, r.notebook);
+          // A notebook whose kernel kept running (the page was reloaded, say).
+          if (d.notebook) {
+            const nd = d;
+            nd.kernelKnown = api
+              .kernelStatus(path)
+              .then((s) => {
+                if (s.state === "off" || !nd.notebook) return;
+                nd.notebook.applyKernel({ kind: "status", state: s.state, kernel: s.kernel });
+                for (const v of nd.views) v.dispatch({ effects: refreshOutputs.of(null) });
+              })
+              .catch(() => {});
+          }
+        }
         docs.set(path, d);
         return d;
       });
@@ -352,6 +377,7 @@ export function releaseDoc(doc: Doc, owner: object) {
       // brought up to date with the note first).
       if (doc.notebook?.paired) void api.notebookSync(doc.path).catch(() => {});
       if (doc.notebook) void api.kernelShutdown(doc.path).catch(() => {});
+      disposeWidgets(doc.widgetSource);
     }
   };
   if (doc.dirty()) doc.save().then(drop);
@@ -409,8 +435,14 @@ export async function handleFileEvent(e: OxEvent) {
 export function handleKernelEvent(e: OxEvent) {
   const d = e.path ? docs.get(e.path) : undefined;
   if (!d?.notebook || !e.data) return;
+  // Widgets' messages.
+  if (e.data.kind === "comm" || e.data.kind === "comm_idle") {
+    widgetEvent(d.widgetSource, e.data as unknown as CommEvent);
+    return;
+  }
   const before = d.notebook.kernelState.state;
   d.notebook.applyKernel(e.data);
+  if (e.data.kind === "status") widgetKernelState(d.widgetSource, e.data.state);
   if (e.data.kind === "status" && e.data.state === "dead" && before !== "dead") {
     notify(`The kernel of ${e.path} stopped${e.data.message ? `: ${String(e.data.message).split("\n").slice(-3).join(" ")}` : ""}`, "error", 0);
   } else if (e.data.kind === "status" && e.data.message && e.data.state !== "dead") {

@@ -31,7 +31,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Kanban | Boards in the Obsidian Kanban plugin's format (read and written unchanged): drag cards and lists, complete lists, due dates; cards are tasks on the deadline timeline, and a board opens the timeline with one lane per list | beyond the design doc |
 | Depth (3DMD) | [3DMarkdown](https://github.com/kjczarne/3dmd) depth tags: a tab shows a note at a level of detail (deeper blocks and text hidden, Alt+D), exports and agents' `read_note` work at a depth, `.3dmd` files are notes; rendering tested against the reference implementation | OX-47–51 |
 | Citations | References from Zotero (read from a copy of its database, with Better BibTeX's keys) or a `.bib` or CSL JSON file: `[@key]` and `[[@key]]` links show as formatted citations (APA, or any CSL style), with the reference and abstract on hover; `[@` and `[[@` complete from the library; following one makes its literature note from the Citations plugin's template; citations are backlinks; exports format them with a bibliography, or write Pandoc citations and a CSL JSON file | OX-56–60 |
-| Notebooks | Jupyter notebooks (`.ipynb`) are notes: Markdown cells with links, tags, tasks and headings; code cells with their saved outputs (text, pandas tables, images, Plotly charts); edited as one document with cell commands, and saved back cell by cell in the file's own layout; outputs are searchable. Cells run in your installed Jupyter kernels (Ctrl+Enter, Shift+Enter, run all, interrupt, restart), with outputs streaming in and saved into the notebook. A Markdown note with `jupyter:` in its frontmatter runs too: its Python blocks are cells, its outputs go in a notebook beside it that Ox keeps (out of the switcher and search, moved and trashed with the note), and edited blocks show *code changed* ([memory/NOTEBOOKS.md](memory/NOTEBOOKS.md)) | beyond the design doc |
+| Notebooks | Jupyter notebooks (`.ipynb`) are notes: Markdown cells with links, tags, tasks and headings; code cells with their saved outputs (text, pandas tables, images, Plotly charts); edited as one document with cell commands, and saved back cell by cell in the file's own layout; outputs are searchable. Cells run in your installed Jupyter kernels (Ctrl+Enter, Shift+Enter, run all, interrupt, restart), with outputs streaming in and saved into the notebook. A Markdown note with `jupyter:` in its frontmatter runs too: its Python blocks are cells, its outputs go in a notebook beside it that Ox keeps (out of the switcher and search, moved and trashed with the note), and edited blocks show *code changed* ([memory/NOTEBOOKS.md](memory/NOTEBOOKS.md)). ipywidgets work as in JupyterLab (sliders, `interact`, Output widgets, linked widgets), anywidgets such as Plotly's `FigureWidget` in sandboxed frames, and widget state is saved in the notebook so widgets show without a kernel | beyond the design doc; widgets OX-61 to OX-63 |
 | Export | A note as GitHub-Flavored Markdown, CommonMark, self-contained HTML (typeset maths, drawn diagrams, embedded images, and task, query and timeline blocks drawn as in the note) or PDF (printed by headless Chrome), from the app or `ox export`; Obsidian syntax and query blocks become plain Markdown | OX-11 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
 | Tags and schemas | A tag registry (`.ox/tags.yaml`) for completion and warnings; frontmatter schemas (JSON Schema 2020-12 in YAML) chosen by `kind:` or folder and tag rules; inline diagnostics, key and value completion, hover docs, inserting required keys; a list of every problem in the vault | OX-32 to OX-34, most of OX-35 |
@@ -404,7 +404,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (140 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (145 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -416,16 +416,19 @@ cargo test             # core (140 tests, and one with a real kernel: see kernel
                        # 3DMD (rendering against the reference implementation's output, export at a depth),
                        # Jinja templates (placeholders translated, questions, lookups, errors by line),
                        # citations (Pandoc syntax, a Zotero database, BibLaTeX and CSL JSON, APA and IEEE,
-                       # literature notes, backlinks, queries, export, the reference tools)
-cd ui && npm test      # UI (56 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # literature notes, backlinks, queries, export, the reference tools),
+                       # ipywidgets (state from both sides, Output widgets capturing, saved state;
+                       # relayed through a stand-in widget kernel)
+cd ui && npm test      # UI (60 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
                        # Jinja template's rounds of questions),
                        # appearance, help coverage, Kanban boards (read and written unchanged),
                        # database cells, sorting and cell edits, notebook cells (the cell map
                        # through edits, split, merge, kinds, undo), paired notes' blocks and hashes,
-                       # terminal colours, outputs, 3DMD lines and depths, citations in notes
-cd ui && npm run e2e   # 91 end-to-end tests in headless Chrome against a throwaway vault
+                       # terminal colours, outputs, 3DMD lines and depths, citations in notes,
+                       # widgets (maths in labels, buffers, safe addresses, outputs kept on reload)
+cd ui && npm run e2e   # 93 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

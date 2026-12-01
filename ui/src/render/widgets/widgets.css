@@ -1,0 +1,55 @@
+/* ipywidgets in Ox's colours: the JupyterLab variables the widgets' CSS uses, from Ox's theme
+   tokens (on :root, so they follow the light and dark themes). */
+:root {
+  --jp-border-width: 1px;
+  --jp-border-color1: var(--border);
+  --jp-border-color2: var(--border);
+  --jp-layout-color0: var(--bg);
+  --jp-layout-color1: var(--bg);
+  --jp-layout-color2: var(--bg-alt);
+  --jp-layout-color3: color-mix(in srgb, var(--faint) 55%, var(--bg));
+  --jp-ui-font-color0: var(--text);
+  --jp-ui-font-color1: var(--text);
+  --jp-ui-font-color2: var(--muted);
+  --jp-content-font-color1: var(--text);
+  --jp-ui-inverse-font-color0: var(--bg);
+  --jp-ui-inverse-font-color1: var(--bg);
+  --jp-inverse-ui-font-color0: var(--bg);
+  --jp-inverse-ui-font-color1: var(--bg);
+  --jp-brand-color0: var(--accent);
+  --jp-brand-color1: var(--accent);
+  --jp-brand-color2: var(--accent);
+  --jp-error-color0: var(--danger);
+  --jp-error-color1: var(--danger);
+  --jp-warn-color0: var(--warn);
+  --jp-warn-color1: var(--warn);
+  --jp-success-color0: var(--ok);
+  --jp-success-color1: var(--ok);
+  --jp-info-color0: var(--link);
+  --jp-info-color1: var(--link);
+  --jp-ui-font-size1: 13px;
+  --jp-ui-font-family: var(--font-ui);
+}
+
+/* A widget stays inside its output: nothing it draws covers the rest of Ox. */
+.nb-widget {
+  position: relative;
+  contain: layout paint;
+  overflow-x: auto;
+  font-family: var(--font-ui);
+}
+.nb-widget .jupyter-widgets {
+  font-family: var(--font-ui);
+}
+.nb-widget .widget-output .nb-output + .nb-output {
+  margin-top: 4px;
+}
+.nb-widget .widget-html-content img,
+.nb-widget .widget-htmlmath-content img {
+  max-width: 100%;
+}
+.nb-anywidget iframe.ox-frame {
+  width: 100%;
+  border: 0;
+  display: block;
+}

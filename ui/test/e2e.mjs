@@ -242,6 +242,10 @@ async function waitFor(fn, what, timeout = 4000) {
 const jupyterDir = mkdtempSync(join(tmpdir(), "ox-e2e-jupyter-"));
 mkdirSync(join(jupyterDir, "kernels/oxtest"), { recursive: true });
 writeFileSync(join(jupyterDir, "kernels/oxtest/kernel.json"), JSON.stringify({ argv: [OX, "test-kernel", "{connection_file}"], display_name: "Test kernel", language: "python" }));
+// And one that speaks ipywidgets: `widgets` shows a slider printing into an Output widget,
+// `html` an HTML widget with a script in it, `anywidget` a counter button.
+mkdirSync(join(jupyterDir, "kernels/oxwidgets"), { recursive: true });
+writeFileSync(join(jupyterDir, "kernels/oxwidgets/kernel.json"), JSON.stringify({ argv: [OX, "test-kernel", "--widgets", "{connection_file}"], display_name: "Widget kernel", language: "python" }));
 const server = spawn(OX, ["serve", vault, "--port", String(PORT), "--token", "e2e"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, JUPYTER_PATH: jupyterDir } });
 let serverOut = "";
 server.stdout.on("data", (d) => (serverOut += d));
@@ -1830,6 +1834,25 @@ await check("a Plotly chart saved in a notebook draws without a network", async 
   await waitFor(() => page.$$eval(".pane.active .nb-plotly .main-svg", (s) => s.length > 0), "the chart", 15000);
 });
 
+// Widgets: run by Ox's stand-in widget kernel (`ox test-kernel --widgets`).
+put(
+  "Reports/Widgets.ipynb",
+  JSON.stringify(
+    {
+      cells: [
+        { cell_type: "markdown", id: "w0", metadata: {}, source: ["# Widgets"] },
+        { cell_type: "code", execution_count: null, id: "w1", metadata: {}, outputs: [], source: ["widgets"] },
+        { cell_type: "code", execution_count: null, id: "w2", metadata: {}, outputs: [], source: ["html"] },
+        { cell_type: "code", execution_count: null, id: "w3", metadata: {}, outputs: [], source: ["anywidget"] },
+      ],
+      metadata: { kernelspec: { display_name: "Widget kernel", language: "python", name: "oxwidgets" } },
+      nbformat: 4,
+      nbformat_minor: 5,
+    },
+    null,
+    1,
+  ) + "\n",
+);
 const RUN = "Reports/Run me.ipynb";
 const runCells = () => JSON.parse(disk(RUN)).cells;
 
@@ -1867,6 +1890,59 @@ await check("run all: an error stops nothing it should not, a chart draws, and o
   await waitFor(() => runCells()[3].execution_count > ranBefore && runCells()[3].outputs.length === 1, "the last cell run again", 15000);
   await page.evaluate(() => [...document.querySelectorAll(".pane.active .nb-toolbar button")].find((b) => b.textContent.includes("Clear outputs")).click());
   await waitFor(() => runCells().every((x) => x.cell_type !== "code" || (x.outputs.length === 0 && x.execution_count === null)), "outputs cleared", 5000);
+});
+
+const WIDGETS_NB = "Reports/Widgets.ipynb";
+const widgetState = () => JSON.parse(disk(WIDGETS_NB)).metadata.widgets?.["application/vnd.jupyter.widget-state+json"]?.state ?? {};
+const sliderReadouts = () => page.$$eval(".pane.active .widget-slider .widget-readout", (r) => r.map((x) => x.textContent).join());
+const anyFrame = () =>
+  waitFor(async () => {
+    for (const f of page.frames()) {
+      try {
+        if (await f.$(".counter")) return f;
+      } catch {}
+    }
+    return null;
+  }, "the anywidget's frame", 15000);
+
+await check("widgets: a slider prints into an Output widget, HTML is made safe, an anywidget runs in its frame", async () => {
+  // Run me.ipynb's tab goes first: its editor would stay in the pane, hidden, toolbar and all.
+  await waitTab("Run me.ipynb");
+  await chord(["Control"], "w");
+  await openNote("widgets", "Widgets.ipynb");
+  await waitFor(() => page.$$eval(".pane.active .nb-run-btn", (b) => b.length === 3), "the three code cells");
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .nb-toolbar button")].find((b) => b.textContent.includes("Run all")).click());
+  await waitFor(async () => (await sliderReadouts()) === "3", "the slider, live", 20000);
+  await (await page.$(".pane.active .widget-slider .noUi-handle")).focus();
+  await press("ArrowRight");
+  await waitFor(() => page.$$eval(".pane.active .widget-output", (o) => o.some((x) => x.textContent.includes("n = 4"))), "the slider's print in the Output widget", 8000);
+  const html = await waitFor(() => page.$eval(".pane.active .widget-html-content", (e) => e.innerHTML), "the HTML widget", 8000);
+  assert(html.includes("<b>bold</b>") && !/onerror|script|javascript|img/i.test(html), `sanitised: ${html}`);
+  assert((await page.evaluate(() => window.__oxPwned)) === undefined, "no script from the widget ran");
+  const frame = await anyFrame();
+  assert((await frame.$eval(".counter", (b) => b.textContent)) === "count 1", "the anywidget shows its state");
+  assert(!(await page.$(".pane.active .counter")), "the anywidget's code runs in its frame, not in Ox's page");
+  await frame.click(".counter");
+  await waitFor(() => frame.$eval(".counter", (b) => b.textContent === "count 2"), "the click counted", 5000);
+  // Escape in the frame goes back to the note, and Ox's keys work again.
+  await press("Escape");
+  await editorFocused();
+});
+
+await check("widgets keep their state when the kernel stops, and show from the notebook without one", async () => {
+  await palette("Notebook: shut the kernel down");
+  const saved = (pred) => Object.values(widgetState()).some(pred);
+  await waitFor(() => saved((m) => m.model_name === "IntSliderModel" && m.state.value === 4) && saved((m) => m.model_name === "AnyModel" && m.state.count === 2), "the widgets' state saved", 10000);
+  assert(saved((m) => m.model_name === "OutputModel" && JSON.stringify(m.state.outputs).includes("n = 4")), "the Output widget's outputs saved");
+  assert(!saved((m) => "_esm" in m.state), "no anywidget code saved");
+  assert(!JSON.stringify(JSON.parse(disk(WIDGETS_NB)).cells).includes("n = 4"), "the print stayed in the widget, not the cell");
+  // The widgets still show; closed and opened again, they come from the saved state.
+  assert((await sliderReadouts()) === "4", "the slider still shows");
+  await chord(["Control"], "w");
+  await openNote("widgets", "Widgets.ipynb");
+  await waitFor(async () => (await sliderReadouts()) === "4", "the slider from the saved state", 10000);
+  assert(await page.$$eval(".pane.active .widget-output", (o) => o.some((x) => x.textContent.includes("n = 4"))), "the Output widget from the saved state");
+  await waitFor(() => page.$$eval(".pane.active .nb-widget-note", (n) => n.some((x) => x.textContent.includes("not saved"))), "the anywidget says its code is not saved");
 });
 
 const PAIRED_NB = "Reports/Paired.ipynb";

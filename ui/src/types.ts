@@ -35,6 +35,8 @@ export interface NotebookPayload {
   /** A paired note (Markdown with `jupyter:`): its sidecar, and whether that is there and its. */
   paired?: string;
   sidecar?: "none" | "ours" | "other";
+  /** The widget state saved in the notebook (or the sidecar). */
+  widgets?: import("./render/widgethost").WidgetState | null;
 }
 
 export interface FileInfo {

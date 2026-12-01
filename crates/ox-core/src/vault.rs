@@ -978,8 +978,13 @@ impl Vault {
             (None, false) => serde_json::json!({ "name": name, "display_name": name }),
             (None, true) => Value::Null,
         };
+        let widgets = sidecar
+            .as_ref()
+            .filter(|_| ours)
+            .and_then(Notebook::widget_state);
         Some(serde_json::json!({
             "language": language, "kernel": kernel_json, "cells": cells, "paired": side,
+            "widgets": widgets,
             "sidecar": match (&sidecar, ours) { (None, _) => "none", (Some(_), true) => "ours", (Some(_), false) => "other" },
         }))
     }
@@ -1061,7 +1066,7 @@ impl Vault {
             .map(|k| k.language.clone())
             .or_else(|| old.as_ref().map(Notebook::language))
             .unwrap_or_else(|| "python".into());
-        let (nb, keys) = Notebook::sync_from_md(
+        let (mut nb, keys) = Notebook::sync_from_md(
             old.as_ref(),
             md,
             &name,
@@ -1074,6 +1079,7 @@ impl Vault {
                 )
             }),
         );
+        self.kernels.save_widgets_into(note, &mut nb);
         self.put_notebook(&side, &nb)?;
         Ok((nb, keys))
     }
@@ -1147,6 +1153,9 @@ impl Vault {
                 // A new notebook: Python blocks become code cells.
                 None => Notebook::from_markdown(content, "python"),
             };
+            // The state of its widgets, while its kernel runs.
+            let mut nb = nb;
+            self.kernels.save_widgets_into(rel, &mut nb);
             json = nb.to_json();
             saved_nb = Some(crate::notebook::saved_payload(&nb, sent));
             json.as_str()

@@ -6,7 +6,7 @@ tags:
   - hydrox
   - requirements
 created: 2026-11-26
-updated: 2026-11-28
+updated: 2026-12-01
 status: draft
 ---
 
@@ -179,6 +179,14 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-59 | A citation links to its literature note for backlinks, the graph and queries (`FROM [[@key]]`, `file.inlinks`). HTML and PDF exports format citations and add the references (at the end or a `[bibliography]` line); Markdown exports write Pandoc citations and the cited references as CSL JSON beside the file. | S |
 | OX-60 | MCP and agent chat tools `find_reference` and `get_reference`, so agents cite by key from the library. | S |
 
+**ipywidgets in notebooks** — added 2026-12-01 from proposal 4 in [PROPOSALS.md](PROPOSALS.md), when it was implemented. Notebooks themselves ([NOTEBOOKS.md](NOTEBOOKS.md)) get their IDs when that plan is finished.
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-61 | The core relays a kernel's comm messages both ways, in order and with their binary buffers (`kernel` events, `kernel.comm`). ipywidgets 8's own widgets (base, controls, Output) render under their cells in Ox's page, one model per widget per notebook, so views in several outputs and panes stay in step and `jslink` works; what code inside an Output widget prints goes to the widget, not the cell. The widget code loads in its own chunk the first time a notebook needs it. The HTML of HTML widgets and descriptions is sanitised; widgets from other packages, and from ipywidgets 7, show a message. | S |
+| OX-62 | anywidget widgets (among them Plotly's `FigureWidget`) run in a sandboxed frame per view, their code from the kernel never in Ox's page; anywidget's model API is relayed by messages, and a frame starting late replays the model's changes since it was made. Escape goes back to the note and Ox's chords work from inside the frame. | S |
+| OX-63 | Widget state is saved: the core keeps it from the messages it relays and writes the widgets shown in outputs (with what they refer to, and the links between them) into `metadata.widgets` whenever it writes the notebook and when the kernel stops; anywidget code is left out. With no kernel, widgets show from the saved state; a page opened while the kernel runs gets every widget from the kernel. | S |
+
 ## Architecture
 
 ```mermaid
@@ -259,6 +267,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - **Depth (3DMD):** OX-47–51, built 2026-11-28 (proposal 3).
 - **Templates with logic:** OX-52–55, built 2026-11-28 (proposal 1).
 - **Citations:** OX-56–60, built 2026-11-28 (proposal 2).
+- **ipywidgets in notebooks:** OX-61–63, built 2026-12-01 (proposal 4). Widgets in exports wait for exports of notebook outputs (step 5 of [NOTEBOOKS.md](NOTEBOOKS.md)).
 
 **Acceptance tests (end-to-end):**
 
