@@ -3354,6 +3354,59 @@ h5.ox-group {
   font-weight: 600;
   padding-top: 10px;
 }
+/* Frozen columns (the Freeze menu): first in the table, they stay at its left edge as it scrolls
+   sideways (their `left` is set where the frozen columns before them end). */
+/* More specific than `.db-table td.editable`'s position: a sticky cell also holds the edit button. */
+.db-table tbody td.frozen {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg);
+}
+.db-table th.frozen {
+  z-index: 2;
+}
+.db-table .frozen-edge {
+  box-shadow: inset -1px 0 0 var(--border), 6px 0 6px -6px rgba(0, 0, 0, 0.25);
+}
+.db-group-label {
+  position: sticky;
+  left: 10px;
+}
+.db-freeze {
+  position: relative;
+}
+.db-freeze-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  min-width: 220px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+}
+.db-freeze-note {
+  padding: 2px 6px 6px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+.db-freeze-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.db-freeze-row:hover {
+  background: var(--bg-hover);
+}
 .db-count {
   color: var(--faint);
   font-weight: 400;

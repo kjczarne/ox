@@ -12,10 +12,11 @@ In a view:
 
 - **Click a column's name** to sort by it, again to reverse, a third time to stop sorting by it. Shift+click sorts by one more column (a number after the arrow shows which comes first). Every change is saved as the view's `sort` at once, so the base opens the way you left it, in Obsidian too.
 - **Group** groups the rows by one of the columns, and the arrow beside it reverses the groups' order; None stops grouping. This is saved as the view's `groupBy`.
+- **Freeze** (tables) keeps the columns you tick in view as the table scrolls sideways, such as a note's name in a wide table. Frozen columns come first, in the view's order, with a shadow after the last one. This is saved as the view's `frozenColumns`, a key of Ox's own: Obsidian's Bases cannot freeze columns, and Obsidian leaves the key alone. `database:freeze-columns` opens the menu from the keyboard.
 - **Filter** shows the rows with the text anywhere in them. It is not saved: the base's `filters` are, and you change them in its YAML.
 - **Click a note's name** (or a card) to open it. Middle-click or Ctrl+click opens it in a new tab, Alt+click in a split.
 
-Where a sort or grouping is saved depends on where the view is: in the `.base` file for a file or an embed (`![[Books.base]]`), and in the note, inside its `base` block, for a block.
+Where a sort, grouping or frozen column is saved depends on where the view is: in the `.base` file for a file or an embed (`![[Books.base]]`), and in the note, inside its `base` block, for a block.
 
 ## Changing values
 
@@ -90,6 +91,7 @@ views:
 | `groupOrder` | Which groups to show, in this order |
 | `limit` | At most this many rows |
 | `columnSize` | Column widths in pixels |
+| `frozenColumns` | Ox only: the columns that stay in view as the table scrolls sideways, by name as in `order` |
 | `image`, `imageAspectRatio`, `imageFit`, `cardSize` | Cards: the cover image property, its shape, `cover` or `contain`, and the card width |
 
 Without `filters`, a base covers every file in the vault, attachments included.

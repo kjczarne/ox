@@ -27,7 +27,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML | OX-24, OX-28 |
 | Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo | OX-29 |
 | Settings, plugins | A Settings dialog (`Mod+,`) for editor options, appearance (fonts, text and heading sizes, and each theme's colours down to the heading levels) and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
-| Databases | Obsidian Bases: `.base` files, `base` blocks and embeds open as tables and cards, with filters, formulas, sorting and grouping evaluated by the core in Bases' expression language; sorting and grouping from the view are saved into the base, and property cells are edited in place, written to each note's frontmatter | beyond the design doc |
+| Databases | Obsidian Bases: `.base` files, `base` blocks and embeds open as tables and cards, with filters, formulas, sorting and grouping evaluated by the core in Bases' expression language; sorting, grouping and frozen columns (which stay in view as a wide table scrolls sideways) are saved into the base from the view, and property cells are edited in place, written to each note's frontmatter | beyond the design doc |
 | Kanban | Boards in the Obsidian Kanban plugin's format (read and written unchanged): drag cards and lists, complete lists, due dates; cards are tasks on the deadline timeline, and a board opens the timeline with one lane per list | beyond the design doc |
 | Depth (3DMD) | [3DMarkdown](https://github.com/kjczarne/3dmd) depth tags: a tab shows a note at a level of detail (deeper blocks and text hidden, Alt+D), exports and agents' `read_note` work at a depth, `.3dmd` files are notes; rendering tested against the reference implementation | OX-47–51 |
 | Citations | References from Zotero (read from a copy of its database, with Better BibTeX's keys) or a `.bib` or CSL JSON file: `[@key]` and `[[@key]]` links show as formatted citations (APA, or any CSL style), with the reference and abstract on hover; `[@` and `[[@` complete from the library; following one makes its literature note from the Citations plugin's template; citations are backlinks; exports format them with a bibliography, or write Pandoc citations and a CSL JSON file | OX-56–60 |
@@ -352,7 +352,7 @@ nmap <leader>t :today<CR>
 | `calendar:show` | The calendar panel (calendar plugin) | |
 | `export:note` / `export:gfm` / `export:commonmark` / `export:html` / `export:pdf` | Export the note (export plugin) | |
 | `agent:show` / `agent:new` / `agent:stop` / `agent:ask-selection` | Agent chat (agent plugin) | |
-| `database:new` / `database:insert-block` | A database for the folder; a `base` block (database plugin) | |
+| `database:new` / `database:insert-block` / `freeze-columns` | A database for the folder; a `base` block; columns that stay in view as a table scrolls sideways (database plugin) | |
 | `kanban:new` / `kanban:timeline` | A new board; the board on the timeline (Kanban plugin) | |
 | `depth:set` / `deeper` / `shallower` / `all` / `repair` | A note at a level of detail (3DMD plugin) | `Alt+D` (set) |
 | `citations:insert` / `open-note` / `open-in-zotero` / `reload` | Cite a reference; open its literature note; show it in Zotero; read the library again (citations plugin) | |
@@ -421,7 +421,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (166 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (167 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -442,7 +442,7 @@ cargo test             # core (166 tests, and one with a real kernel: see kernel
                        # through the same round trip against local repositories, conflicts resolved,
                        # a vault in a folder of a repository, libgit2's HTTPS with a token against
                        # git http-backend)
-cd ui && npm test      # UI (70 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (71 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
                        # Jinja template's rounds of questions),
@@ -453,7 +453,7 @@ cd ui && npm test      # UI (70 tests): chords, fuzzy matching, links, outline, 
                        # widgets (maths in labels, buffers, safe addresses, outputs kept on reload),
                        # one pane on a phone, the Syncthing and Git plugins' status, conflict lists
                        # and conflict markers
-cd ui && npm run e2e   # 104 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 105 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

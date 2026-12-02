@@ -85,6 +85,7 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `kanban:timeline` | Show this board on the timeline | |
 | `database:new` | New database for this folder | |
 | `database:insert-block` | Insert database block | |
+| `database:freeze-columns` | Database: freeze columns (the Freeze menu of the table in the active tab) | |
 
 ## Citations
 

@@ -134,6 +134,10 @@ put(
 // Databases (Obsidian Bases) and a Kanban board
 put("Books/Dune.md", "---\nauthor: Frank Herbert\nyear: 1965\nrating: 5\nread: true\n---\n# Dune\n");
 put("Books/Emma.md", "---\nauthor: Jane Austen\nyear: 1815\nrating: 4\nread: false\n---\n# Emma\n");
+put(
+  "Wide shelf.base",
+  'filters:\n  and:\n    - file.inFolder("Books")\nviews:\n  - type: table\n    name: Table\n    order:\n      - file.name\n      - author\n      - year\n      - rating\n      - read\n    columnSize:\n      file.name: 300\n      note.author: 400\n      note.year: 400\n      note.rating: 400\n      note.read: 400\n',
+);
 put("Books/Ubik.md", "---\nauthor: Philip K. Dick\nyear: 1969\nrating: 4\nread: true\n---\n# Ubik\n");
 put(
   "Books/Books.base",
@@ -1577,6 +1581,55 @@ await check("a base block and an embedded base are drawn inside a note", async (
   // A sort chosen in a block is written into the block.
   await page.$eval(".pane.active .ox-base-block .db-table th:nth-child(2)", (th) => th.click());
   await waitFor(() => /```base\n[\s\S]*    sort:\n      - property: rating\n        direction: ASC\n```/.test(disk("Reading.md")), "sort saved in the block", 5000);
+});
+
+await check("a database's columns can be frozen, and stay in view as the table scrolls sideways", async () => {
+  await focusUnpinned();
+  await chord(["Control"], "o");
+  await type("Wide shelf.base");
+  await waitFor(async () => ((await pickerRows())[0] ?? "").endsWith("Wide shelf.base"), "the base first in the switcher");
+  await press("Enter");
+  await waitTab("Wide shelf.base");
+  await page.waitForSelector(".pane.active .db-table tbody tr");
+  const heads = () => page.$$eval(".pane.active .db-table thead th", (els) => els.map((e) => e.firstChild.textContent.trim()));
+  const base = () => disk("Wide shelf.base");
+  // From the keyboard: the command opens the Freeze menu, a checkbox per column.
+  await palette("database freeze columns");
+  await page.waitForSelector(".pane.active .db-freeze-menu input");
+  const tick = (name) =>
+    page.evaluate((n) => [...document.querySelectorAll(".pane.active .db-freeze-row")].find((r) => r.textContent.trim() === n).querySelector("input").click(), name);
+  await tick("year");
+  await waitFor(() => base().includes("    frozenColumns:\n      - year\n"), "the frozen column saved in the base");
+  await waitFor(async () => (await heads()).join() === "year,file name,author,rating,read", "a frozen column comes first");
+  await tick("file name");
+  await waitFor(() => base().includes("    frozenColumns:\n      - file.name\n      - year\n"), "both saved, in the view's order");
+  await waitFor(async () => (await heads()).join() === "file name,year,author,rating,read", "frozen columns first, in the view's order");
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".pane.active .db-freeze-menu")), "Escape closes the menu");
+  assert((await page.$eval(".pane.active .db-freeze-btn", (b) => b.textContent)) === "Freeze (2)", "the button counts them");
+  // Scrolled sideways, the frozen columns stay where they were; the others move.
+  const lefts = () =>
+    page.evaluate(() => {
+      const xs = (sel) => [...document.querySelectorAll(sel)].map((e) => Math.round(e.getBoundingClientRect().left));
+      return { head: xs(".pane.active .db-table thead th"), row: xs(".pane.active .db-table tbody tr:first-child td") };
+    });
+  const before = await lefts();
+  await page.$eval(".pane.active .db-table-wrap", (w) => (w.scrollLeft = 600));
+  await waitFor(async () => {
+    const after = await lefts();
+    return (
+      after.head[0] === before.head[0] && after.head[1] === before.head[1] && after.row[0] === before.row[0] && after.row[1] === before.row[1] && after.head[2] <= before.head[2] - 590 && after.row[2] <= before.row[2] - 590
+    );
+  }, `frozen columns stay, the rest scroll (${JSON.stringify(before)})`);
+  // Unfrozen: the base as it was.
+  await page.$eval(".pane.active .db-table-wrap", (w) => (w.scrollLeft = 0));
+  await page.click(".pane.active .db-freeze-btn");
+  await tick("file name");
+  await waitFor(() => base().includes("    frozenColumns:\n      - year\n"), "one left");
+  await tick("year");
+  await waitFor(() => !base().includes("frozenColumns"), "the key taken out");
+  await waitFor(async () => (await heads()).join() === "file name,author,year,rating,read", "the view's own order again");
+  await press("Escape");
 });
 
 await check("the middle button on a link in a note opens it in a new tab", async () => {

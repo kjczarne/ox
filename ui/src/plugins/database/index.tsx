@@ -80,6 +80,17 @@ export const databasePlugin: PluginSpec = {
         },
       },
       {
+        id: "database:freeze-columns",
+        title: "Database: freeze columns…",
+        run: () => {
+          // The table view in the active tab: a .base file, or a base block in the note.
+          const btn = document.querySelector<HTMLButtonElement>(".pane.active .db-view .db-freeze-btn");
+          if (!btn) return notify("Open a database's table view first (a .base file, or a note with a base block)", "warn");
+          if (btn.getAttribute("aria-expanded") === "true") btn.parentElement?.querySelector<HTMLInputElement>(".db-freeze-menu input")?.focus();
+          else btn.click();
+        },
+      },
+      {
         id: "database:insert-block",
         title: "Insert database block",
         run: async () => {

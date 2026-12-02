@@ -1,17 +1,18 @@
 // A database view: one view (table or cards) of an Obsidian base, from a `.base` file, a `base`
 // block or an embed. The core picks the files, sorts and groups them and works out the columns
 // (crates/ox-core/src/bases.rs). Here they are drawn and filtered by text; a click on a column
-// sorts by it and the Group menu groups rows, both saved into the base; and note properties are
-// edited in their cells, saved into each note's frontmatter.
+// sorts by it, the Group menu groups rows and the Freeze menu keeps columns in view as the table
+// scrolls sideways, all saved into the base; and note properties are edited in their cells, saved
+// into each note's frontmatter.
 
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { api, RpcError } from "../../api";
 import { onIndexChange } from "../../bus";
 import { acquireDoc, releaseDoc } from "../../docs";
 import { host } from "../../render/host";
 import { notify } from "../../state";
 import type { BaseResult } from "../../types";
-import { cellText, editText, nextSort, parseEdit, sameProp, type SortKey } from "./cells";
+import { cellText, editText, frozenColumns, frozenLayout, nextSort, parseEdit, sameProp, withFrozen, type SortKey } from "./cells";
 
 type Row = BaseResult["groups"][number]["rows"][number];
 
@@ -157,6 +158,51 @@ function Cell(props: { v: unknown; col: string; row: string }): JSX.Element {
   return <>{cellText(v)}</>;
 }
 
+/** The Freeze menu: a checkbox per column. Escape or a click elsewhere closes it. */
+function FreezeMenu(props: { columns: BaseResult["columns"]; frozen: Set<number>; onToggle: (i: number, on: boolean) => void; onClose: () => void }) {
+  let el!: HTMLDivElement;
+  const away = (e: MouseEvent) => {
+    if (!el.parentElement?.contains(e.target as Node)) props.onClose();
+  };
+  // Escape closes it wherever the focus is (a toggle reloads the view).
+  const escape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    props.onClose();
+    (el.parentElement?.querySelector(".db-freeze-btn") as HTMLElement | null)?.focus();
+  };
+  onMount(() => {
+    el.querySelector("input")?.focus();
+    document.addEventListener("mousedown", away, true);
+    document.addEventListener("keydown", escape, true);
+  });
+  onCleanup(() => {
+    document.removeEventListener("mousedown", away, true);
+    document.removeEventListener("keydown", escape, true);
+  });
+  return (
+    <div
+      ref={el}
+      class="db-freeze-menu"
+      role="group"
+      aria-label="Frozen columns"
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <div class="db-freeze-note">Stay in view as the table scrolls sideways, first in the table:</div>
+      {/* By place, so the checkboxes (and the focus) stay when a toggle reloads the columns. */}
+      <Index each={props.columns}>
+        {(c, i) => (
+          <label class="db-freeze-row">
+            <input type="checkbox" checked={props.frozen.has(i)} onChange={(e) => props.onToggle(i, e.currentTarget.checked)} />
+            {c().name}
+          </label>
+        )}
+      </Index>
+    </div>
+  );
+}
+
 export interface BaseViewProps {
   /** The `.base` file, when the view shows one. */
   path?: string;
@@ -238,6 +284,10 @@ export function BaseView(props: BaseViewProps) {
     void save({ sort: next.length ? next : null });
   };
   const groupBy = (key: string | null, direction = "ASC") => void save({ groupBy: key ? { property: key, direction } : null });
+  /** Columns that stay in view as the table scrolls sideways (`frozenColumns` in the base). */
+  const frozen = createMemo(() => (data() ? frozenColumns(data()!.options?.frozenColumns, data()!.columns) : new Set<number>()));
+  const freeze = (i: number, on: boolean) => void save({ frozenColumns: withFrozen(data()!.columns, frozen(), i, on) });
+  const [freezeOpen, setFreezeOpen] = createSignal(false);
 
   /** Write a cell's new value into the note's frontmatter. */
   const saveCell = async (path: string, col: number, raw: string | boolean) => {
@@ -256,22 +306,31 @@ export function BaseView(props: BaseViewProps) {
     const d = data()!;
     // The base's column widths, or room for a name and a few words.
     const widths = () => d.columns.map((c) => c.width ?? (c.id === "file.name" || c.id === "file.basename" ? 220 : 150));
+    // Frozen columns first, each sticking where the ones before it end.
+    const layout = createMemo(() => frozenLayout(widths(), frozen()));
+    const stick = (i: number) => {
+      const left = layout().left.get(i);
+      return left == null ? undefined : { left: `${left}px` };
+    };
+    const frozenClass = (i: number) => ({ frozen: layout().left.has(i), "frozen-edge": layout().edge === i });
     return (
       <div class="db-table-wrap">
         <table class="db-table" style={{ width: `${widths().reduce((a, b) => a + b, 0)}px` }}>
           <colgroup>
-            <For each={widths()}>{(w) => <col style={{ width: `${w}px` }} />}</For>
+            <For each={layout().order}>{(i) => <col style={{ width: `${widths()[i]}px` }} />}</For>
           </colgroup>
           <thead>
             <tr>
-              <For each={d.columns}>
-                {(c) => {
+              <For each={layout().order}>
+                {(ci) => {
+                  const c = d.columns[ci];
                   const at = () => sortOf(c.key);
                   const dir = () => (at() >= 0 ? String(sorts()[at()].direction).toUpperCase() : "");
                   return (
                     <th
-                      classList={{ sorted: at() >= 0 }}
-                      title={`${c.key} · click to sort (saved in the base), Shift+click to sort by it too`}
+                      classList={{ sorted: at() >= 0, ...frozenClass(ci) }}
+                      style={stick(ci)}
+                      title={`${c.key} · click to sort (saved in the base), Shift+click to sort by it too${layout().left.has(ci) ? " · frozen" : ""}`}
                       onClick={(e) => sortBy(c.key, e.shiftKey)}
                       aria-sort={at() >= 0 ? (dir() === "DESC" ? "descending" : "ascending") : undefined}
                     >
@@ -294,21 +353,26 @@ export function BaseView(props: BaseViewProps) {
                 <Show when={grouped()}>
                   <tr class="db-group">
                     <td colSpan={d.columns.length}>
-                      <Cell v={g.key} col="" row="" /> <span class="db-count">{g.rows.length}</span>
+                      <span class="db-group-label">
+                        <Cell v={g.key} col="" row="" /> <span class="db-count">{g.rows.length}</span>
+                      </span>
                     </td>
                   </tr>
                 </Show>
                 <For each={g.rows}>
                   {(r: Row) => (
                     <tr data-path={r.path}>
-                      <For each={r.cells}>
-                        {(c, i) => {
+                      <For each={layout().order}>
+                        {(ci) => {
+                          const i = () => ci;
+                          const c = r.cells[ci];
                           const col = () => d.columns[i()];
                           const isEditing = () => editing()?.path === r.path && editing()?.col === i();
                           const edit = () => col()?.edit;
                           return (
                             <td
-                              classList={{ num: typeof c === "number", editable: !!edit() }}
+                              classList={{ num: typeof c === "number", editable: !!edit(), ...frozenClass(ci) }}
+                              style={stick(ci)}
                               onDblClick={(e) => {
                                 if (!edit() || edit() === "checkbox" || (e.target as HTMLElement).closest("a")) return;
                                 setEditing({ path: r.path, col: i() });
@@ -448,6 +512,23 @@ export function BaseView(props: BaseViewProps) {
               </button>
             </Show>
           </label>
+        </Show>
+        <Show when={data() && data()!.type !== "cards"}>
+          <span class="db-freeze">
+            <button
+              type="button"
+              class="btn small db-freeze-btn"
+              aria-haspopup="true"
+              aria-expanded={freezeOpen()}
+              title="Columns that stay in view as the table scrolls sideways (saved in the base)"
+              onClick={() => setFreezeOpen(!freezeOpen())}
+            >
+              Freeze{frozen().size ? ` (${frozen().size})` : ""}
+            </button>
+            <Show when={freezeOpen()}>
+              <FreezeMenu columns={data()!.columns} frozen={frozen()} onToggle={freeze} onClose={() => setFreezeOpen(false)} />
+            </Show>
+          </span>
         </Show>
         <Show when={!props.embedded}>
           <input class="db-filter" type="search" placeholder="Filter" value={filter()} onInput={(e) => setFilter(e.currentTarget.value)} aria-label="Filter rows" spellcheck={false} />

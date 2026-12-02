@@ -111,3 +111,32 @@ export function parseEdit(text: string, kind: string): unknown {
       return t;
   }
 }
+
+/** The view's frozen columns, by index: `frozenColumns` lists them by property name, as `order`
+ * does (Ox's own key; Obsidian's Bases have none). */
+export function frozenColumns(option: unknown, columns: { key: string }[]): Set<number> {
+  const names = Array.isArray(option) ? option.filter((k): k is string => typeof k === "string") : [];
+  return new Set(columns.map((c, i) => (names.some((n) => sameProp(n, c.key)) ? i : -1)).filter((i) => i >= 0));
+}
+
+/** `frozenColumns` with column `i` frozen or not: the names of the frozen columns, in the view's
+ * order (null when none is left, to take the key out). */
+export function withFrozen(columns: { key: string }[], frozen: ReadonlySet<number>, i: number, on: boolean): string[] | null {
+  const names = columns.filter((_, j) => (j === i ? on : frozen.has(j))).map((c) => c.key);
+  return names.length ? names : null;
+}
+
+/** How a table with frozen columns is drawn: the frozen ones first, in the view's order, then the
+ * rest; where each frozen column sticks as the table scrolls sideways (its left edge: the widths
+ * of the frozen columns before it); and the last frozen one, which draws the edge. */
+export function frozenLayout(widths: number[], frozen: ReadonlySet<number>): { order: number[]; left: Map<number, number>; edge: number | null } {
+  const all = widths.map((_, i) => i);
+  const first = all.filter((i) => frozen.has(i));
+  const left = new Map<number, number>();
+  let x = 0;
+  for (const i of first) {
+    left.set(i, x);
+    x += widths[i];
+  }
+  return { order: [...first, ...all.filter((i) => !frozen.has(i))], left, edge: first.length ? first[first.length - 1] : null };
+}

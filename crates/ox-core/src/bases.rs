@@ -2235,6 +2235,21 @@ mod tests {
     }
 
     #[test]
+    fn frozen_columns_are_written_into_the_view_and_taken_out() {
+        let src = "views:\n  - type: table\n    name: Table\n    order:\n      - file.name\n      - year\n    columnSize:\n      note.year: 90\n  - type: cards\n    name: Cards\n";
+        let mut set = Map::new();
+        set.insert("frozenColumns".into(), json!(["file.name", "year"]));
+        let out = update_view(src, Some("Table"), &set).unwrap();
+        assert_eq!(
+            out,
+            "views:\n  - type: table\n    name: Table\n    order:\n      - file.name\n      - year\n    columnSize:\n      note.year: 90\n    frozenColumns:\n      - file.name\n      - year\n  - type: cards\n    name: Cards\n"
+        );
+        let mut clear = Map::new();
+        clear.insert("frozenColumns".into(), Json::Null);
+        assert_eq!(update_view(&out, Some("Table"), &clear).unwrap(), src);
+    }
+
+    #[test]
     fn views_change_and_keep_their_layout() {
         let src = "filters:\n  and:\n    - file.inFolder(\"Books\")\nviews:\n  - type: table\n    name: Table\n    order:\n      - file.name\n      - year\n  - type: cards\n    name: Cards\n";
         let mut set = Map::new();
