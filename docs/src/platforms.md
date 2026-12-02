@@ -1,0 +1,48 @@
+# Where Ox runs
+
+Ox runs the same editor and the same core in three ways:
+
+- **App window or browser:** `ox VAULT` opens Ox in a Chrome or Chromium app window, and `ox serve` serves it to any browser on the same computer. See [Install and run](install.md).
+- **Desktop app:** `ox-desktop`, a native window (Tauri, WebKitGTK on Linux) with the core inside it. See [The desktop app](install.md#the-desktop-app).
+- **Android:** an app for phones and tablets, installed by hand. See [Ox on Android](android.md).
+
+Most of Ox is plain code over files and works the same everywhere. What differs is what needs programs beside Ox (Chrome, Zotero, Jupyter, a shell) or a large screen and a keyboard.
+
+## Feature parity
+
+**Yes**: works. **No**: not on this platform (the reason follows). **Planned**: agreed, being built. **Proposed**: written up, not agreed yet.
+
+On Android, *Yes* means the same core and the same editor as on the desktop. Checked on an Android 16 emulator: choosing the vault, reading and editing notes with the on-screen keyboard, saving into the vault's folder, and changes made by another app showing when Ox comes back.
+
+| Feature | App window, browser | Desktop app | Android |
+| --- | --- | --- | --- |
+| Editing, live preview, maths, Mermaid, callouts | Yes | Yes | Yes |
+| Vim mode and the vimrc | Yes | Yes | Yes: off by default (on-screen keyboard), can be switched on |
+| HTML blocks and `.html` notes, sandboxed | Yes | Yes | Yes |
+| Links, embeds, renames | Yes | Yes | Yes |
+| Panes, tabs and sidebars | Yes | Yes | One pane with its tabs, and the sidebars as drawers |
+| Hotkeys and the command palette | Yes; the browser keeps Ctrl+W, Ctrl+T and Ctrl+N | Yes | The palette and a bar along the bottom; hotkeys with a keyboard attached |
+| Workspaces (saved layouts) | Yes | Yes | Yes; the phone keeps a layout of its own |
+| Settings | Yes, in the vault (`.ox/config.toml`) | Yes, in the vault | The vault's, with the editor's and appearance settings kept per device |
+| Backlinks, graph, tags, outline | Yes | Yes | Yes, in the drawers |
+| Search and replace | Yes | Yes | Yes |
+| Daily notes and templates (with Jinja) | Yes | Yes | Yes |
+| Tasks, queries, deadline timeline | Yes | Yes | Yes |
+| Kanban boards, databases (Bases) | Yes | Yes | Yes |
+| Depth (3DMD) | Yes | Yes | Yes |
+| Citations from a `.bib` or CSL JSON file | Yes | Yes | Yes |
+| Citations from Zotero's database | Yes | Yes | No: Zotero does not run on the phone; export a `.bib` file with Better BibTeX instead |
+| Notebooks: open, edit, saved outputs, widgets from their saved state | Yes | Yes | Yes |
+| Notebooks: running cells, live widgets | Yes, with Jupyter kernels installed | Yes, with Jupyter kernels installed | No: no Jupyter kernels on the phone |
+| Export to Markdown and HTML | Yes | Yes | Yes |
+| Export to PDF | Yes, with Chrome or Chromium installed | Yes, with Chrome or Chromium installed | No: it prints with Chrome |
+| Tags registry and frontmatter schemas | Yes | Yes | Yes |
+| Agent chat (Ollama) | Yes | Yes | Not checked yet: with Ollama on another computer, its address in the plugin's settings |
+| MCP server for Claude Code | Yes | Yes | No: Claude Code does not run on the phone |
+| Terminal | Yes | Yes | No |
+| Changes from other apps | Yes, as they happen | Yes, as they happen | Yes: read again when the app comes back to the front, and every minute |
+| Opening files and links in other apps | Yes | Yes | Not yet |
+| Syncthing plugin: sync status, scans after saves, conflict copies | Proposed ([proposal 6](https://github.com/kjczarne/ox/blob/main/memory/PROPOSALS.md)) | Proposed | Proposed |
+| Git plugin: status, commit, pull and push, changed files | Proposed ([proposal 7](https://github.com/kjczarne/ox/blob/main/memory/PROPOSALS.md)), with `git` installed | Proposed, with `git` installed | Proposed, through a Git library in Ox |
+
+The vault itself is the same folder everywhere; Ox keeps nothing about your notes outside it except, on Android, the settings for that device.

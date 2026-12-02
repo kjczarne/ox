@@ -5,6 +5,8 @@
 # Getting started
 
 - [Install and run](install.md)
+- [Where Ox runs](platforms.md)
+- [Ox on Android](android.md)
 - [Open your vault](vault.md)
 - [The window](window.md)
 

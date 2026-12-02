@@ -5,6 +5,7 @@
 import { foldAll, toggleFold, unfoldAll } from "@codemirror/language";
 import { startCompletion } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
+import { narrow, touchScreen } from "./screen";
 import { api, RpcError } from "./api";
 import { register, runCommand } from "./commands";
 import { flushAll, getDoc, handleFileEvent, handleKernelEvent, moveDocs, openDocs } from "./docs";
@@ -151,6 +152,8 @@ export function currentPath(): string | null {
 }
 
 export function focusActive() {
+  // On a phone, the keyboard comes up when the user taps into a note, not on its own.
+  if (touchScreen()) return;
   const before = document.activeElement;
   requestAnimationFrame(() => {
     // Never pull focus out of a picker or prompt that opened in the meantime, nor out of an
@@ -190,6 +193,11 @@ export interface OpenOpts {
 }
 
 export async function openPath(path: string, opts: OpenOpts = {}) {
+  // On a phone the drawers close to show the note.
+  if (narrow()) {
+    setLeftOpen(false);
+    setRightOpen(false);
+  }
   const mode = opts.mode ?? "current";
   let leafId: string;
   let tabId: string;
@@ -615,6 +623,12 @@ export async function defaultLayout() {
   if (!dailyConfigured() || !config()!.daily.open_on_startup) return;
   const r = await api.dailyOpen();
   if (r.created) await refreshFiles();
+  if (narrow()) {
+    // A phone: today's note in the one pane.
+    replaceLayout(newLeaf([newTab(r.path)]));
+    pushRecent(r.path);
+    return;
+  }
   const left = newLeaf([newTab(r.path)], true);
   const right = newLeaf();
   replaceLayout({ type: "split", id: "s-root", dir: "row", children: [left, right], sizes: [1, 1.4] });

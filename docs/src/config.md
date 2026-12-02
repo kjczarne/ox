@@ -2,6 +2,8 @@
 
 Ox's settings live in `.ox/config.toml` in the vault. Every key is optional: a key you leave out takes the value from your Obsidian settings if there is one, else the default below. [Settings](settings.md) edits this file for you; `ox init` or `config:open-config` writes one with your current values to start from.
 
+On Android, the `[editor]` and `[appearance]` settings are the phone's own: Settings writes them in the app, over the vault's, so the phone and your computer can differ ([Ox on Android](android.md)). `vim` starts off there.
+
 ## daily
 
 | Key | Default | Meaning |

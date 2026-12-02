@@ -6,7 +6,7 @@ import { EditorState, Prec, RangeSetBuilder, StateField, type Extension } from "
 import { Decoration, EditorView, keymap, showPanel, WidgetType, type DecorationSet, type Panel } from "@codemirror/view";
 import { renderOutputs } from "../render/outputs";
 import type { WidgetSource } from "../render/widgethost";
-import { config } from "../state";
+import { config, features } from "../state";
 import type { CellKind, CellSpan } from "../types";
 import { Facet } from "@codemirror/state";
 import { cellEnd, cellHistory, cellsField, codeChanged, currentCell, insertCell, KIND_NAMES, mergeUp, refreshOutputs, setCells, setKind, setupFacet, type CellOutputs, type CellRun, type NotebookModel } from "./cells";
@@ -131,7 +131,7 @@ class DividerWidget extends WidgetType {
     const el = document.createElement("div");
     el.className = `nb-divider nb-divider-${this.kind}${this.paired ? " nb-divider-paired" : ""}`;
     el.dataset.cell = String(this.index);
-    if (this.kind === "code" && !this.readOnly) {
+    if (this.kind === "code" && !this.readOnly && features().kernels) {
       const run = document.createElement("button");
       run.type = "button";
       run.className = "nb-run-btn";
@@ -269,6 +269,14 @@ function toolbar(view: EditorView): Panel {
     dom.append(text, spacer, open, own);
     return { dom, top: true };
   }
+  if (!features().kernels) {
+    // No Jupyter kernels here (Android): the saved outputs only.
+    dom.classList.add("nb-no-kernels");
+    const text = document.createElement("span");
+    text.textContent = "Cells run on a computer with Jupyter. Here they show their saved outputs.";
+    dom.append(text);
+    return { dom, top: true };
+  }
   const kernel = document.createElement("button");
   kernel.type = "button";
   kernel.className = "nb-kernel";
@@ -326,7 +334,7 @@ const runKeys = Prec.highest(
     {
       key: "Mod-Enter",
       run: (v) => {
-        if (!actions || currentCell(v) < 0) return false;
+        if (!actions || !features().kernels || currentCell(v) < 0) return false;
         actions.run(v, "cell");
         return true;
       },
@@ -335,7 +343,7 @@ const runKeys = Prec.highest(
       key: "Shift-Enter",
       run: (v) => {
         const i = currentCell(v);
-        if (!actions || i < 0 || v.state.field(cellsField)[i].kind !== "code") return false;
+        if (!actions || !features().kernels || i < 0 || v.state.field(cellsField)[i].kind !== "code") return false;
         actions.run(v, "cell-next");
         return true;
       },

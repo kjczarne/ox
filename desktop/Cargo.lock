@@ -3220,6 +3220,7 @@ name = "ox-desktop"
 version = "0.1.0"
 dependencies = [
  "ox-core",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

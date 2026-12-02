@@ -1,5 +1,5 @@
 import { render } from "solid-js/web";
-import { api, onEvent } from "./api";
+import { api, inApp, onEvent } from "./api";
 import { advancePinnedDaily, applyConfigPayload, defaultLayout, focusActive, handleEvent, registerCommands, restoreWorkspace } from "./actions";
 import { flushAll } from "./docs";
 import { installKeymap } from "./keymap";
@@ -16,8 +16,9 @@ import { exportPlugin } from "./plugins/export";
 import { templatesPlugin } from "./plugins/templates";
 import { terminalPlugin } from "./plugins/terminal";
 import { timelinePlugin } from "./plugins/timeline";
-import { setFiles, setFolders, setTheme, setVault, theme } from "./state";
+import { features, setFiles, setFolders, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
+import { VaultChooser } from "./components/VaultChooser";
 import { registerBuiltinPanels } from "./components/Sidebar";
 import "katex/dist/katex.min.css";
 import "./styles.css";
@@ -27,7 +28,6 @@ async function boot() {
   registerCommands();
   registerBuiltinPanels();
   registerPlugin(timelinePlugin);
-  registerPlugin(terminalPlugin);
   registerPlugin(calendarPlugin);
   registerPlugin(templatesPlugin);
   registerPlugin(exportPlugin);
@@ -41,8 +41,13 @@ async function boot() {
   installDragCleanup();
   onEvent((e) => void handleEvent(e));
 
+  // The app with no vault open yet (Android's first run, say): choose one first.
+  if (inApp()) await chooseVault();
+
   const info = await api.info();
   setVault(info);
+  // Plugins for what this platform has (no terminal on Android).
+  if (features().terminal) registerPlugin(terminalPlugin);
   document.title = `${info.name} · Ox`;
   const f = await api.files();
   setFiles(f.files);
@@ -62,6 +67,24 @@ async function boot() {
     if (document.visibilityState === "hidden") void flushAll();
   });
   window.addEventListener("beforeunload", () => void flushAll());
+  // Where other apps' changes may not reach the watcher (Android's shared storage), look again
+  // when Ox comes back to the front, and every minute while it is there.
+  if (features().rescan) {
+    const rescan = () => void api.rescan().catch(() => {});
+    document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && rescan());
+    setInterval(() => document.visibilityState === "visible" && rescan(), 60_000);
+  }
+}
+
+/** In the app, until a vault is open: the chooser. */
+async function chooseVault() {
+  const status = await api.appStatus();
+  if (status.vault) return;
+  const root = document.getElementById("root")!;
+  root.textContent = "";
+  await new Promise<void>((resolve) => {
+    const dispose = render(() => <VaultChooser status={status} onOpen={() => (dispose(), resolve())} />, root);
+  });
 }
 
 boot().catch((e) => {

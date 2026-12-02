@@ -39,7 +39,13 @@ make desktop
 desktop/target/release/ox-desktop ~/notes
 ```
 
+Without a vault on its command line, the desktop app opens the vault it opened last, or asks you to choose a folder.
+
 The app window and the desktop app behave the same, with one difference: in a browser app window the browser keeps Ctrl+W, Ctrl+T and Ctrl+N for itself, so close tabs with `:q` or the palette there.
+
+## On Android
+
+See [Ox on Android](android.md), and [Where Ox runs](platforms.md) for what works on each.
 
 ## Build this guide
 

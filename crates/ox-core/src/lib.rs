@@ -30,7 +30,12 @@ pub mod tagreg;
 pub mod taskquery;
 pub mod tasks;
 pub mod template;
+#[cfg(feature = "desktop")]
 pub mod term;
+#[cfg(not(feature = "desktop"))]
+#[path = "term_none.rs"]
+pub mod term;
+#[cfg(feature = "desktop")]
 #[doc(hidden)]
 pub mod testkernel;
 pub mod timeline;

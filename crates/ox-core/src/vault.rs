@@ -182,6 +182,11 @@ pub struct Vault {
     /// Serialises writes, renames and watcher updates.
     op_lock: Mutex<()>,
     pub scan_ms: u64,
+    /// A folder of this device's own (the Android app's private storage): its `[editor]` and
+    /// `[appearance]` settings and its window layout, kept out of the vault.
+    device_dir: RwLock<Option<PathBuf>>,
+    /// When `rescan` last saw each of Ox's settings files (None: not there).
+    settings_mtimes: Mutex<HashMap<String, Option<i64>>>,
     search: Mutex<SearchState>,
     /// Notes changed since the full-text index last saw them.
     search_dirty: Mutex<HashSet<String>>,
@@ -240,6 +245,18 @@ fn config_note_path(s: &str) -> String {
 fn link_name_md(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
+
+/// Settings files a rescan looks at (they are hidden from the index).
+const RESCANNED_SETTINGS: &[&str] = &[
+    ".ox/config.toml",
+    ".ox/keymap.toml",
+    ".ox/vimrc",
+    ".ox/tags.yaml",
+    ".obsidian/daily-notes.json",
+    ".obsidian/templates.json",
+    ".obsidian/hotkeys.json",
+    ".obsidian.vimrc",
+];
 
 fn mtime_ms(meta: &fs::Metadata) -> i64 {
     meta.modified()
@@ -343,7 +360,7 @@ impl Vault {
             )));
         }
         let started = Instant::now();
-        let (config, warnings) = config::load(&root);
+        let (config, warnings) = config::load(&root, None);
         let (folders, files) = walk(&root, &root);
         let entries: Vec<FileEntry> = files
             .par_iter()
@@ -365,6 +382,16 @@ impl Vault {
             listeners: RwLock::new(Vec::new()),
             op_lock: Mutex::new(()),
             scan_ms: started.elapsed().as_millis() as u64,
+            device_dir: RwLock::new(None),
+            settings_mtimes: Mutex::new(
+                RESCANNED_SETTINGS
+                    .iter()
+                    .map(|rel| {
+                        let m = fs::metadata(root.join(rel)).ok().map(|m| mtime_ms(&m));
+                        (rel.to_string(), m)
+                    })
+                    .collect(),
+            ),
             search: Mutex::new(SearchState::default()),
             search_dirty: Mutex::new(HashSet::new()),
             search_started: std::sync::atomic::AtomicBool::new(false),
@@ -426,8 +453,20 @@ impl Vault {
         self.config_warnings.read().clone()
     }
 
+    /// Keep this device's own settings and layout in `dir` (see `config::DEVICE_SECTIONS`),
+    /// and read the settings again with them.
+    pub fn set_device_dir(&self, dir: Option<PathBuf>) {
+        *self.device_dir.write() = dir;
+        self.reload_config();
+    }
+
+    pub fn device_dir(&self) -> Option<PathBuf> {
+        self.device_dir.read().clone()
+    }
+
     pub fn reload_config(&self) {
-        let (c, w) = config::load(&self.root);
+        let device = self.device_dir();
+        let (c, w) = config::load(&self.root, device.as_deref());
         let schemas_changed = c.schemas != self.config.read().schemas;
         let citations_changed = c.citations != self.config.read().citations;
         if c.citations.note_name != self.index.read().cite_name {
@@ -1478,6 +1517,62 @@ impl Vault {
         Ok(dest)
     }
 
+    /// Look over the whole vault for changes the watcher did not report (on Android, where
+    /// other apps' changes in shared storage may not reach it, or after the app slept): files
+    /// whose size or modification time differ from the index, new files and folders, ones that
+    /// are gone, and Ox's own settings files. Applies them as the watcher's events would be, and
+    /// returns how many paths changed.
+    pub fn rescan(&self) -> usize {
+        let (folders, files) = walk(&self.root, &self.root);
+        let mut changed: Vec<PathBuf> = Vec::new();
+        {
+            let idx = self.index.read();
+            let on_disk: HashSet<&str> = files.iter().map(|(r, _)| r.as_str()).collect();
+            for (rel, abs) in &files {
+                let same = idx.get(rel).is_some_and(|e| {
+                    fs::metadata(abs).is_ok_and(|m| m.len() == e.size && mtime_ms(&m) == e.mtime_ms)
+                });
+                if !same {
+                    changed.push(abs.clone());
+                }
+            }
+            for rel in idx.files.keys() {
+                if !on_disk.contains(rel.as_str()) {
+                    changed.push(self.root.join(rel));
+                }
+            }
+            let dirs: HashSet<&str> = folders.iter().map(String::as_str).collect();
+            for f in &folders {
+                if !idx.folders.contains(f) {
+                    changed.push(self.root.join(f));
+                }
+            }
+            for f in &idx.folders {
+                if !f.is_empty() && !dirs.contains(f.as_str()) {
+                    changed.push(self.root.join(f));
+                }
+            }
+        }
+        // Settings files are hidden from the index: compare them with when they were last seen.
+        {
+            let mut seen = self.settings_mtimes.lock();
+            for rel in RESCANNED_SETTINGS {
+                let m = fs::metadata(self.root.join(rel)).ok().map(|m| mtime_ms(&m));
+                if seen.get(*rel) != Some(&m) {
+                    if seen.contains_key(*rel) {
+                        changed.push(self.root.join(rel));
+                    }
+                    seen.insert(rel.to_string(), m);
+                }
+            }
+        }
+        let n = changed.len();
+        if n > 0 {
+            self.handle_fs_events(changed);
+        }
+        n
+    }
+
     /// Update the index from file-system events (absolute paths) and notify listeners.
     pub fn handle_fs_events(&self, paths: impl IntoIterator<Item = PathBuf>) {
         let _g = self.op_lock.lock();
@@ -2097,6 +2192,108 @@ mod tests {
         let paths: Vec<_> = idx.files.keys().cloned().collect();
         assert_eq!(paths, vec!["a.md", "img.png", "sub/b.html"]);
         assert_eq!(idx.note_count(), 2);
+    }
+
+    #[test]
+    fn rescan_finds_what_the_watcher_missed() {
+        let (d, v) = vault(&[("a.md", "# A\n"), ("gone.md", "x"), ("sub/b.md", "# B\n")]);
+        let events = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let ev = events.clone();
+        v.subscribe(move |e| {
+            let s = match e {
+                Event::File { path, change, .. } => format!("{path} {change:?}"),
+                Event::Config { .. } => "config".into(),
+                Event::Tree => "tree".into(),
+                _ => return,
+            };
+            ev.lock().unwrap().push(s);
+        });
+        assert_eq!(v.rescan(), 0, "nothing changed");
+        // Another app changes the folder while Ox is not watching.
+        fs::write(
+            d.path().join("a.md"),
+            "# A\n\nMore, from the phone's sync.\n",
+        )
+        .unwrap();
+        fs::remove_file(d.path().join("gone.md")).unwrap();
+        fs::create_dir_all(d.path().join("new")).unwrap();
+        fs::write(d.path().join("new/c.md"), "# C [[a]]\n").unwrap();
+        fs::create_dir_all(d.path().join(".ox")).unwrap();
+        fs::write(d.path().join(".ox/config.toml"), "[editor]\nvim = false\n").unwrap();
+        assert!(v.rescan() >= 4);
+        let evs = events.lock().unwrap().clone();
+        assert!(evs.contains(&"a.md Modified".to_string()), "{evs:?}");
+        assert!(evs.contains(&"gone.md Removed".to_string()), "{evs:?}");
+        assert!(evs.contains(&"new/c.md Created".to_string()), "{evs:?}");
+        assert!(evs.contains(&"config".to_string()), "{evs:?}");
+        let idx = v.index();
+        assert!(idx.get("gone.md").is_none() && idx.get("new/c.md").is_some());
+        assert!(idx.folders.contains("new"));
+        drop(idx);
+        assert!(!v.config().editor.vim, "the settings were read again");
+        assert_eq!(v.rescan(), 0, "and then nothing more");
+    }
+
+    #[test]
+    fn a_device_keeps_its_own_editor_settings_and_layout() {
+        let (d, v) = vault(&[
+            ("a.md", "# A"),
+            (
+                ".ox/config.toml",
+                "[editor]\nvim = true\nline_numbers = true\n\n[daily]\nfolder = \"Daily\"\n",
+            ),
+            (".ox/workspace.json", "{\"panes\": \"the desktop's\"}\n"),
+        ]);
+        let device = tempfile::tempdir().unwrap();
+        std::fs::write(
+            device.path().join("config.toml"),
+            "[editor]\nvim = false\n\n[daily]\nfolder = \"Ignored\"\n",
+        )
+        .unwrap();
+        v.set_device_dir(Some(device.path().to_path_buf()));
+        let c = v.config();
+        assert!(!c.editor.vim, "the device's own editor settings");
+        assert!(
+            c.editor.line_numbers,
+            "the vault's where the device has none"
+        );
+        assert_eq!(
+            c.daily.folder, "Daily",
+            "only editor and appearance are per device"
+        );
+        let call = |m: &str, p: serde_json::Value| crate::rpc::dispatch(&v, m, p).unwrap();
+        // The device starts with a layout of its own, not the desktop's.
+        assert_eq!(
+            call("vault.info", serde_json::json!({}))["workspace"],
+            serde_json::Value::Null
+        );
+        call(
+            "workspace.save",
+            serde_json::json!({ "workspace": { "panes": "the phone's" } }),
+        );
+        assert_eq!(
+            call("vault.info", serde_json::json!({}))["workspace"]["panes"],
+            "the phone's"
+        );
+        assert!(
+            fs::read_to_string(d.path().join(".ox/workspace.json"))
+                .unwrap()
+                .contains("desktop")
+        );
+        // Settings: the editor's go to the device, the rest to the vault.
+        call(
+            "config.set",
+            serde_json::json!({ "values": { "editor.tab_size": 2, "daily.folder": "Journal" } }),
+        );
+        let dev = fs::read_to_string(device.path().join("config.toml")).unwrap();
+        let shared = fs::read_to_string(d.path().join(".ox/config.toml")).unwrap();
+        assert!(
+            dev.contains("tab_size = 2") && !shared.contains("tab_size"),
+            "{dev}\n---\n{shared}"
+        );
+        assert!(shared.contains("folder = \"Journal\""));
+        assert_eq!(v.config().editor.tab_size, 2);
+        assert_eq!(v.config().daily.folder, "Journal");
     }
 
     #[test]

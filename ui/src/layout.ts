@@ -3,6 +3,7 @@
 
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
+import { narrow } from "./screen";
 
 export interface Tab {
   id: string;
@@ -100,6 +101,8 @@ export function markActive(leafId: string) {
  * tab in it (a new tab) takes the next note. */
 export function navTarget(): { leafId: string; created: boolean } {
   const act = activeLeaf();
+  // A phone has one pane: notes open in it, pinned or not, and never in a new split.
+  if (narrow() && act) return { leafId: act.id, created: false };
   if (act && (!act.pinned || !activeTab(act)?.path)) return { leafId: act.id, created: false };
   const last = findLeaf(lastUnpinned);
   if (last && !last.pinned) return { leafId: last.id, created: false };

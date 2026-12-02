@@ -115,6 +115,25 @@ function tokenFromLocation(): string {
   }
 }
 
+/** Running in the app (Tauri: the desktop app or Android), not in a browser. */
+export const inApp = () => !!(window as any).__TAURI_INTERNALS__;
+
+/** The app's state before and around a vault (desktop/src/lib.rs). */
+export interface AppStatus {
+  platform: string;
+  mobile: boolean;
+  /** The open vault's folder. */
+  vault: string | null;
+  /** The vault opened last. */
+  remembered: string | null;
+  /** Where choosing a vault starts. */
+  start: string;
+  /** Whether Ox may read shared storage (Android's All files access). */
+  storage: boolean;
+  /** Why the remembered vault did not open. */
+  error: string | null;
+}
+
 function createTransport(): Transport {
   if ((window as any).__TAURI_INTERNALS__) return new TauriTransport();
   const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -242,6 +261,16 @@ export const api = {
   kernelClear: (path: string, keys?: string[]): Promise<WriteResult> => call("kernel.clear", { path, keys }),
   /** A comm message (widgets) to the notebook's kernel; `ok` is false when none runs. */
   kernelComm: (m: { path: string; msg_id: string; msg_type: string; comm_id: string; target_name?: string; data: Record<string, unknown>; metadata?: Record<string, unknown>; buffers?: string[] }): Promise<{ ok: boolean }> => call("kernel.comm", m),
+  /** The app's own state (only in the app). */
+  /** Look for changes the watcher missed (Android). */
+  rescan: (): Promise<{ changed: number }> => call("vault.rescan"),
+  appStatus: (): Promise<AppStatus> => call("app.status"),
+  /** A folder's subfolders, for choosing a vault. */
+  appDirs: (path?: string): Promise<{ path: string; parent: string | null; dirs: string[]; vault_like: boolean }> => call("app.dirs", { path }),
+  /** Open a folder as the vault, and remember it. */
+  appOpen: (path: string): Promise<AppStatus> => call("app.open", { path }),
+  /** Android: open the settings page that grants All files access. */
+  appRequestStorage: (): Promise<unknown> => call("app.request_storage"),
   meta: (path: string): Promise<NoteMeta> => call("note.meta", { path }),
   createFolder: (path: string): Promise<void> => call("folder.create", { path }),
   rename: (from: string, to: string): Promise<RenameResult> => call("file.rename", { from, to }),

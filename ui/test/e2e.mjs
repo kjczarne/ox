@@ -2014,6 +2014,36 @@ await check("workspace layout survives a reload", async () => {
   assert(right.length === 2 && right[1].includes("Graph"), `sidebar sections restored: ${JSON.stringify(right)}`);
 });
 
+await check("at phone size: one pane, a bottom bar, and the sidebars as drawers", async () => {
+  await page.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: true });
+  await waitFor(() => page.$(".app.phone"), "the phone layout");
+  const visiblePanes = () => page.$$eval(".pane", (ps) => ps.filter((p) => p.offsetParent).length);
+  assert((await visiblePanes()) === 1, "one pane shows");
+  assert(!(await page.$(".statusbar")), "the bottom bar instead of the status bar");
+  const labels = await page.$$eval(".phone-btn .phone-label", (b) => b.map((x) => x.textContent).join());
+  assert(labels === "Files,Open,Today,Search,Commands,Panels", labels);
+  assert(!(await page.$(".sidebar.left")) && !(await page.$(".sidebar.right")), "the drawers start closed");
+  assert((await page.evaluate(() => document.documentElement.scrollWidth)) <= 412, "nothing wider than the screen");
+  await page.tap(".phone-btn[aria-label=Files]");
+  await waitFor(() => page.$(".sidebar.left .tree-row"), "the files drawer");
+  // A note opened from the drawer closes it.
+  let row = null;
+  for (const r of await page.$$(".sidebar.left .tree-row")) if ((await r.evaluate((e) => e.textContent)).includes("Field data")) row = r;
+  assert(row, "Field data in the drawer");
+  await row.tap();
+  await waitFor(async () => !(await page.$(".sidebar.left")) && (await activeTab()) === "Field data", "the note open, the drawer closed");
+  // The switcher opens notes in the one pane, never in a new split.
+  await page.tap(".phone-btn[aria-label=Open]");
+  await page.waitForSelector(".picker-input");
+  await type("growth");
+  await waitFor(async () => (await pickerRows())[0] === "Growth report.ipynb", "the switcher's row");
+  await press("Enter");
+  await waitTab("Growth report.ipynb");
+  assert((await visiblePanes()) === 1, "still one pane");
+  await page.setViewport({ width: 1400, height: 900 });
+  await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));

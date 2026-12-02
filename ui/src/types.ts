@@ -119,6 +119,21 @@ export interface VaultInfo extends ConfigPayload {
   today: string;
   workspace: unknown;
   stats: { files: number; notes: number; folders: number; scan_ms: number };
+  /** What this build of the core can do here (crates/ox-core/src/rpc.rs, `features`). */
+  features?: Features;
+}
+
+export interface Features {
+  platform: string;
+  terminal: boolean;
+  /** Running notebook cells in Jupyter kernels. */
+  kernels: boolean;
+  /** Opening files and links in other apps. */
+  open_external: boolean;
+  pdf: boolean;
+  zotero: boolean;
+  /** Changes by other apps may not reach the watcher: rescan now and then. */
+  rescan: boolean;
 }
 
 export interface Hit {

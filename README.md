@@ -37,6 +37,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Tags and schemas | A tag registry (`.ox/tags.yaml`) for completion and warnings; frontmatter schemas (JSON Schema 2020-12 in YAML) chosen by `kind:` or folder and tag rules; inline diagnostics, key and value completion, hover docs, inserting required keys; a list of every problem in the vault | OX-32 to OX-34, most of OX-35 |
 | Agents | An MCP server with the 12 tools of OX-36 and two for references (OX-60), reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes; an agent chat panel on local models in Ollama, using the same tools and asking before it changes a note | OX-36 to OX-38, part of OX-40 |
 | External edits | Clean notes reload; a change on disk to a note with unsaved edits is merged when it touches other lines, and otherwise opens a side-by-side compare | OX-39 |
+| Android | The same app on a phone ([docs/src/android.md](docs/src/android.md)), built and installed by hand: it reads the vault where Syncthing or Git keeps it (All files access), in one pane with drawers and a bar along the bottom; the editor's settings and the layout are the phone's own; it looks again for other apps' changes when it comes back to the front. No terminal, Jupyter kernels or PDF export there. What runs where: [docs/src/platforms.md](docs/src/platforms.md) | OX-64 to OX-68 |
 | Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); Hydrox (M5) | |
 
 Open decisions from the design doc:
@@ -67,7 +68,17 @@ make desktop
 desktop/target/release/ox-desktop ~/notes
 ```
 
-On Debian or Ubuntu, install `libwebkit2gtk-4.1-dev` instead. In a browser app window, Ctrl+W, Ctrl+T and Ctrl+N are kept by the browser, so use `:q` or the palette there. The desktop app has no such limit.
+On Debian or Ubuntu, install `libwebkit2gtk-4.1-dev` instead. In a browser app window, Ctrl+W, Ctrl+T and Ctrl+N are kept by the browser, so use `:q` or the palette there. The desktop app has no such limit. Without a vault on its command line, the desktop app opens the vault it opened last, or asks for one.
+
+### Android app
+
+The same shell builds an Android app (`desktop/gen/android`), with the Android SDK, NDK and a JDK 21 in your home folder ([docs/src/android.md](docs/src/android.md)):
+
+```sh
+make android-key                                    # once: your signing key, in ~/.config/ox/
+make android                                        # a release APK for a phone (arm64)
+make android ANDROID_TARGET=x86_64 ANDROID_PROFILE=--debug   # a debug APK for the emulator
+```
 
 ## Using an Obsidian vault
 
@@ -391,7 +402,9 @@ crates/ox-core   vault and save path, parsers (Markdown, HTML, YAML, tasks), in-
 crates/ox-cli    the `ox` binary: CLI commands and `ox serve` (WebSocket JSON-RPC + UI)
 ui/              TypeScript + SolidJS + CodeMirror 6 + Vim; live preview, renderers, panes,
                  settings and plugins (ui/src/plugins.ts, ui/src/plugins/)
-desktop/         Tauri 2 shell: the same UI in a native window, ox-core in-process
+desktop/         Tauri 2 shell: the same UI in a native window, ox-core in-process; the desktop
+                 app, and the Android app (desktop/gen/android, with ox-core's `desktop`
+                 feature off: no terminal, Jupyter kernels or opening other apps)
 ```
 
 The UI talks to the core through one method table ([crates/ox-core/src/rpc.rs](crates/ox-core/src/rpc.rs)). In the desktop app the transport is a Tauri command; with `ox serve` it is a WebSocket. Either way the editor, the CLI and (later) the MCP server share one save path and one index. Saves carry the hash of the version they were based on, so a file changed on disk is never silently overwritten; task edits from query results also check that the line still reads what was shown.
@@ -404,7 +417,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (145 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (147 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -418,8 +431,8 @@ cargo test             # core (145 tests, and one with a real kernel: see kernel
                        # citations (Pandoc syntax, a Zotero database, BibLaTeX and CSL JSON, APA and IEEE,
                        # literature notes, backlinks, queries, export, the reference tools),
                        # ipywidgets (state from both sides, Output widgets capturing, saved state;
-                       # relayed through a stand-in widget kernel)
-cd ui && npm test      # UI (60 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # relayed through a stand-in widget kernel), rescans and settings per device
+cd ui && npm test      # UI (61 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
                        # Jinja template's rounds of questions),
@@ -427,8 +440,9 @@ cd ui && npm test      # UI (60 tests): chords, fuzzy matching, links, outline, 
                        # database cells, sorting and cell edits, notebook cells (the cell map
                        # through edits, split, merge, kinds, undo), paired notes' blocks and hashes,
                        # terminal colours, outputs, 3DMD lines and depths, citations in notes,
-                       # widgets (maths in labels, buffers, safe addresses, outputs kept on reload)
-cd ui && npm run e2e   # 93 end-to-end tests in headless Chrome against a throwaway vault
+                       # widgets (maths in labels, buffers, safe addresses, outputs kept on reload),
+                       # one pane on a phone
+cd ui && npm run e2e   # 94 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

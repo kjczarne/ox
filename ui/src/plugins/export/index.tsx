@@ -11,7 +11,7 @@ import { currentPath } from "../../actions";
 import type { PluginContext, PluginSpec } from "../../plugins";
 import { mermaidToSvg } from "../../render/mermaid";
 import { drawBlocks } from "./snapshot";
-import { closeModal, notify, openModal } from "../../state";
+import { closeModal, features, notify, openModal } from "../../state";
 
 export type ExportFormat = "gfm" | "commonmark" | "html" | "pdf";
 
@@ -148,7 +148,7 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
     >
       <h2>Export {props.path.replace(/^.*\//, "").replace(/\.(md|markdown|3dmd)$/i, "")}</h2>
       <div class="export-formats" role="radiogroup" aria-label="Format">
-        <For each={FORMATS}>
+        <For each={FORMATS.filter((f) => f.id !== "pdf" || features().pdf)}>
           {(f, i) => (
             <label class="export-format" classList={{ on: format() === f.id }}>
               <input ref={i() === 0 ? first : undefined} type="radio" name="export-format" value={f.id} checked={format() === f.id} onChange={() => setFormat(f.id)} />

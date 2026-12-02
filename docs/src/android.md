@@ -1,0 +1,61 @@
+# Ox on Android
+
+Ox runs on Android phones and tablets as an app you build and install yourself. It edits the same vault as on your computer: a folder on the phone that a sync app keeps up to date. What differs from the desktop is in [Where Ox runs](platforms.md).
+
+## What you need
+
+- A phone with Android 11 or newer.
+- The vault in the phone's storage, kept in sync with your computer by [Syncthing](#syncthing) or [Git](#git).
+- On the computer that builds the app: the Android SDK and NDK, a JDK 21, Rust's Android targets and the Tauri CLI. They all install into your home folder, without `sudo`:
+
+```sh
+# The SDK's command-line tools, unpacked into ~/.local/share/android-sdk/cmdline-tools/latest,
+# from https://developer.android.com/studio#command-tools; a JDK 21 into ~/.local/share/jdk-21.
+export ANDROID_HOME=~/.local/share/android-sdk JAVA_HOME=~/.local/share/jdk-21
+$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
+$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+rustup target add aarch64-linux-android
+cargo install tauri-cli --version "^2" --locked
+```
+
+## Build and install
+
+```sh
+make android-key     # once: a signing key of your own, in ~/.config/ox/
+make android         # builds desktop/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+```
+
+Install the APK over USB with `adb install -r` and the path above (with USB debugging on), or copy it to the phone and open it there; Android asks you to allow installing apps from that source. Later builds signed with the same key install over the old one and keep its settings.
+
+## The first start
+
+1. **All files access.** Ox reads your vault as a folder, where your sync app keeps it, and Android allows that only to apps with All files access. Ox asks: tap **Allow All files access**, turn on *Allow access to manage all files* for Ox, and come back.
+2. **The vault.** Pick the folder that holds your notes (an Obsidian vault works as it is; a folder with `.obsidian` or `.ox` in it says so), and tap **Open**. Ox remembers it and opens it on later starts.
+
+## On a phone
+
+- **One pane.** Notes open in the one pane, with their tabs along the top. The file tree, calendar, outline, backlinks and other panels are drawers: **Files** on the left, **Panels** on the right. Opening a note closes them.
+- **The bar along the bottom:** Files, **Open** (the switcher), **Today** (today's daily note), **Search**, **Commands** (the palette) and Panels. With a keyboard attached, the hotkeys work as on the desktop.
+- **Settings for this phone.** The editor's and appearance settings (Vim, line numbers, font and text size, colours) and the layout belong to the phone, kept in the app and not in the vault, so the phone and your computer can differ. Vim starts off. Every other setting is the vault's, shared with your computer.
+- **Notebooks** open with their saved outputs and widgets; their cells run on a computer with Jupyter.
+- **Not on the phone:** the terminal, running notebook cells, PDF export, Zotero's database (export a `.bib` file with Better BibTeX for citations), and the MCP server for Claude Code.
+
+## Changes from other apps
+
+Your sync app writes into the vault while Ox runs. Ox reads the folder again when it comes back to the front and every minute while it is open, and reloads notes you have not changed. A note you are editing that changed elsewhere is merged, as on the desktop ([Changes from outside Ox](external-edits.md)). Ox saves when it goes to the background, so the sync app gets your edits.
+
+## Syncing the vault
+
+### Syncthing
+
+[Syncthing](https://syncthing.net) keeps a folder the same on several devices, directly between them.
+
+1. Install Syncthing on your computer, and a Syncthing app on the phone (Syncthing-Fork, from F-Droid or Google Play).
+2. Share the vault's folder from the computer to the phone, and on the phone put it in shared storage, such as `Documents/notes`.
+3. Leave Ox's own files out of syncing that should differ per device: add `.ox/index.sqlite*` to the folder's ignore patterns. `.ox/config.toml` and the tag registry are shared; the phone's layout is not in the vault.
+
+### Git
+
+With the vault in a Git repository, clone it into shared storage with a Git app on the phone (such as MGit, or `git` in Termux), and pull and push from that app. Add `.ox/index.sqlite*` and `.ox/workspace.json` to `.gitignore`.
+
+Plugins that make Syncthing and Git easier to use from the Ox window (their status, scans and commits, conflicts in the compare view) are proposed: proposal 6 for Syncthing, proposal 7 for Git.

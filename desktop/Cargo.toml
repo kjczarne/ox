@@ -7,6 +7,11 @@ edition = "2024"
 license = "AGPL-3.0-or-later"
 description = "Ox desktop app: the Ox UI in a native window, backed by ox-core in-process"
 
+# The app is a library, which Android loads; the desktop binary is a thin `main` over it.
+[lib]
+name = "ox_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [[bin]]
 name = "ox-desktop"
 path = "src/main.rs"
@@ -15,9 +20,17 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-ox-core = { path = "../crates/ox-core" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
+
+# The core, with its desktop parts (terminal, Jupyter kernels, opening other apps) except on
+# Android.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ox-core = { path = "../crates/ox-core" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+ox-core = { path = "../crates/ox-core", default-features = false }
 
 [profile.release]
 lto = "thin"

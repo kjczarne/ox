@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeLeafId, layout, leaves, moveTab, moveTabToSplit, newLeaf, newTab, replaceLayout, type LayoutNode } from "../../src/layout.ts";
+import { activeLeafId, layout, leaves, markActive, moveTab, moveTabToSplit, navTarget, newLeaf, newTab, replaceLayout, type LayoutNode } from "../../src/layout.ts";
+import { setNarrow } from "../../src/screen.ts";
 import { zoneAt } from "../../src/dnd.ts";
 
 const shape = (n: LayoutNode = layout.root): unknown =>
@@ -56,4 +57,23 @@ test("drop zones: the nearest edge within a quarter, else the middle", () => {
   assert.equal(zoneAt(200, 190, r), "bottom");
   assert.equal(zoneAt(200, 10, r), "top");
   assert.equal(zoneAt(30, 195, r), "bottom", "the nearer edge wins in a corner");
+});
+
+test("on a phone, notes open in the one pane: never a new split, pinned or not", () => {
+  const pinned = newLeaf([newTab("daily")], true);
+  replaceLayout(pinned);
+  markActive(pinned.id);
+  // On a desktop, a pinned pane keeps its note: the note goes to a new pane beside it.
+  const desk = navTarget();
+  assert.equal(desk.created, true);
+  replaceLayout(newLeaf([newTab("daily")], true));
+  markActive(leaves()[0].id);
+  setNarrow(true);
+  try {
+    const phone = navTarget();
+    assert.deepEqual(phone, { leafId: leaves()[0].id, created: false });
+    assert.equal(leaves().length, 1);
+  } finally {
+    setNarrow(false);
+  }
 });

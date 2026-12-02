@@ -187,6 +187,16 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-62 | anywidget widgets (among them Plotly's `FigureWidget`) run in a sandboxed frame per view, their code from the kernel never in Ox's page; anywidget's model API is relayed by messages, and a frame starting late replays the model's changes since it was made. Escape goes back to the note and Ox's chords work from inside the frame. | S |
 | OX-63 | Widget state is saved: the core keeps it from the messages it relays and writes the widgets shown in outputs (with what they refer to, and the links between them) into `metadata.widgets` whenever it writes the notebook and when the kernel stops; anywidget code is left out. With no kernel, widgets show from the saved state; a page opened while the kernel runs gets every widget from the kernel. | S |
 
+**Ox on Android** — added 2026-12-01 from proposal 5 in [PROPOSALS.md](PROPOSALS.md), when it was implemented. What works on each platform is in the guide's parity table (`docs/src/platforms.md`).
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-64 | An Android app built from the desktop shell (Tauri 2), installed by hand and signed with the user's own key (`make android`, `make android-key`). It reads the vault as a folder in shared storage, with All files access asked for on the first start; the vault is chosen in the app and remembered. | S |
+| OX-65 | The core's `desktop` feature (off on Android) holds what needs a desktop: the terminal, running Jupyter kernels, opening other apps. The core says what it can do (`vault.info`'s `features`), and the UI leaves out the rest (the terminal plugin, notebooks' run buttons, PDF export). | S |
+| OX-66 | A phone layout below 700 px wide: one pane, the sidebars as drawers that close when a note opens, a bar along the bottom (files, the switcher, today, search, the palette, panels), and on a touch screen no focusing of the editor on its own, so the keyboard comes up only when the user taps into a note. | S |
+| OX-67 | A device with a folder of its own (the Android app) keeps its own `[editor]` and `[appearance]` settings and its layout there, over the vault's; Vim starts off on a phone. Other settings stay in the vault. | S |
+| OX-68 | `vault.rescan` finds changes the watcher missed (sizes and modification times against the index, new and removed files and folders, Ox's settings files) and applies them as the watcher would; on Android the UI asks for it when the app comes back to the front and every minute. | S |
+
 ## Architecture
 
 ```mermaid
@@ -268,6 +278,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - **Templates with logic:** OX-52–55, built 2026-11-28 (proposal 1).
 - **Citations:** OX-56–60, built 2026-11-28 (proposal 2).
 - **ipywidgets in notebooks:** OX-61–63, built 2026-12-01 (proposal 4). Widgets in exports wait for exports of notebook outputs (step 5 of [NOTEBOOKS.md](NOTEBOOKS.md)).
+- **Ox on Android:** OX-64–68, built 2026-12-01 (proposal 5); checked on an Android 16 emulator, not yet on the user's phone.
 
 **Acceptance tests (end-to-end):**
 
@@ -291,7 +302,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - [ ] Fork ZenNotes or build from scratch using it as a reference (decide after the M0 spike).
 - [ ] Tauri vs Electron, decided by WebKitGTK measurements on Fedora in M0.
 - [ ] How `.html` files store metadata: the `<script type="application/yaml">` block proposed above, or sidecar `.yaml` files.
-- [ ] Replacement for Obsidian Sync across devices: Git, Syncthing, or keeping Obsidian Sync while both apps coexist.
+- [x] Replacement for Obsidian Sync across devices: Syncthing or Git, both to be supported (decided 2026-12-01, with proposal 5); Ox reads the folder either keeps, and plugins that make each easier to use from the Ox window are proposals 6 (Syncthing) and 7 (Git).
 - [ ] Which code-block renderers to port first once the extension API exists.
 - [ ] Whether Ox's own schemas live in `.ox/schemas/` only, or Ox adopts `.hydrox/schemas/` as the single location even in non-Hydrox vaults.
 

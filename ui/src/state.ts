@@ -2,9 +2,14 @@
 
 import { createMemo, createSignal, type JSX } from "solid-js";
 import { setOpen, sides } from "./sidebars";
-import type { Config, FileInfo, VaultInfo } from "./types";
+import type { Config, FileInfo, VaultInfo, Features } from "./types";
 
 export const [vault, setVault] = createSignal<VaultInfo | null>(null);
+
+/** What works here (a desktop has everything; Android has no terminal, kernels or PDF). */
+export function features(): Features {
+  return vault()?.features ?? { platform: "", terminal: true, kernels: true, open_external: true, pdf: true, zotero: true, rescan: false };
+}
 export const [config, setConfig] = createSignal<Config | null>(null);
 export const [files, setFiles] = createSignal<FileInfo[]>([]);
 export const [folders, setFolders] = createSignal<string[]>([]);

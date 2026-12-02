@@ -31,4 +31,8 @@ If the vault is a Git repository, a `.gitignore` with these lines keeps the mach
 
 While a vault is open, Ox writes a small file in `$XDG_RUNTIME_DIR/ox/` (or a private folder in the system temp folder) with the address and token of its [MCP](mcp.md) endpoint, readable only by you. It is removed when Ox closes. `ox mcp` reads it to find the running Ox.
 
+The desktop and Android apps remember the vault they opened last in their own config folder (`~/.config/local.ox.editor/app.json` on Linux).
+
+On Android, the phone's own editor and appearance settings and its layout are in the app's private storage, one folder per vault (`vaults/<vault folder name>/config.toml` and `workspace.json`), not in `.ox/`. See [Ox on Android](android.md).
+
 `ox mcp install` changes Claude Code's own configuration (through `claude mcp add`), not anything in the vault, unless you choose `--scope project`, which writes `.mcp.json` into the vault.

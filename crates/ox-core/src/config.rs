@@ -581,28 +581,56 @@ fn merge(base: &mut toml::Value, over: toml::Value) {
 
 /// Load the effective configuration. Errors in `.ox/config.toml` are returned as warnings and
 /// the rest of the configuration still loads.
-pub fn load(root: &Path) -> (Config, Vec<String>) {
+/// Sections a device keeps for itself when it has a device folder (the Android app): how the
+/// editor behaves and looks on that screen. The rest of the settings travel with the vault.
+pub const DEVICE_SECTIONS: &[&str] = &["editor", "appearance"];
+
+/// The settings file in a device folder.
+pub fn device_file(dir: &Path) -> std::path::PathBuf {
+    dir.join("config.toml")
+}
+
+/// The vault's settings: Obsidian's, then `.ox/config.toml` over them, then (with a device
+/// folder) that device's own `[editor]` and `[appearance]` over those.
+pub fn load(root: &Path, device: Option<&Path>) -> (Config, Vec<String>) {
     let base = from_obsidian(root);
-    let path = root.join(".ox/config.toml");
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return (base, vec![]);
-    };
-    let user: toml::Value = match toml::from_str::<toml::Table>(&text) {
-        Ok(t) => toml::Value::Table(t),
-        Err(e) => return (base, vec![format!(".ox/config.toml: {e}")]),
-    };
+    let mut warnings = vec![];
+    let mut layers = vec![];
+    if let Ok(text) = std::fs::read_to_string(root.join(".ox/config.toml")) {
+        match toml::from_str::<toml::Table>(&text) {
+            Ok(t) => layers.push(toml::Value::Table(t)),
+            Err(e) => return (base, vec![format!(".ox/config.toml: {e}")]),
+        }
+    }
+    if let Some(dir) = device
+        && let Ok(text) = std::fs::read_to_string(device_file(dir))
+    {
+        match toml::from_str::<toml::Table>(&text) {
+            Ok(mut t) => {
+                t.retain(|k, _| DEVICE_SECTIONS.contains(&k));
+                layers.push(toml::Value::Table(t));
+            }
+            Err(e) => warnings.push(format!("this device's settings: {e}")),
+        }
+    }
+    if layers.is_empty() {
+        return (base, warnings);
+    }
     let mut merged = match toml::Value::try_from(&base) {
         Ok(v) => v,
         Err(e) => return (base, vec![format!("internal: {e}")]),
     };
-    merge(&mut merged, user);
+    for user in layers {
+        merge(&mut merged, user);
+    }
     match merged.try_into::<Config>() {
         Ok(mut c) => {
-            let warnings = c.appearance.check();
-            if !warnings.is_empty() {
+            let bad = c.appearance.check();
+            if !bad.is_empty() {
                 // Bad values would end up in the stylesheet: drop the whole section.
                 c.appearance = AppearanceConfig::default();
             }
+            warnings.extend(bad);
             (c, warnings)
         }
         Err(e) => (base, vec![format!(".ox/config.toml: {e}")]),
@@ -740,7 +768,7 @@ mod tests {
             r#"{"vimMode":true,"showLineNumber":true,"tabSize":2}"#,
         )
         .unwrap();
-        let (c, w) = load(root);
+        let (c, w) = load(root, None);
         assert!(w.is_empty());
         assert_eq!(c.daily.folder, "Daily");
         assert_eq!(c.daily.template, "Templates/Daily.md");
@@ -754,14 +782,14 @@ mod tests {
             "[daily]\nformat = \"YYYY/MM/DD\"\n[editor]\nline_numbers = false\n",
         )
         .unwrap();
-        let (c, w) = load(root);
+        let (c, w) = load(root, None);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(c.daily.folder, "Daily");
         assert_eq!(c.daily.format, "YYYY/MM/DD");
         assert!(!c.editor.line_numbers);
 
         std::fs::write(root.join(".ox/config.toml"), "[daily\n").unwrap();
-        let (c, w) = load(root);
+        let (c, w) = load(root, None);
         assert_eq!(w.len(), 1);
         assert_eq!(c.daily.folder, "Daily");
         assert!(to_toml(&c).contains("[daily]"));
@@ -777,7 +805,7 @@ mod tests {
             "[appearance]\ntext_font = \"Georgia\"\ntext_size = 18\n[appearance.dark]\nh1 = \"#f5c2e7\"\n",
         )
         .unwrap();
-        let (c, w) = load(root);
+        let (c, w) = load(root, None);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(c.appearance.text_size, 18);
         assert_eq!(c.appearance.dark.h1, "#f5c2e7");
@@ -795,7 +823,7 @@ mod tests {
             "[appearance.light]\nbackground = \"url(x)\"\n",
         )
         .unwrap();
-        let (c, w) = load(root);
+        let (c, w) = load(root, None);
         assert_eq!(w.len(), 1);
         assert_eq!(c.appearance, AppearanceConfig::default());
         assert!(is_hex_color("#abc") && is_hex_color("#AABBCCDD") && !is_hex_color("abc"));
@@ -823,7 +851,7 @@ mod tests {
         );
         std::fs::create_dir_all(root.join(".ox")).unwrap();
         std::fs::write(root.join(".ox/config.toml"), &text).unwrap();
-        let (c, w) = load(root);
+        let (c, w) = load(root, None);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(
             (
@@ -863,7 +891,7 @@ mod tests {
         assert!(!out.contains("[plugins]\n"), "{out}");
         std::fs::create_dir_all(root.join(".ox")).unwrap();
         std::fs::write(root.join(".ox/config.toml"), &out).unwrap();
-        let (c, w) = load(root);
+        let (c, w) = load(root, None);
         assert!(w.is_empty(), "{w:?}");
         assert!(!c.editor.vim);
         assert_eq!(c.plugins["timeline"]["days_after"], 14);

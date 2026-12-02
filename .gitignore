@@ -1,6 +1,7 @@
 /target/
 /desktop/target/
-/desktop/gen/
+# Tauri writes the schemas on every build; the Android project (desktop/gen/android) is kept.
+/desktop/gen/schemas/
 /ui/node_modules/
 /ui/dist/
 /.ox/

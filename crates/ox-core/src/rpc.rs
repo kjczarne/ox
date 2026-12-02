@@ -396,6 +396,38 @@ fn parse_day(s: &Option<String>) -> Result<NaiveDate, RpcError> {
     }
 }
 
+/// Open a file or address in the app the system chooses for it. Builds without the `desktop`
+/// feature (Android) cannot; the app's shell opens links there.
+#[cfg(feature = "desktop")]
+fn open_external(what: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
+    open::that_detached(what)
+}
+
+#[cfg(not(feature = "desktop"))]
+fn open_external(_what: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "opening other apps is not available on this platform",
+    ))
+}
+
+/// What this build of the core can do, for the UI to show only what works.
+pub fn features() -> Value {
+    let desktop = cfg!(feature = "desktop");
+    let android = cfg!(target_os = "android");
+    json!({
+        "platform": std::env::consts::OS,
+        "terminal": desktop,
+        "kernels": desktop,
+        "open_external": desktop,
+        "pdf": desktop && !android,
+        "zotero": !android,
+        // Changes by other apps may not reach the watcher (shared storage on Android): the UI
+        // asks for a rescan when it comes back and now and then.
+        "rescan": android,
+    })
+}
+
 fn ok<T: Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(|e| invalid(e.to_string()))
 }
@@ -418,7 +450,12 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
         "vault.info" => {
             let mut info = config_payload(v);
             let idx = v.index();
-            let workspace = std::fs::read_to_string(v.root().join(".ox/workspace.json"))
+            // A device with a folder of its own keeps its own layout (none yet: the default).
+            let layout = match v.device_dir() {
+                Some(dir) => dir.join("workspace.json"),
+                None => v.root().join(".ox/workspace.json"),
+            };
+            let workspace = std::fs::read_to_string(layout)
                 .ok()
                 .and_then(|t| serde_json::from_str::<Value>(&t).ok());
             let o = info.as_object_mut().unwrap();
@@ -430,18 +467,43 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 json!(Vault::today().format("%Y-%m-%d").to_string()),
             );
             o.insert("workspace".into(), workspace.unwrap_or(Value::Null));
+            o.insert("features".into(), features());
             o.insert("stats".into(), json!({ "files": idx.files.len(), "notes": idx.note_count(), "folders": idx.folders.len(), "scan_ms": v.scan_ms }));
             Ok(info)
         }
+        "vault.rescan" => {
+            // Changes the watcher may have missed (other apps on Android, a sleeping app).
+            ok(json!({ "changed": v.rescan() }))
+        }
         "config.get" => Ok(config_payload(v)),
         "config.set" => {
-            // Change settings in .ox/config.toml (keeping its comments), then reload.
+            // Change settings in .ox/config.toml (keeping its comments), then reload. With a
+            // device folder (the Android app), the editor's and appearance settings go to that
+            // device's own file instead.
             let ConfigSetP { values } = params(p)?;
-            let path = ".ox/config.toml";
-            let current = std::fs::read_to_string(v.root().join(path)).ok();
-            let text = crate::config::with_values(v.root(), current.as_deref(), &values)
-                .map_err(invalid)?;
-            v.write(path, &text, None, true)?;
+            let device = v.device_dir();
+            let (mine, shared): (serde_json::Map<_, _>, serde_json::Map<_, _>) =
+                values.into_iter().partition(|(k, _)| {
+                    device.is_some()
+                        && crate::config::DEVICE_SECTIONS
+                            .iter()
+                            .any(|s| k.split('.').next() == Some(*s))
+                });
+            if !shared.is_empty() {
+                let path = ".ox/config.toml";
+                let current = std::fs::read_to_string(v.root().join(path)).ok();
+                let text = crate::config::with_values(v.root(), current.as_deref(), &shared)
+                    .map_err(invalid)?;
+                v.write(path, &text, None, true)?;
+            }
+            if let Some(dir) = device.filter(|_| !mine.is_empty()) {
+                let file = crate::config::device_file(&dir);
+                let current = std::fs::read_to_string(&file).ok();
+                let text = crate::config::with_values(v.root(), current.as_deref(), &mine)
+                    .map_err(invalid)?;
+                std::fs::create_dir_all(&dir).map_err(|e| RpcError::from(Error::Io(e)))?;
+                std::fs::write(&file, text).map_err(|e| RpcError::from(Error::Io(e)))?;
+            }
             v.reload_config();
             Ok(config_payload(v))
         }
@@ -551,7 +613,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
         "file.open_external" => {
             let PathP { path } = params(p)?;
             let abs = v.check(&path, false)?;
-            open::that_detached(abs).map_err(|e| RpcError::from(Error::Io(e)))?;
+            open_external(abs).map_err(|e| RpcError::from(Error::Io(e)))?;
             Ok(Value::Null)
         }
         "switcher.query" => {
@@ -724,7 +786,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 .library()
                 .and_then(|l| l.get(&k.key).and_then(|r| r.zotero.clone()))
                 .ok_or_else(|| invalid(format!("@{} is not in a Zotero library", k.key)))?;
-            open::that_detached(&uri).map_err(|e| invalid(e.to_string()))?;
+            open_external(&uri).map_err(|e| invalid(e.to_string()))?;
             Ok(json!({ "uri": uri }))
         }
         "links.backlinks" => {
@@ -1409,7 +1471,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             if !what.is_absolute() || !what.exists() {
                 return Err(invalid(format!("{} does not exist", what.display())));
             }
-            open::that_detached(&what).map_err(|e| invalid(e.to_string()))?;
+            open_external(&what).map_err(|e| invalid(e.to_string()))?;
             Ok(json!({}))
         }
         "daily.list" => {
@@ -1500,7 +1562,16 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let text = serde_json::to_string_pretty(&workspace)
                 .map_err(|e| invalid(e.to_string()))?
                 + "\n";
-            v.write(".ox/workspace.json", &text, None, true)?;
+            match v.device_dir() {
+                Some(dir) => {
+                    std::fs::create_dir_all(&dir).map_err(|e| RpcError::from(Error::Io(e)))?;
+                    std::fs::write(dir.join("workspace.json"), text)
+                        .map_err(|e| RpcError::from(Error::Io(e)))?;
+                }
+                None => {
+                    v.write(".ox/workspace.json", &text, None, true)?;
+                }
+            }
             Ok(Value::Null)
         }
         _ => Err(RpcError {

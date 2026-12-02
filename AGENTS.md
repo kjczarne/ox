@@ -6,15 +6,16 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 
 | Path | What it is |
 | --- | --- |
-| `memory/DESIGN_DOC.md` | What Ox is and does: requirements (`OX-1` … `OX-63`), architecture, milestones, open decisions |
+| `memory/DESIGN_DOC.md` | What Ox is and does: requirements (`OX-1` … `OX-68`), architecture, milestones, open decisions |
 | `memory/PROPOSALS.md`, `memory/<FEATURE>.md` | Proposals: features being planned, not yet built (see below) |
 | `docs/src/` | The user guide (mdBook); `SUMMARY.md` lists its pages |
+| `docs/src/platforms.md` | The feature parity table: what works in the app window or browser, the desktop app and Android |
 | `README.md` | Status, features, commands, architecture, development |
 | `crates/ox-core/` | The core: vault and save path, parsers, index, tasks, queries, search, export, MCP, and `rpc.rs`, the one method table every client uses |
 | `crates/ox-cli/` | The `ox` binary and `ox serve` (WebSocket JSON-RPC plus the UI) |
 | `ui/` | SolidJS + CodeMirror 6 + Vim. Commands in `src/actions.ts`, default hotkeys in `src/keymap.ts`, help texts in `src/help.ts`, the plugin API in `src/plugins.ts`, built-in plugins in `src/plugins/` |
 | `ui/test/unit/`, `ui/test/e2e.mjs` | UI unit tests (node, no DOM) and end-to-end tests (headless Chrome against a throwaway vault) |
-| `desktop/` | The Tauri 2 shell: the same UI, with the core in-process, on WebKitGTK on Linux |
+| `desktop/` | The Tauri 2 shell: the same UI, with the core in-process. The desktop app (WebKitGTK on Linux), and the Android app: its project is `desktop/gen/android`, built with `make android`, with the core's `desktop` feature off |
 
 ## How a feature goes from idea to release
 
@@ -25,13 +26,17 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
    - **Steps:** the order to build it in, with effort.
    - **Decisions:** the open questions, each with a recommendation.
    - **Risks.**
-2. **Agreement.** Put the recommendation and the open questions to the user. Record their answers in a Decisions table and set `status: agreed`. Nothing is built before the user says to start.
+
+   Add the feature to the parity table in `docs/src/platforms.md` in the same piece of work: a row (or more) marked *Proposed* for each platform it should reach, and *No*, with the reason, where it cannot run.
+2. **Agreement.** Put the recommendation and the open questions to the user. Record their answers in a Decisions table and set `status: agreed`, and mark the feature's parity rows *Planned* (or *No* where the answers leave a platform out). Nothing is built before the user says to start.
 3. **Building.** Work through the proposal's steps on a feature branch. While it is under way, keep the proposal current: set `status: in progress`, and note anything that turned out differently from the plan.
 4. **Into the design doc.** When a proposal is implemented, append it to `memory/DESIGN_DOC.md`:
    - add rows to the right requirements table (or a new section), with the next free `OX-` IDs and a priority;
    - say in Milestones which IDs the work covers;
    - settle any Open decisions it answers;
    - bump `updated:`.
+
+   Update its rows in the parity table (`docs/src/platforms.md`): *Yes* where it now works, with the reason on any *No*.
 
    Then set the proposal's `status: implemented` and name the IDs. The design doc describes what Ox is; proposals describe what it might become.
 5. **Small changes**, such as bug fixes and UI tweaks the user asks for directly, skip the proposal and go straight to code, tests and docs.
@@ -55,6 +60,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 
 - **Documentation for the change.**
   - The guide in `docs/src/`, with new pages added to `SUMMARY.md`.
+  - The parity table in `docs/src/platforms.md`, for any feature that works differently, or not at all, on some platform.
   - Help text in `ui/src/help.ts` for every new command; a unit test fails without it.
   - The command list in `docs/src/commands.md`.
   - The README: the feature table, the commands table, and the test counts under Development.
@@ -81,13 +87,15 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
   - Test on copies in a scratch directory.
   - `ox index` and `ox search` write `.ox/index.sqlite`, so they are not read-only. Ask before running anything that writes there.
 - **The desktop.** Fedora, GNOME on Wayland.
+- **The phone.** Android, through the app in `desktop/` (proposal 5). Check phone changes at phone size in headless Chrome (the e2e tests do) and on the Android emulator (`make android ANDROID_TARGET=x86_64 ANDROID_PROFILE=--debug`; `docs/src/android.md`).
 - **WebKitGTK is not Chrome.** The desktop app runs on WebKitGTK, which behaves differently: Shift+Tab, for example, arrives with `key: "Unidentified"`.
   - Check desktop behaviour in WebKitGTK as well as headless Chrome.
   - Python's `gi` with WebKit2 4.1 is installed. An off-screen `Gtk.OffscreenWindow` loading `ox serve`, with synthesised Gdk key events, works without a display.
-- **Building `desktop/`.** The WebKitGTK `-devel` packages are not installed, and `sudo` needs a password.
+- **Building `desktop/`.** The WebKitGTK `-devel` packages are installed (since December 2026), so `cd desktop && cargo build` works. `sudo` needs a password; if `pkg-config` stops finding `webkit2gtk-4.1`, do not ask for it:
   - Download the `-devel` RPMs with `dnf download --resolve` and unpack them into a sysroot with `rpm2cpio`.
   - Point the sysroot's `.so` links at `/usr/lib64`.
-  - Build with `PKG_CONFIG_PATH` and `PKG_CONFIG_SYSROOT_DIR` set to the sysroot. Do this rather than asking for `sudo`.
+  - Build with `PKG_CONFIG_PATH` and `PKG_CONFIG_SYSROOT_DIR` set to the sysroot.
+- **Building for Android.** The SDK, NDK, emulator and a JDK 21 are in `~/.local/share` (`make android` finds them). The emulator crashes with host graphics here: start it with `-gpu guest -feature -Vulkan -no-window`. Release builds are signed with `~/.config/ox/android-release.jks`; never replace that key, or updates will not install over the app.
 
 ## Git
 

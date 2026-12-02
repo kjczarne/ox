@@ -4209,3 +4209,167 @@ h5.ox-group {
 .ox-cite-missing {
   color: var(--danger);
 }
+
+/* Choosing a vault (the app, before one is open). */
+.vault-chooser {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: max(24px, env(safe-area-inset-top)) 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: var(--font-ui);
+  color: var(--text);
+}
+.vault-chooser h1 {
+  font-size: 1.5em;
+  margin: 0 0 4px;
+}
+.vault-chooser p {
+  margin: 0;
+  line-height: 1.5;
+}
+.vault-chooser .muted,
+.vault-chooser .vc-hint {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.vault-chooser .btn.big {
+  padding: 10px 16px;
+  font-size: 1em;
+}
+.vc-path {
+  display: flex;
+  gap: 8px;
+}
+.vc-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.vc-dirs {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.vc-dir {
+  text-align: left;
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.vc-dir:last-child {
+  border-bottom: 0;
+}
+.vc-dir:hover,
+.vc-dir:focus-visible {
+  background: var(--bg-hover);
+}
+.vc-icon {
+  color: var(--muted);
+}
+.vc-error {
+  color: var(--danger);
+}
+
+/* A phone (or a window as narrow as one): one pane, the sidebars as drawers over it, and a bar
+   along the bottom instead of the status bar. */
+.app.phone {
+  --phonebar: 56px;
+}
+.app.phone .split > .resizer,
+.app.phone .side-resizer {
+  display: none;
+}
+/* Only the active pane shows. */
+.app.phone .split-cell:not(:has(.pane.active)) {
+  display: none;
+}
+.app.phone .split-cell {
+  flex: 1 1 0 !important;
+}
+.app.phone .sidebar {
+  position: fixed;
+  top: 0;
+  bottom: calc(var(--phonebar) + env(safe-area-inset-bottom));
+  width: min(86vw, 360px) !important;
+  z-index: 40;
+  box-shadow: var(--shadow);
+}
+.app.phone .sidebar.left {
+  left: 0;
+}
+.app.phone .sidebar.right {
+  right: 0;
+}
+.drawer-backdrop {
+  position: fixed;
+  inset: 0 0 calc(var(--phonebar, 56px) + env(safe-area-inset-bottom));
+  z-index: 39;
+  background: rgba(0, 0, 0, 0.3);
+}
+.app.phone .tabbar {
+  height: 40px;
+}
+.app.phone .tab {
+  min-width: 0;
+  max-width: 60vw;
+}
+.phonebar {
+  flex: none;
+  display: flex;
+  height: var(--phonebar);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border);
+  z-index: 41;
+}
+.phonebar.dirty {
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--warn) 60%, transparent);
+}
+.phonebar.conflict {
+  box-shadow: inset 0 2px 0 var(--danger);
+}
+.phone-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 10.5px var(--font-ui);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.phone-btn.on,
+.phone-btn:active {
+  color: var(--accent);
+}
+.phone-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+/* Modals use the whole width. */
+.app.phone ~ .modal-backdrop .modal,
+.app.phone .modal {
+  width: calc(100vw - 16px) !important;
+  max-width: none;
+}
