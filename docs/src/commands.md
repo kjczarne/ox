@@ -97,6 +97,16 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 
 See [Citations](citations.md).
 
+## Syncthing
+
+| ID | Title | Default keys |
+| --- | --- | --- |
+| `syncthing:scan` | Scan the vault now | |
+| `syncthing:conflicts` | Resolve conflict copies: each beside its note in the compare view | |
+| `syncthing:open` | Open Syncthing's web page | |
+
+These need the Syncthing plugin; see [Syncing with Syncthing](syncthing.md).
+
 ## Depth (3DMD)
 
 | ID | Title | Default keys |

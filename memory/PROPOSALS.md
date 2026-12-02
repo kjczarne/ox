@@ -5,13 +5,13 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-12-01
+updated: 2026-12-02
 status: proposed
 ---
 
 # Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android, Syncthing, Git
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 5 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01); proposals 6 and 7 were added on 2026-12-01. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 6 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ Features proposed after M4 and the first round of UI changes, kept here to pick 
 | 3 | 3DMD (depth-tagged Markdown) | built 2026-11-28 | — (now OX-47–51 in the design doc) |
 | 4 | ipywidgets in notebooks | built 2026-12-01 | — (now OX-61–63 in the design doc) |
 | 5 | Ox on Android | built 2026-12-01 | — (now OX-64–68 in the design doc) |
-| 6 | A Syncthing plugin | about 2 days | Scan after each save; conflict copies in the file tree |
+| 6 | A Syncthing plugin | built 2026-12-02 | — (now OX-69–73 in the design doc) |
 | 7 | A Git plugin | about a week | Automatic sync; Git on the phone; authentication on the phone |
 
 Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here.
@@ -469,7 +469,25 @@ The same layout serves a narrow desktop window, so it can be tested in headless 
 
 Proposed on 2026-12-01, from proposal 5's decision on how the vault gets onto the phone ("Syncthing plugin + Git plugin should be supported. No official sync plugin yet"), and split from the Git plugin (proposal 7) the same day. A simple plugin that makes Syncthing easier to use from the Ox window; Syncthing itself keeps doing the syncing.
 
-**Status: proposed.**
+**Status: implemented** on 2026-12-02, and added to [the design document](DESIGN_DOC.md) as OX-69–73. Checked against Syncthing 2.1.7 (two instances syncing a scratch vault, over HTTP and over HTTPS with Syncthing's own certificate; with the sending side's watcher off, a note Ox saved reached the other side in about 2.5 seconds, and without the scan not within 10), in WebKitGTK, and on the Android 16 emulator (HTTPS to a stand-in on the phone's own address, the key kept in the app, a scan after a save, the status in the Files drawer, a conflict resolved by touch). Not yet with Syncthing-Fork on the user's phone. The guide page is `docs/src/syncthing.md`.
+
+- **Decisions** (2026-12-02), taken from the recommendations below when the user asked for the plugin to be built:
+  - **Scan after each save:** yes. Ox asks Syncthing to scan each note it writes, moves or deletes, a moment after the last write, rather than waiting for Syncthing's own watcher. A switch in the options turns it off.
+  - **Conflict copies:** hidden from the file tree (and search, the switcher and queries), with a count in the status item.
+- **Built:**
+  - **The core** (`syncthing.rs`): the connection (the plugin's address and key, else Syncthing's `config.xml` on a computer), the REST calls, the vault's folder by path or ID, `syncthing.status`, `syncthing.scan`, `syncthing.conflicts` and `syncthing.open`, the scan queue fed by the vault's events, and conflict names. The vault knows its conflict copies whether indexed or not, and leaves them out of the index while the plugin is on.
+  - **Settings per device everywhere** (`config::DEVICE_KEYS`): the address and API key go to the device folder on Android and to `~/.config/ox/device.toml` on a computer, never into `.ox/config.toml`.
+  - **The UI**: the plugin (`ui/src/plugins/syncthing/`, its model tested in node), status items with a level, the status at the foot of the Files drawer on a phone, the compare dialog made general (`openCompareDialog`), with one column at phone width.
+- **Different from the plan, or settled while building:**
+  - **Nothing to set on a computer.** Syncthing's own `config.xml` gives its address and API key, so the plugin works as soon as it is switched on. Android keeps Syncthing-Fork's settings private, so the key is pasted there.
+  - **A settings file for the computer.** The proposal put the key in proposal 5's device folder, which only the Android app has. Where there is none, device keys go to `~/.config/ox/device.toml`; in `.ox/config.toml` they are ignored, with a warning.
+  - **HTTPS.** Syncthing on Android serves its API over HTTPS with its own certificate, so the core's HTTP client gained TLS (rustls with ring, which now compiles for Android too). The certificate is accepted only on the device's own address. Syncthing answers plain HTTP on that port with a redirect, which a POST does not follow, so a scan retries over HTTPS.
+  - **Conflict copies are hidden only while the plugin is on**; switched off, they are ordinary files again, as before. Rescans find them on Android.
+  - **No device names on conflict copies.** With real Syncthing, the short ID in a copy's name is the device whose change won, not the one whose text the copy holds, so the list shows only when the conflict was found.
+  - **The status item's click** opens the conflicts when there are some and the plugin's options when something is wrong; otherwise Syncthing's web page, as proposed.
+  - **On a phone** there is no status bar: plugins' status items show at the foot of the Files drawer, and a mark on Files says when one asks for attention.
+  - **Polling, not Syncthing's event stream:** the status is asked for every 8 seconds (2 while syncing), not while the window is hidden.
+  - **Not done:** Syncthing on a Unix socket; opening the Syncthing app from Android (Ox has no opener for other apps there yet).
 
 ### 6.1 Today
 

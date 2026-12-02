@@ -16,7 +16,9 @@ import {
   sides,
   type Side,
 } from "../sidebars";
+import { narrow } from "../screen";
 import { FileTree } from "./FileTree";
+import { anyStatusItem, StatusItems } from "./StatusItems";
 import { Outline } from "./Outline";
 import { BacklinksPane, GraphPane, SearchPane, TagsPane } from "./Panes";
 
@@ -262,6 +264,12 @@ export function Sidebar(props: { side: Side }) {
               <button type="button" class="side-collapse" title={`Hide the ${props.side} sidebar`} onClick={() => void runCommand(props.side === "left" ? "sidebar:toggle-left" : "sidebar:toggle-right")}>
                 <SidebarIcon side={props.side} />
               </button>
+            </div>
+          </Show>
+          {/* A phone has no status bar: the plugins' items go at the foot of the left drawer. */}
+          <Show when={props.side === "left" && narrow() && anyStatusItem()}>
+            <div class="drawer-status">
+              <StatusItems />
             </div>
           </Show>
         </aside>

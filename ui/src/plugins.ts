@@ -25,10 +25,18 @@ import { registerRenderer, unregisterRenderer, type Renderer } from "./render/re
 import { registerPanel, unregisterPanel, type PanelSpec } from "./sidebars";
 import { config } from "./state";
 
-export type SettingSpec = { key: string; name: string; desc?: string } & (
+export type SettingSpec = {
+  key: string;
+  name: string;
+  desc?: string;
+  /** Kept on this device only, never in the vault (the core's `config::DEVICE_KEYS`): how to
+   * reach a program on the device, such as Syncthing's address and API key. */
+  device?: boolean;
+} & (
   | { type: "toggle"; default: boolean }
   | { type: "number"; default: number; min?: number; max?: number; unit?: string }
-  | { type: "text"; default: string; placeholder?: string; multiline?: boolean }
+  /** `secret`: shown as dots, as a password. */
+  | { type: "text"; default: string; placeholder?: string; multiline?: boolean; secret?: boolean }
   | { type: "select"; default: string; options: { value: string; label: string }[] }
 );
 
@@ -94,9 +102,12 @@ export interface PluginContext {
 
 export interface StatusItem {
   id: string;
-  render(): { text: string; title?: string } | null;
+  /** `level` "warn" or "error" colours the item, and on a phone marks the Files button. */
+  render(): { text: string; title?: string; level?: StatusLevel } | null;
   onClick?(): void;
 }
+
+export type StatusLevel = "ok" | "busy" | "warn" | "error";
 
 export interface PluginSpec {
   id: string;

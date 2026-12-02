@@ -5,7 +5,7 @@
 
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -170,6 +170,36 @@ const ollama = createServer((req, res) => {
   });
 });
 await new Promise((r) => ollama.listen(0, "127.0.0.1", r));
+
+// A pretend Syncthing (its REST API, as crates/ox-core/src/syncthing.rs calls it): the vault is
+// its folder "vault", shared with a phone that is online. Its API key is "e2e-key".
+const stCalls = [];
+const stState = { state: "idle", needTotalItems: 0, needBytes: 0, globalBytes: 4096, inSyncBytes: 4096 };
+const syncthing = createServer((req, res) => {
+  stCalls.push(`${req.method} ${req.url}`);
+  const answer = (code, v) => {
+    res.writeHead(code, { "Content-Type": "application/json" });
+    res.end(typeof v === "string" ? v : JSON.stringify(v));
+  };
+  if (req.headers["x-api-key"] !== "e2e-key") return answer(403, "CSRF Error");
+  const path = req.url.split("?")[0];
+  if (path === "/rest/system/status") return answer(200, { myID: "ME", tilde: "/nowhere" });
+  if (path === "/rest/config/folders") return answer(200, [{ id: "vault", label: "Notes", path: realpathSync(vault), paused: false, devices: [{ deviceID: "ME" }, { deviceID: "PHONE" }] }]);
+  if (path === "/rest/db/status") return answer(200, stState);
+  if (path === "/rest/system/connections") return answer(200, { connections: { PHONE: { connected: true, paused: false } } });
+  if (path === "/rest/db/completion") return answer(200, { completion: 100, needBytes: 0, needItems: 0 });
+  if (path === "/rest/db/scan" && req.method === "POST") return answer(200, "");
+  answer(404, "not found");
+});
+await new Promise((r) => syncthing.listen(0, "127.0.0.1", r));
+// This computer's settings (where Syncthing's key goes) and Syncthing's own (none) are kept
+// out of the user's home.
+const xdgDir = mkdtempSync(join(tmpdir(), "ox-e2e-xdg-"));
+const deviceToml = () => (existsSync(join(xdgDir, "config/ox/device.toml")) ? readFileSync(join(xdgDir, "config/ox/device.toml"), "utf8") : "");
+// Two notes Syncthing could not reconcile: one with its note, one whose note is gone.
+put("Synced/Shared.md", "# Shared\n\nThe quokka meeting is on Monday.\n\nBring the slides.\n");
+put("Synced/Shared.sync-conflict-20261202-102644-EHZ6OV2.md", "# Shared\n\nThe quokka meeting is on Tuesday.\n\nBring the slides.\n");
+put("Synced/Gone.sync-conflict-20261201-090000-EHZ6OV2.md", "# Gone\n\nOnly the copy is left.\n");
 const exportDir = mkdtempSync(join(tmpdir(), "ox-e2e-export-"));
 put(
   ".ox/config.toml",
@@ -246,7 +276,7 @@ writeFileSync(join(jupyterDir, "kernels/oxtest/kernel.json"), JSON.stringify({ a
 // `html` an HTML widget with a script in it, `anywidget` a counter button.
 mkdirSync(join(jupyterDir, "kernels/oxwidgets"), { recursive: true });
 writeFileSync(join(jupyterDir, "kernels/oxwidgets/kernel.json"), JSON.stringify({ argv: [OX, "test-kernel", "--widgets", "{connection_file}"], display_name: "Widget kernel", language: "python" }));
-const server = spawn(OX, ["serve", vault, "--port", String(PORT), "--token", "e2e"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, JUPYTER_PATH: jupyterDir } });
+const server = spawn(OX, ["serve", vault, "--port", String(PORT), "--token", "e2e"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, JUPYTER_PATH: jupyterDir, XDG_CONFIG_HOME: join(xdgDir, "config"), XDG_STATE_HOME: join(xdgDir, "state"), STHOMEDIR: "", STCONFDIR: "" } });
 let serverOut = "";
 server.stdout.on("data", (d) => (serverOut += d));
 server.stderr.on("data", (d) => (serverOut += d));
@@ -1673,7 +1703,7 @@ await check("citations: following [[@key]] makes the literature note from its te
 
 await check("3DMD: a note at a depth hides what is tagged deeper, and exports as shown", async () => {
   await openNote("survey", "Survey.3dmd");
-  const status = () => page.$eval(".statusbar .status-item", (s) => s.textContent).catch(() => "");
+  const status = () => page.$eval('.statusbar .status-item[data-status="threedmd"]', (s) => s.textContent).catch(() => "");
   await waitFor(async () => (await status()) === "Depth: all", "the depth in the status bar");
   // At "all", everything shows and the tags are dimmed.
   assert(await page.$(".pane.active .cm-line.ox-3d-tag"), "tag lines dimmed");
@@ -1879,8 +1909,11 @@ await check("run all: an error stops nothing it should not, a chart draws, and o
   await cursorTo(/^fig$/);
   await waitFor(() => page.$$eval(".pane.active .nb-plotly .main-svg", (s) => s.length > 0), "the chart", 15000);
   await waitFor(() => page.$$eval(".pane.active .nb-run-error", (e) => e.length === 1), "the failed cell marked");
-  // Shift+Enter on the last cell runs it and adds a cell after it, as in Jupyter.
+  // Shift+Enter on the last cell runs it and adds a cell after it, as in Jupyter. The cursor is
+  // put there again first: drawing the chart or the outputs' reload may have moved it or the focus.
   const ranBefore = c[3].execution_count;
+  assert(await cursorTo(/^fig$/), "the last cell's line");
+  await editorFocused();
   await chord(["Shift"], "Enter");
   await waitFor(() => page.evaluate(() => {
     const el = document.querySelector(".pane.active .cm-content");
@@ -2001,6 +2034,96 @@ await check("taking jupyter: out of a note asks about its outputs, and keeps the
   await waitFor(async () => !(await page.$(".pane.active .nb-toolbar")), "the note is a plain note again");
 });
 
+
+// Syncthing (proposal 6), against the pretend Syncthing above.
+const stItem = () => page.$eval('.status-item[data-status="syncthing"]', (e) => e.textContent).catch(() => null);
+const switcherFinds = async (q) => {
+  await chord(["Control"], "o");
+  await type(q);
+  await sleep(300);
+  const rows = await pickerRows();
+  await press("Escape");
+  return rows;
+};
+const setOption = async (name, value) => {
+  const input = await (await settingRow(name)).$("input");
+  await input.click({ clickCount: 3 });
+  await chord(["Control"], "a");
+  await type(value);
+  await press("Enter");
+};
+
+await check("Syncthing: switched on, its API key kept on this device, the status bar says how the vault syncs", async () => {
+  assert((await switcherFinds("Shared.sync-conflict")).some((r) => r.startsWith("Shared.sync-conflict")), "a conflict copy is an ordinary note while the plugin is off");
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="plugins"]');
+  await page.$eval('.plugin-row[data-plugin="syncthing"] .switch', (s) => s.click());
+  await waitFor(() => /\[plugins\.syncthing\]\s*\nenabled = true/.test(configToml()), "enabled = true written");
+  await waitFor(async () => (await stItem()) === "Syncthing: not set up · 2 conflicts", "not set up, two conflicts", 6000);
+  await page.waitForSelector('.settings-nav-item[data-section="plugin:syncthing"]');
+  await page.click('.settings-nav-item[data-section="plugin:syncthing"]');
+  assert((await (await settingRow("API key")).$eval("input", (i) => i.type)) === "password", "the key is shown as dots");
+  assert((await (await settingRow("API key")).$eval(".setting-desc", (d) => d.textContent)).includes("Kept on this device only"), "and said to stay on this device");
+  await setOption("Syncthing's address", "http://127.0.0.1:1");
+  await setOption("API key", "e2e-key");
+  await waitFor(() => deviceToml().includes('api_key = "e2e-key"'), "the key in this computer's settings");
+  assert(!configToml().includes("e2e-key") && !configToml().includes("127.0.0.1:1"), `nothing of it in the vault: ${configToml()}`);
+  await waitFor(async () => (await stItem()) === "Syncthing: not running · 2 conflicts", "not running at a closed port", 6000);
+  await setOption("Syncthing's address", `http://127.0.0.1:${syncthing.address().port}`);
+  await waitFor(async () => (await stItem()) === "Syncthing: up to date · 2 conflicts", "up to date", 6000);
+  await press("Escape");
+  const cls = await page.$eval('.status-item[data-status="syncthing"]', (e) => e.className);
+  assert(cls.includes("warn"), `conflicts ask for attention: ${cls}`);
+  assert(!(await switcherFinds("Shared.sync-conflict")).some((r) => r.startsWith("Shared.sync-conflict")), "conflict copies leave the switcher");
+});
+
+await check("Syncthing: a saved note is scanned at once, and the status bar follows Syncthing", async () => {
+  await openNote("Shared", "Shared");
+  await editorFocused();
+  stCalls.length = 0;
+  await press("Escape", "G", "o");
+  await type("Lunch after.");
+  await waitFor(() => disk("Synced/Shared.md").includes("Lunch after."), "autosaved");
+  await waitFor(() => stCalls.some((c) => c.startsWith("POST /rest/db/scan?folder=vault&sub=Synced%2FShared.md")), `a scan of the note (${stCalls.filter((c) => c.startsWith("POST"))})`, 6000);
+  await press("Escape");
+  Object.assign(stState, { state: "syncing", needTotalItems: 2, needBytes: 3 * 1024 * 1024 });
+  await palette("syncthing scan the vault");
+  await waitFor(() => stCalls.some((c) => c === "POST /rest/db/scan?folder=vault"), "a scan of the whole vault");
+  await waitFor(async () => (await stItem()) === "Syncthing: syncing, 2 left (3.0 MB) · 2 conflicts", "syncing", 6000);
+  Object.assign(stState, { state: "idle", needTotalItems: 0, needBytes: 0 });
+  await waitFor(async () => (await stItem()) === "Syncthing: up to date · 2 conflicts", "up to date again (asked again soon while it syncs)", 6000);
+});
+
+await check("Syncthing: a conflict copy opens beside its note; the merge is kept and the copy trashed", async () => {
+  await page.click('.status-item[data-status="syncthing"]');
+  await page.waitForSelector(".picker-input");
+  await waitFor(async () => (await pickerRows()).join() === "Gone,Shared", `both conflicts listed (${await pickerRows()})`);
+  await type("shared");
+  await press("Enter");
+  await page.waitForSelector(".merge-dialog .cm-mergeView");
+  const sides = await page.$$eval(".merge-dialog .cm-content", (els) => els.map((e) => e.textContent));
+  assert(sides[0].includes("on Monday") && sides[0].includes("Lunch after.") && sides[1].includes("on Tuesday"), `the note and the copy: ${sides}`);
+  // Take the copy's day into the note, keeping the line written since.
+  await page.waitForSelector(".merge-dialog .cm-merge-revert button");
+  await page.$eval(".merge-dialog .cm-merge-revert button", (b) => b.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+  await waitFor(() => page.$eval(".merge-dialog .cm-content", (e) => e.textContent.includes("on Tuesday")), "the copy's line taken");
+  await page.evaluate(() => [...document.querySelectorAll(".merge-dialog .btn")].find((b) => b.textContent.includes("Keep the left side")).click());
+  await waitFor(() => disk("Synced/Shared.md").includes("on Tuesday") && disk("Synced/Shared.md").includes("Lunch after."), "the merge saved");
+  await waitFor(() => !existsSync(join(vault, "Synced/Shared.sync-conflict-20261202-102644-EHZ6OV2.md")), "the copy gone");
+  assert(existsSync(join(vault, ".trash/Synced/Shared.sync-conflict-20261202-102644-EHZ6OV2.md")), "into .trash");
+  assert((await editorText()).includes("on Tuesday"), "the open note follows");
+  await waitFor(async () => (await stItem()) === "Syncthing: up to date · 1 conflict", "one conflict left", 6000);
+});
+
+await check("Syncthing: a conflict copy whose note is gone makes it again", async () => {
+  await palette("syncthing resolve conflict");
+  await waitFor(() => page.$eval(".modal .prompt-title", (e) => e.textContent.includes("Synced/Gone.md no longer exists")), "asked to restore");
+  await press("y");
+  await waitFor(() => existsSync(join(vault, "Synced/Gone.md")) && disk("Synced/Gone.md").includes("Only the copy is left."), "the note made from the copy");
+  await waitFor(async () => (await stItem()) === "Syncthing: up to date", "no conflicts left", 6000);
+});
+
 await check("workspace layout survives a reload", async () => {
   await sleep(1800); // workspace saves are debounced
   const before = await state();
@@ -2044,6 +2167,29 @@ await check("at phone size: one pane, a bottom bar, and the sidebars as drawers"
   await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
 });
 
+await check("Syncthing at phone size: the status at the foot of the file drawer, conflicts compared in one column", async () => {
+  put("Synced/Shared.sync-conflict-20261203-080000-EHZ6OV2.md", disk("Synced/Shared.md").replace("on Tuesday", "on Wednesday"));
+  await page.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: true });
+  await waitFor(() => page.$(".app.phone"), "the phone layout");
+  await palette("syncthing scan the vault");
+  await waitFor(() => page.$(".phone-btn[aria-label=Files] .phone-mark"), "the Files button marked", 6000);
+  await page.tap(".phone-btn[aria-label=Files]");
+  const item = await waitFor(() => page.$('.sidebar.left .drawer-status .status-item[data-status="syncthing"]'), "the status in the drawer");
+  assert((await item.evaluate((e) => e.textContent)) === "Syncthing: up to date · 1 conflict", await item.evaluate((e) => e.textContent));
+  // The scan's notice sits over the foot of the screen.
+  await page.$$eval(".notice", (ns) => ns.forEach((n) => n.click()));
+  await item.tap();
+  await page.waitForSelector(".merge-dialog.unified .cm-editor");
+  assert(!(await page.$(".merge-dialog .cm-mergeView")), "one column, not two");
+  assert(await page.$(".merge-dialog .merge-reject"), "each change can take the copy's side");
+  await page.evaluate(() => [...document.querySelectorAll(".merge-dialog .btn")].find((b) => b.textContent === "Use the copy").click());
+  await waitFor(() => disk("Synced/Shared.md").includes("on Wednesday"), "the copy's version saved");
+  await waitFor(() => !existsSync(join(vault, "Synced/Shared.sync-conflict-20261203-080000-EHZ6OV2.md")), "the copy gone");
+  await waitFor(async () => !(await page.$(".phone-btn[aria-label=Files] .phone-mark")), "nothing to attend to", 6000);
+  await page.setViewport({ width: 1400, height: 900 });
+  await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));
@@ -2055,7 +2201,9 @@ if (process.env.OX_E2E_SCREENSHOT) await page.screenshot({ path: process.env.OX_
 await browser.close();
 server.kill();
 ollama.close();
+syncthing.close();
 rmSync(exportDir, { recursive: true, force: true });
+rmSync(xdgDir, { recursive: true, force: true });
 rmSync(jupyterDir, { recursive: true, force: true });
 if (!process.env.OX_E2E_KEEP) rmSync(vault, { recursive: true, force: true });
 log(`\n${passes} passed, ${failures} failed`);

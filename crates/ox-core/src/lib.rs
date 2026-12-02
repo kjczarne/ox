@@ -26,6 +26,7 @@ pub mod rpc;
 pub mod schema;
 pub mod search;
 pub mod switcher;
+pub mod syncthing;
 pub mod tagreg;
 pub mod taskquery;
 pub mod tasks;

@@ -6,7 +6,7 @@ tags:
   - hydrox
   - requirements
 created: 2026-11-26
-updated: 2026-12-01
+updated: 2026-12-02
 status: draft
 ---
 
@@ -197,6 +197,16 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-67 | A device with a folder of its own (the Android app) keeps its own `[editor]` and `[appearance]` settings and its layout there, over the vault's; Vim starts off on a phone. Other settings stay in the vault. | S |
 | OX-68 | `vault.rescan` finds changes the watcher missed (sizes and modification times against the index, new and removed files and folders, Ox's settings files) and applies them as the watcher would; on Android the UI asks for it when the app comes back to the front and every minute. | S |
 
+**A Syncthing plugin** — added 2026-12-02 from proposal 6 in [PROPOSALS.md](PROPOSALS.md), when it was implemented. Syncthing does the syncing; the plugin makes it visible and quicker from Ox, the same on the desktop and on Android (the core talks to Syncthing, `syncthing.rs`).
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-69 | Settings that say how to reach a program on a device (`config::DEVICE_KEYS`: Syncthing's address and API key) never go into the vault: Settings writes them to the device folder (Android) or to this computer's `~/.config/ox/device.toml`, and in `.ox/config.toml` they are ignored with a warning. A plugin's option can be marked as kept on the device, and as a secret (shown as dots). | S |
+| OX-70 | The core finds Syncthing on the device (the plugin's address and key, else Syncthing's own `config.xml` on a computer), calls its REST API over HTTP or HTTPS (Syncthing's own certificate accepted only on the device's own address, also after Syncthing redirects plain HTTP), and finds the vault's folder by its path (the folder that is the vault or holds it) or by an ID. `syncthing.status` reports the folder's state, what is left to sync, the devices online, failed files and conflict copies, or what keeps it from asking (not set up, not running, wrong key, vault not shared). | S |
+| OX-71 | A status item says how the vault syncs (up to date, syncing with what is left, scanning, no devices online, paused, the problem), in the warning colour for conflicts and problems, with details on hover; clicking it opens the conflicts, the plugin's options or Syncthing's web page. Plugins' status items carry a level; on a phone they show at the foot of the Files drawer, with a mark on Files when one asks for attention. | S |
+| OX-72 | Every note Ox writes, moves or deletes (from the editor, agents, MCP, task edits) is scanned by Syncthing a moment later, writes close together in one scan, unless switched off; `syncthing:scan` scans the vault. | S |
+| OX-73 | Syncthing's conflict copies are known to the core whether indexed or not; while the plugin is on they stay out of the index (tree, search, switcher, backlinks, queries) and come back when it is switched off. `syncthing:conflicts` opens each beside its note in the compare view (one column with buttons per change at phone width): the note kept as edited, or the copy's version taken, based on the version compared, and the copy moved to `.trash`; a copy whose note is gone can make it again. | S |
+
 ## Architecture
 
 ```mermaid
@@ -279,6 +289,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - **Citations:** OX-56–60, built 2026-11-28 (proposal 2).
 - **ipywidgets in notebooks:** OX-61–63, built 2026-12-01 (proposal 4). Widgets in exports wait for exports of notebook outputs (step 5 of [NOTEBOOKS.md](NOTEBOOKS.md)).
 - **Ox on Android:** OX-64–68, built 2026-12-01 (proposal 5); checked on an Android 16 emulator, not yet on the user's phone.
+- **Syncthing plugin:** OX-69–73, built 2026-12-02 (proposal 6); checked against Syncthing 2.1.7 (two instances syncing a scratch vault, over HTTP and HTTPS), in WebKitGTK, on the Android 16 emulator against a stand-in, and with a stand-in for its API in the tests; not yet with Syncthing-Fork on the user's phone.
 
 **Acceptance tests (end-to-end):**
 
@@ -302,7 +313,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - [ ] Fork ZenNotes or build from scratch using it as a reference (decide after the M0 spike).
 - [ ] Tauri vs Electron, decided by WebKitGTK measurements on Fedora in M0.
 - [ ] How `.html` files store metadata: the `<script type="application/yaml">` block proposed above, or sidecar `.yaml` files.
-- [x] Replacement for Obsidian Sync across devices: Syncthing or Git, both to be supported (decided 2026-12-01, with proposal 5); Ox reads the folder either keeps, and plugins that make each easier to use from the Ox window are proposals 6 (Syncthing) and 7 (Git).
+- [x] Replacement for Obsidian Sync across devices: Syncthing or Git, both to be supported (decided 2026-12-01, with proposal 5); Ox reads the folder either keeps, and plugins that make each easier to use from the Ox window are proposals 6 (Syncthing, built 2026-12-02 as OX-69–73) and 7 (Git).
 - [ ] Which code-block renderers to port first once the extension API exists.
 - [ ] Whether Ox's own schemas live in `.ox/schemas/` only, or Ox adopts `.hydrox/schemas/` as the single location even in non-Hydrox vaults.
 

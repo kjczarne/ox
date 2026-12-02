@@ -4,6 +4,8 @@ Ox's settings live in `.ox/config.toml` in the vault. Every key is optional: a k
 
 On Android, the `[editor]` and `[appearance]` settings are the phone's own: Settings writes them in the app, over the vault's, so the phone and your computer can differ ([Ox on Android](android.md)). `vim` starts off there.
 
+A few settings belong to each device wherever Ox runs, because they say how to reach a program on it: the Syncthing plugin's `address` and `api_key`. Settings writes them to `~/.config/ox/device.toml` (`$XDG_CONFIG_HOME/ox/device.toml`) on a computer, and into the app on Android, never into `.ox/config.toml`; there they are ignored, with a warning.
+
 ## daily
 
 | Key | Default | Meaning |
@@ -222,6 +224,16 @@ Each plugin has a table with `enabled` and its options.
 | `allow_writes` | `true` | Offer the tool that writes notes; each change is asked for |
 | `include_note` | `true` | Send the open note's text with each question |
 | `num_ctx` | `16384` | The model's context window in tokens (`0`: the model's default) |
+
+**`[plugins.syncthing]`** ([Syncing with Syncthing](syncthing.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | |
+| `folder` | `""` | The vault's folder ID in Syncthing (`""`: the folder whose path holds the vault) |
+| `scan_after_save` | `true` | Ask Syncthing to scan each note a moment after Ox writes it |
+| `address` | `""` | This device only: Syncthing's address (`""`: from Syncthing's settings on this computer, else `http://127.0.0.1:8384`) |
+| `api_key` | `""` | This device only: Syncthing's API key (`""`: from Syncthing's settings on this computer) |
 
 ## Other files in `.ox/`
 

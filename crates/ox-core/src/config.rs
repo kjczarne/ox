@@ -579,38 +579,139 @@ fn merge(base: &mut toml::Value, over: toml::Value) {
     }
 }
 
-/// Load the effective configuration. Errors in `.ox/config.toml` are returned as warnings and
-/// the rest of the configuration still loads.
 /// Sections a device keeps for itself when it has a device folder (the Android app): how the
 /// editor behaves and looks on that screen. The rest of the settings travel with the vault.
 pub const DEVICE_SECTIONS: &[&str] = &["editor", "appearance"];
+
+/// Settings that belong to each device wherever Ox runs, never to the vault: how to reach the
+/// programs on that device. Syncthing's API key is a secret, and the vault is copied to every
+/// device. They live in the device folder when there is one (the Android app), else in this
+/// computer's own settings file (`computer_file`); in `.ox/config.toml` they are ignored.
+pub const DEVICE_KEYS: &[&str] = &["plugins.syncthing.address", "plugins.syncthing.api_key"];
+
+/// Whether a dotted setting name is one of `DEVICE_KEYS`.
+pub fn is_device_key(key: &str) -> bool {
+    DEVICE_KEYS.contains(&key)
+}
 
 /// The settings file in a device folder.
 pub fn device_file(dir: &Path) -> std::path::PathBuf {
     dir.join("config.toml")
 }
 
-/// The vault's settings: Obsidian's, then `.ox/config.toml` over them, then (with a device
-/// folder) that device's own `[editor]` and `[appearance]` over those.
-pub fn load(root: &Path, device: Option<&Path>) -> (Config, Vec<String>) {
+/// This computer's folder for Ox's own settings: `$XDG_CONFIG_HOME/ox` or `~/.config/ox`
+/// (`%APPDATA%\ox` on Windows).
+pub fn computer_dir() -> Option<std::path::PathBuf> {
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    };
+    if cfg!(windows) {
+        return env("APPDATA").map(|d| d.join("ox"));
+    }
+    env("XDG_CONFIG_HOME")
+        .or_else(|| env("HOME").map(|h| h.join(".config")))
+        .map(|d| d.join("ox"))
+}
+
+/// The settings file in this computer's folder: `DEVICE_KEYS` only.
+pub fn computer_file(dir: &Path) -> std::path::PathBuf {
+    dir.join("device.toml")
+}
+
+/// What a new `computer_file` starts with.
+pub const COMPUTER_FILE_HEADER: &str = "# Ox's settings for this computer only, kept out of every vault: how to reach programs on\n\
+     # this computer (Syncthing's address and API key).\n";
+
+/// Where a device keeps the settings that are its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Local {
+    /// A folder of the device's own (the Android app's private storage): its `DEVICE_SECTIONS`,
+    /// its `DEVICE_KEYS` and its window layout.
+    pub device_dir: Option<std::path::PathBuf>,
+    /// This computer's settings folder (`computer_dir`), for `DEVICE_KEYS` where there is no
+    /// device folder (the desktop, `ox serve`).
+    pub computer_dir: Option<std::path::PathBuf>,
+}
+
+impl Local {
+    /// The file that holds this device's own settings, if there is a place for one.
+    pub fn file(&self) -> Option<std::path::PathBuf> {
+        match (&self.device_dir, &self.computer_dir) {
+            (Some(d), _) => Some(device_file(d)),
+            (None, Some(c)) => Some(computer_file(c)),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Take `DEVICE_KEYS` out of a settings table. Returns their names and a table of them alone.
+fn take_device_keys(t: &mut toml::Table) -> (Vec<&'static str>, toml::Table) {
+    let mut found = vec![];
+    let mut out = toml::Table::new();
+    for key in DEVICE_KEYS {
+        let parts: Vec<&str> = key.split('.').collect();
+        let (last, tables) = parts.split_last().expect("dotted keys");
+        let mut cur = Some(&mut *t);
+        for name in tables {
+            cur = cur
+                .and_then(|c| c.get_mut(*name))
+                .and_then(|v| v.as_table_mut());
+        }
+        if let Some(v) = cur.and_then(|c| c.remove(*last)) {
+            found.push(*key);
+            let mut at = &mut out;
+            for name in tables {
+                at = at
+                    .entry(name.to_string())
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+                    .as_table_mut()
+                    .expect("made as a table");
+            }
+            at.insert(last.to_string(), v);
+        }
+    }
+    (found, out)
+}
+
+/// Load the effective configuration: Obsidian's settings, then `.ox/config.toml` over them,
+/// then the device's own settings over those (with a device folder, its `[editor]` and
+/// `[appearance]`; everywhere, `DEVICE_KEYS`). Errors in `.ox/config.toml` are returned as
+/// warnings and the rest of the configuration still loads.
+pub fn load(root: &Path, local: &Local) -> (Config, Vec<String>) {
     let base = from_obsidian(root);
     let mut warnings = vec![];
     let mut layers = vec![];
     if let Ok(text) = std::fs::read_to_string(root.join(".ox/config.toml")) {
         match toml::from_str::<toml::Table>(&text) {
-            Ok(t) => layers.push(toml::Value::Table(t)),
+            Ok(mut t) => {
+                for key in take_device_keys(&mut t).0 {
+                    warnings.push(format!(
+                        ".ox/config.toml: {key} is ignored there, since the vault goes to every \
+                         device; set it in the plugin's options, which keep it on this device"
+                    ));
+                }
+                layers.push(toml::Value::Table(t));
+            }
             Err(e) => return (base, vec![format!(".ox/config.toml: {e}")]),
         }
     }
-    if let Some(dir) = device
-        && let Ok(text) = std::fs::read_to_string(device_file(dir))
+    if let Some(file) = local.file()
+        && let Ok(text) = std::fs::read_to_string(&file)
     {
         match toml::from_str::<toml::Table>(&text) {
             Ok(mut t) => {
-                t.retain(|k, _| DEVICE_SECTIONS.contains(&k));
-                layers.push(toml::Value::Table(t));
+                let (_, keys) = take_device_keys(&mut t);
+                let mut layer = toml::Value::Table(toml::Table::new());
+                if local.device_dir.is_some() {
+                    t.retain(|k, _| DEVICE_SECTIONS.contains(&k));
+                    layer = toml::Value::Table(t);
+                }
+                merge(&mut layer, toml::Value::Table(keys));
+                layers.push(layer);
             }
-            Err(e) => warnings.push(format!("this device's settings: {e}")),
+            Err(e) => warnings.push(format!("this device's settings ({}): {e}", file.display())),
         }
     }
     if layers.is_empty() {
@@ -768,7 +869,7 @@ mod tests {
             r#"{"vimMode":true,"showLineNumber":true,"tabSize":2}"#,
         )
         .unwrap();
-        let (c, w) = load(root, None);
+        let (c, w) = load(root, &Local::default());
         assert!(w.is_empty());
         assert_eq!(c.daily.folder, "Daily");
         assert_eq!(c.daily.template, "Templates/Daily.md");
@@ -782,14 +883,14 @@ mod tests {
             "[daily]\nformat = \"YYYY/MM/DD\"\n[editor]\nline_numbers = false\n",
         )
         .unwrap();
-        let (c, w) = load(root, None);
+        let (c, w) = load(root, &Local::default());
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(c.daily.folder, "Daily");
         assert_eq!(c.daily.format, "YYYY/MM/DD");
         assert!(!c.editor.line_numbers);
 
         std::fs::write(root.join(".ox/config.toml"), "[daily\n").unwrap();
-        let (c, w) = load(root, None);
+        let (c, w) = load(root, &Local::default());
         assert_eq!(w.len(), 1);
         assert_eq!(c.daily.folder, "Daily");
         assert!(to_toml(&c).contains("[daily]"));
@@ -805,7 +906,7 @@ mod tests {
             "[appearance]\ntext_font = \"Georgia\"\ntext_size = 18\n[appearance.dark]\nh1 = \"#f5c2e7\"\n",
         )
         .unwrap();
-        let (c, w) = load(root, None);
+        let (c, w) = load(root, &Local::default());
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(c.appearance.text_size, 18);
         assert_eq!(c.appearance.dark.h1, "#f5c2e7");
@@ -823,7 +924,7 @@ mod tests {
             "[appearance.light]\nbackground = \"url(x)\"\n",
         )
         .unwrap();
-        let (c, w) = load(root, None);
+        let (c, w) = load(root, &Local::default());
         assert_eq!(w.len(), 1);
         assert_eq!(c.appearance, AppearanceConfig::default());
         assert!(is_hex_color("#abc") && is_hex_color("#AABBCCDD") && !is_hex_color("abc"));
@@ -851,7 +952,7 @@ mod tests {
         );
         std::fs::create_dir_all(root.join(".ox")).unwrap();
         std::fs::write(root.join(".ox/config.toml"), &text).unwrap();
-        let (c, w) = load(root, None);
+        let (c, w) = load(root, &Local::default());
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(
             (
@@ -891,7 +992,7 @@ mod tests {
         assert!(!out.contains("[plugins]\n"), "{out}");
         std::fs::create_dir_all(root.join(".ox")).unwrap();
         std::fs::write(root.join(".ox/config.toml"), &out).unwrap();
-        let (c, w) = load(root, None);
+        let (c, w) = load(root, &Local::default());
         assert!(w.is_empty(), "{w:?}");
         assert!(!c.editor.vim);
         assert_eq!(c.plugins["timeline"]["days_after"], 14);
@@ -906,5 +1007,63 @@ mod tests {
         // A missing file gets the usual header.
         let fresh = set(None, r#"{"plugins.timeline.enabled": false}"#).unwrap();
         assert!(fresh.starts_with("# Ox vault configuration"), "{fresh}");
+    }
+
+    #[test]
+    fn device_keys_come_from_the_device_never_the_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".ox")).unwrap();
+        std::fs::write(
+            root.join(".ox/config.toml"),
+            "[plugins.syncthing]\nenabled = true\napi_key = \"from-the-vault\"\n",
+        )
+        .unwrap();
+        // No device settings: the vault's key is ignored, with a warning.
+        let (c, w) = load(root, &Local::default());
+        assert_eq!(c.plugins["syncthing"]["enabled"], true);
+        assert!(c.plugins["syncthing"].get("api_key").is_none());
+        assert!(
+            w.len() == 1 && w[0].contains("plugins.syncthing.api_key is ignored"),
+            "{w:?}"
+        );
+        // A computer's file gives only the device keys.
+        let computer = tempfile::tempdir().unwrap();
+        std::fs::write(
+            computer_file(computer.path()),
+            "[plugins.syncthing]\napi_key = \"mine\"\naddress = \"http://127.0.0.1:9\"\nenabled = false\n\n[editor]\nvim = false\n",
+        )
+        .unwrap();
+        let local = Local {
+            device_dir: None,
+            computer_dir: Some(computer.path().to_path_buf()),
+        };
+        let (c, _) = load(root, &local);
+        assert_eq!(c.plugins["syncthing"]["api_key"], "mine");
+        assert_eq!(c.plugins["syncthing"]["address"], "http://127.0.0.1:9");
+        assert_eq!(c.plugins["syncthing"]["enabled"], true, "the vault's");
+        assert_eq!(
+            c.editor,
+            load(root, &Local::default()).0.editor,
+            "a computer's file holds no editor settings"
+        );
+        // A device folder gives its sections and the device keys; the computer's file is not read.
+        let device = tempfile::tempdir().unwrap();
+        std::fs::write(
+            device_file(device.path()),
+            "[plugins.syncthing]\napi_key = \"phone\"\nenabled = false\n\n[editor]\nvim = false\n",
+        )
+        .unwrap();
+        let local = Local {
+            device_dir: Some(device.path().to_path_buf()),
+            computer_dir: Some(computer.path().to_path_buf()),
+        };
+        let (c, _) = load(root, &local);
+        assert_eq!(c.plugins["syncthing"]["api_key"], "phone");
+        assert!(c.plugins["syncthing"].get("address").is_none());
+        assert_eq!(c.plugins["syncthing"]["enabled"], true);
+        assert!(!c.editor.vim);
+        assert_eq!(local.file(), Some(device_file(device.path())));
+        assert!(is_device_key("plugins.syncthing.api_key") && !is_device_key("plugins.syncthing"));
     }
 }

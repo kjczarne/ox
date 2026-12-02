@@ -20,6 +20,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Instant, UNIX_EPOCH};
 
 #[derive(Debug, thiserror::Error)]
@@ -182,9 +183,16 @@ pub struct Vault {
     /// Serialises writes, renames and watcher updates.
     op_lock: Mutex<()>,
     pub scan_ms: u64,
-    /// A folder of this device's own (the Android app's private storage): its `[editor]` and
-    /// `[appearance]` settings and its window layout, kept out of the vault.
-    device_dir: RwLock<Option<PathBuf>>,
+    /// Where this device keeps its own settings, out of the vault: a device folder (the Android
+    /// app's private storage) for its `[editor]` and `[appearance]` settings and its window
+    /// layout, and the settings of programs on it (`config::DEVICE_KEYS`).
+    local: RwLock<config::Local>,
+    /// Syncthing's conflict copies in the vault (`syncthing::is_conflict`), indexed or not.
+    conflicts: Mutex<BTreeSet<String>>,
+    /// Conflict copies are left out of the index (the Syncthing plugin is on and lists them).
+    hide_conflicts: std::sync::atomic::AtomicBool,
+    /// The Syncthing plugin's connection and its scans after saves.
+    pub syncthing: crate::syncthing::State,
     /// When `rescan` last saw each of Ox's settings files (None: not there).
     settings_mtimes: Mutex<HashMap<String, Option<i64>>>,
     search: Mutex<SearchState>,
@@ -360,8 +368,21 @@ impl Vault {
             )));
         }
         let started = Instant::now();
-        let (config, warnings) = config::load(&root, None);
-        let (folders, files) = walk(&root, &root);
+        let local = config::Local {
+            device_dir: None,
+            computer_dir: config::computer_dir(),
+        };
+        let (config, warnings) = config::load(&root, &local);
+        let hide = crate::syncthing::hides_conflicts(&config);
+        let (folders, mut files) = walk(&root, &root);
+        let conflicts: BTreeSet<String> = files
+            .iter()
+            .filter(|(rel, _)| crate::syncthing::is_conflict(rel))
+            .map(|(rel, _)| rel.clone())
+            .collect();
+        if hide {
+            files.retain(|(rel, _)| !conflicts.contains(rel));
+        }
         let entries: Vec<FileEntry> = files
             .par_iter()
             .filter_map(|(rel, abs)| load_entry(rel, abs))
@@ -382,7 +403,10 @@ impl Vault {
             listeners: RwLock::new(Vec::new()),
             op_lock: Mutex::new(()),
             scan_ms: started.elapsed().as_millis() as u64,
-            device_dir: RwLock::new(None),
+            local: RwLock::new(local),
+            conflicts: Mutex::new(conflicts),
+            hide_conflicts: std::sync::atomic::AtomicBool::new(hide),
+            syncthing: crate::syncthing::State::default(),
             settings_mtimes: Mutex::new(
                 RESCANNED_SETTINGS
                     .iter()
@@ -422,6 +446,9 @@ impl Vault {
                 v.broadcast(e);
             }
         }));
+        // The Syncthing plugin's scans after Ox writes a note.
+        let weak = Arc::downgrade(&vault);
+        vault.subscribe(move |e| crate::syncthing::on_event(&weak, e));
         Ok(vault)
     }
 
@@ -456,17 +483,30 @@ impl Vault {
     /// Keep this device's own settings and layout in `dir` (see `config::DEVICE_SECTIONS`),
     /// and read the settings again with them.
     pub fn set_device_dir(&self, dir: Option<PathBuf>) {
-        *self.device_dir.write() = dir;
+        self.local.write().device_dir = dir;
         self.reload_config();
     }
 
     pub fn device_dir(&self) -> Option<PathBuf> {
-        self.device_dir.read().clone()
+        self.local.read().device_dir.clone()
+    }
+
+    /// Keep this computer's own settings (`config::DEVICE_KEYS`, where there is no device
+    /// folder) in `dir` rather than `config::computer_dir()`, and read the settings again.
+    pub fn set_computer_dir(&self, dir: Option<PathBuf>) {
+        self.local.write().computer_dir = dir;
+        self.reload_config();
+    }
+
+    /// Where this device keeps its own settings.
+    pub fn local(&self) -> config::Local {
+        self.local.read().clone()
     }
 
     pub fn reload_config(&self) {
-        let device = self.device_dir();
-        let (c, w) = config::load(&self.root, device.as_deref());
+        let local = self.local();
+        let (c, w) = config::load(&self.root, &local);
+        let hide = crate::syncthing::hides_conflicts(&c);
         let schemas_changed = c.schemas != self.config.read().schemas;
         let citations_changed = c.citations != self.config.read().citations;
         if c.citations.note_name != self.index.read().cite_name {
@@ -482,6 +522,82 @@ impl Vault {
         *self.config_warnings.write() = w;
         if schemas_changed {
             self.reload_schemas();
+        }
+        if self.hide_conflicts.swap(hide, Ordering::SeqCst) != hide
+            && let Some(v) = self.me.upgrade()
+        {
+            // The Syncthing plugin was switched on or off. In a thread of its own, since this
+            // may run inside a change the watcher is applying.
+            std::thread::spawn(move || v.reconcile_conflicts());
+        }
+    }
+
+    /// Whether a file belongs in the index: not hidden, and not a conflict copy while the
+    /// Syncthing plugin lists those instead.
+    fn indexes(&self, rel: &str) -> bool {
+        !is_hidden(rel)
+            && !(self.hide_conflicts.load(Ordering::SeqCst) && crate::syncthing::is_conflict(rel))
+    }
+
+    /// Syncthing's conflict copies in the vault, whether indexed or not.
+    pub fn conflict_copies(&self) -> Vec<String> {
+        self.conflicts.lock().iter().cloned().collect()
+    }
+
+    /// Take conflict copies out of the index, or put them back, as the Syncthing plugin is on
+    /// or off; the editors hear of each as removed or created.
+    pub fn reconcile_conflicts(&self) {
+        let _g = self.op_lock.lock();
+        let hide = self.hide_conflicts.load(Ordering::SeqCst);
+        let mut events = vec![];
+        for rel in self.conflict_copies() {
+            let indexed = self.index.read().get(&rel).is_some();
+            if hide && indexed {
+                if self.index.write().remove(&rel).is_some() {
+                    events.push(Event::File {
+                        path: rel,
+                        change: Change::Removed,
+                        hash: None,
+                        origin: Origin::External,
+                    });
+                }
+            } else if !hide
+                && !indexed
+                && let Some(e) = load_entry(&rel, &self.root.join(&rel))
+            {
+                let hash = e.hash.clone();
+                self.index.write().insert(e);
+                events.push(Event::File {
+                    path: rel,
+                    change: Change::Created,
+                    hash,
+                    origin: Origin::External,
+                });
+            }
+        }
+        for e in events {
+            self.emit(e);
+        }
+    }
+
+    /// Conflict copies at `from` (a file, or a folder's) are now at `to`.
+    fn move_conflicts(&self, from: &str, to: &str) {
+        let mut c = self.conflicts.lock();
+        let prefix = format!("{from}/");
+        let moved: Vec<String> = c
+            .iter()
+            .filter(|p| *p == from || p.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for p in moved {
+            c.remove(&p);
+            let moved_to = format!("{to}{}", &p[from.len()..]);
+            if !to.is_empty() && crate::syncthing::is_conflict(&moved_to) {
+                c.insert(moved_to);
+            }
+        }
+        if !to.is_empty() && crate::syncthing::is_conflict(to) {
+            c.insert(to.to_string());
         }
     }
 
@@ -1265,7 +1381,10 @@ impl Vault {
         atomic_write(abs, content.as_bytes())?;
         let hash = hash_bytes(content.as_bytes());
         let created = existing.is_none();
-        if !is_hidden(rel) {
+        if crate::syncthing::is_conflict(rel) && !is_hidden(rel) {
+            self.conflicts.lock().insert(rel.to_string());
+        }
+        if self.indexes(rel) {
             self.reindex_text(rel, abs, content, hash.clone());
             let change = if created {
                 Change::Created
@@ -1378,12 +1497,15 @@ impl Vault {
             fs::create_dir_all(p)?;
         }
         fs::rename(&from_abs, &to_abs)?;
+        self.move_conflicts(from, to);
 
         // Phase 2: re-key the index.
         {
             let mut idx = self.index.write();
             for (old, new) in &moves {
-                if let Some(e) = idx.remove(old) {
+                if let Some(e) = idx.remove(old)
+                    && self.indexes(new)
+                {
                     idx.insert(e.moved_to(new.clone()));
                 }
             }
@@ -1396,6 +1518,7 @@ impl Vault {
             if !is_dir
                 && !moves.keys().any(|k| idx.files.contains_key(k))
                 && !idx.files.contains_key(to)
+                && self.indexes(to)
             {
                 // A file the index did not know (e.g. hidden by a race): index it now.
                 if let Some(e) = load_entry(to, &to_abs) {
@@ -1497,6 +1620,7 @@ impl Vault {
             fs::create_dir_all(p)?;
         }
         fs::rename(&abs, &dest_abs)?;
+        self.move_conflicts(rel, "");
         let removed = {
             let mut idx = self.index.write();
             if meta.is_dir() {
@@ -1505,6 +1629,10 @@ impl Vault {
                 idx.remove(rel).map(|e| vec![e.path]).unwrap_or_default()
             }
         };
+        if removed.is_empty() && crate::syncthing::is_conflict(rel) {
+            // A conflict copy the index left out: no event tells the Syncthing plugin.
+            crate::syncthing::wrote(&self.me, vec![rel.to_string()]);
+        }
         for p in removed {
             self.emit(Event::File {
                 path: p,
@@ -1523,8 +1651,25 @@ impl Vault {
     /// are gone, and Ox's own settings files. Applies them as the watcher's events would be, and
     /// returns how many paths changed.
     pub fn rescan(&self) -> usize {
-        let (folders, files) = walk(&self.root, &self.root);
+        let (folders, mut files) = walk(&self.root, &self.root);
         let mut changed: Vec<PathBuf> = Vec::new();
+        {
+            // Conflict copies that came or went, whether or not the index has them.
+            let known = self.conflicts.lock().clone();
+            let on_disk: BTreeSet<String> = files
+                .iter()
+                .filter(|(rel, _)| crate::syncthing::is_conflict(rel))
+                .map(|(rel, _)| rel.clone())
+                .collect();
+            changed.extend(
+                on_disk
+                    .symmetric_difference(&known)
+                    .map(|rel| self.root.join(rel)),
+            );
+            if self.hide_conflicts.load(Ordering::SeqCst) {
+                files.retain(|(rel, _)| !on_disk.contains(rel));
+            }
+        }
         {
             let idx = self.index.read();
             let on_disk: HashSet<&str> = files.iter().map(|(r, _)| r.as_str()).collect();
@@ -1613,12 +1758,30 @@ impl Vault {
                 }
                 continue;
             }
-            match fs::symlink_metadata(&abs) {
+            let meta = fs::symlink_metadata(&abs);
+            if crate::syncthing::is_conflict(&rel) && !meta.as_ref().is_ok_and(|m| m.is_dir()) {
+                // A conflict copy: known whether or not the index takes it.
+                if meta.as_ref().is_ok_and(|m| m.is_file()) {
+                    self.conflicts.lock().insert(rel.clone());
+                } else {
+                    self.conflicts.lock().remove(&rel);
+                }
+                if !self.indexes(&rel) {
+                    continue;
+                }
+            }
+            match meta {
                 Ok(m) if m.is_dir() => {
                     let known = self.index.read().folders.contains(&rel);
                     let (folders, files) = walk(&self.root, &abs);
                     let mut idx_new = Vec::new();
                     for (frel, fabs) in files {
+                        if crate::syncthing::is_conflict(&frel) {
+                            self.conflicts.lock().insert(frel.clone());
+                            if !self.indexes(&frel) {
+                                continue;
+                            }
+                        }
                         if self.index.read().get(&frel).is_none()
                             && let Some(e) = load_entry(&frel, &fabs)
                         {
@@ -1685,6 +1848,7 @@ impl Vault {
                     tree |= new_folder;
                 }
                 _ => {
+                    self.move_conflicts(&rel, "");
                     let removed = {
                         let mut idx = self.index.write();
                         if idx.files.contains_key(&rel) {

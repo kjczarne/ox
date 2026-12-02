@@ -96,6 +96,8 @@ export function SettingControl(props: { spec: SettingSpec; value: any; onChange:
       </Match>
       <Match when={s.type === "text"}>
         <input
+          type={s.type === "text" && s.secret ? "password" : "text"}
+          autocomplete="off"
           value={props.value}
           spellcheck={false}
           aria-label={s.name}
@@ -354,7 +356,7 @@ function PluginOptions(props: { id: string }) {
             {(s) => (
               <Row
                 name={s.name}
-                desc={s.desc}
+                desc={s.device ? `${s.desc ? `${s.desc} ` : ""}Kept on this device only, not in the vault.` : s.desc}
                 onReset={values()[s.key] !== s.default ? () => void save({ [`plugins.${props.id}.${s.key}`]: null }) : undefined}
               >
                 <SettingControl spec={s} value={values()[s.key]} onChange={(v) => void save({ [`plugins.${props.id}.${s.key}`]: v })} />

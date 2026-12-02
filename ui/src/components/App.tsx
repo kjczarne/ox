@@ -21,7 +21,7 @@ import { narrow } from "../screen";
 import { currentPath, runCommand, scheduleSaveWorkspace, workspaceSnapshot } from "../actions";
 import { problemCounts } from "../editor/notecheck";
 import { NodeView } from "./PaneTree";
-import { statusItems } from "../plugins";
+import { StatusItems, statusAttention } from "./StatusItems";
 import { Sidebar, SidebarIcon } from "./Sidebar";
 
 function StatusBar() {
@@ -64,17 +64,7 @@ function StatusBar() {
           </Show>
         )}
       </Show>
-      <For each={statusItems()}>
-        {(item) => (
-          <Show when={item.render()}>
-            {(r) => (
-              <button type="button" class="status-item" title={r().title} onClick={() => item.onClick?.()}>
-                {r().text}
-              </button>
-            )}
-          </Show>
-        )}
-      </For>
+      <StatusItems />
       <Show when={currentPath()}>
         <span class="status-path">{currentPath()}</span>
         <span class="status-save" classList={{ dirty: !!doc()?.dirty(), conflict: !!doc()?.conflict() }}>
@@ -117,16 +107,20 @@ function PhoneBar() {
       <path d={d} fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
     </svg>
   );
-  const button = (label: string, command: string, path: string, on = false, run: () => void = () => void runCommand(command)) => (
+  const button = (label: string, command: string, path: string, on = false, run: () => void = () => void runCommand(command), mark = false) => (
     <button type="button" class="phone-btn" classList={{ on }} aria-label={label} onClick={run}>
       {icon(path)}
       <span class="phone-label">{label}</span>
+      <Show when={mark}>
+        <span class="phone-mark" title="A status item at the foot of the drawer asks for attention" />
+      </Show>
     </button>
   );
   return (
     <nav class="phonebar" classList={{ dirty: !!doc()?.dirty(), conflict: !!doc()?.conflict() }}>
       {/* The file tree, whichever panel its drawer showed last; again, the drawer closes. */}
-      {button("Files", "filetree:focus", "M3 6.5h6l2 2h10v10H3z", leftOpen(), () => (leftOpen() ? setLeftOpen(false) : void runCommand("filetree:focus")))}
+      {/* Marked when a plugin's status item (shown at the foot of that drawer) asks for attention. */}
+      {button("Files", "filetree:focus", "M3 6.5h6l2 2h10v10H3z", leftOpen(), () => (leftOpen() ? setLeftOpen(false) : void runCommand("filetree:focus")), statusAttention())}
       {button("Open", "switcher:open", "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 21 21")}
       {button("Today", "daily:today", "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5")}
       {button("Search", "search:open", "M4 6h12M4 11h9M4 16h6M17.5 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 18.5l1.5 1.5")}

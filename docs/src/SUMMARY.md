@@ -7,6 +7,7 @@
 - [Install and run](install.md)
 - [Where Ox runs](platforms.md)
 - [Ox on Android](android.md)
+- [Syncing with Syncthing](syncthing.md)
 - [Open your vault](vault.md)
 - [The window](window.md)
 

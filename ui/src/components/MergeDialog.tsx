@@ -1,7 +1,9 @@
-// Comparing a note's unsaved edits with the version on disk (OX-39): both side by side, the
-// left one editable, with buttons that take a change from disk into it.
+// Comparing two versions of a note: a note's unsaved edits with the version on disk (OX-39), or
+// a note with Syncthing's conflict copy of it. Both side by side, the left one editable, with
+// buttons that take a change from the right into it. At phone width, one column instead, each
+// change with buttons to keep it or take the other side's.
 
-import { MergeView } from "@codemirror/merge";
+import { getChunks, MergeView, unifiedMergeView } from "@codemirror/merge";
 import { syntaxHighlighting } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
@@ -10,21 +12,64 @@ import { api } from "../api";
 import type { Doc } from "../docs";
 import { markdownSupport } from "../editor/lang";
 import { oxHighlight, oxTheme } from "../editor/theme";
+import { narrow } from "../screen";
 import { closeModal, notify, openModal } from "../state";
 
-function MergePanel(props: { doc: Doc; disk: string; hash: string }) {
+export interface CompareSpec {
+  /** The file compared (for its language). */
+  path: string;
+  title: string;
+  /** What the sides are, under the title. */
+  sub: string;
+  left: { label: string; short: string; text: string };
+  right: { label: string; short: string; text: string };
+  /** Keep the left side, as edited in the dialog (Ctrl+Enter). */
+  keep: { label: string; run: (text: string) => unknown };
+  /** Take the right side as it is. */
+  take: { label: string; run: () => unknown };
+  /** Close without deciding. */
+  later?: string;
+}
+
+function ComparePanel(props: { spec: CompareSpec }) {
+  const s = props.spec;
   let host!: HTMLDivElement;
   let mv: MergeView | undefined;
+  let one: EditorView | undefined;
   const [changes, setChanges] = createSignal(0);
+  const unified = narrow();
+  const text = () => (one ? one.state.doc.toString() : mv!.a.state.doc.toString());
   onMount(() => {
-    const ext = [lineNumbers(), EditorView.lineWrapping, syntaxHighlighting(oxHighlight), oxTheme, ...(props.doc.path.endsWith(".md") ? [markdownSupport()] : [])];
+    const ext = [lineNumbers(), EditorView.lineWrapping, syntaxHighlighting(oxHighlight), oxTheme, ...(s.path.endsWith(".md") ? [markdownSupport()] : [])];
+    const right = s.right.text.replace(/\r\n/g, "\n");
+    if (unified) {
+      const control = (type: "accept" | "reject", action: (e: MouseEvent) => void) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `btn small merge-${type}`;
+        b.textContent = type === "accept" ? `Keep ${s.left.short}` : `Use ${s.right.short}`;
+        b.onmousedown = action;
+        return b;
+      };
+      one = new EditorView({
+        parent: host,
+        doc: s.left.text,
+        extensions: [
+          ...ext,
+          unifiedMergeView({ original: right, mergeControls: control, highlightChanges: true, gutter: true, collapseUnchanged: { margin: 3, minSize: 6 } }),
+          EditorView.updateListener.of((u) => setChanges(getChunks(u.state)?.chunks.length ?? 0)),
+        ],
+      });
+      setChanges(getChunks(one.state)?.chunks.length ?? 0);
+      return;
+    }
     mv = new MergeView({
       parent: host,
       a: {
-        doc: props.doc.editorText(),
+        doc: s.left.text,
         extensions: [...ext, EditorView.updateListener.of(() => setChanges(mv?.chunks.length ?? 0))],
       },
-      b: { doc: props.disk.replace(/\r\n/g, "\n"), extensions: [...ext, EditorState.readOnly.of(true), EditorView.editable.of(false)] },
+      b: { doc: right, extensions: [...ext, EditorState.readOnly.of(true), EditorView.editable.of(false)] },
       revertControls: "b-to-a",
       highlightChanges: true,
       gutter: true,
@@ -33,60 +78,95 @@ function MergePanel(props: { doc: Doc; disk: string; hash: string }) {
     setChanges(mv.chunks.length);
     mv.a.focus();
   });
-  onCleanup(() => mv?.destroy());
-  const keepMerged = async () => {
-    const text = mv!.a.state.doc.toString();
+  onCleanup(() => {
+    mv?.destroy();
+    one?.destroy();
+  });
+  const keep = async () => {
+    const t = text();
     closeModal(false);
-    await props.doc.resolveWith(text, props.disk, props.hash);
-    notify(`Saved the merged ${props.doc.path}`);
+    await s.keep.run(t);
   };
-  const takeDisk = () => {
+  const take = async () => {
     closeModal(false);
-    props.doc.applyDisk(props.disk, props.hash);
-    notify(`${props.doc.path}: took the version on disk`);
+    await s.take.run();
   };
   return (
     <div
       class="merge-dialog"
+      classList={{ unified }}
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
           e.preventDefault();
-          void keepMerged();
+          void keep();
         }
       }}
     >
       <div class="merge-head">
         <div>
-          <div class="prompt-title">{props.doc.path} changed on disk while you were editing it</div>
+          <div class="prompt-title">{s.title}</div>
           <div class="merge-sub">
-            Left: your version, which you can edit; the arrows take a change from disk into it. Right: the file on disk. {changes()} difference{changes() === 1 ? "" : "s"}.
+            {unified ? `Each change has buttons to keep ${s.left.short} or use ${s.right.short}.` : s.sub} {changes()} difference{changes() === 1 ? "" : "s"}.
           </div>
         </div>
       </div>
       <div class="merge-labels">
-        <span>Your version</span>
-        <span>On disk</span>
+        {unified ? (
+          <span>
+            {s.left.label} · in red: {s.right.label}
+          </span>
+        ) : (
+          <>
+            <span>{s.left.label}</span>
+            <span>{s.right.label}</span>
+          </>
+        )}
       </div>
       <div class="merge-host" ref={host} />
       <div class="prompt-buttons">
         <span class="hint">Ctrl+Enter keeps the left side</span>
         <button class="btn" onClick={() => closeModal()}>
-          Decide later
+          {s.later ?? "Decide later"}
         </button>
-        <button class="btn" onClick={takeDisk}>
-          Use the disk version
+        <button class="btn" onClick={() => void take()}>
+          {s.take.label}
         </button>
-        <button class="btn primary" onClick={() => void keepMerged()}>
-          Keep the left side
+        <button class="btn primary" onClick={() => void keep()}>
+          {unified ? "Keep as shown" : s.keep.label}
         </button>
       </div>
     </div>
   );
 }
 
+/** Compare two versions of a file, and keep one of them or a merge of both. */
+export function openCompareDialog(spec: CompareSpec) {
+  openModal(() => <ComparePanel spec={spec} />, undefined, { cls: "wide" });
+}
+
 /** Open the compare dialog for a note whose file changed under unsaved edits. */
 export async function openMergeDialog(doc: Doc) {
   const r = await api.read(doc.path);
-  openModal(() => <MergePanel doc={doc} disk={r.content} hash={r.hash} />, undefined, { cls: "wide" });
+  openCompareDialog({
+    path: doc.path,
+    title: `${doc.path} changed on disk while you were editing it`,
+    sub: "Left: your version, which you can edit; the arrows take a change from disk into it. Right: the file on disk.",
+    left: { label: "Your version", short: "mine", text: doc.editorText() },
+    right: { label: "On disk", short: "disk's", text: r.content },
+    keep: {
+      label: "Keep the left side",
+      run: async (text) => {
+        await doc.resolveWith(text, r.content, r.hash);
+        notify(`Saved the merged ${doc.path}`);
+      },
+    },
+    take: {
+      label: "Use the disk version",
+      run: () => {
+        doc.applyDisk(r.content, r.hash);
+        notify(`${doc.path}: took the version on disk`);
+      },
+    },
+  });
 }

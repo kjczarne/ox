@@ -42,7 +42,7 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Terminal | Yes | Yes | No |
 | Changes from other apps | Yes, as they happen | Yes, as they happen | Yes: read again when the app comes back to the front, and every minute |
 | Opening files and links in other apps | Yes | Yes | Not yet |
-| Syncthing plugin: sync status, scans after saves, conflict copies | Proposed ([proposal 6](https://github.com/kjczarne/ox/blob/main/memory/PROPOSALS.md)) | Proposed | Proposed |
+| Syncthing plugin: sync status, scans after saves, conflict copies ([Syncing with Syncthing](syncthing.md)) | Yes: Syncthing's address and key read from its settings on the computer | Yes, the same | Yes: its API key set in the plugin's options; its status at the foot of the Files drawer, conflicts compared in one column; `syncthing:open` cannot open the Syncthing app yet |
 | Git plugin: status, commit, pull and push, changed files | Proposed ([proposal 7](https://github.com/kjczarne/ox/blob/main/memory/PROPOSALS.md)), with `git` installed | Proposed, with `git` installed | Proposed, through a Git library in Ox |
 
-The vault itself is the same folder everywhere; Ox keeps nothing about your notes outside it except, on Android, the settings for that device.
+The vault itself is the same folder everywhere; Ox keeps nothing about your notes outside it except, on Android, the settings for that device, and on every device how to reach Syncthing there.

@@ -38,6 +38,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Agents | An MCP server with the 12 tools of OX-36 and two for references (OX-60), reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes; an agent chat panel on local models in Ollama, using the same tools and asking before it changes a note | OX-36 to OX-38, part of OX-40 |
 | External edits | Clean notes reload; a change on disk to a note with unsaved edits is merged when it touches other lines, and otherwise opens a side-by-side compare | OX-39 |
 | Android | The same app on a phone ([docs/src/android.md](docs/src/android.md)), built and installed by hand: it reads the vault where Syncthing or Git keeps it (All files access), in one pane with drawers and a bar along the bottom; the editor's settings and the layout are the phone's own; it looks again for other apps' changes when it comes back to the front. No terminal, Jupyter kernels or PDF export there. What runs where: [docs/src/platforms.md](docs/src/platforms.md) | OX-64 to OX-68 |
+| Syncthing | A Syncthing plugin ([docs/src/syncthing.md](docs/src/syncthing.md)): the vault's folder in the status bar (up to date, syncing, offline, paused, or what is wrong), a scan of each note Ox writes so changes leave at once, and Syncthing's conflict copies kept out of the tree and search, each opened beside its note in the compare view. The address and API key stay on each device (read from Syncthing's own settings on a computer) | OX-69 to OX-73 |
 | Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); Hydrox (M5) | |
 
 Open decisions from the design doc:
@@ -206,7 +207,7 @@ dim_blocked = true
 default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
-Built-in plugins: 3DMD (depth), Agent chat, Calendar, Citations, Database, Deadline timeline, Export, Kanban, Notebooks, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
+Built-in plugins: 3DMD (depth), Agent chat, Calendar, Citations, Database, Deadline timeline, Export, Kanban, Notebooks, Syncthing (off until switched on), Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
 
 ## Tags and schemas
 
@@ -354,6 +355,7 @@ nmap <leader>t :today<CR>
 | `kanban:new` / `kanban:timeline` | A new board; the board on the timeline (Kanban plugin) | |
 | `depth:set` / `deeper` / `shallower` / `all` / `repair` | A note at a level of detail (3DMD plugin) | `Alt+D` (set) |
 | `citations:insert` / `open-note` / `open-in-zotero` / `reload` | Cite a reference; open its literature note; show it in Zotero; read the library again (citations plugin) | |
+| `syncthing:scan` / `conflicts` / `open` | Have Syncthing scan the vault now; resolve its conflict copies in the compare view; open its web page (Syncthing plugin) | |
 | `notebook:run-cell` / `run-all` / `interrupt` / `restart` / `choose-kernel` … | Running notebook cells in a Jupyter kernel | `Mod+Enter`, `Shift+Enter` in a notebook |
 | `notebook:split-cell` / `merge-cell` / `insert-code-below` / `to-code` … | Notebook cells (Notebooks plugin) | |
 | `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
@@ -417,7 +419,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (147 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (155 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -431,8 +433,11 @@ cargo test             # core (147 tests, and one with a real kernel: see kernel
                        # citations (Pandoc syntax, a Zotero database, BibLaTeX and CSL JSON, APA and IEEE,
                        # literature notes, backlinks, queries, export, the reference tools),
                        # ipywidgets (state from both sides, Output widgets capturing, saved state;
-                       # relayed through a stand-in widget kernel), rescans and settings per device
-cd ui && npm test      # UI (61 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # relayed through a stand-in widget kernel), rescans and settings per device,
+                       # Syncthing (its settings file, conflict names, the vault's folder; status, scans
+                       # and scans after writes against a stand-in for its API; conflict copies kept
+                       # out of the index while the plugin is on)
+cd ui && npm test      # UI (66 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
                        # Jinja template's rounds of questions),
@@ -441,8 +446,8 @@ cd ui && npm test      # UI (61 tests): chords, fuzzy matching, links, outline, 
                        # through edits, split, merge, kinds, undo), paired notes' blocks and hashes,
                        # terminal colours, outputs, 3DMD lines and depths, citations in notes,
                        # widgets (maths in labels, buffers, safe addresses, outputs kept on reload),
-                       # one pane on a phone
-cd ui && npm run e2e   # 94 end-to-end tests in headless Chrome against a throwaway vault
+                       # one pane on a phone, the Syncthing plugin's status and conflict list
+cd ui && npm run e2e   # 99 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

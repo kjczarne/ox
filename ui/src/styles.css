@@ -2582,6 +2582,30 @@ h5.ox-group {
   color: var(--faint);
   font-size: 11px;
 }
+.merge-dialog.unified .merge-labels {
+  grid-template-columns: 1fr;
+}
+.merge-dialog.unified .hint {
+  display: none;
+}
+/* One column (a phone): each change's buttons on a row of their own above the lines it would
+   replace, in Ox's colours rather than CodeMirror's white on green and red. */
+.merge-dialog.unified .cm-deletedChunk .cm-chunkButtons {
+  position: static;
+  display: flex;
+  gap: 6px;
+  padding: 4px 0 2px;
+}
+.merge-dialog.unified .cm-deletedChunk button.btn {
+  margin: 0;
+  color: var(--text);
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.merge-dialog.unified .cm-deletedChunk button.merge-reject {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
 
 /* ---------------------------------------------------------------------------------------- */
 /* Calendar                                                                                   */
@@ -4155,6 +4179,12 @@ h5.ox-group {
 .status-item:hover {
   background: var(--bg-hover);
 }
+.status-item.warn {
+  color: var(--warn);
+}
+.status-item.error {
+  color: var(--danger);
+}
 .export-depth select {
   margin-left: auto;
 }
@@ -4360,6 +4390,34 @@ h5.ox-group {
 .phone-btn.on,
 .phone-btn:active {
   color: var(--accent);
+}
+.phone-btn {
+  position: relative;
+}
+.phone-mark {
+  position: absolute;
+  top: 8px;
+  left: calc(50% + 8px);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+/* Plugins' status items, at the foot of the file drawer. */
+.drawer-status {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+.drawer-status .status-item {
+  padding: 4px 6px;
+  text-align: left;
+  white-space: normal;
 }
 .phone-label {
   white-space: nowrap;

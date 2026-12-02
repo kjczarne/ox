@@ -480,14 +480,19 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             // Change settings in .ox/config.toml (keeping its comments), then reload. With a
             // device folder (the Android app), the editor's and appearance settings go to that
             // device's own file instead.
+            // Settings that belong to the device (`config::DEVICE_KEYS`, such as Syncthing's
+            // API key) never go into the vault: without a device folder, they go to this
+            // computer's own settings file.
             let ConfigSetP { values } = params(p)?;
-            let device = v.device_dir();
+            let local = v.local();
+            let device = local.device_dir.clone();
             let (mine, shared): (serde_json::Map<_, _>, serde_json::Map<_, _>) =
                 values.into_iter().partition(|(k, _)| {
-                    device.is_some()
-                        && crate::config::DEVICE_SECTIONS
-                            .iter()
-                            .any(|s| k.split('.').next() == Some(*s))
+                    crate::config::is_device_key(k)
+                        || (device.is_some()
+                            && crate::config::DEVICE_SECTIONS
+                                .iter()
+                                .any(|s| k.split('.').next() == Some(*s)))
                 });
             if !shared.is_empty() {
                 let path = ".ox/config.toml";
@@ -496,12 +501,20 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                     .map_err(invalid)?;
                 v.write(path, &text, None, true)?;
             }
-            if let Some(dir) = device.filter(|_| !mine.is_empty()) {
-                let file = crate::config::device_file(&dir);
-                let current = std::fs::read_to_string(&file).ok();
+            if !mine.is_empty() {
+                let file = local.file().ok_or_else(|| {
+                    invalid("this device has no folder for its own settings (set HOME)")
+                })?;
+                let current = std::fs::read_to_string(&file).ok().or_else(|| {
+                    device
+                        .is_none()
+                        .then(|| crate::config::COMPUTER_FILE_HEADER.to_string())
+                });
                 let text = crate::config::with_values(v.root(), current.as_deref(), &mine)
                     .map_err(invalid)?;
-                std::fs::create_dir_all(&dir).map_err(|e| RpcError::from(Error::Io(e)))?;
+                if let Some(dir) = file.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| RpcError::from(Error::Io(e)))?;
+                }
                 std::fs::write(&file, text).map_err(|e| RpcError::from(Error::Io(e)))?;
             }
             v.reload_config();
@@ -1380,6 +1393,25 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let m: MdP = params(p)?;
             Ok(json!({ "html": crate::export::markdown_to_safe_html(&m.text) }))
         }
+        "syncthing.status" => Ok(crate::syncthing::status(v)),
+        "syncthing.scan" => {
+            // Scan notes now (vault paths), or the whole vault.
+            #[derive(Deserialize)]
+            struct ScanP {
+                #[serde(default)]
+                paths: Vec<String>,
+            }
+            let s: ScanP = params(p)?;
+            crate::syncthing::scan(v, &s.paths).map_err(syncthing_error)
+        }
+        "syncthing.conflicts" => Ok(json!(crate::syncthing::conflicts(v))),
+        "syncthing.open" => {
+            // Syncthing's web page, in the system's browser (the app); the UI opens it itself
+            // in a browser.
+            let url = crate::syncthing::gui_url(v).map_err(syncthing_error)?;
+            open_external(&url).map_err(|e| invalid(e.to_string()))?;
+            Ok(json!({ "url": url }))
+        }
         "agent.models" => {
             #[derive(Deserialize)]
             struct ModelsP {
@@ -1579,6 +1611,14 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             message: format!("unknown method {method}"),
             data: None,
         }),
+    }
+}
+
+fn syncthing_error(p: crate::syncthing::Problem) -> RpcError {
+    RpcError {
+        code: p.code.into(),
+        message: p.message,
+        data: None,
     }
 }
 

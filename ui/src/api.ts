@@ -1,6 +1,7 @@
 // Transport to ox-core: Tauri IPC inside the desktop app, a WebSocket to `ox serve` otherwise.
 // Both speak the same methods (crates/ox-core/src/rpc.rs).
 
+import type { Conflict as SyncConflict, SyncStatus } from "./plugins/syncthing/model";
 import type { BaseResult, CellSpan, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, NotebookPayload, OxEvent, QueryResult, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 export class RpcError extends Error {
@@ -344,6 +345,14 @@ export const api = {
   agentChat: (req: { url: string; model: string; messages: unknown[]; context: string; allow_writes: boolean; num_ctx: number; temperature?: number }): Promise<{ run: number }> =>
     call("agent.chat", req),
   agentCancel: (run: number): Promise<{ cancelled: boolean }> => call("agent.cancel", { run }),
+  /** Syncthing on this device: how the vault's folder is doing (problems are in `problem`). */
+  syncthingStatus: (): Promise<SyncStatus> => call("syncthing.status"),
+  /** Have Syncthing scan these notes now, or the whole vault. */
+  syncthingScan: (paths?: string[]): Promise<{ folder: string; scanned: number | "all" }> => call("syncthing.scan", { paths }),
+  /** Syncthing's conflict copies in the vault, with the notes they belong to. */
+  syncthingConflicts: (): Promise<SyncConflict[]> => call("syncthing.conflicts"),
+  /** Open Syncthing's web page in the system's browser (the app). */
+  syncthingOpen: (): Promise<{ url: string }> => call("syncthing.open"),
   mcpStatus: (): Promise<McpStatus> => call("mcp.status"),
   mcpInstall: (scope = "local", name = "ox"): Promise<{ output: string }> => call("mcp.install", { scope, name }),
 };

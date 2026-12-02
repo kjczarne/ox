@@ -53,9 +53,10 @@ Your sync app writes into the vault while Ox runs. Ox reads the folder again whe
 1. Install Syncthing on your computer, and a Syncthing app on the phone (Syncthing-Fork, from F-Droid or Google Play).
 2. Share the vault's folder from the computer to the phone, and on the phone put it in shared storage, such as `Documents/notes`.
 3. Leave Ox's own files out of syncing that should differ per device: add `.ox/index.sqlite*` to the folder's ignore patterns. `.ox/config.toml` and the tag registry are shared; the phone's layout is not in the vault.
+4. In Ox, switch on the **Syncthing** plugin and paste Syncthing's API key into its options (Syncthing-Fork keeps its settings private, so Ox cannot read them on the phone), with the address `https://127.0.0.1:8384`. The status at the foot of the Files drawer then says how the vault syncs; Ox has Syncthing send each note as soon as you save it, and conflict copies open in the compare view. See [Syncing with Syncthing](syncthing.md).
 
 ### Git
 
 With the vault in a Git repository, clone it into shared storage with a Git app on the phone (such as MGit, or `git` in Termux), and pull and push from that app. Add `.ox/index.sqlite*` and `.ox/workspace.json` to `.gitignore`.
 
-Plugins that make Syncthing and Git easier to use from the Ox window (their status, scans and commits, conflicts in the compare view) are proposed: proposal 6 for Syncthing, proposal 7 for Git.
+A plugin that makes Git easier to use from the Ox window (its status, commits, pulls and pushes) is proposed: proposal 7.
