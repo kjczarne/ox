@@ -201,6 +201,8 @@ put("Synced/Shared.md", "# Shared\n\nThe quokka meeting is on Monday.\n\nBring t
 put("Synced/Shared.sync-conflict-20261202-102644-EHZ6OV2.md", "# Shared\n\nThe quokka meeting is on Tuesday.\n\nBring the slides.\n");
 put("Synced/Gone.sync-conflict-20261201-090000-EHZ6OV2.md", "# Gone\n\nOnly the copy is left.\n");
 // For Git: a note to change in two places, and .git left out of Syncthing (else both warn).
+// A daily note's shape: rendered task blocks, then a heading over a list of tasks.
+put("Stacked.md", `# Stacked\n\n## Due\n\n${"```"}tasks\nnot done\npath includes Todo\n${"```"}\n\n### Also\n\n${"```"}tasks\nnot done\npath includes Todo\n${"```"}\n\n### Chores\n\n- [ ] one\n- [ ] two\n    - [ ] three\n    - [ ] four\n- [ ] five\n`);
 put("GitNote.md", "# Git note\n\nThe meeting is at noon.\n\nAgenda follows.\n");
 put(".stignore", ".git\n");
 const exportDir = mkdtempSync(join(tmpdir(), "ox-e2e-export-"));
@@ -325,6 +327,23 @@ const activeTab = async () => (await state()).active?.tab;
 const waitTab = (title) => waitFor(async () => (await activeTab()) === title, `active tab ${title}`);
 const pickerRows = () => page.$$eval(".picker-row .picker-label", (els) => els.map((e) => e.textContent));
 const editorText = () => page.evaluate(() => document.querySelector(".pane.active .cm-content")?.innerText ?? "");
+/** The active editor's heights as CodeMirror reckons them and as the page draws them. They must
+ * agree: where they do not (a block widget with a margin), clicks and Vim's j and k land on the
+ * wrong lines. */
+const heightsAgree = (what) =>
+  waitFor(
+    () =>
+      page.evaluate(() => {
+        const el = document.querySelector(".pane.active .cm-content");
+        const v = (el.cmTile ?? el.cmView).view;
+        // The bottom of what is drawn (the last line, or a block widget under it), by CodeMirror's
+        // reckoning and on the page.
+        const drawn = [...v.contentDOM.children].filter((c) => !c.classList.contains("cm-gap"));
+        const last = drawn[drawn.length - 1];
+        return !!last && Math.abs(last.getBoundingClientRect().bottom - v.documentTop - v.lineBlockAt(v.viewport.to).bottom) <= 1;
+      }),
+    `CodeMirror's heights to match the page (${what})`,
+  );
 async function palette(text) {
   await chord(["Control"], "p");
   await page.waitForSelector(".picker-input");
@@ -1745,6 +1764,7 @@ await check("3DMD: a note at a depth hides what is tagged deeper, and exports as
     return t.includes("Three candidates passed.") && !t.includes("close calls") && !t.includes("Batch details") && !t.includes("Deep one") && t.includes("The end.") && !t.includes("{d");
   }, "deeper content hidden", 5000);
   assert(await page.$(".pane.active .ox-3d-run"), "a marker where lines are hidden");
+  await heightsAgree("hidden runs");
   await palette("depth: show more detail");
   await waitFor(async () => (await status()) === "Depth: 2 of 3", "depth 2");
   await page.evaluate(() => document.activeElement?.blur());
@@ -1804,6 +1824,7 @@ await check("a Jupyter notebook opens as Markdown with code cells and its saved 
   await waitFor(() => page.$$eval(".pane.active .nb-table td", (t) => t.some((x) => x.textContent === "Kraków")), "the DataFrame as a table");
   await cursorTo(/^df\.plot\(\)/);
   await waitFor(() => page.$(".pane.active .nb-image"), "the figure");
+  await heightsAgree("cell dividers and outputs");
   await cursorTo(/^1 \/ 0/);
   await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".pane.active .nb-error-text .ansi-fg-1")].some((s) => s.textContent.includes("ZeroDivisionError"))), "the traceback in colour");
   await palette("focus outline");
@@ -2146,6 +2167,30 @@ await check("Syncthing: a conflict copy whose note is gone makes it again", asyn
   await press("y");
   await waitFor(() => existsSync(join(vault, "Synced/Gone.md")) && disk("Synced/Gone.md").includes("Only the copy is left."), "the note made from the copy");
   await waitFor(async () => (await stItem()) === "Syncthing: up to date", "no conflicts left", 6000);
+});
+
+await check("Vim's j and k go one line at a time below rendered blocks", async () => {
+  await openNote("Stacked", "Stacked");
+  await waitFor(() => page.$$eval(".pane.active .ox-tasks-block", (b) => b.length === 2), "both task blocks drawn", 8000);
+  await heightsAgree("rendered blocks");
+  const line = () =>
+    page.evaluate(() => {
+      const el = document.querySelector(".pane.active .cm-content");
+      const v = (el.cmTile ?? el.cmView).view;
+      return v.state.doc.lineAt(v.state.selection.main.head).number;
+    });
+  assert(await cursorTo(/five$/), "the last task");
+  await press("Escape");
+  const last = await line();
+  // Up through the list, the blank line and the heading, to the blank line under the block.
+  for (let i = 1; i <= 7; i++) {
+    await press("k");
+    await waitFor(async () => (await line()) === last - i, `k number ${i} to line ${last - i} (at ${await line()})`, 2000);
+  }
+  for (let i = 6; i >= 0; i--) {
+    await press("j");
+    await waitFor(async () => (await line()) === last - i, `back down to line ${last - i}`, 2000);
+  }
 });
 
 await check("workspace layout survives a reload", async () => {

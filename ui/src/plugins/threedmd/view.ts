@@ -6,6 +6,7 @@
 
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
+import { blockShell } from "../../editor/blockshell";
 import { previewOn, revealsSelection } from "../../editor/livepreview";
 import { lineShows, scanDepth, type LineInfo } from "./scan";
 
@@ -55,7 +56,7 @@ class HiddenRun extends WidgetType {
       view.dispatch({ selection: { anchor: this.at } });
       view.focus();
     };
-    return el;
+    return blockShell(el, "ox-3d-run-shell");
   }
   ignoreEvent() {
     return false;

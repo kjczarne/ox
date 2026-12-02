@@ -1379,9 +1379,13 @@ mark {
 
 /* Block widgets (renderers, HTML, tables, embeds) */
 
+/* Space above and below a block widget is padding, never margin: CodeMirror measures blocks
+   without their margins, and a wrong height sends clicks and Vim's j and k to the wrong lines
+   below (editor/blockshell.ts). */
 .cm-ox-block {
   position: relative;
-  margin: 4px 28px;
+  margin: 0 28px;
+  padding: 4px 0;
   max-width: var(--readable-width);
 }
 .cm-ox-edit-block {
@@ -1439,7 +1443,7 @@ mark {
   padding: 0 !important;
 }
 .cm-ox-embed .cm-ox-block {
-  margin: 4px 0;
+  margin: 0;
 }
 .cm-ox-mermaid,
 .ox-mermaid {
@@ -3833,11 +3837,13 @@ h5.ox-group {
 
 /* Notebooks (.ipynb): dividers between cells, and saved outputs under code cells */
 
+.nb-divider-shell {
+  padding-top: 2px;
+}
 .nb-divider {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 2px 0 0;
   padding-top: 6px;
   border-top: 1px dashed var(--border);
   font-family: var(--font-ui);
@@ -3874,9 +3880,11 @@ h5.ox-group {
   cursor: default;
   background: none;
 }
+.nb-outputs-shell {
+  padding: 4px 0 6px;
+}
 .nb-outputs {
   white-space: normal;
-  margin: 4px 0 6px;
   padding: 6px 0 6px 10px;
   border-left: 2px solid var(--border);
   font-family: var(--font-text);
@@ -4148,8 +4156,10 @@ h5.ox-group {
   opacity: 0.4;
   font-size: 0.85em;
 }
+.ox-3d-run-shell {
+  padding: 2px 0;
+}
 .ox-3d-run {
-  margin: 2px 0;
   padding: 0 6px;
   border-left: 2px dashed var(--border);
   font-family: var(--font-ui);

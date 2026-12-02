@@ -5,6 +5,7 @@
 import { EditorState, Prec, RangeSetBuilder, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, keymap, showPanel, WidgetType, type DecorationSet, type Panel } from "@codemirror/view";
 import { renderOutputs } from "../render/outputs";
+import { blockShell } from "./blockshell";
 import type { WidgetSource } from "../render/widgethost";
 import { config, features } from "../state";
 import type { CellKind, CellSpan } from "../types";
@@ -162,7 +163,7 @@ class DividerWidget extends WidgetType {
       ch.title = "The outputs below are from the code as it was when it last ran";
       el.append(ch);
     }
-    if (this.paired || this.readOnly) return el;
+    if (this.paired || this.readOnly) return blockShell(el, "nb-divider-shell");
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "nb-cell-menu";
@@ -175,7 +176,7 @@ class DividerWidget extends WidgetType {
       showMenu(view, btn, this.index);
     };
     el.append(btn);
-    return el;
+    return blockShell(el, "nb-divider-shell");
   }
   ignoreEvent() {
     return true;
@@ -201,8 +202,9 @@ class OutputWidget extends WidgetType {
     el.dataset.key = this.key;
     const lines = Number(config()?.plugins?.notebook?.output_lines) || 40;
     const widgets = view.state.facet(setupFacet)?.widgets;
-    cleanups.set(el, renderOutputs(el, this.out.outputs, { maxLines: lines, widgets }));
-    return el;
+    const shell = blockShell(el, "nb-outputs-shell");
+    cleanups.set(shell, renderOutputs(el, this.out.outputs, { maxLines: lines, widgets }));
+    return shell;
   }
   destroy(dom: HTMLElement) {
     cleanups.get(dom)?.();

@@ -453,7 +453,7 @@ cd ui && npm test      # UI (70 tests): chords, fuzzy matching, links, outline, 
                        # widgets (maths in labels, buffers, safe addresses, outputs kept on reload),
                        # one pane on a phone, the Syncthing and Git plugins' status, conflict lists
                        # and conflict markers
-cd ui && npm run e2e   # 103 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 104 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 
