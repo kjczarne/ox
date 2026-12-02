@@ -107,6 +107,19 @@ See [Citations](citations.md).
 
 These need the Syncthing plugin; see [Syncing with Syncthing](syncthing.md).
 
+## Git
+
+| ID | Title | Default keys |
+| --- | --- | --- |
+| `git:sync` | Sync: commit every change, pull and push | |
+| `git:commit` | Commit every change, with a message | |
+| `git:pull`, `git:push` | Pull the remote's commits; push | |
+| `git:changes` | Changed files, each beside its committed version | |
+| `git:conflicts` | Resolve the files a pull left in conflict | |
+| `git:abort` | Give up a pull stopped at conflicts | |
+
+These need the Git plugin; see [Syncing with Git](git.md).
+
 ## Depth (3DMD)
 
 | ID | Title | Default keys |

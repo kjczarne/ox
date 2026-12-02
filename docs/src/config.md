@@ -4,7 +4,7 @@ Ox's settings live in `.ox/config.toml` in the vault. Every key is optional: a k
 
 On Android, the `[editor]` and `[appearance]` settings are the phone's own: Settings writes them in the app, over the vault's, so the phone and your computer can differ ([Ox on Android](android.md)). `vim` starts off there.
 
-A few settings belong to each device wherever Ox runs, because they say how to reach a program on it: the Syncthing plugin's `address` and `api_key`. Settings writes them to `~/.config/ox/device.toml` (`$XDG_CONFIG_HOME/ox/device.toml`) on a computer, and into the app on Android, never into `.ox/config.toml`; there they are ignored, with a warning.
+A few settings belong to each device wherever Ox runs, because they say how to reach a program on it or are secrets: the Syncthing plugin's `address` and `api_key`, and the Git plugin's `username`, `token`, `author_name` and `author_email`. Settings writes them to `~/.config/ox/device.toml` (`$XDG_CONFIG_HOME/ox/device.toml`) on a computer, and into the app on Android, never into `.ox/config.toml`; there they are ignored, with a warning.
 
 ## daily
 
@@ -234,6 +234,19 @@ Each plugin has a table with `enabled` and its options.
 | `scan_after_save` | `true` | Ask Syncthing to scan each note a moment after Ox writes it |
 | `address` | `""` | This device only: Syncthing's address (`""`: from Syncthing's settings on this computer, else `http://127.0.0.1:8384`) |
 | `api_key` | `""` | This device only: Syncthing's API key (`""`: from Syncthing's settings on this computer) |
+
+**`[plugins.git]`** ([Syncing with Git](git.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | |
+| `commit_message` | `"vault backup: {{date}} {{time}}"` | The commit message template: `{{date}}`, `{{time}}` (in the templates' formats), `{{hostname}}`, `{{numFiles}}` |
+| `auto_sync` | `0` | Minutes between automatic syncs while Ox is open (`0`: none) |
+| `sync_on_start` | `false` | Sync when Ox opens |
+| `sync_when_hidden` | `false` | Sync when Ox goes to the background or closes |
+| `backend` | `"auto"` | `"git"` (the program), `"library"` (Ox's own Git) or `"auto"` (the program where there is one) |
+| `username`, `token` | `""` | This device only: HTTPS credentials for Ox's own Git |
+| `author_name`, `author_email` | `""` | This device only: the author of commits where the repository names none |
 
 ## Other files in `.ox/`
 

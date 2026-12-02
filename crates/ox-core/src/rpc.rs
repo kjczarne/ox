@@ -1412,6 +1412,44 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             open_external(&url).map_err(|e| invalid(e.to_string()))?;
             Ok(json!({ "url": url }))
         }
+        "git.status" => Ok(crate::git::status(v)),
+        "git.message" => Ok(crate::git::default_message(v)),
+        "git.sync" => crate::git::sync(v).map_err(git_error),
+        "git.commit" => {
+            #[derive(Deserialize)]
+            struct CommitP {
+                message: Option<String>,
+            }
+            let c: CommitP = params(p)?;
+            crate::git::commit(v, c.message.as_deref()).map_err(git_error)
+        }
+        "git.pull" => crate::git::pull(v).map_err(git_error),
+        "git.push" => crate::git::push(v).map_err(git_error),
+        "git.show" => {
+            let PathP { path } = params(p)?;
+            crate::git::show(v, &path).map_err(git_error)
+        }
+        "git.resolve" => {
+            // A conflicted file settled: its text as resolved, or deleted.
+            #[derive(Deserialize)]
+            struct ResolveP {
+                path: String,
+                content: Option<String>,
+                #[serde(default)]
+                delete: bool,
+            }
+            let r: ResolveP = params(p)?;
+            if r.content.is_none() && !r.delete {
+                return Err(invalid("give the resolved content, or delete: true"));
+            }
+            crate::git::resolve(v, &r.path, r.content.as_deref()).map_err(git_error)
+        }
+        "git.abort" => crate::git::abort(v).map_err(git_error),
+        "git.conflict" => {
+            // A conflicted file's text with its markers (settings in hidden folders too).
+            let PathP { path } = params(p)?;
+            crate::git::conflict_text(v, &path).map_err(git_error)
+        }
         "agent.models" => {
             #[derive(Deserialize)]
             struct ModelsP {
@@ -1611,6 +1649,14 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             message: format!("unknown method {method}"),
             data: None,
         }),
+    }
+}
+
+fn git_error(p: crate::git::Problem) -> RpcError {
+    RpcError {
+        code: p.code.into(),
+        message: p.message,
+        data: None,
     }
 }
 

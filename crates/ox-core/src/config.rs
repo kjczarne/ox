@@ -587,7 +587,14 @@ pub const DEVICE_SECTIONS: &[&str] = &["editor", "appearance"];
 /// programs on that device. Syncthing's API key is a secret, and the vault is copied to every
 /// device. They live in the device folder when there is one (the Android app), else in this
 /// computer's own settings file (`computer_file`); in `.ox/config.toml` they are ignored.
-pub const DEVICE_KEYS: &[&str] = &["plugins.syncthing.address", "plugins.syncthing.api_key"];
+pub const DEVICE_KEYS: &[&str] = &[
+    "plugins.syncthing.address",
+    "plugins.syncthing.api_key",
+    "plugins.git.username",
+    "plugins.git.token",
+    "plugins.git.author_name",
+    "plugins.git.author_email",
+];
 
 /// Whether a dotted setting name is one of `DEVICE_KEYS`.
 pub fn is_device_key(key: &str) -> bool {

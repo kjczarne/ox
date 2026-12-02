@@ -11,7 +11,7 @@ status: proposed
 
 # Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android, Syncthing, Git
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 6 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 7 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 and 7 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@ Features proposed after M4 and the first round of UI changes, kept here to pick 
 | 4 | ipywidgets in notebooks | built 2026-12-01 | — (now OX-61–63 in the design doc) |
 | 5 | Ox on Android | built 2026-12-01 | — (now OX-64–68 in the design doc) |
 | 6 | A Syncthing plugin | built 2026-12-02 | — (now OX-69–73 in the design doc) |
-| 7 | A Git plugin | about a week | Automatic sync; Git on the phone; authentication on the phone |
+| 7 | A Git plugin | built 2026-12-02 | — (now OX-74–78 in the design doc) |
 
 Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here.
 
@@ -523,9 +523,28 @@ Proposed on 2026-12-01, from proposal 5's decision on how the vault gets onto th
 
 Proposed on 2026-12-01, from the same decision as proposal 6. A simple plugin that makes Git easier to use from the Ox window, as Obsidian Git does in Obsidian; the repository and its remote are set up outside Ox.
 
-**Status: proposed.**
+**Status: implemented** on 2026-12-02, and added to [the design document](DESIGN_DOC.md) as OX-74–78. The guide page is `docs/src/git.md`.
 
-### 7.1 Today
+- **Decisions** (2026-12-02), taken from the recommendations below when the user asked for the plugin to be built:
+  - **Automatic sync:** off by default, with settings: every N minutes, when Ox opens, when it goes to the background.
+  - **Git on the phone:** a library in the core (libgit2, through `git2`).
+  - **Authentication on the phone:** a personal access token over HTTPS, kept on the device.
+- **Built:**
+  - **The core** (`git/`): one set of operations with two backends, the `git` program (`cli.rs`) and libgit2 (`libgit.rs`), chosen by the `backend` setting ("auto": the program where there is one). `git.status`, `git.sync`, `git.commit`, `git.pull`, `git.push`, `git.show`, `git.resolve`, `git.abort` and `git.message`; one operation at a time, and a rescan after any that changes files.
+  - **libgit2's HTTPS** (`http.rs`): Git's smart HTTP protocol over ureq (rustls), with Basic credentials from the plugin's settings, so libgit2 is built without OpenSSL or libssh2. The token, user name and author are device keys.
+  - **The UI** (`ui/src/plugins/git/`, its model tested in node): the status item, seven commands, the changed files and conflicts in the compare view (now shared with the Syncthing plugin: `noteForCompare`, `saveCompared`), and automatic sync.
+  - **Tests:** both backends through the same round trip (changes, commit, push, fast-forward, a conflict resolved, a pull given up, a commit left empty by its resolution) against local repositories; sync, conflicts and a vault in a folder of a repository through the RPC; libgit2's HTTPS against `git http-backend` behind a token; four end-to-end checks through the `git` program.
+  - **Checked** against GitHub (libgit2 fetching a public repository over HTTPS), in WebKitGTK (a conflict's status and compare view), and on the Android 16 emulator: sync over HTTP with a token to `git http-backend` on the host, a conflict resolved by touch, pushed.
+- **Different from the plan, or settled while building:**
+  - **Clicking the status item** shows the changed files, as proposed, but the conflicts when there are some and the options when something is wrong.
+  - **Pull refuses uncommitted changes** rather than stashing them (`git:sync` commits first): the two backends behave the same, and a stash that will not apply is not left behind.
+  - **Conflicts are compared side against side, not against the files' versions:** the file with Git's markers is split into yours and the remote's, so what merged cleanly is in both and only the clashes differ. In a rebase (a pull) the first side of a marker is the remote's.
+  - **The machine's own files** (`.ox/index.sqlite*`, `.ox/workspace.json`) are never staged, `.gitignore` or not, and only the vault's files are staged when it is a folder of a bigger repository.
+  - **A rebase libgit2 stopped is carried on by libgit2 only:** it keeps the state in an older form (`rebase-merge` without a todo list) that today's `git` does not read. One device uses one backend, so this does not arise in use.
+  - **On Android**, libgit2's check that a repository belongs to the current user is off: shared storage reports an owner of its own for every file. libgit2 runs nothing from a repository's settings, which is what the check guards. Found on the emulator, as was a repository copied without its empty `objects/pack` folder, where libgit2 could not fetch; Ox now makes the folder.
+  - **Automatic sync runs in the editor**, not in the core: on a timer while Ox is open, when it opens, and when its window is hidden or closed (best effort on closing: the window may be gone before the sync ends).
+  - **Not done:** cloning from Ox (the repository is put on the phone once with a Git app, or copied); SSH remotes with libgit2; a repository with no commits yet is not checked out to its remote's branch.
+
 
 - **On the desktop** the `git` program is there; Ox has no Git code. **On Android** there is no `git` program (unless Termux is installed), and apps such as MGit keep their own clone.
 - **Pieces to build on:** the plugin API, the compare view and merging of changes from disk, `Vault::rescan` (after a pull changes many files), and the core's process handling (`term.rs`, `kernel.rs`).

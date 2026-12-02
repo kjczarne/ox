@@ -35,6 +35,9 @@ toml_edit = "0.25.21"
 uuid = { version = "1.29.3", features = ["v4"] }
 # TLS for Syncthing's API, which is HTTPS with its own certificate on Android.
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# Git where the `git` program is missing (Android): libgit2 without OpenSSL or libssh2; HTTPS goes
+# through ureq (git/http.rs).
+git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
 walkdir = "2.5.1"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 minijinja = { version = "3.1.0", features = ["serde", "fuel", "loop_controls", "preserve_order", "json"] }

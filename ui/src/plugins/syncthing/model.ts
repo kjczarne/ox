@@ -14,6 +14,8 @@ export interface SyncStatus {
   config_file: string | null;
   problem: { code: string; message: string } | null;
   folder: { id: string; label: string; path: string; sub: string; paused: boolean; devices: string[] } | null;
+  /** The vault is in a Git repository whose `.git` Syncthing copies too. */
+  git?: boolean;
   state?: string;
   error?: string;
   need_items?: number;
@@ -126,6 +128,10 @@ export function describe(s: SyncStatus | null, failed?: string | null): StatusVi
     text += ` · ${plural(s.conflicts, "conflict")}`;
     level = worse(level, "warn");
     title.push(`${plural(s.conflicts, "conflict copy", "conflict copies")} to resolve (syncthing:conflicts)`);
+  }
+  if (s.git) {
+    level = worse(level, "warn");
+    title.push("The vault is in a Git repository, and Syncthing copies its .git folder too: the two fight over it. Add .git to the folder's ignore patterns (.stignore), or sync with one of them.");
   }
   if (s.last_scan && !s.last_scan.ok) {
     level = worse(level, "warn");

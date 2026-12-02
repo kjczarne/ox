@@ -9,6 +9,7 @@ pub mod daily;
 pub mod dates;
 pub mod depth;
 pub mod export;
+pub mod git;
 pub mod graph;
 pub mod hotkeys;
 pub mod index;

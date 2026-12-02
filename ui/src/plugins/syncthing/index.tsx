@@ -9,8 +9,7 @@ import { createSignal } from "solid-js";
 import { api, inApp } from "../../api";
 import { runCommand } from "../../commands";
 import { confirmModal, Picker } from "../../components/modals";
-import { openCompareDialog } from "../../components/MergeDialog";
-import { getDoc } from "../../docs";
+import { noteForCompare, openCompareDialog, saveCompared } from "../../components/MergeDialog";
 import { rank } from "../../fuzzy";
 import type { PluginSpec } from "../../plugins";
 import { closeModal, features, notify, openModal } from "../../state";
@@ -62,22 +61,11 @@ async function openSyncthing() {
   window.open(`${s.address}/`, "_blank", "noopener");
 }
 
-/** Line endings as the file has them. */
-const crlfOf = (text: string) => /\r\n/.test(text) && !/(^|[^\r])\n/.test(text);
-
 /** Save the note as `text` (`raw`: the copy as it is, else the edited left side), based on the
- * version the comparison started from, then trash the conflict copy. An open note goes through
- * its document, so its editors follow. */
+ * version the comparison started from, then trash the conflict copy. */
 async function finish(c: Conflict, text: string, raw: boolean, base: { content: string; hash: string }) {
   try {
-    const doc = getDoc(c.original);
-    if (doc) {
-      await doc.resolveWith(text.replace(/\r\n/g, "\n"), base.content, base.hash);
-      if (doc.conflict()) throw new Error(`${c.original} changed while you compared; compare again`);
-    } else {
-      const out = raw || !crlfOf(base.content) ? text : text.replace(/\n/g, "\r\n");
-      if (out !== base.content) await api.write(c.original, out, base.hash);
-    }
+    await saveCompared(c.original, text, base, raw);
     await api.trash(c.path);
     notify(`${conflictRow(c).label}: resolved; the conflict copy is in .trash`);
   } catch (e) {
@@ -101,14 +89,12 @@ async function resolve(c: Conflict) {
     }
     return;
   }
-  // The note as its editors have it (with unsaved edits), else as on disk.
-  const doc = getDoc(c.original);
-  const base = doc ? { content: doc.saved, hash: doc.hash } : await api.read(c.original);
+  const { text, base } = await noteForCompare(c.original);
   openCompareDialog({
     path: c.original,
     title: compareTitle(c),
     sub: "Left: the note, which you can edit; the arrows take a change from the conflict copy into it. Right: the copy Syncthing kept.",
-    left: { label: "The note", short: "the note's", text: doc ? doc.editorText() : base.content.replace(/\r\n/g, "\n") },
+    left: { label: "The note", short: "the note's", text },
     right: { label: `Conflict copy (${c.when})`, short: "the copy's", text: copy.content },
     keep: { label: "Keep the left side", run: (text) => finish(c, text, false, base) },
     take: { label: "Use the copy", run: () => finish(c, copy.content, true, base) },

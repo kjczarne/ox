@@ -39,6 +39,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | External edits | Clean notes reload; a change on disk to a note with unsaved edits is merged when it touches other lines, and otherwise opens a side-by-side compare | OX-39 |
 | Android | The same app on a phone ([docs/src/android.md](docs/src/android.md)), built and installed by hand: it reads the vault where Syncthing or Git keeps it (All files access), in one pane with drawers and a bar along the bottom; the editor's settings and the layout are the phone's own; it looks again for other apps' changes when it comes back to the front. No terminal, Jupyter kernels or PDF export there. What runs where: [docs/src/platforms.md](docs/src/platforms.md) | OX-64 to OX-68 |
 | Syncthing | A Syncthing plugin ([docs/src/syncthing.md](docs/src/syncthing.md)): the vault's folder in the status bar (up to date, syncing, offline, paused, or what is wrong), a scan of each note Ox writes so changes leave at once, and Syncthing's conflict copies kept out of the tree and search, each opened beside its note in the compare view. The address and API key stay on each device (read from Syncthing's own settings on a computer) | OX-69 to OX-73 |
+| Git | A Git plugin ([docs/src/git.md](docs/src/git.md)): the branch, changes and commits to push or pull in the status bar; sync (commit, pull with rebase, push) in one command or on a timer; changed files and conflicts in the compare view, the sync finishing when the conflicts are resolved. The `git` program on a computer (your own credentials), and Ox's own Git (libgit2, HTTPS with a token kept on the device) on Android | OX-74 to OX-78 |
 | Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); Hydrox (M5) | |
 
 Open decisions from the design doc:
@@ -207,7 +208,7 @@ dim_blocked = true
 default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
-Built-in plugins: 3DMD (depth), Agent chat, Calendar, Citations, Database, Deadline timeline, Export, Kanban, Notebooks, Syncthing (off until switched on), Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
+Built-in plugins: 3DMD (depth), Agent chat, Calendar, Citations, Database, Deadline timeline, Export, Git and Syncthing (both off until switched on), Kanban, Notebooks, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
 
 ## Tags and schemas
 
@@ -356,6 +357,7 @@ nmap <leader>t :today<CR>
 | `depth:set` / `deeper` / `shallower` / `all` / `repair` | A note at a level of detail (3DMD plugin) | `Alt+D` (set) |
 | `citations:insert` / `open-note` / `open-in-zotero` / `reload` | Cite a reference; open its literature note; show it in Zotero; read the library again (citations plugin) | |
 | `syncthing:scan` / `conflicts` / `open` | Have Syncthing scan the vault now; resolve its conflict copies in the compare view; open its web page (Syncthing plugin) | |
+| `git:sync` / `commit` / `pull` / `push` / `changes` / `conflicts` / `abort` | Commit, pull and push in one go; each step alone; changed files and conflicts in the compare view; give up a stopped pull (Git plugin) | |
 | `notebook:run-cell` / `run-all` / `interrupt` / `restart` / `choose-kernel` … | Running notebook cells in a Jupyter kernel | `Mod+Enter`, `Shift+Enter` in a notebook |
 | `notebook:split-cell` / `merge-cell` / `insert-code-below` / `to-code` … | Notebook cells (Notebooks plugin) | |
 | `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
@@ -419,7 +421,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (155 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (166 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -436,8 +438,11 @@ cargo test             # core (155 tests, and one with a real kernel: see kernel
                        # relayed through a stand-in widget kernel), rescans and settings per device,
                        # Syncthing (its settings file, conflict names, the vault's folder; status, scans
                        # and scans after writes against a stand-in for its API; conflict copies kept
-                       # out of the index while the plugin is on)
-cd ui && npm test      # UI (66 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # out of the index while the plugin is on), Git (the git program and libgit2
+                       # through the same round trip against local repositories, conflicts resolved,
+                       # a vault in a folder of a repository, libgit2's HTTPS with a token against
+                       # git http-backend)
+cd ui && npm test      # UI (70 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
                        # Jinja template's rounds of questions),
@@ -446,8 +451,9 @@ cd ui && npm test      # UI (66 tests): chords, fuzzy matching, links, outline, 
                        # through edits, split, merge, kinds, undo), paired notes' blocks and hashes,
                        # terminal colours, outputs, 3DMD lines and depths, citations in notes,
                        # widgets (maths in labels, buffers, safe addresses, outputs kept on reload),
-                       # one pane on a phone, the Syncthing plugin's status and conflict list
-cd ui && npm run e2e   # 99 end-to-end tests in headless Chrome against a throwaway vault
+                       # one pane on a phone, the Syncthing and Git plugins' status, conflict lists
+                       # and conflict markers
+cd ui && npm run e2e   # 103 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

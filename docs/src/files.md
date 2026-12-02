@@ -33,8 +33,8 @@ While a vault is open, Ox writes a small file in `$XDG_RUNTIME_DIR/ox/` (or a pr
 
 The desktop and Android apps remember the vault they opened last in their own config folder (`~/.config/local.ox.editor/app.json` on Linux).
 
-`~/.config/ox/device.toml` (in `$XDG_CONFIG_HOME` if set) holds settings that belong to this computer rather than to any vault: the [Syncthing plugin](syncthing.md)'s address and API key. Settings writes it; it holds nothing else.
+`~/.config/ox/device.toml` (in `$XDG_CONFIG_HOME` if set) holds settings that belong to this computer rather than to any vault: the [Syncthing plugin](syncthing.md)'s address and API key, and the [Git plugin](git.md)'s HTTPS user name, token and author. Settings writes it; it holds nothing else.
 
-On Android, the phone's own editor and appearance settings, the Syncthing plugin's address and API key, and its layout are in the app's private storage, one folder per vault (`vaults/<vault folder name>/config.toml` and `workspace.json`), not in `.ox/`. See [Ox on Android](android.md).
+On Android, the phone's own editor and appearance settings, the Syncthing plugin's address and API key, the Git plugin's token and author, and its layout are in the app's private storage, one folder per vault (`vaults/<vault folder name>/config.toml` and `workspace.json`), not in `.ox/`. See [Ox on Android](android.md).
 
 `ox mcp install` changes Claude Code's own configuration (through `claude mcp add`), not anything in the vault, unless you choose `--scope project`, which writes `.mcp.json` into the vault.

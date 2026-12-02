@@ -3,7 +3,7 @@
 // `npm run e2e`. Set CHROME to the browser binary if it is not found automatically, and
 // OX_BIN to use another ox binary.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -200,6 +200,9 @@ const deviceToml = () => (existsSync(join(xdgDir, "config/ox/device.toml")) ? re
 put("Synced/Shared.md", "# Shared\n\nThe quokka meeting is on Monday.\n\nBring the slides.\n");
 put("Synced/Shared.sync-conflict-20261202-102644-EHZ6OV2.md", "# Shared\n\nThe quokka meeting is on Tuesday.\n\nBring the slides.\n");
 put("Synced/Gone.sync-conflict-20261201-090000-EHZ6OV2.md", "# Gone\n\nOnly the copy is left.\n");
+// For Git: a note to change in two places, and .git left out of Syncthing (else both warn).
+put("GitNote.md", "# Git note\n\nThe meeting is at noon.\n\nAgenda follows.\n");
+put(".stignore", ".git\n");
 const exportDir = mkdtempSync(join(tmpdir(), "ox-e2e-export-"));
 put(
   ".ox/config.toml",
@@ -1653,7 +1656,27 @@ await check("the file tree's right-click menu: new note and new folder in a fold
 });
 
 await check("citations: [@key] and [[@key]] show as the style writes them, with the reference on hover; an unknown key is marked", async () => {
+  // Earlier checks leave the window split three ways, the last pane too narrow to hover in
+  // (under about 50 px a citation's pieces are a character wide): one unpinned pane is enough.
+  for (let i = 0; i < 6 && (await state()).panes.length > 2; i++) {
+    const s = await state();
+    if (s.active?.pinned) await palette("focus next pane");
+    else await palette("close pane");
+  }
   await openNote("cites", "Cites");
+  // And the pinned pane beside it may hold nearly all the width: give this one room.
+  const paneWidth = () => page.$eval(".pane.active", (p) => p.getBoundingClientRect().width);
+  if ((await paneWidth()) < 300) {
+    const r = await page.$eval(".split > .resizer", (el) => {
+      const b = el.getBoundingClientRect();
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    });
+    await page.mouse.move(r.x, r.y);
+    await page.mouse.down();
+    await page.mouse.move(r.x - 400, r.y, { steps: 8 });
+    await page.mouse.up();
+    await waitFor(async () => (await paneWidth()) >= 300, "a pane wide enough to read in");
+  }
   await page.evaluate(() => document.activeElement?.blur());
   await waitFor(
     async () => JSON.stringify(await page.$$eval(".pane.active .cm-ox-cite", (c) => c.map((x) => x.textContent))) === JSON.stringify(["(Smith & Jones, 2020, p. 3)", "(Doe, 2021)"]),
@@ -1668,7 +1691,8 @@ await check("citations: [@key] and [[@key]] show as the style writes them, with 
   // A pointer moves a little while it rests on something; one jump does not always count as a hover.
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.move(box.x + box.width / 2 + 1, box.y + box.height / 2, { steps: 2 });
-  const card = await waitFor(() => page.$eval(".ox-cite-card", (c) => c.textContent).catch(() => null), "the hover card");
+  const width = await page.$eval(".pane.active", (p) => Math.round(p.getBoundingClientRect().width));
+  const card = await waitFor(() => page.$eval(".ox-cite-card", (c) => c.textContent).catch(() => null), `the hover card (the pane is ${width} px wide)`);
   assert(card.includes("Smith, A., & Jones, B. (2020). Deep learning for proteins.") && card.includes("Proteins, learned deeply.") && card.includes("Make note"), card);
   await page.mouse.move(5, 5);
 });
@@ -2190,6 +2214,105 @@ await check("Syncthing at phone size: the status at the foot of the file drawer,
   await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
 });
 
+// Git (proposal 7), through the git program: the vault becomes a repository, with a bare one
+// standing in for the remote and a second clone for another computer.
+const gitDir = mkdtempSync(join(tmpdir(), "ox-e2e-git-"));
+const bare = join(gitDir, "remote.git");
+const elsewhere = join(gitDir, "elsewhere");
+const sh = (cwd, ...args) =>
+  execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "E2E", GIT_AUTHOR_EMAIL: "e2e@example.org", GIT_COMMITTER_NAME: "E2E", GIT_COMMITTER_EMAIL: "e2e@example.org" },
+  });
+const pushElsewhere = (file, change) => {
+  sh(elsewhere, "pull", "-q", "--rebase");
+  writeFileSync(join(elsewhere, file), change(readFileSync(join(elsewhere, file), "utf8")));
+  sh(elsewhere, "commit", "-q", "-am", `elsewhere: ${file}`);
+  sh(elsewhere, "push", "-q");
+};
+const gitItem = () => page.$eval('.status-item[data-status="git"]', (e) => e.textContent).catch(() => null);
+const clickButton = (text) => page.evaluate((t) => [...document.querySelectorAll(".merge-dialog .btn")].find((b) => b.textContent === t).click(), text);
+
+await check("Git: switched on, the status bar shows the branch; sync commits and pushes", async () => {
+  mkdirSync(bare);
+  sh(bare, "init", "-q", "--bare", "-b", "main");
+  sh(vault, "init", "-q", "-b", "main");
+  for (const [k, v] of [["user.name", "E2E"], ["user.email", "e2e@example.org"], ["commit.gpgsign", "false"], ["core.hooksPath", "/dev/null"]]) sh(vault, "config", k, v);
+  sh(vault, "add", "-A", "--", ".", ":(exclude).ox/workspace.json", ":(exclude).ox/index.sqlite*");
+  sh(vault, "commit", "-q", "-m", "start");
+  sh(vault, "remote", "add", "origin", bare);
+  sh(vault, "push", "-q", "-u", "origin", "main");
+  sh(gitDir, "clone", "-q", bare, "elsewhere");
+  for (const [k, v] of [["commit.gpgsign", "false"], ["core.hooksPath", "/dev/null"]]) sh(elsewhere, "config", k, v);
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="plugins"]');
+  await page.$eval('.plugin-row[data-plugin="git"] .switch', (s) => s.click());
+  await waitFor(() => /\[plugins\.git\]\s*\nenabled = true/.test(configToml()), "enabled = true written");
+  await press("Escape");
+  // Switching it on changed .ox/config.toml.
+  await waitFor(async () => /^Git: main · \d+ changed$/.test((await gitItem()) ?? ""), "the branch and the changes", 8000);
+  const title = await page.$eval('.status-item[data-status="git"]', (e) => e.title);
+  assert(!title.includes("Syncthing"), `.git is left out of Syncthing here: ${title}`);
+  await palette("git sync commit pull and push");
+  await waitFor(async () => (await gitItem()) === "Git: main ✓", "in step with the remote", 10000);
+  assert(sh(bare, "log", "-1", "--format=%s").startsWith("vault backup: "), sh(bare, "log", "-1", "--format=%s"));
+  const tracked = sh(bare, "ls-tree", "-r", "--name-only", "main");
+  assert(tracked.includes(".ox/config.toml") && !tracked.includes("workspace.json") && !tracked.includes("index.sqlite"), "this machine's own files are not committed");
+});
+
+await check("Git: a note changed on another computer comes in with a sync, into the open editor", async () => {
+  await openNote("GitNote", "GitNote");
+  pushElsewhere("GitNote.md", (t) => t.replace("Agenda follows.", "Agenda follows, from elsewhere."));
+  await palette("git sync commit pull and push");
+  await waitFor(async () => (await editorText()).includes("from elsewhere"), "the editor follows", 10000);
+  await waitFor(async () => (await gitItem()) === "Git: main ✓", "in step", 10000);
+});
+
+await check("Git: a conflict stops the sync; resolved in the compare view, the sync finishes", async () => {
+  pushElsewhere("GitNote.md", (t) => t.replace("at noon.", "at one, elsewhere."));
+  assert(await cursorTo(/meeting is at noon/), "the line");
+  await press("Escape", "A");
+  await type(" Here too.");
+  await press("Escape");
+  await waitFor(() => disk("GitNote.md").includes("Here too."), "saved");
+  await palette("git sync commit pull and push");
+  await waitFor(async () => (await gitItem()) === "Git: main · 1 conflict", "one conflict", 10000);
+  assert(disk("GitNote.md").includes("<<<<<<<"), "markers in the file");
+  await page.click('.status-item[data-status="git"]');
+  await page.waitForSelector(".merge-dialog .cm-mergeView");
+  const sides = await page.$$eval(".merge-dialog .cm-content", (els) => els.map((e) => e.textContent));
+  assert(sides[0].includes("at noon. Here too.") && sides[1].includes("at one, elsewhere.") && !sides.join().includes("<<<<<<<"), `yours and the remote's: ${sides}`);
+  assert(sides[0].includes("from elsewhere") && sides[1].includes("from elsewhere"), "what did not clash is in both");
+  await clickButton("Keep the left side");
+  await waitFor(() => !disk("GitNote.md").includes("<<<<<<<") && disk("GitNote.md").includes("at noon. Here too."), "resolved");
+  await waitFor(async () => (await gitItem()) === "Git: main ✓", "the sync finished", 10000);
+  assert(sh(bare, "show", "main:GitNote.md").includes("at noon. Here too."), "the resolution pushed");
+  await waitFor(async () => (await editorText()).includes("Here too.") && !(await editorText()).includes("<<<<<<<"), "the editor follows");
+});
+
+await check("Git: a changed note opens beside the last commit; going back restores it", async () => {
+  assert(await cursorTo(/Agenda follows/), "the line");
+  await press("Escape", "A");
+  await type(" Scratch that.");
+  await press("Escape");
+  await waitFor(() => disk("GitNote.md").includes("Scratch that."), "saved");
+  await waitFor(async () => /^Git: main · \d+ changed$/.test((await gitItem()) ?? ""), "changed", 8000);
+  await page.click('.status-item[data-status="git"]');
+  await page.waitForSelector(".picker-input");
+  await type("GitNote");
+  await waitFor(async () => (await pickerRows())[0] === "GitNote", "the note listed");
+  await press("Enter");
+  await page.waitForSelector(".merge-dialog .cm-mergeView");
+  const sides = await page.$$eval(".merge-dialog .cm-content", (els) => els.map((e) => e.textContent));
+  assert(sides[0].includes("Scratch that.") && !sides[1].includes("Scratch that."), `now and committed: ${sides}`);
+  await clickButton("Use the committed version");
+  await waitFor(() => !disk("GitNote.md").includes("Scratch that."), "back to the last commit");
+  await waitFor(async () => !(await editorText()).includes("Scratch that."), "the editor too");
+  await waitFor(async () => (await gitItem()) === "Git: main ✓", "nothing changed", 8000);
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));
@@ -2204,6 +2327,7 @@ ollama.close();
 syncthing.close();
 rmSync(exportDir, { recursive: true, force: true });
 rmSync(xdgDir, { recursive: true, force: true });
+rmSync(gitDir, { recursive: true, force: true });
 rmSync(jupyterDir, { recursive: true, force: true });
 if (!process.env.OX_E2E_KEEP) rmSync(vault, { recursive: true, force: true });
 log(`\n${passes} passed, ${failures} failed`);

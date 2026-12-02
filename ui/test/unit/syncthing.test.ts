@@ -70,6 +70,10 @@ test("syncthing: conflicts, failed files and failed scans ask for attention", ()
   assert.match(c.title, /2 conflict copies to resolve \(syncthing:conflicts\)\nClick to resolve the conflicts$/);
   assert.equal(text({ conflicts: 1, problem: { code: "unreachable", message: "m" }, folder: null }), "Syncthing: not running · 1 conflict");
   assert.equal(describe({ ...ok, conflicts: 1, problem: { code: "unreachable", message: "m" }, folder: null }).level, "error", "the worse of the two");
+  const git = describe({ ...ok, git: true });
+  assert.equal(git.text, "Syncthing: up to date");
+  assert.equal(git.level, "warn");
+  assert.match(git.title, /Syncthing copies its \.git folder too/);
   const pulls = describe({ ...ok, pull_errors: 3 });
   assert.equal(pulls.text, "Syncthing: up to date · 3 not synced");
   assert.equal(pulls.level, "warn");

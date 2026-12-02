@@ -193,6 +193,8 @@ pub struct Vault {
     hide_conflicts: std::sync::atomic::AtomicBool,
     /// The Syncthing plugin's connection and its scans after saves.
     pub syncthing: crate::syncthing::State,
+    /// The Git plugin: one operation at a time, and what the last one did.
+    pub git: crate::git::State,
     /// When `rescan` last saw each of Ox's settings files (None: not there).
     settings_mtimes: Mutex<HashMap<String, Option<i64>>>,
     search: Mutex<SearchState>,
@@ -407,6 +409,7 @@ impl Vault {
             conflicts: Mutex::new(conflicts),
             hide_conflicts: std::sync::atomic::AtomicBool::new(hide),
             syncthing: crate::syncthing::State::default(),
+            git: crate::git::State::default(),
             settings_mtimes: Mutex::new(
                 RESCANNED_SETTINGS
                     .iter()

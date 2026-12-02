@@ -57,6 +57,10 @@ Your sync app writes into the vault while Ox runs. Ox reads the folder again whe
 
 ### Git
 
-With the vault in a Git repository, clone it into shared storage with a Git app on the phone (such as MGit, or `git` in Termux), and pull and push from that app. Add `.ox/index.sqlite*` and `.ox/workspace.json` to `.gitignore`.
+With the vault in a Git repository, Ox commits, pulls and pushes it itself, with its own Git: no Git app is needed after the first copy.
 
-A plugin that makes Git easier to use from the Ox window (its status, commits, pulls and pushes) is proposed: proposal 7.
+1. Put the repository into shared storage once: clone it with a Git app (such as MGit), or copy the vault's folder with its `.git` folder from your computer.
+2. Give the repository's remote an `https://` address (Ox reaches remotes over HTTPS on the phone, not SSH).
+3. In Ox, switch on the **Git** plugin, and in its options set your user name at the Git host and an access token that may read and write the repository.
+
+`git:sync` then commits, pulls and pushes; its status is at the foot of the Files drawer, and conflicts open in the compare view, one column on a phone. Add `.ox/index.sqlite*` and `.ox/workspace.json` to `.gitignore` (Ox never commits them anyway). See [Syncing with Git](git.md).

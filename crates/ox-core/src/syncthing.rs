@@ -718,6 +718,24 @@ pub fn scan(v: &Vault, paths: &[String]) -> Result<Value, Problem> {
     )
 }
 
+/// Whether the vault is in a Git repository whose `.git` Syncthing would copy too (no `.git`
+/// line in an `.stignore` on the way up): the two then fight over it.
+pub fn syncs_git(root: &Path) -> bool {
+    let mut ignored = false;
+    for dir in root.ancestors() {
+        if let Ok(t) = std::fs::read_to_string(dir.join(".stignore")) {
+            ignored |= t
+                .lines()
+                .map(|l| l.trim().trim_start_matches("(?d)").trim_start_matches('/'))
+                .any(|l| l == ".git" || l == ".git/");
+        }
+        if dir.join(".git").exists() {
+            return !ignored;
+        }
+    }
+    false
+}
+
 /// How the vault's folder is doing in Syncthing, for the status bar. Problems reaching it are
 /// part of the answer (`problem`), not errors.
 pub fn status(v: &Vault) -> Value {
@@ -731,6 +749,7 @@ pub fn status(v: &Vault) -> Value {
         "config_file": null,
         "problem": null,
         "folder": null,
+        "git": syncs_git(v.root()),
     });
     let problem = |out: &mut Value, p: Problem| {
         out["problem"] = json!(p);
@@ -888,6 +907,18 @@ mod tests {
         assert_eq!(parse_config_xml(&sock).unwrap().base(), None);
         assert!(parse_config_xml(&xml.replace("abc123XYZ", "")).is_none());
         assert!(parse_config_xml("<configuration/>").is_none());
+    }
+
+    #[test]
+    fn a_git_repository_synced_too() {
+        let d = tempfile::tempdir().unwrap();
+        let vault = d.path().join("notes");
+        std::fs::create_dir_all(&vault).unwrap();
+        assert!(!syncs_git(&vault));
+        std::fs::create_dir_all(d.path().join(".git")).unwrap();
+        assert!(syncs_git(&vault), "a repository around the vault");
+        std::fs::write(vault.join(".stignore"), "(?d).DS_Store\n.git\n").unwrap();
+        assert!(!syncs_git(&vault), "left out of syncing");
     }
 
     #[test]

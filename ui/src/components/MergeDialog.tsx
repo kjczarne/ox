@@ -9,7 +9,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { createSignal, onCleanup, onMount } from "solid-js";
 import { api } from "../api";
-import type { Doc } from "../docs";
+import { getDoc, type Doc } from "../docs";
 import { markdownSupport } from "../editor/lang";
 import { oxHighlight, oxTheme } from "../editor/theme";
 import { narrow } from "../screen";
@@ -138,6 +138,32 @@ function ComparePanel(props: { spec: CompareSpec }) {
       </div>
     </div>
   );
+}
+
+/** Line endings as the file has them. */
+const crlfOf = (text: string) => /\r\n/.test(text) && !/(^|[^\r])\n/.test(text);
+
+/** A note to compare: its text as its editors have it (with unsaved edits), else as on disk,
+ * and the version on disk that saving it is based on. */
+export async function noteForCompare(path: string): Promise<{ text: string; base: { content: string; hash: string } }> {
+  const doc = getDoc(path);
+  if (doc) return { text: doc.editorText(), base: { content: doc.saved, hash: doc.hash } };
+  const r = await api.read(path);
+  return { text: r.content.replace(/\r\n/g, "\n"), base: { content: r.content, hash: r.hash } };
+}
+
+/** Save a note as the comparison left it, based on the version compared (`base`): through its
+ * open document, so its editors follow, else to disk with the note's line endings (`raw`: the
+ * text as it is). A note changed meanwhile is not overwritten. */
+export async function saveCompared(path: string, text: string, base: { content: string; hash: string }, raw = false) {
+  const doc = getDoc(path);
+  if (doc) {
+    await doc.resolveWith(text.replace(/\r\n/g, "\n"), base.content, base.hash);
+    if (doc.conflict()) throw new Error(`${path} changed while you compared; compare again`);
+    return;
+  }
+  const out = raw || !crlfOf(base.content) ? text : text.replace(/\n/g, "\r\n");
+  if (out !== base.content) await api.write(path, out, base.hash);
 }
 
 /** Compare two versions of a file, and keep one of them or a merge of both. */

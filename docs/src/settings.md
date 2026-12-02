@@ -30,6 +30,7 @@ Plugins are optional features built into Ox. Each can be switched off, which rem
 | 3DMD (depth) | Notes shown, exported and read by agents at a level of detail; see [Depth (3DMD)](depth.md) | yes |
 | Citations | Citations from Zotero or a `.bib` file, shown formatted, with the reference on hover; see [Citations](citations.md) | yes |
 | Syncthing | Syncthing's status in the status bar, scans after saves, and its conflict copies in the compare view; see [Syncing with Syncthing](syncthing.md) | no |
+| Git | Commit, pull and push the vault's repository, with its changed files and conflicts in the compare view; see [Syncing with Git](git.md) | no |
 | Templates | Inserting templates, notes from templates and folder templates; see [Templates](daily.md#templates) | yes |
 | Terminal | Terminal tabs and Claude Code beside your notes; see [Terminal](terminal.md) | yes |
 
@@ -44,7 +45,7 @@ days_after = 14
 enabled = false
 ```
 
-Each plugin's options are listed on its page and in the [configuration reference](config.md#plugins). On a plugin's options page, the ↺ button next to a changed option puts it back to the default. An option marked *Kept on this device only* (Syncthing's address and API key) is saved outside the vault, so each device has its own.
+Each plugin's options are listed on its page and in the [configuration reference](config.md#plugins). On a plugin's options page, the ↺ button next to a changed option puts it back to the default. An option marked *Kept on this device only* (Syncthing's address and API key, Git's token and author) is saved outside the vault, so each device has its own.
 
 ## Appearance
 

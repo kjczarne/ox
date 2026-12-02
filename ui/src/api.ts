@@ -2,6 +2,12 @@
 // Both speak the same methods (crates/ox-core/src/rpc.rs).
 
 import type { Conflict as SyncConflict, SyncStatus } from "./plugins/syncthing/model";
+import type { GitStatus } from "./plugins/git/model";
+
+/** What a Git operation says it did. */
+export interface GitResult {
+  summary: string;
+}
 import type { BaseResult, CellSpan, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, NotebookPayload, OxEvent, QueryResult, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 export class RpcError extends Error {
@@ -353,6 +359,23 @@ export const api = {
   syncthingConflicts: (): Promise<SyncConflict[]> => call("syncthing.conflicts"),
   /** Open Syncthing's web page in the system's browser (the app). */
   syncthingOpen: (): Promise<{ url: string }> => call("syncthing.open"),
+  /** The vault's Git repository (problems are in `problem`). */
+  gitStatus: (): Promise<GitStatus> => call("git.status"),
+  /** The commit message the template gives now. */
+  gitMessage: (): Promise<{ message: string }> => call("git.message"),
+  /** Commit every change, pull (rebasing), push; stops at conflicts. */
+  gitSync: (): Promise<GitResult & { committed: number; pulled: number; pushed: boolean; conflicts: string[] }> => call("git.sync"),
+  gitCommit: (message?: string): Promise<GitResult & { committed: number }> => call("git.commit", { message }),
+  gitPull: (): Promise<GitResult & { pulled: number; conflicts: string[] }> => call("git.pull"),
+  gitPush: (): Promise<GitResult & { pushed: number }> => call("git.push"),
+  /** A file as the last commit has it (`text` null: not in it, or binary). */
+  gitShow: (path: string): Promise<{ text: string | null; binary: boolean }> => call("git.show", { path }),
+  /** Settle a conflicted file: its resolved text, or deleted. */
+  gitResolve: (path: string, content: string | null): Promise<GitResult & { remaining: string[]; finished: boolean; pushed: boolean }> =>
+    call("git.resolve", content === null ? { path, delete: true } : { path, content }),
+  gitAbort: (): Promise<GitResult> => call("git.abort"),
+  /** A conflicted file's text with Git's markers (hidden settings files too). */
+  gitConflict: (path: string): Promise<{ text: string | null; binary: boolean; exists: boolean }> => call("git.conflict", { path }),
   mcpStatus: (): Promise<McpStatus> => call("mcp.status"),
   mcpInstall: (scope = "local", name = "ox"): Promise<{ output: string }> => call("mcp.install", { scope, name }),
 };

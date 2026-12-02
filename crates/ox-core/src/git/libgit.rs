@@ -1,0 +1,543 @@
+//! The Git plugin through libgit2, inside Ox: where there is no `git` program (Android). Remotes
+//! are reached over HTTPS with a token (`http.rs`), or on the same device by path. A pull
+//! rebases local commits as `git rebase` does. A rebase stopped at conflicts is carried on by
+//! the library: libgit2 keeps its state in the older form (`rebase-merge` without a todo list),
+//! which today's `git` does not read, so one device should not switch backends in the middle of
+//! one.
+
+use super::{Author, Backend, Creds, FileChange, Problem, RepoStatus, to_vault};
+use git2::build::CheckoutBuilder;
+use git2::{
+    BranchType, ErrorClass, ErrorCode, FetchOptions, PushOptions, Rebase, RebaseOptions,
+    RemoteCallbacks, Repository, RepositoryState, ResetType, Signature, Status, StatusOptions,
+};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+pub(crate) struct Lib {
+    top: PathBuf,
+    prefix: String,
+    repo: Repository,
+}
+
+fn ge(e: git2::Error) -> Problem {
+    Problem::new("git", e.message().to_string())
+}
+
+/// What a failed fetch or push means.
+fn network_problem(what: &str, e: git2::Error) -> Problem {
+    let m = e.message().to_string();
+    let l = m.to_ascii_lowercase();
+    let code = if l.contains("unsupported url protocol") || l.contains("unsupported protocol") {
+        return Problem::new(
+            "network",
+            format!(
+                "Ox reaches Git remotes over HTTPS here, not SSH: give the remote an https:// address ({m})"
+            ),
+        );
+    } else if l.contains("authentication") || l.contains("401") || l.contains("403") {
+        "auth"
+    } else if matches!(e.class(), ErrorClass::Net | ErrorClass::Http)
+        || l.contains("could not reach")
+        || l.contains("failed to connect")
+        || l.contains("failed to resolve")
+    {
+        "network"
+    } else if l.contains("non-fast-forward") || l.contains("rejected") || l.contains("fetch first")
+    {
+        "rejected"
+    } else {
+        "git"
+    };
+    let msg = match code {
+        "auth" => format!(
+            "The remote refused the login to {what}: check the user name and token in the Git plugin's options ({m})"
+        ),
+        "network" => format!("Could not reach the remote to {what}: {m}"),
+        "rejected" => format!(
+            "The remote has commits this branch has not: sync (git:sync) to pull them first ({m})"
+        ),
+        _ => format!("{what} failed: {m}"),
+    };
+    Problem::new(code, msg)
+}
+
+/// On Android, files in shared storage belong to whichever user the storage layer reports, never
+/// to the app, so libgit2's check that the repository belongs to the current user would refuse
+/// every vault there. The check guards against a repository's settings running programs, which
+/// libgit2 does not do (no hooks, no filters from settings).
+#[cfg(target_os = "android")]
+fn trust_shared_storage() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: a process-wide libgit2 option, set once before any repository is opened.
+        if let Err(e) = unsafe { git2::opts::set_verify_owner_validation(false) } {
+            eprintln!("ox: could not relax libgit2's owner check: {e}");
+        }
+    });
+}
+
+fn rebase_opts<'a>() -> RebaseOptions<'a> {
+    let mut co = CheckoutBuilder::new();
+    co.safe().allow_conflicts(true).conflict_style_merge(true);
+    let mut o = RebaseOptions::new();
+    o.checkout_options(co);
+    o
+}
+
+impl Lib {
+    pub(crate) fn open(root: &Path) -> Result<Lib, Problem> {
+        let no_repo = || {
+            Problem::new(
+                "no_repo",
+                "The vault is not in a Git repository. Make one outside Ox (clone it with a Git app, or copy it with its .git folder), then come back",
+            )
+        };
+        super::http::register();
+        #[cfg(target_os = "android")]
+        trust_shared_storage();
+        // libgit2 writes fetched packs into `objects/pack`, and only if the folder is there when
+        // the repository opens: a repository copied without its empty folders lacks it.
+        if let Ok(git_dir) = Repository::discover_path(root, std::iter::empty::<&Path>()) {
+            let _ = std::fs::create_dir_all(git_dir.join("objects/pack"));
+        }
+        let repo = Repository::discover(root).map_err(|e| {
+            if e.code() == ErrorCode::Owner {
+                Problem::new(
+                    "git",
+                    format!(
+                        "Git will not use this repository: it belongs to another user ({}). Mark it safe outside Ox: git config --global --add safe.directory <its folder>",
+                        e.message()
+                    ),
+                )
+            } else {
+                no_repo()
+            }
+        })?;
+        let work = repo.workdir().ok_or_else(no_repo)?;
+        let top = std::fs::canonicalize(work).unwrap_or_else(|_| work.to_path_buf());
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let rel = root.strip_prefix(&top).map_err(|_| no_repo())?;
+        let prefix: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let prefix = if prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", prefix.join("/"))
+        };
+        Ok(Lib { top, prefix, repo })
+    }
+
+    fn repo_path(&self, p: &str) -> String {
+        format!("{}{p}", self.prefix)
+    }
+
+    /// The branch HEAD is on (also before its first commit).
+    fn branch(&self) -> Option<String> {
+        match self.repo.head() {
+            Ok(h) if h.is_branch() => h.shorthand().ok().map(str::to_string),
+            Ok(_) => None,
+            Err(_) => self
+                .repo
+                .find_reference("HEAD")
+                .ok()?
+                .symbolic_target()
+                .ok()??
+                .strip_prefix("refs/heads/")
+                .map(str::to_string),
+        }
+    }
+
+    fn need_branch(&self) -> Result<String, Problem> {
+        self.branch().ok_or_else(|| {
+            Problem::new(
+                "git",
+                "The repository is not on a branch (HEAD is detached): check out one outside Ox",
+            )
+        })
+    }
+
+    /// The upstream's full reference, `refs/remotes/origin/main`.
+    fn upstream_ref(&self, branch: &str) -> Option<String> {
+        self.repo
+            .branch_upstream_name(&format!("refs/heads/{branch}"))
+            .ok()
+            .and_then(|b| b.as_str().ok().map(str::to_string))
+    }
+
+    fn remote_name(&self, branch: Option<&str>) -> Result<String, Problem> {
+        if let Some(b) = branch
+            && let Ok(r) = self.repo.branch_upstream_remote(&format!("refs/heads/{b}"))
+            && let Ok(r) = r.as_str()
+        {
+            return Ok(r.to_string());
+        }
+        let remotes = self.repo.remotes().map_err(ge)?;
+        let names: Vec<&str> = remotes.iter().flatten().flatten().collect();
+        names
+            .iter()
+            .find(|r| **r == "origin")
+            .or(names.first())
+            .map(|r| r.to_string())
+            .ok_or_else(|| Problem::new("no_remote", "This repository has no remote"))
+    }
+
+    fn sig(&self, author: &Author) -> Result<Signature<'static>, Problem> {
+        if let Ok(s) = self.repo.signature() {
+            return Ok(s);
+        }
+        let name = if author.name.is_empty() {
+            "Ox"
+        } else {
+            &author.name
+        };
+        let email = if author.email.is_empty() {
+            "ox@localhost"
+        } else {
+            &author.email
+        };
+        Signature::now(name, email).map_err(ge)
+    }
+
+    fn conflict_paths(&self) -> Vec<String> {
+        let Ok(index) = self.repo.index() else {
+            return vec![];
+        };
+        let Ok(conflicts) = index.conflicts() else {
+            return vec![];
+        };
+        let mut out: Vec<String> = conflicts
+            .flatten()
+            .filter_map(|c| {
+                let e = c.our.or(c.their).or(c.ancestor)?;
+                to_vault(&self.prefix, &String::from_utf8_lossy(&e.path))
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn commit_op(&self, rebase: &mut Rebase<'_>, sig: &Signature<'_>) -> Result<(), Problem> {
+        match rebase.commit(None, sig, None) {
+            Ok(_) => Ok(()),
+            // Nothing left of the commit: its change is upstream's already.
+            Err(e) if e.code() == ErrorCode::Applied => Ok(()),
+            Err(e) => Err(ge(e)),
+        }
+    }
+
+    /// Apply the rebase's remaining commits, stopping at the first with conflicts.
+    fn drive(&self, rebase: &mut Rebase<'_>, author: &Author) -> Result<Vec<String>, Problem> {
+        let sig = self.sig(author)?;
+        while let Some(op) = rebase.next() {
+            op.map_err(ge)?;
+            if self.repo.index().map_err(ge)?.has_conflicts() {
+                return Ok(self.conflict_paths());
+            }
+            self.commit_op(rebase, &sig)?;
+        }
+        rebase.finish(Some(&sig)).map_err(ge)?;
+        Ok(vec![])
+    }
+
+    fn operation(&self) -> Option<&'static str> {
+        match self.repo.state() {
+            RepositoryState::Rebase
+            | RepositoryState::RebaseInteractive
+            | RepositoryState::RebaseMerge
+            | RepositoryState::ApplyMailboxOrRebase => Some("rebase"),
+            RepositoryState::Merge => Some("merge"),
+            _ => None,
+        }
+    }
+}
+
+impl Backend for Lib {
+    fn name(&self) -> &'static str {
+        "library"
+    }
+
+    fn top(&self) -> (&Path, &str) {
+        (&self.top, &self.prefix)
+    }
+
+    fn status(&self) -> Result<RepoStatus, Problem> {
+        let mut opts = StatusOptions::new();
+        opts.include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .include_ignored(false)
+            .exclude_submodules(true);
+        if !self.prefix.is_empty() {
+            opts.pathspec(&self.prefix);
+        }
+        let mut st = RepoStatus::default();
+        for e in self.repo.statuses(Some(&mut opts)).map_err(ge)?.iter() {
+            let Some(path) = e.path().ok().and_then(|p| to_vault(&self.prefix, p)) else {
+                continue;
+            };
+            let s = e.status();
+            if s.is_conflicted() {
+                st.conflicts.push(path);
+                continue;
+            }
+            let kind = if s.contains(Status::WT_NEW) {
+                "untracked"
+            } else if s.intersects(Status::INDEX_NEW) {
+                "added"
+            } else if s.intersects(Status::WT_DELETED | Status::INDEX_DELETED) {
+                "deleted"
+            } else if s.intersects(Status::WT_RENAMED | Status::INDEX_RENAMED) {
+                "renamed"
+            } else if s.intersects(Status::WT_TYPECHANGE | Status::INDEX_TYPECHANGE) {
+                "typechange"
+            } else {
+                "modified"
+            };
+            st.changes.push(FileChange {
+                path,
+                kind,
+                from: None,
+            });
+        }
+        st.conflicts.sort();
+        st.operation = self.operation();
+        st.branch = self.branch().or_else(|| {
+            (st.operation == Some("rebase"))
+                .then(|| super::rebasing_branch(self.repo.path()))
+                .flatten()
+        });
+        if let Some(b) = &st.branch
+            && let Some(up) = self.upstream_ref(b)
+        {
+            st.upstream = Some(up.strip_prefix("refs/remotes/").unwrap_or(&up).to_string());
+            if let (Ok(head), Ok(u)) = (
+                self.repo.refname_to_id("HEAD"),
+                self.repo.refname_to_id(&up),
+            ) && let Ok((a, b)) = self.repo.graph_ahead_behind(head, u)
+            {
+                (st.ahead, st.behind) = (a, b);
+            }
+        }
+        st.has_remote = self.repo.remotes().map(|r| !r.is_empty()).unwrap_or(false);
+        Ok(st)
+    }
+
+    fn commit(&self, paths: &[String], message: &str, author: &Author) -> Result<(), Problem> {
+        let mut index = self.repo.index().map_err(ge)?;
+        for p in paths {
+            let rp = self.repo_path(p);
+            if std::fs::symlink_metadata(self.top.join(&rp)).is_ok() {
+                index.add_path(Path::new(&rp)).map_err(ge)?;
+            } else {
+                index.remove_path(Path::new(&rp)).map_err(ge)?;
+            }
+        }
+        index.write().map_err(ge)?;
+        let tree_id = index.write_tree().map_err(ge)?;
+        let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        if parent.as_ref().is_some_and(|p| p.tree_id() == tree_id) {
+            return Ok(());
+        }
+        let tree = self.repo.find_tree(tree_id).map_err(ge)?;
+        let sig = self.sig(author)?;
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        self.repo
+            .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
+            .map_err(ge)?;
+        Ok(())
+    }
+
+    fn fetch(&self, creds: &Creds) -> Result<(), Problem> {
+        let name = self.remote_name(self.branch().as_deref())?;
+        let mut remote = self.repo.find_remote(&name).map_err(ge)?;
+        super::http::set_credentials(creds);
+        let mut fo = FetchOptions::new();
+        remote
+            .fetch(&[] as &[&str], Some(&mut fo), None)
+            .map_err(|e| network_problem("fetch", e))
+    }
+
+    fn rebase(&self, author: &Author) -> Result<Vec<String>, Problem> {
+        let st = self.status()?;
+        let branch = self.need_branch()?;
+        let Some(up) = self.upstream_ref(&branch) else {
+            return Ok(vec![]);
+        };
+        if st.behind == 0 {
+            return Ok(vec![]);
+        }
+        let up_ref = self.repo.find_reference(&up).map_err(ge)?;
+        let target = up_ref.peel_to_commit().map_err(ge)?;
+        if st.ahead == 0 {
+            // Nothing of ours to replay: fast-forward.
+            let mut co = CheckoutBuilder::new();
+            co.safe();
+            self.repo
+                .checkout_tree(target.as_object(), Some(&mut co))
+                .map_err(|e| {
+                    Problem::new(
+                        "git",
+                        format!("Could not update the files: {}", e.message()),
+                    )
+                })?;
+            self.repo
+                .head()
+                .map_err(ge)?
+                .set_target(target.id(), "ox: fast-forward")
+                .map_err(ge)?;
+            return Ok(vec![]);
+        }
+        let local = self
+            .repo
+            .reference_to_annotated_commit(&self.repo.head().map_err(ge)?)
+            .map_err(ge)?;
+        let upstream = self
+            .repo
+            .reference_to_annotated_commit(&up_ref)
+            .map_err(ge)?;
+        let mut opts = rebase_opts();
+        let mut rebase = self
+            .repo
+            .rebase(Some(&local), Some(&upstream), None, Some(&mut opts))
+            .map_err(ge)?;
+        self.drive(&mut rebase, author)
+    }
+
+    fn push(&self, creds: &Creds) -> Result<(), Problem> {
+        let branch = self.need_branch()?;
+        let full = format!("refs/heads/{branch}");
+        let had_upstream = self.upstream_ref(&branch).is_some();
+        let remote_name = self.remote_name(Some(&branch))?;
+        let merge = self
+            .repo
+            .config()
+            .ok()
+            .and_then(|c| c.get_string(&format!("branch.{branch}.merge")).ok())
+            .unwrap_or_else(|| full.clone());
+        let mut remote = self.repo.find_remote(&remote_name).map_err(ge)?;
+        super::http::set_credentials(creds);
+        let rejected = RefCell::new(None);
+        {
+            let mut cb = RemoteCallbacks::new();
+            cb.push_update_reference(|r, status| {
+                if let Some(s) = status {
+                    *rejected.borrow_mut() = Some(format!("{r}: {s}"));
+                }
+                Ok(())
+            });
+            let mut po = PushOptions::new();
+            po.remote_callbacks(cb);
+            remote
+                .push(&[format!("{full}:{merge}")], Some(&mut po))
+                .map_err(|e| network_problem("push", e))?;
+        }
+        if let Some(r) = rejected.into_inner() {
+            return Err(Problem::new(
+                "rejected",
+                format!(
+                    "The remote refused the push ({r}): sync (git:sync) to pull its commits first"
+                ),
+            ));
+        }
+        if !had_upstream {
+            let mut b = self
+                .repo
+                .find_branch(&branch, BranchType::Local)
+                .map_err(ge)?;
+            b.set_upstream(Some(&format!("{remote_name}/{branch}")))
+                .map_err(ge)?;
+        }
+        Ok(())
+    }
+
+    fn show_head(&self, path: &str) -> Result<Option<Vec<u8>>, Problem> {
+        let Ok(tree) = self.repo.head().and_then(|h| h.peel_to_tree()) else {
+            return Ok(None);
+        };
+        let Ok(entry) = tree.get_path(Path::new(&self.repo_path(path))) else {
+            return Ok(None);
+        };
+        let obj = entry.to_object(&self.repo).map_err(ge)?;
+        Ok(obj.as_blob().map(|b| b.content().to_vec()))
+    }
+
+    fn mark_resolved(&self, path: &str) -> Result<(), Problem> {
+        let rp = self.repo_path(path);
+        let mut index = self.repo.index().map_err(ge)?;
+        if std::fs::symlink_metadata(self.top.join(&rp)).is_ok() {
+            index.add_path(Path::new(&rp)).map_err(ge)?;
+        } else {
+            index.remove_path(Path::new(&rp)).map_err(ge)?;
+        }
+        index.write().map_err(ge)
+    }
+
+    fn continue_op(&self, author: &Author) -> Result<Vec<String>, Problem> {
+        match self.operation() {
+            Some("rebase") => {
+                let mut opts = rebase_opts();
+                let mut rebase = self.repo.open_rebase(Some(&mut opts)).map_err(ge)?;
+                let sig = self.sig(author)?;
+                self.commit_op(&mut rebase, &sig)?;
+                self.drive(&mut rebase, author)
+            }
+            Some(_) => {
+                let heads: Vec<git2::Oid> =
+                    std::fs::read_to_string(self.repo.path().join("MERGE_HEAD"))
+                        .unwrap_or_default()
+                        .lines()
+                        .filter_map(|l| git2::Oid::from_str(l.trim()).ok())
+                        .collect();
+                let head = self
+                    .repo
+                    .head()
+                    .and_then(|h| h.peel_to_commit())
+                    .map_err(ge)?;
+                let mut parents = vec![head];
+                for id in heads {
+                    parents.push(self.repo.find_commit(id).map_err(ge)?);
+                }
+                let mut index = self.repo.index().map_err(ge)?;
+                let tree = self
+                    .repo
+                    .find_tree(index.write_tree().map_err(ge)?)
+                    .map_err(ge)?;
+                let sig = self.sig(author)?;
+                let refs: Vec<&git2::Commit> = parents.iter().collect();
+                let msg = std::fs::read_to_string(self.repo.path().join("MERGE_MSG"))
+                    .unwrap_or_else(|_| "Merge".into());
+                self.repo
+                    .commit(Some("HEAD"), &sig, &sig, &msg, &tree, &refs)
+                    .map_err(ge)?;
+                self.repo.cleanup_state().map_err(ge)?;
+                Ok(vec![])
+            }
+            None => Ok(vec![]),
+        }
+    }
+
+    fn abort(&self) -> Result<(), Problem> {
+        match self.operation() {
+            Some("rebase") => self
+                .repo
+                .open_rebase(None)
+                .and_then(|mut r| r.abort())
+                .map_err(ge),
+            Some(_) => {
+                let head = self
+                    .repo
+                    .head()
+                    .and_then(|h| h.peel_to_commit())
+                    .map_err(ge)?;
+                self.repo
+                    .reset(head.as_object(), ResetType::Hard, None)
+                    .map_err(ge)?;
+                self.repo.cleanup_state().map_err(ge)
+            }
+            None => Ok(()),
+        }
+    }
+}

@@ -207,6 +207,16 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-72 | Every note Ox writes, moves or deletes (from the editor, agents, MCP, task edits) is scanned by Syncthing a moment later, writes close together in one scan, unless switched off; `syncthing:scan` scans the vault. | S |
 | OX-73 | Syncthing's conflict copies are known to the core whether indexed or not; while the plugin is on they stay out of the index (tree, search, switcher, backlinks, queries) and come back when it is switched off. `syncthing:conflicts` opens each beside its note in the compare view (one column with buttons per change at phone width): the note kept as edited, or the copy's version taken, based on the version compared, and the copy moved to `.trash`; a copy whose note is gone can make it again. | S |
 
+**A Git plugin** — added 2026-12-02 from proposal 7 in [PROPOSALS.md](PROPOSALS.md), when it was implemented. The repository and its remote are set up outside Ox; the plugin commits, pulls and pushes it (the core's `git/`).
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-74 | Two backends with the same operations (status, commit, fetch, rebase onto the upstream, push, a file as committed, resolve, continue, abort): the `git` program in the vault's folder, with the user's own settings and credentials and never a prompt (no terminal, prompts off, time limits), and libgit2 in the core where there is no program (Android), its HTTPS through ureq with a token and user name kept on the device. Only the vault's files are staged (it may be a folder of a bigger repository), never `.ox/index.sqlite*` or `.ox/workspace.json`. | S |
+| OX-75 | `git:sync` saves open notes, commits every change with a templated message (`{{date}}`, `{{time}}`, `{{hostname}}`, `{{numFiles}}`), pulls (fetch, then fast-forward or rebase local commits) and pushes, setting an upstream on `origin` when there is none; `git:commit`, `git:pull` (refused with uncommitted changes) and `git:push` do one step each. One operation at a time; the vault is read again after any that changes files. | S |
+| OX-76 | A status item: the branch, files changed, commits to push and pull, conflicts, work under way, or the problem; details on hover (upstream, the repository's folder, the last operation); click for the changed files, the conflicts or the options. Each of the Git and Syncthing plugins warns when the other syncs the vault without `.git` left out of Syncthing. | S |
+| OX-77 | Conflicts from a pull stop it with markers in the files; nothing is committed until they are resolved. Each opens in the compare view, yours against the remote's, with only the clashing parts differing; keeping either side (or a merge) stages it, the rebase carries on after the last, and a sync that stopped for them pushes. `git:abort` gives the pull up. Changed files open beside their committed version, to go back to it; a deleted one can be restored. | S |
+| OX-78 | Automatic sync, off by default: every N minutes, when Ox opens, and when it goes to the background or closes; quiet unless it did something or failed. | S |
+
 ## Architecture
 
 ```mermaid
@@ -290,6 +300,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - **ipywidgets in notebooks:** OX-61–63, built 2026-12-01 (proposal 4). Widgets in exports wait for exports of notebook outputs (step 5 of [NOTEBOOKS.md](NOTEBOOKS.md)).
 - **Ox on Android:** OX-64–68, built 2026-12-01 (proposal 5); checked on an Android 16 emulator, not yet on the user's phone.
 - **Syncthing plugin:** OX-69–73, built 2026-12-02 (proposal 6); checked against Syncthing 2.1.7 (two instances syncing a scratch vault, over HTTP and HTTPS), in WebKitGTK, on the Android 16 emulator against a stand-in, and with a stand-in for its API in the tests; not yet with Syncthing-Fork on the user's phone.
+- **Git plugin:** OX-74–78, built 2026-12-02 (proposal 7); both backends tested against local repositories and libgit2's HTTPS against `git http-backend` with a token, fetched from GitHub over HTTPS, and checked in WebKitGTK and on the Android 16 emulator.
 
 **Acceptance tests (end-to-end):**
 
@@ -313,7 +324,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - [ ] Fork ZenNotes or build from scratch using it as a reference (decide after the M0 spike).
 - [ ] Tauri vs Electron, decided by WebKitGTK measurements on Fedora in M0.
 - [ ] How `.html` files store metadata: the `<script type="application/yaml">` block proposed above, or sidecar `.yaml` files.
-- [x] Replacement for Obsidian Sync across devices: Syncthing or Git, both to be supported (decided 2026-12-01, with proposal 5); Ox reads the folder either keeps, and plugins that make each easier to use from the Ox window are proposals 6 (Syncthing, built 2026-12-02 as OX-69–73) and 7 (Git).
+- [x] Replacement for Obsidian Sync across devices: Syncthing or Git, both to be supported (decided 2026-12-01, with proposal 5); Ox reads the folder either keeps, and plugins that make each easier to use from the Ox window are proposals 6 (Syncthing, built 2026-12-02 as OX-69–73) and 7 (Git, built 2026-12-02 as OX-74–78).
 - [ ] Which code-block renderers to port first once the extension API exists.
 - [ ] Whether Ox's own schemas live in `.ox/schemas/` only, or Ox adopts `.hydrox/schemas/` as the single location even in non-Hydrox vaults.
 

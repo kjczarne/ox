@@ -13,6 +13,7 @@ import { notebookPlugin } from "./plugins/notebook";
 import { threedmdPlugin } from "./plugins/threedmd";
 import { citationsPlugin } from "./plugins/citations";
 import { syncthingPlugin } from "./plugins/syncthing";
+import { gitPlugin } from "./plugins/git";
 import { exportPlugin } from "./plugins/export";
 import { templatesPlugin } from "./plugins/templates";
 import { terminalPlugin } from "./plugins/terminal";
@@ -39,6 +40,7 @@ async function boot() {
   registerPlugin(threedmdPlugin);
   registerPlugin(citationsPlugin);
   registerPlugin(syncthingPlugin);
+  registerPlugin(gitPlugin);
   installKeymap();
   installDragCleanup();
   onEvent((e) => void handleEvent(e));
