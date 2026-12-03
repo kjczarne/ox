@@ -14,7 +14,7 @@ Split the active pane with `pane:split-right` (Ctrl+\\) or `pane:split-down` (Ct
 | `tab:next` / `tab:prev` | Ctrl+Tab / Ctrl+Shift+Tab, `gt` / `gT` | Switch tabs |
 | `tab:close-others` | | Close the other tabs in the pane |
 
-Middle-click a tab to close it.
+Middle-click a tab to close it. When a pane has more tabs than its tab bar can show, the bar scrolls to keep the active tab in view as you move between tabs; scroll it with the mouse wheel to see the others.
 
 A tab shows its note where you left it: switch to another tab and back, or move the tab to another pane, and the same lines are in view with the cursor where it was. Boards and databases come back scrolled as they were, too: a wide table still moved sideways, a list of cards still moved down.
 

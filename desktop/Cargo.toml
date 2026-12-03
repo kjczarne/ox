@@ -28,9 +28,13 @@ tauri = { version = "2", features = [] }
 # Android.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 ox-core = { path = "../crates/ox-core" }
+# Links that open in the system's browser, mail client or Zotero.
+open = "5"
 
 [target.'cfg(target_os = "android")'.dependencies]
 ox-core = { path = "../crates/ox-core", default-features = false }
+# Links that open in the phone's browser or mail app, through an intent (the version Tauri uses).
+jni = "0.21"
 
 [profile.release]
 lto = "thin"

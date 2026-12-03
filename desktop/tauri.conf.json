@@ -11,6 +11,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Ox",
         "width": 1400,
         "height": 900,

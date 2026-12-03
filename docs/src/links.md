@@ -20,6 +20,18 @@ In live preview, click a link to follow it, middle-click or Ctrl+click to open i
 
 A link to a note that does not exist is shown differently; following it creates the note, in the folder of the note you came from.
 
+### Links out of the vault
+
+A link to a web page (`[text](https://…)`, or an address written out) opens in your browser, and so does one in an HTML note or a query view. A `mailto:` link opens your mail app, and a `zotero://` link opens the item in Zotero. Ox stays as it was.
+
+| | Opens in |
+| --- | --- |
+| App window, browser | A new browser tab (the browser may ask before it opens Zotero or the mail app) |
+| Desktop app | Your default browser, mail app or Zotero |
+| Android | The phone's browser or mail app; a `zotero://` link does nothing without an app for it. Links inside HTML notes and query views do not open yet |
+
+Other kinds of link, `file:` among them, are not opened from a note, so clicking one cannot start a program.
+
 ## Embeds
 
 | Embed | Shows |

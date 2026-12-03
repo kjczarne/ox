@@ -20,6 +20,7 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Vim mode and the vimrc | Yes | Yes | Yes: off by default (on-screen keyboard), can be switched on |
 | HTML blocks and `.html` notes, sandboxed | Yes | Yes | Yes |
 | Links, embeds, renames | Yes | Yes | Yes |
+| Links to web pages, mail and Zotero ([Links](links.md#links-out-of-the-vault)) | Yes, in a new browser tab | Yes, in the default browser, mail app or Zotero | Web pages and mail, in the phone's apps; not yet from inside HTML notes and query views |
 | Wide tables scroll sideways ([Tables](tables.md#wide-tables)) | Yes | Yes | Yes, with a sideways swipe |
 | Editing table cells in place ([Tables](tables.md#editing-cells-in-place)) | Yes | Yes | Yes: tap a cell, and press and hold for the menu. Tab and the arrow keys need a keyboard; Enter moves down |
 | Pasting images into a note ([Pasting images](editing.md#pasting-images)) | Yes | Yes | Not checked yet: the same code, if the keyboard's clipboard hands Ox the image |

@@ -433,6 +433,29 @@ export function PaneView(props: { leaf: Leaf }) {
   const zoomed = () => zoomedLeafId() === props.leaf.id;
   const tab = () => props.leaf.tabs[props.leaf.active];
   let strip!: HTMLDivElement;
+  // The active tab stays in sight in its tab bar: switching to a tab scrolled out of view (with
+  // Ctrl+Tab, from the switcher, or when the workspace is restored) scrolls the bar to it.
+  const revealActive = () => {
+    const t = strip?.querySelectorAll<HTMLElement>(":scope > .tab")[props.leaf.active];
+    if (!t) return;
+    const s = strip.getBoundingClientRect();
+    const r = t.getBoundingClientRect();
+    if (r.left < s.left) strip.scrollLeft -= s.left - r.left;
+    else if (r.right > s.right) strip.scrollLeft += Math.min(r.right - s.right, r.left - s.left);
+  };
+  createEffect(on(() => [props.leaf.active, props.leaf.tabs.length, tab()?.id], () => requestAnimationFrame(revealActive)));
+  onMount(() => {
+    // And when the bar narrows (the window, a split, a zoom).
+    const ro = new ResizeObserver(() => revealActive());
+    ro.observe(strip);
+    onCleanup(() => ro.disconnect());
+  });
+  // The bar has no scrollbar: the mouse wheel scrolls it sideways.
+  const stripWheel = (e: WheelEvent) => {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || strip.scrollWidth <= strip.clientWidth) return;
+    e.preventDefault();
+    strip.scrollLeft += e.deltaY;
+  };
   // Insert position from the pointer: before the first tab whose middle is right of it.
   const insertAt = (x: number) => {
     const tabs = [...strip.querySelectorAll<HTMLElement>(".tab")];
@@ -498,6 +521,7 @@ export function PaneView(props: { leaf: Leaf }) {
         <div
           class="tabs"
           ref={strip}
+          onWheel={stripWheel}
           onDragOver={stripOver}
           onDragLeave={(e) => !strip.contains(e.relatedTarget as Node) && setTabDrop(null)}
           onDrop={stripDrop}

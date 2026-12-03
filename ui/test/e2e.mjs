@@ -686,6 +686,52 @@ await check("tabs: new tab, cycle and close", async () => {
   await waitFor(async () => (await count()) === n0, "tab closed");
 });
 
+await check("the tab bar scrolls to show the active tab, and the mouse wheel scrolls it", async () => {
+  const panes0 = (await state()).panes.length;
+  await chord(["Control"], "\\");
+  await waitFor(async () => (await state()).panes.length === panes0 + 1, "a pane of its own");
+  try {
+    // Zoomed, for a tab bar as wide as the workspace (a split of a split can be narrower than one tab).
+    const leaf = (await state()).active.id;
+    await chord(["Alt"], "z");
+    await waitFor(() => page.$eval(`[data-leaf="${leaf}"]`, (p) => p.classList.contains("zoomed")), "the pane zoomed");
+    const strip = `[data-leaf="${leaf}"] .tabs`;
+    const count = () => page.$$eval(`${strip} > .tab`, (t) => t.length);
+    // A split of an empty tab starts with no tabs, of a note with that note.
+    const n0 = await count();
+    for (let i = 0; i < 12; i++) await chord(["Control"], "t");
+    await waitFor(async () => (await count()) === n0 + 12, "12 new tabs");
+    const bar = () =>
+      page.$eval(strip, (s) => {
+        const tabs = [...s.querySelectorAll(":scope > .tab")];
+        const a = s.querySelector(".tab.active").getBoundingClientRect();
+        const r = s.getBoundingClientRect();
+        return { active: tabs.findIndex((t) => t.classList.contains("active")), last: tabs.length - 1, shown: a.left >= r.left - 1 && a.right <= r.right + 1, scroll: s.scrollLeft, overflows: s.scrollWidth > s.clientWidth };
+      });
+    await waitFor(async () => {
+      const b = await bar();
+      return b.overflows && b.active === b.last && b.shown && b.scroll > 0;
+    }, "the last tab shown, the bar scrolled to it");
+    await chord(["Control"], "Tab");
+    await waitFor(async () => {
+      const b = await bar();
+      return b.active === 0 && b.shown && b.scroll === 0;
+    }, "Ctrl+Tab round to the first tab, the bar scrolled back");
+    const box = await page.$eval(strip, (s) => {
+      const r = s.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    await page.mouse.move(box.x, box.y);
+    await page.mouse.wheel({ deltaY: 300 });
+    await waitFor(async () => (await bar()).scroll > 0, "the wheel scrolls the bar");
+  } finally {
+    // Whatever happened above, the pane and its tabs go, so later checks find the layout as it was.
+    await press("Escape");
+    await palette("close pane");
+    await waitFor(async () => (await state()).panes.length === panes0, "the pane closed");
+  }
+});
+
 await check("in the pinned pane, Ctrl+T opens a new tab there and Ctrl+Alt+D opens today in it", async () => {
   const pinned = (await state()).panes.find((p) => p.pinned).id;
   await page.$eval(`[data-leaf="${pinned}"] .tabbar`, (el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));

@@ -287,6 +287,84 @@ fn request_storage_access<R: Runtime>(app: &AppHandle<R>) {
 
 // ---------------------------------------------------------------------------------------------
 
+/// Links that leave Ox for the system's app for them: web pages, mail and Zotero items (what
+/// the vault's notes link to). Nothing else is handed on, `file:` above all, so clicking a
+/// link in a note cannot start a program.
+fn opens_outside(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "mailto" | "zotero")
+}
+
+/// Open a link the page asked to open in a new window (`target="_blank"`, `window.open`),
+/// which the webview would otherwise drop, in the system's browser, mail client or Zotero.
+#[cfg(desktop)]
+fn open_outside(url: &tauri::Url) {
+    if !opens_outside(url) {
+        eprintln!("ox: not opening {url}: only web, mail and Zotero links open outside Ox");
+        return;
+    }
+    if let Err(e) = open::that_detached(url.as_str()) {
+        eprintln!("ox: cannot open {url}: {e}");
+    }
+}
+
+/// On Android, a link that leaves Ox: the app for it (the browser, mail), through an intent.
+#[cfg(target_os = "android")]
+fn open_outside<R: Runtime>(app: &AppHandle<R>, url: &tauri::Url) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let url = url.to_string();
+    let _ = window.with_webview(move |webview| {
+        webview.jni_handle().exec(move |env, activity, _| {
+            if let Err(e) = view_intent(env, activity, &url) {
+                // No app for it (a Zotero link on a phone): Java threw, and Ox carries on.
+                let _ = env.exception_clear();
+                eprintln!("ox: cannot open {url}: {e}");
+            }
+        })
+    });
+}
+
+/// `startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)))`.
+#[cfg(target_os = "android")]
+fn view_intent(
+    env: &mut jni::JNIEnv,
+    activity: &jni::objects::JObject,
+    url: &str,
+) -> jni::errors::Result<()> {
+    let text = env.new_string(url)?;
+    let uri = env
+        .call_static_method(
+            "android/net/Uri",
+            "parse",
+            "(Ljava/lang/String;)Landroid/net/Uri;",
+            &[(&text).into()],
+        )?
+        .l()?;
+    let action = env.new_string("android.intent.action.VIEW")?;
+    let intent = env.new_object(
+        "android/content/Intent",
+        "(Ljava/lang/String;Landroid/net/Uri;)V",
+        &[(&action).into(), (&uri).into()],
+    )?;
+    env.call_method(
+        activity,
+        "startActivity",
+        "(Landroid/content/Intent;)V",
+        &[(&intent).into()],
+    )?;
+    Ok(())
+}
+
+/// Whether a page the webview is about to load is Ox's own: the app, or a frame's `about:`,
+/// `blob:` or `data:` document (and the dev server, in development).
+#[cfg(target_os = "android")]
+fn in_app(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
+    matches!(url.scheme(), "about" | "blob" | "data")
+        || url.host_str() == Some("tauri.localhost")
+        || dev.is_some_and(|d| d.host_str() == url.host_str() && d.port() == url.port())
+}
+
 /// Run the app. `vault`: the vault to open at once (the desktop's command line); without one,
 /// the vault opened last, if it can still be opened, else the UI asks for one.
 pub fn run_with(vault: Option<PathBuf>) {
@@ -310,6 +388,42 @@ pub fn run_with(vault: Option<PathBuf>) {
                     *state.error.lock().unwrap() = Some(e);
                 }
             }
+            // The window from tauri.conf.json (`create: false`), built here to hand links on.
+            let config = app
+                .config()
+                .app
+                .windows
+                .first()
+                .cloned()
+                .ok_or("no window in tauri.conf.json")?;
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            #[cfg(desktop)]
+            let window = window.on_new_window(|url, _| {
+                open_outside(&url);
+                tauri::webview::NewWindowResponse::Deny
+            });
+            // Android's webview has no new windows: such a link loads in Ox's own page, which it
+            // would replace. One that leaves Ox goes to its app instead, and Ox stays.
+            #[cfg(target_os = "android")]
+            let window = {
+                let handle = app.handle().clone();
+                let dev = app
+                    .config()
+                    .build
+                    .dev_url
+                    .clone()
+                    .filter(|_| tauri::is_dev());
+                window.on_navigation(move |url| {
+                    if in_app(url, dev.as_ref()) {
+                        return true;
+                    }
+                    if opens_outside(url) {
+                        open_outside(&handle, url);
+                    }
+                    false
+                })
+            };
+            window.build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![rpc])
@@ -321,4 +435,27 @@ pub fn run_with(vault: Option<PathBuf>) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     run_with(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opens_outside;
+
+    #[test]
+    fn web_mail_and_zotero_links_leave_ox_and_nothing_else() {
+        let opens = |u: &str| opens_outside(&u.parse().unwrap());
+        assert!(opens("https://example.org/page?q=1#top"));
+        assert!(opens("http://127.0.0.1:8384/"));
+        assert!(opens("mailto:someone@example.org"));
+        assert!(opens("zotero://select/library/items/ABCD1234"));
+        for u in [
+            "file:///etc/hostname",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "smb://host/share",
+            "vscode-webview://x",
+        ] {
+            assert!(!opens(u), "{u}");
+        }
+    }
 }
