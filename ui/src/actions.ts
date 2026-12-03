@@ -755,6 +755,7 @@ configureEditors(editorEnv);
 host.open = (path, opts = {}) => void openPath(path, { mode: opts.mode, target: opts.line != null ? { line: opts.line } : undefined });
 host.follow = (target, from, opts = {}) => void followTarget(target, from, opts);
 host.search = (q) => openSearch(q);
+host.reveal = (path) => revealInTree(path);
 host.prompt = (title, value) => promptModal({ title, value });
 host.notify = (text, kind) => void notify(text, kind);
 host.exists = (name) => linkNames().has(name);

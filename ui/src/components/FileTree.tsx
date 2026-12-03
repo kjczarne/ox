@@ -3,7 +3,8 @@
 
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { rank } from "../fuzzy";
-import { expanded, files, folders, notify, setExpanded } from "../state";
+import { expanded, features, files, folders, notify, setExpanded } from "../state";
+import { openExternal } from "../render/imagemenu";
 import { endPaneDrag, setDraggingPath } from "../dnd";
 import type { FileInfo } from "../types";
 import { basename, currentPath, dirname, focusActive, joinPath, moveInteractive, newFolder, newNoteIn, onReveal, openPath, renameInteractive, renamePath, stem, trashPath } from "../actions";
@@ -335,6 +336,9 @@ export function FileTree() {
             <Show when={!m().folder && !pairedWith(m().path)}>
               <button onClick={menuAction((x) => openPath(x.path, { mode: "tab" }))}>Open in new tab</button>
               <button onClick={menuAction((x) => openPath(x.path, { mode: "split-right" }))}>Open in split</button>
+            </Show>
+            <Show when={!m().folder && features().open_external}>
+              <button onClick={menuAction((x) => void openExternal(x.path))}>Open with default app</button>
             </Show>
             <button onClick={menuAction((x) => newNoteIn(x.folder ? x.path : dirname(x.path)))}>New note here</button>
             <button onClick={menuAction((x) => newFolder(x.folder ? x.path : dirname(x.path)))}>New folder here</button>

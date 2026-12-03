@@ -5,7 +5,8 @@ import { editorFor } from "../editor/tabeditor";
 import { bindingsFor, displayBinding } from "../keymap";
 import { activeLeaf, activeLeafId, closeTab, findLeaf, leafOfTab, markActive, moveTab, moveTabToSplit, selectTab, setTab, togglePin, type Leaf, type Tab } from "../layout";
 import { draggingPath, draggingTab, endPaneDrag, setDraggingTab, zoneAt, type DropZone } from "../dnd";
-import { editorTick, fileMap } from "../state";
+import { editorTick, features, fileMap } from "../state";
+import { imageAuxClick, imageContextMenu, imageMouseDown, openExternal } from "../render/imagemenu";
 import { basename, editorMode, focusActive, handleOpenError, openPath, runCommand, saveSettings, stem, tabView } from "../actions";
 import { fileViewFor, isViewPath, onFileViewLine, viewFor, viewOwner, viewTitle, type FileViewSpec, type ViewSpec } from "../plugins";
 import { openMergeDialog } from "./MergeDialog";
@@ -200,11 +201,29 @@ function ImageView(props: { path: string }) {
     const u = url();
     if (u) URL.revokeObjectURL(u);
   });
+  const [size, setSize] = createSignal("");
   return (
-    <div class="image-view">
-      <Show when={url()}>
-        <img src={url()!} alt={props.path} />
-      </Show>
+    <div class="image-pane">
+      <div class="image-view-bar">
+        <span>{size()}</span>
+        <Show when={features().open_external}>
+          <button class="btn small" onClick={() => void openExternal(props.path)}>
+            Open with default app {displayBinding(bindingsFor("file:open-external")[0] ?? "")}
+          </button>
+        </Show>
+      </div>
+      <div class="image-view">
+        <Show when={url()}>
+          <img
+            src={url()!}
+            alt={props.path}
+            onLoad={(e) => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
+            onMouseDown={(e) => imageMouseDown(e, props.path)}
+            onAuxClick={imageAuxClick}
+            onContextMenu={(e) => imageContextMenu(e, props.path)}
+          />
+        </Show>
+      </div>
     </div>
   );
 }

@@ -284,6 +284,8 @@ export const api = {
   trash: (path: string): Promise<{ trashed_to: string }> => call("file.trash", { path }),
   readBase64: (path: string): Promise<{ data: string; mime: string }> => call("file.read_base64", { path }),
   openExternal: (path: string): Promise<void> => call("file.open_external", { path }),
+  /** Save a pasted file beside note `note` (in the attachment folder); returns its path and link. */
+  attach: (note: string, ext: string, data: string): Promise<{ path: string; link: string }> => call("file.attach", { note, ext, data }),
   switcher: (q: string, opts: { recent?: string[]; limit?: number; headings?: boolean; notes_only?: boolean } = {}): Promise<{ hits: Hit[]; ms: number }> =>
     call("switcher.query", { q, ...opts }),
   resolve: (target: string, from: string, markdown = false): Promise<{ path: string | null }> => call("links.resolve", { target, from, markdown }),

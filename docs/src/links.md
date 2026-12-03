@@ -32,6 +32,8 @@ A link to a note that does not exist is shown differently; following it creates 
 
 Embedded notes can embed others, up to three levels deep.
 
+An embedded image opens in a tab of its own with a middle-click or Ctrl+click, or in a split with Alt+click. Right-click it for the rest: open it in a new tab or a split, open it with the default app for its type (on the desktop), reveal it in the file tree, or copy its path. An image in its own tab is fitted to the tab, shows its size above it, with *Open with default app* (`file:open-external`), and has the same menu. To put a new image into a note, paste it; see [Pasting images](editing.md#pasting-images).
+
 ## Renaming and moving
 
 Rename a note with `file:rename` (F2) or `r` in the file tree; move it with `file:move`, `m` in the file tree, or by dragging it onto a folder. Ox rewrites every wikilink and Markdown link to it across the vault, so each still points where it did, keeping any heading, block or alias part. A note that changes on disk during the rename is left alone and reported.
@@ -54,4 +56,4 @@ Open the file tree with Ctrl+Shift+E (`filetree:focus`). With it focused:
 | `/` | Filter |
 | Esc | Back to the editor |
 
-`file:reveal` shows the active note in the tree.
+`file:reveal` shows the active note in the tree. On the desktop, a file's right-click menu also has *Open with default app*, for images, PDFs and other files Ox does not edit.

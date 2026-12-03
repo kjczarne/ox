@@ -16,6 +16,7 @@ import { onFileChange } from "../bus";
 import { remoteChange } from "../docs";
 import { cachedHeight, createFrame, hash, lazyFrame, optsIntoScripts, rememberHeight } from "../render/frames";
 import { host } from "../render/host";
+import { wireImage } from "../render/imagemenu";
 import { IMAGE_EXT, imageUrl } from "../render/images";
 import { escapeHtml } from "../render/inline";
 import { renderMath } from "../render/math";
@@ -219,7 +220,11 @@ class ImageWidget extends WidgetType {
       const target = this.markdown ? decodeURIComponent(this.src) : this.src;
       void api
         .resolve(target, this.from, this.markdown)
-        .then((r) => (r.path ? imageUrl(r.path) : Promise.reject(new Error("missing"))))
+        .then((r) => {
+          if (!r.path) throw new Error("missing");
+          wireImage(img, r.path);
+          return imageUrl(r.path);
+        })
         .then((u) => (img.src = u))
         .catch(() => {
           wrap.classList.add("cm-ox-missing");

@@ -23,7 +23,7 @@ Ox reads these files and never writes to `.obsidian/`:
 | --- | --- |
 | `.obsidian/daily-notes.json`, the Periodic Notes plugin's settings | Daily note folder, file name format and template |
 | `.obsidian/templates.json` | Templates folder, date and time formats |
-| `.obsidian/app.json` | Vim mode, line numbers, tab size, readable line length, where new notes go |
+| `.obsidian/app.json` | Vim mode, line numbers, tab size, readable line length, where new notes go, where pasted images go |
 | `.obsidian/hotkeys.json` | Hotkeys, until you create `.ox/keymap.toml` |
 | `.obsidian.vimrc` (or the vimrc plugin's file) | Vim mappings, until you create `.ox/vimrc` |
 | `.obsidian/plugins/obsidian-tasks-plugin/data.json` | Task format (Dataview or emoji), custom statuses, presets, done and cancelled dates, the global filter and global query |

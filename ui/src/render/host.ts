@@ -10,6 +10,8 @@ export interface Host {
   follow(target: string, from: string, opts?: { markdown?: boolean; mode?: OpenMode; subpath?: string }): void;
   /** Open the search pane with a query. */
   search(q: string): void;
+  /** Show a path in the file tree. */
+  reveal(path: string): void;
   prompt(title: string, value: string): Promise<string | null>;
   notify(text: string, kind?: "info" | "warn" | "error"): void;
   /** Note names that exist (lowercase link names), to style unresolved links. */
@@ -36,6 +38,7 @@ export const host: Host = {
   open: () => {},
   follow: () => {},
   search: () => {},
+  reveal: () => {},
   prompt: async () => null,
   notify: () => {},
   exists: () => true,

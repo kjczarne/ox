@@ -316,6 +316,9 @@ pub struct FilesConfig {
     /// Where new notes go: "current" (folder of the active note), "root" or "folder".
     pub new_file_location: String,
     pub new_file_folder: String,
+    /// Where pasted images go, as Obsidian's `attachmentFolderPath`: "/" (the vault's root),
+    /// "./" (the note's folder), "./sub" (a folder inside the note's) or a vault folder.
+    pub attachment_folder: String,
 }
 
 impl Default for DailyConfig {
@@ -393,6 +396,7 @@ impl Default for FilesConfig {
         Self {
             new_file_location: "current".into(),
             new_file_folder: String::new(),
+            attachment_folder: "/".into(),
         }
     }
 }
@@ -473,6 +477,9 @@ pub fn from_obsidian(root: &Path) -> Config {
         }
         if let Some(v) = str_of(&a, "newFileFolderPath") {
             c.files.new_file_folder = v.trim_matches('/').to_string();
+        }
+        if let Some(v) = str_of(&a, "attachmentFolderPath") {
+            c.files.attachment_folder = v.to_string();
         }
     }
     if let Some(t) = read_json(&ob.join("plugins/obsidian-tasks-plugin/data.json")) {
@@ -895,11 +902,12 @@ mod tests {
         .unwrap();
         std::fs::write(
             root.join(".obsidian/app.json"),
-            r#"{"vimMode":true,"showLineNumber":true,"tabSize":2}"#,
+            r#"{"vimMode":true,"showLineNumber":true,"tabSize":2,"attachmentFolderPath":"./"}"#,
         )
         .unwrap();
         let (c, w) = load(root, &Local::default());
         assert!(w.is_empty());
+        assert_eq!(c.files.attachment_folder, "./");
         assert_eq!(c.daily.folder, "Daily");
         assert_eq!(c.daily.template, "Templates/Daily.md");
         assert_eq!(c.templates.folder, "Templates");

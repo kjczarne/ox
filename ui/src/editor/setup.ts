@@ -20,6 +20,7 @@ import { wikilinkSource } from "./complete";
 import { linkAt } from "./links";
 import { markdownSupport } from "./lang";
 import { noteChecks, noteCompletionSource } from "./notecheck";
+import { pasteImages } from "./paste";
 import { pluginCompletions } from "./pluginext";
 import { remeasure } from "./remeasure";
 import { oxHighlight, oxTheme } from "./theme";
@@ -137,6 +138,7 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
       languageSlot.of(markdownSupport()),
       autocompletion({ override: [wikilinkSource(env.pathOf), noteCompletionSource(env.pathOf), pluginCompletions], icons: false, activateOnTyping: true }),
       noteChecks(env.pathOf),
+      pasteImages(env.pathOf),
       codeBlocks,
       previewSlot.of(previewExtension(path, mode)),
     );

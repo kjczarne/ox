@@ -5,6 +5,7 @@
 import { EditorState, Prec, RangeSetBuilder, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, keymap, showPanel, WidgetType, type DecorationSet, type Panel } from "@codemirror/view";
 import { renderOutputs } from "../render/outputs";
+import { closeMenu, popupMenu, type MenuItem } from "../render/menu";
 import { blockShell } from "./blockshell";
 import type { WidgetSource } from "../render/widgethost";
 import { config, features } from "../state";
@@ -42,53 +43,19 @@ export * from "./cells";
 // ---------------------------------------------------------------------------------------------
 // Dividers and outputs
 
-let openMenu: HTMLElement | null = null;
-function closeMenu() {
-  openMenu?.remove();
-  openMenu = null;
-}
-
 function showMenu(view: EditorView, anchor: HTMLElement, index: number) {
   closeMenu();
   const cells = view.state.field(cellsField);
   const c = cells[index];
   if (!c) return;
-  const menu = document.createElement("div");
-  menu.className = "context-menu nb-menu";
-  const item = (label: string, run: () => void, disabled = false) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = label;
-    b.disabled = disabled;
-    b.onclick = () => {
-      closeMenu();
-      run();
-    };
-    menu.append(b);
-  };
+  const items: MenuItem[] = [];
+  const item = (label: string, run: () => void, disabled = false) => items.push({ label, run, disabled });
   for (const k of ["code", "markdown", "raw"] as CellKind[]) item(c.kind === k ? `${KIND_NAMES[k]} ✓` : `Make it ${KIND_NAMES[k].toLowerCase()}`, () => setKind(view, index, k), c.kind === k);
   if (index > 0) item("Merge with the cell above", () => mergeUp(view, index));
   item("Insert a code cell above", () => insertCell(view, index, "code", "above"));
   item("Insert a Markdown cell above", () => insertCell(view, index, "markdown", "above"));
   const r = anchor.getBoundingClientRect();
-  menu.style.left = `${Math.min(r.left, window.innerWidth - 240)}px`;
-  menu.style.top = `${r.bottom + 4}px`;
-  document.body.append(menu);
-  openMenu = menu;
-  setTimeout(() => {
-    const away = (e: Event) => {
-      if (!menu.contains(e.target as Node)) {
-        closeMenu();
-        document.removeEventListener("mousedown", away, true);
-        document.removeEventListener("keydown", esc, true);
-      }
-    };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") away(e);
-    };
-    document.addEventListener("mousedown", away, true);
-    document.addEventListener("keydown", esc, true);
-  });
+  popupMenu(items, { x: r.left, y: r.bottom + 4 }, "nb-menu");
 }
 
 /** A cell's last run, as shown on its divider. */

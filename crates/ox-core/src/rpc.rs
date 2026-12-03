@@ -122,6 +122,14 @@ struct WriteP {
     cells: Option<Vec<crate::notebook::CellSpan>>,
 }
 
+/// A pasted file for `file.attach`: the note it goes into, its extension, and its bytes in base64.
+#[derive(Deserialize)]
+struct AttachP {
+    note: String,
+    ext: String,
+    data: String,
+}
+
 #[derive(Deserialize)]
 struct CreateP {
     path: String,
@@ -622,6 +630,13 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             Ok(
                 json!({ "data": base64::engine::general_purpose::STANDARD.encode(bytes), "mime": mime }),
             )
+        }
+        "file.attach" => {
+            let a: AttachP = params(p)?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(a.data.as_bytes())
+                .map_err(|e| invalid(format!("not base64: {e}")))?;
+            ok(v.attach(&a.note, &a.ext, &bytes)?)
         }
         "file.open_external" => {
             let PathP { path } = params(p)?;

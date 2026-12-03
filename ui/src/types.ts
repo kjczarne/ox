@@ -76,7 +76,7 @@ export interface Config {
     autosave_ms: number;
     readable_line_length: number;
   };
-  files: { new_file_location: string; new_file_folder: string };
+  files: { new_file_location: string; new_file_folder: string; attachment_folder: string };
   appearance: {
     interface_font: string;
     text_font: string;

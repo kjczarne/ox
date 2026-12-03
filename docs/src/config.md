@@ -54,6 +54,7 @@ The reference library and how citations look; see [Citations](citations.md). The
 | --- | --- | --- |
 | `new_file_location` | `"current"` | Where new notes go: `"current"` (the active note's folder), `"root"` or `"folder"` |
 | `new_file_folder` | `""` | The folder, with `"folder"` |
+| `attachment_folder` | `"/"` | Where [pasted images](editing.md#pasting-images) go, as Obsidian's `attachmentFolderPath`: `"/"` (the vault's root), `"./"` (the note's folder), `"./assets"` (a folder inside the note's) or a folder from the root, such as `"Attachments"` |
 
 ## appearance
 

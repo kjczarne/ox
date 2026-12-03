@@ -20,6 +20,7 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Vim mode and the vimrc | Yes | Yes | Yes: off by default (on-screen keyboard), can be switched on |
 | HTML blocks and `.html` notes, sandboxed | Yes | Yes | Yes |
 | Links, embeds, renames | Yes | Yes | Yes |
+| Pasting images into a note ([Pasting images](editing.md#pasting-images)) | Yes | Yes | Not checked yet: the same code, if the keyboard's clipboard hands Ox the image |
 | Panes, tabs and sidebars | Yes | Yes | One pane with its tabs, and the sidebars as drawers |
 | Hotkeys and the command palette | Yes; the browser keeps Ctrl+W, Ctrl+T and Ctrl+N | Yes | The palette and a bar along the bottom; hotkeys with a keyboard attached |
 | Workspaces (saved layouts) | Yes | Yes | Yes; the phone keeps a layout of its own |

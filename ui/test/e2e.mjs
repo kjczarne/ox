@@ -5,7 +5,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -207,6 +207,9 @@ put("Synced/Gone.sync-conflict-20261201-090000-EHZ6OV2.md", "# Gone\n\nOnly the 
 // Banners: a tall image (so the crop has room to move) and a note with it across the top.
 put("Images/tall.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="800"><rect width="400" height="400" fill="#c33"/><rect y="400" width="400" height="400" fill="#33c"/></svg>');
 put("Banner note.md", '---\nbanner: "![[tall.svg]]"\nbanner_y: 0.5\n---\n# Banner note\n\nUnder the banner.\n');
+// Pasted images go beside the note (Obsidian's "./"); a note to paste into.
+put(".obsidian/app.json", JSON.stringify({ attachmentFolderPath: "./" }));
+put("Clips/Paste board.md", "# Paste board\n\nFirst line.\n");
 // A note long enough to scroll, with callouts drawn as blocks along the way.
 put("Long read.md", `# Long read\n\n${Array.from({ length: 80 }, (_, i) => `## Part ${i + 1}\n\nThe text of part ${i + 1}, ${"long enough to wrap onto a second line at most widths, ".repeat(3)}\n${i % 10 === 9 ? "\n> [!note] A callout\n> Drawn as a block.\n" : ""}`).join("\n")}`);
 // For Git: a note to change in two places, and .git left out of Syncthing (else both warn).
@@ -673,6 +676,17 @@ await check("images open in an image view", async () => {
   await waitFor(async () => (await pickerRows())[0]?.includes("dot.png"), "image row");
   await press("Enter");
   await waitFor(() => page.$eval(".pane.active .image-view img", (i) => i.complete && i.naturalWidth === 1).catch(() => false), "image loaded");
+  // One taller than the tab fits it, the right shape.
+  await chord(["Control"], "o");
+  await type("tall.svg");
+  await waitFor(async () => (await pickerRows())[0]?.includes("tall.svg"), "tall image row");
+  await press("Enter");
+  await waitFor(() => page.$eval(".pane.active .image-view img", (i) => i.complete && i.naturalWidth === 400).catch(() => false), "tall image loaded");
+  const fit = await page.$eval(".pane.active .image-view", (v) => {
+    const r = v.querySelector("img").getBoundingClientRect();
+    return { view: v.clientHeight, scroll: v.scrollHeight, w: r.width, h: r.height };
+  });
+  assert(fit.scroll <= fit.view && fit.h < 800 && Math.abs(fit.h - 2 * fit.w) <= 1, `fits the tab (${JSON.stringify(fit)})`);
 });
 
 await check("editing .ox/keymap.toml in Ox rebinds keys live", async () => {
@@ -1745,6 +1759,96 @@ await check("a tab shows its note or database where it was left, after another t
   await clickTab("Wide shelf.base");
   await waitFor(() => page.$eval(".pane.active .db-table-wrap", (w) => w.scrollLeft === 300), "the table scrolled as it was");
   await chord(["Control"], "w");
+});
+
+const DOT_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+/** Paste into the active note, as the browser does: a 1×1 PNG as a file, and any text. */
+const pasteInto = (text = "") =>
+  page.evaluate(
+    (b64, text) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], "image.png", { type: "image/png" }));
+      if (text) dt.setData("text/plain", text);
+      document.querySelector(".pane.active .cm-content").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    },
+    DOT_PNG,
+    text,
+  );
+const docText = () => page.evaluate(() => ((e) => (e.cmTile ?? e.cmView).view)(document.querySelector(".pane.active .cm-content")).state.doc.toString());
+const putCursor = (pos) =>
+  page.evaluate((pos) => {
+    const v = ((e) => (e.cmTile ?? e.cmView).view)(document.querySelector(".pane.active .cm-content"));
+    v.dispatch({ selection: { anchor: pos < 0 ? v.state.doc.length : pos } });
+  }, pos);
+const pastedImages = () => readdirSync(join(vault, "Clips")).filter((f) => /^Pasted image \d{14}( \d+)?\.png$/.test(f));
+let pasted = "";
+
+await check("an image pasted into a note is saved beside it and embedded at the cursor", async () => {
+  await openNote("Paste board", "Paste board");
+  await editorFocused();
+  await putCursor(-1);
+  await pasteInto();
+  await waitFor(() => pastedImages().length === 1, "the image saved in the note's folder");
+  pasted = pastedImages()[0];
+  assert(readFileSync(join(vault, "Clips", pasted)).equals(Buffer.from(DOT_PNG, "base64")), "the bytes as pasted");
+  await waitFor(async () => (await docText()) === `# Paste board\n\nFirst line.\n![[${pasted}]]`, "the embed where the cursor was");
+  // A spreadsheet's cells come with a picture of them: the text goes in, and no file.
+  await putCursor(-1);
+  await pasteInto("A1\tB1");
+  await waitFor(async () => (await docText()).endsWith("A1\tB1"), "the text pasted");
+  await sleep(300);
+  assert(pastedImages().length === 1, `no second image (${pastedImages()})`);
+  await ex("w");
+  await waitFor(() => disk("Clips/Paste board.md") === `# Paste board\n\nFirst line.\n![[${pasted}]]A1\tB1`, "saved");
+});
+
+await check("an image in a note opens in a new tab with Ctrl+click or the middle button, and has a menu", async () => {
+  await openNote("Paste board", "Paste board");
+  // The embed is drawn while the cursor is elsewhere.
+  await putCursor(0);
+  const img = `.pane.active img[data-path="Clips/${pasted}"]`;
+  await waitFor(() => page.$eval(img, (i) => i.complete && i.naturalWidth === 1).catch(() => false), "the embedded image drawn");
+  const tabs = () => page.$$eval(".pane.active .tab", (t) => t.length);
+  const before = await tabs();
+  const mouseDown = (init) => page.$eval(img, (i, init) => i.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, ...init })), init);
+  await mouseDown({ button: 0, ctrlKey: true });
+  await waitTab(pasted);
+  assert((await tabs()) === before + 1, "in a new tab");
+  await waitFor(() => page.$eval(".pane.active .image-view img", (i) => i.complete && i.naturalWidth === 1).catch(() => false), "the image in its tab");
+  await waitFor(() => page.$eval(".pane.active .image-view-bar", (b) => b.textContent.includes("1 × 1") && b.textContent.includes("Open with default app")).catch(() => false), "its size and the default app above it");
+  // Closing a tab shows its neighbour: back to the note by name.
+  const backToNote = async () => {
+    await chord(["Control"], "w");
+    await openNote("Paste board", "Paste board");
+    await putCursor(0);
+    await waitFor(() => page.$(img), "the note again");
+  };
+  await backToNote();
+  await mouseDown({ button: 1 });
+  await waitTab(pasted);
+  await backToNote();
+  // Right-click: the rest.
+  await page.$eval(img, (i) => {
+    const r = i.getBoundingClientRect();
+    i.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left, clientY: r.top }));
+  });
+  const menu = () => page.$$eval(".context-menu button", (bs) => bs.map((b) => b.textContent));
+  await waitFor(async () => (await menu()).join("|") === "Open in new tab|Open in split|Open with default app|Reveal in file tree|Copy path", `the image's menu (${await menu()})`);
+  await press("Escape");
+  await waitFor(async () => (await menu()).length === 0, "Escape closes it");
+  // The file tree's menu has the default app too.
+  await page.$eval(img, (i) => {
+    const r = i.getBoundingClientRect();
+    i.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: r.left, clientY: r.top }));
+  });
+  await waitFor(async () => (await menu()).includes("Reveal in file tree"), "the menu again");
+  await page.evaluate(() => [...document.querySelectorAll(".context-menu button")].find((b) => b.textContent === "Reveal in file tree").click());
+  const row = () => page.evaluateHandle((name) => [...document.querySelectorAll(".tree-row")].find((r) => r.textContent.includes(name)) ?? null, pasted);
+  await waitFor(async () => !!(await row()).asElement(), "the image in the file tree");
+  const b = await (await row()).asElement().boundingBox();
+  await page.mouse.click(b.x + 20, b.y + b.height / 2, { button: "right" });
+  await waitFor(async () => (await menu()).includes("Open with default app"), `the file tree's menu (${await menu()})`);
+  await press("Escape");
 });
 
 await check("the middle button on a link in a note opens it in a new tab", async () => {

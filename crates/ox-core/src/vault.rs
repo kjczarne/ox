@@ -163,6 +163,32 @@ pub struct WriteResult {
     pub notebook: Option<Value>,
 }
 
+/// Where `Vault::attach` saved a file, and the link to it from the note.
+#[derive(Serialize, Debug)]
+pub struct AttachResult {
+    pub path: String,
+    /// The shortest wikilink target that reaches the file from the note.
+    pub link: String,
+}
+
+/// The folder a file pasted into `note` goes to, by Obsidian's `attachmentFolderPath`: "/" is
+/// the vault's root, "./" the note's folder, "./sub" a folder inside it, anything else a folder
+/// from the root.
+pub fn attachment_dir(setting: &str, note: &str) -> String {
+    let s = setting.trim();
+    let beside = if s == "." {
+        Some("")
+    } else {
+        s.strip_prefix("./")
+    };
+    match beside {
+        Some(sub) => {
+            crate::index::join_normalize(parent(note), sub.trim_matches('/')).unwrap_or_default()
+        }
+        None => s.trim_matches('/').to_string(),
+    }
+}
+
 #[derive(Serialize, Debug, Default)]
 pub struct RenameResult {
     pub moves: Vec<(String, String)>,
@@ -1434,6 +1460,58 @@ impl Vault {
         Ok(())
     }
 
+    /// Save a pasted image (or other file) beside note `note`, where Obsidian would: in the
+    /// attachment folder, named `Pasted image YYYYMMDDHHmmss.ext`. Returns where it went and
+    /// the shortest link to it from the note.
+    pub fn attach(&self, note: &str, ext: &str, bytes: &[u8]) -> Result<AttachResult> {
+        let stem = format!("Pasted image {}", Local::now().format("%Y%m%d%H%M%S"));
+        self.attach_as(note, &stem, ext, bytes)
+    }
+
+    fn attach_as(&self, note: &str, stem: &str, ext: &str, bytes: &[u8]) -> Result<AttachResult> {
+        let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+        if ext.is_empty() || ext.len() > 8 || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(Error::Invalid(format!("invalid file extension {ext:?}")));
+        }
+        self.check(note, false)?;
+        let dir = attachment_dir(&self.config().files.attachment_folder, note);
+        let _g = self.op_lock.lock();
+        // A name not taken yet: "Pasted image 20261203101500 1.png" after the first, as in Obsidian.
+        let (rel, abs) = (0..)
+            .map(|n| {
+                let name = match n {
+                    0 => format!("{stem}.{ext}"),
+                    n => format!("{stem} {n}.{ext}"),
+                };
+                if dir.is_empty() {
+                    name
+                } else {
+                    format!("{dir}/{name}")
+                }
+            })
+            .map(|rel| self.check(&rel, false).map(|abs| (rel, abs)))
+            .find(|r| r.as_ref().map_or(true, |(_, abs)| !abs.exists()))
+            .expect("an endless range")?;
+        let new_folder = !dir.is_empty() && !self.index.read().folders.contains(&dir);
+        atomic_write(&abs, bytes)?;
+        if self.indexes(&rel)
+            && let Some(entry) = load_entry(&rel, &abs)
+        {
+            self.index.write().insert(entry);
+            self.emit(Event::File {
+                path: rel.clone(),
+                change: Change::Created,
+                hash: None,
+                origin: Origin::Ox,
+            });
+            if new_folder {
+                self.emit(Event::Tree);
+            }
+        }
+        let link = self.index.read().link_text(&rel, note);
+        Ok(AttachResult { path: rel, link })
+    }
+
     /// Rename or move a file or folder and rewrite every link to what moved.
     /// Rename or move a file or folder and rewrite every link to what moved. A paired note's
     /// sidecar moves with it.
@@ -2359,6 +2437,116 @@ mod tests {
         let paths: Vec<_> = idx.files.keys().cloned().collect();
         assert_eq!(paths, vec!["a.md", "img.png", "sub/b.html"]);
         assert_eq!(idx.note_count(), 2);
+    }
+
+    #[test]
+    fn attachment_folders() {
+        assert_eq!(attachment_dir("/", "a/b/Note.md"), "");
+        assert_eq!(attachment_dir("", "a/Note.md"), "");
+        assert_eq!(attachment_dir("./", "a/b/Note.md"), "a/b");
+        assert_eq!(attachment_dir(".", "a/Note.md"), "a");
+        assert_eq!(attachment_dir("./", "Note.md"), "");
+        assert_eq!(attachment_dir("./assets/", "a/Note.md"), "a/assets");
+        assert_eq!(attachment_dir("Images/", "a/Note.md"), "Images");
+        assert_eq!(attachment_dir("/Images", "a/Note.md"), "Images");
+        assert_eq!(
+            attachment_dir("./../../..", "a/Note.md"),
+            "",
+            "not above the root"
+        );
+    }
+
+    #[test]
+    fn pasted_images_are_saved_beside_the_note() {
+        let (d, v) = vault(&[
+            ("Notes/Day.md", "# Day\n"),
+            (".obsidian/app.json", r#"{"attachmentFolderPath":"./"}"#),
+        ]);
+        let events = Arc::new(StdMutex::new(Vec::<String>::new()));
+        let ev = events.clone();
+        v.subscribe(move |e| {
+            if let Event::File { path, change, .. } = e {
+                ev.lock().unwrap().push(format!("{path} {change:?}"));
+            }
+        });
+        let png = b"\x89PNG\r\n\x1a\n\0\0";
+        let r = v
+            .attach_as("Notes/Day.md", "Pasted image 20261203101500", "PNG", png)
+            .unwrap();
+        assert_eq!(r.path, "Notes/Pasted image 20261203101500.png");
+        assert_eq!(r.link, "Pasted image 20261203101500.png");
+        assert_eq!(fs::read(d.path().join(&r.path)).unwrap(), png);
+        assert!(v.index().get(&r.path).is_some(), "indexed at once");
+        // The same second again: a number on the end, as Obsidian does.
+        let r2 = v
+            .attach_as("Notes/Day.md", "Pasted image 20261203101500", "png", b"two")
+            .unwrap();
+        assert_eq!(r2.path, "Notes/Pasted image 20261203101500 1.png");
+        assert_eq!(fs::read(d.path().join(&r.path)).unwrap(), png, "untouched");
+        let evs = events.lock().unwrap().clone();
+        assert_eq!(
+            evs,
+            vec![
+                "Notes/Pasted image 20261203101500.png Created",
+                "Notes/Pasted image 20261203101500 1.png Created"
+            ]
+        );
+        // The name of the day.
+        let r3 = v.attach("Notes/Day.md", "jpg", b"three").unwrap();
+        let name = r3.path.strip_prefix("Notes/Pasted image ").unwrap();
+        assert!(name.ends_with(".jpg") && name[..14].bytes().all(|b| b.is_ascii_digit()));
+        // Through the method table, as the editor sends it.
+        let r4 = crate::rpc::dispatch(
+            &v,
+            "file.attach",
+            serde_json::json!({ "note": "Notes/Day.md", "ext": "webp", "data": "UklGRg==" }),
+        )
+        .unwrap();
+        let p4 = r4["path"].as_str().unwrap();
+        assert!(
+            p4.starts_with("Notes/Pasted image ") && p4.ends_with(".webp"),
+            "{r4}"
+        );
+        assert_eq!(fs::read(d.path().join(p4)).unwrap(), b"RIFF");
+        assert_eq!(r4["link"].as_str(), p4.strip_prefix("Notes/"));
+        let bad = serde_json::json!({ "note": "Notes/Day.md", "ext": "png", "data": "%%" });
+        assert!(crate::rpc::dispatch(&v, "file.attach", bad).is_err());
+        // Not a file type, nor a hidden note.
+        assert!(v.attach("Notes/Day.md", "p/ng", b"x").is_err());
+        assert!(v.attach("Notes/Day.md", "", b"x").is_err());
+        assert!(v.attach(".obsidian/x.md", "png", b"x").is_err());
+    }
+
+    #[test]
+    fn pasted_images_can_go_in_a_new_folder() {
+        let (d, v) = vault(&[
+            ("Day.md", "# Day\n"),
+            ("Old/Pasted image 1.png", "x"),
+            (
+                ".obsidian/app.json",
+                r#"{"attachmentFolderPath":"Attachments"}"#,
+            ),
+        ]);
+        let tree = Arc::new(StdMutex::new(0));
+        let t = tree.clone();
+        v.subscribe(move |e| {
+            if matches!(e, Event::Tree) {
+                *t.lock().unwrap() += 1;
+            }
+        });
+        let r = v
+            .attach_as("Day.md", "Pasted image 1", "png", b"new")
+            .unwrap();
+        assert_eq!(r.path, "Attachments/Pasted image 1.png");
+        // Another file has its name, so the link says which.
+        assert_eq!(r.link, "Attachments/Pasted image 1.png");
+        assert!(d.path().join("Attachments/Pasted image 1.png").is_file());
+        assert!(v.index().folders.contains("Attachments"));
+        assert_eq!(
+            *tree.lock().unwrap(),
+            1,
+            "the file tree hears of the new folder"
+        );
     }
 
     #[test]

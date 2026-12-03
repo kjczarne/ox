@@ -12,11 +12,11 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 
 | Area | In this version | Requirements |
 | --- | --- | --- |
-| Editing | CodeMirror 6 with full Vim mode; a vimrc with `map`/`nmap`/`imap`/`vmap`/`noremap`, `exmap` to Ox commands; folding by heading and list; `[[` completion for notes, aliases, `#headings` and `#^blocks` | OX-1, OX-2, OX-4, OX-5 |
+| Editing | CodeMirror 6 with full Vim mode; a vimrc with `map`/`nmap`/`imap`/`vmap`/`noremap`, `exmap` to Ox commands; folding by heading and list; `[[` completion for notes, aliases, `#headings` and `#^blocks`; a pasted image is saved where Obsidian would put it (`Pasted image …png`, in the attachment folder) and embedded at the cursor | OX-1, OX-2, OX-4, OX-5 |
 | Live preview | Formatting, links, tags, callouts, KaTeX math, Mermaid, tables, images, embeds and checkboxes render in place; the lines or blocks under the cursor show source. Source view and reading view are one key away | OX-3 |
 | Code-block renderers | `tasks`, `query`, `timeline`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
 | HTML | HTML blocks in Markdown and `.html` notes render in sandboxed iframes, mounted only near the viewport, with heights cached by content hash; scripts only after opt-in. `![[report.html]]` embeds one | OX-8, OX-9, OX-10 |
-| Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf` | OX-4, OX-21 |
+| Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf`; an embedded image opens in a tab with a middle-click or Ctrl+click, and its right-click menu opens it in a split, the default app or the file tree | OX-4, OX-21 |
 | Navigation | Split panes, tabs you drag to reorder or onto half of a pane to split it, pinned panes, focus by direction, back and forward (buttons in each tab bar, Alt+arrows, mouse buttons), quick switcher, command palette with help for every command, outline, file tree | OX-12, OX-14 to OX-17, OX-21 |
 | Sidebars | Panels as tabs in sidebars of one or two sections; drag panels between sections and sidebars; hide either sidebar with buttons or commands; the arrangement is saved with the workspace | OX-12 |
 | Workspaces | Save, load and delete named layouts; the default layout pins today's daily note on the left | OX-13 |
@@ -91,7 +91,7 @@ Ox reads these Obsidian settings and never writes to `.obsidian/`:
 | --- | --- |
 | `.obsidian/daily-notes.json`, periodic-notes plugin settings | Daily note folder, format and template |
 | `.obsidian/templates.json` | Templates folder, date and time formats |
-| `.obsidian/app.json` | Vim mode, line numbers, tab size, readable line length, new note location |
+| `.obsidian/app.json` | Vim mode, line numbers, tab size, readable line length, new note location, where pasted images go |
 | `.obsidian/hotkeys.json` | Hotkeys, until `.ox/keymap.toml` exists |
 | `.obsidian.vimrc` (or the vimrc plugin's file name) | Vim mappings, until `.ox/vimrc` exists |
 | `.obsidian/plugins/obsidian-tasks-plugin/data.json` | Task format (Dataview or emoji), custom statuses and what clicking them does, presets, done and cancelled dates, global filter and query |
@@ -424,7 +424,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (168 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (171 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -444,8 +444,9 @@ cargo test             # core (168 tests, and one with a real kernel: see kernel
                        # out of the index while the plugin is on), Git (the git program and libgit2
                        # through the same round trip against local repositories, conflicts resolved,
                        # a vault in a folder of a repository, libgit2's HTTPS with a token against
-                       # git http-backend), the Banners plugin's settings from Obsidian
-cd ui && npm test      # UI (75 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # git http-backend), the Banners plugin's settings from Obsidian, pasted
+                       # images (the attachment folder, names that do not clash, the link)
+cd ui && npm test      # UI (79 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
                        # Jinja template's rounds of questions),
@@ -456,8 +457,8 @@ cd ui && npm test      # UI (75 tests): chords, fuzzy matching, links, outline, 
                        # widgets (maths in labels, buffers, safe addresses, outputs kept on reload),
                        # one pane on a phone, the Syncthing and Git plugins' status, conflict lists
                        # and conflict markers, banners (the frontmatter read and written a line at a
-                       # time, the crop dragged)
-cd ui && npm run e2e   # 107 end-to-end tests in headless Chrome against a throwaway vault
+                       # time, the crop dragged), pasted images (which are saved, the embeds)
+cd ui && npm run e2e   # 109 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

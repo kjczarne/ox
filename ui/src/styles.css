@@ -459,17 +459,38 @@ mark {
   gap: 24px;
 }
 
+.image-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.image-view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  padding: 3px 10px;
+  font-size: 11px;
+  color: var(--faint);
+  border-bottom: 1px solid var(--border);
+}
+/* The image fits the tab: a flex box of a definite height, so max-height: 100% means it. */
 .image-view {
   flex: 1;
+  min-height: 0;
   overflow: auto;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 24px;
   background: var(--bg-alt);
 }
 .image-view img {
+  min-width: 0;
   max-width: 100%;
   max-height: 100%;
+  object-fit: contain;
   box-shadow: var(--shadow);
 }
 

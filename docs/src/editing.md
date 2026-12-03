@@ -25,6 +25,16 @@ Everything the CodeMirror Vim mode supports works: motions, operators, text obje
 
 Your vimrc can map keys to any Ox command; see [Hotkeys and vimrc](keys.md).
 
+## Pasting images
+
+Paste an image (a screenshot, or an image copied from a web page) into a note with Ctrl+V and Ox saves it in the vault and embeds it where the cursor is, as Obsidian does: the file is named `Pasted image 20261203101500.png` (the date and time, with ` 1`, ` 2` on the end if that name is taken), and the note gets `![[Pasted image 20261203101500.png]]`.
+
+The file goes where Obsidian's *Default location for new attachments* says (`attachmentFolderPath` in `.obsidian/app.json`), or `[files] attachment_folder` in the [configuration](config.md): the vault's root, the note's folder (`./`), a folder inside it (`./assets`), or a folder of its own (`Attachments`).
+
+When what you copied has text as well as a picture of it, as cells copied from a spreadsheet do, the text is pasted and no image is saved.
+
+With Vim on, paste in insert mode: in normal mode Ctrl+V starts a block selection, as in Vim.
+
 ## Completion
 
 Typing `[[` offers notes and aliases as you type. After `[[note#` it offers that note's headings, and after `[[note#^` its block IDs. Choosing one inserts the link with the shortest unambiguous name.
