@@ -1494,6 +1494,44 @@ mark {
   font-weight: 600;
 }
 
+/* Markdown tables keep their columns readable and scroll sideways when they are wider than the
+   note: each column is as wide as its widest cell, up to a readable width where long cells
+   wrap. */
+.ox-table-wrap {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  margin: 4px 0;
+  /* Its width is the note's, whatever the table's: a wide table must not widen the editor. */
+  contain: inline-size;
+}
+.ox-table-wrap > .ox-table {
+  width: max-content;
+  max-width: none;
+  margin: 0;
+}
+.ox-table .ox-cell {
+  max-width: 32em;
+  overflow-wrap: break-word;
+}
+.ox-table-editable th,
+.ox-table-editable td {
+  cursor: text;
+}
+.ox-table-editable a {
+  cursor: pointer;
+}
+/* The cell being edited shows its Markdown. */
+.ox-table .ox-cell-active {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.ox-cell-edit {
+  outline: none;
+  white-space: pre-wrap;
+  min-width: 2ch;
+  min-height: 1.4em;
+}
+
 /* Task and query results */
 
 .ox-tasks-block,

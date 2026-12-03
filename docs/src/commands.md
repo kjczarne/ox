@@ -56,6 +56,21 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `template:insert` | Insert template at the cursor | |
 | `frontmatter:insert-required` | Insert the schema's required frontmatter keys | |
 
+## Tables
+
+On the table cell being edited, or the table the cursor is in. See [Tables](tables.md).
+
+| ID | Command | Keys |
+| --- | --- | --- |
+| `table:insert` | Insert table | |
+| `table:edit` | Edit table cells (in place, in live preview) | |
+| `table:format` | Format table (line up its columns) | |
+| `table:row-above`, `table:row-below`, `table:delete-row` | Table: insert row above or below, delete row | |
+| `table:move-row-up`, `table:move-row-down` | Table: move row up or down | |
+| `table:column-left`, `table:column-right`, `table:delete-column` | Table: insert column left or right, delete column | |
+| `table:move-column-left`, `table:move-column-right` | Table: move column left or right | |
+| `table:align-left`, `table:align-center`, `table:align-right`, `table:align-none` | Table: align column, or remove its alignment | |
+
 ## Panes and tabs
 
 | ID | Command | Keys |

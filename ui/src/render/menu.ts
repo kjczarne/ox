@@ -31,7 +31,11 @@ export function popupMenu(items: MenuItem[], at: { x: number; y: number }, class
     };
     menu.append(b);
   }
-  menu.addEventListener("mousedown", (e) => e.stopPropagation());
+  // Choosing leaves the focus where it was (in a table cell being edited, say).
+  menu.addEventListener("mousedown", (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+  });
   document.body.append(menu);
   const r = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(4, Math.min(at.x, window.innerWidth - r.width - 4))}px`;

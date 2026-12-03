@@ -2,7 +2,7 @@
 
 ## Live preview, source and reading
 
-Markdown notes open in **live preview**: formatting, links, tags, callouts, math, Mermaid diagrams, tables, images, embeds and checkboxes render in place. The lines your cursor or selection touches show their Markdown, so you always edit the source where you are. Rendered blocks (diagrams, task lists, queries, tables, HTML, embeds) show a `</>` button on hover that puts the cursor in their source.
+Markdown notes open in **live preview**: formatting, links, tags, callouts, math, Mermaid diagrams, tables, images, embeds and checkboxes render in place. The lines your cursor or selection touches show their Markdown, so you always edit the source where you are. Rendered blocks (diagrams, task lists, queries, tables, HTML, embeds) show a `</>` button on hover that puts the cursor in their source. A table's cells can also be edited where they are, and a wide table scrolls sideways: see [Tables](tables.md).
 
 In live preview:
 

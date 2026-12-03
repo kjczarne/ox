@@ -19,6 +19,8 @@ import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
 import { openLintPanel } from "@codemirror/lint";
 import { host } from "./render/host";
 import { allEditors, configureEditors, destroyEditor, editorFor, existingEditor, TabEditor, type Target } from "./editor/tabeditor";
+import { editTableAtCursor, insertTable, refocusTable, tableCommand } from "./editor/tablegrid";
+import type { TableOp } from "./editor/tablemodel";
 import { applyVimrc } from "./editor/vimrc";
 import { conflicts, setUserBindings } from "./keymap";
 import {
@@ -165,7 +167,8 @@ export function focusActive() {
     if (!leaf) return;
     const v = currentView();
     const kind = tabView(activeTab(leaf)?.path ?? null, activeTab(leaf)?.mode);
-    if (v && kind === "editor") v.focus();
+    // Back into the table cell being edited, if there is one.
+    if (v && kind === "editor") refocusTable(v) || v.focus();
     else
       (
         document.querySelector<HTMLElement>(`[data-leaf="${leaf.id}"] .pane-body [data-autofocus]`) ??
@@ -846,6 +849,19 @@ function withView(fn: (v: EditorView) => void) {
   else notify("No editor is focused", "warn");
 }
 
+/** A table command on the cell being edited, or the table the cursor is in. */
+function tableOp(op: TableOp) {
+  withView((v) => {
+    if (v.state.readOnly || currentEditor()?.mode === "reading") return;
+    if (!tableCommand(v, op)) notify("The cursor is not in a table", "warn");
+  });
+}
+
+function editTableCells(v: EditorView) {
+  if (currentEditor()?.mode !== "live") return notify("Table cells are edited in place in live preview", "warn");
+  if (!editTableAtCursor(v)) notify("The cursor is not in a table", "warn");
+}
+
 /** Toggle checkbox (Ctrl+L) on every line the selection touches: plain lines and list items
  * become tasks, and tasks are completed or reopened as clicking their checkbox does. */
 async function toggleChecklist(v: EditorView) {
@@ -1172,6 +1188,32 @@ export function registerCommands() {
       },
     },
     { id: "editor:toggle-checkbox", title: "Toggle checkbox", run: () => withView((v) => void toggleChecklist(v)) },
+
+    {
+      id: "table:insert",
+      title: "Insert table",
+      run: () =>
+        withView((v) => {
+          const mode = currentEditor()?.mode;
+          if (!v.state.readOnly && mode !== "reading") insertTable(v, mode === "live");
+        }),
+    },
+    { id: "table:edit", title: "Edit table cells", run: () => withView(editTableCells) },
+    { id: "table:format", title: "Format table (line up its columns)", run: () => tableOp("format") },
+    { id: "table:row-above", title: "Table: insert row above", run: () => tableOp("row-above") },
+    { id: "table:row-below", title: "Table: insert row below", run: () => tableOp("row-below") },
+    { id: "table:delete-row", title: "Table: delete row", run: () => tableOp("delete-row") },
+    { id: "table:move-row-up", title: "Table: move row up", run: () => tableOp("move-row-up") },
+    { id: "table:move-row-down", title: "Table: move row down", run: () => tableOp("move-row-down") },
+    { id: "table:column-left", title: "Table: insert column left", run: () => tableOp("column-left") },
+    { id: "table:column-right", title: "Table: insert column right", run: () => tableOp("column-right") },
+    { id: "table:delete-column", title: "Table: delete column", run: () => tableOp("delete-column") },
+    { id: "table:move-column-left", title: "Table: move column left", run: () => tableOp("move-column-left") },
+    { id: "table:move-column-right", title: "Table: move column right", run: () => tableOp("move-column-right") },
+    { id: "table:align-left", title: "Table: align column left", run: () => tableOp("align-left") },
+    { id: "table:align-center", title: "Table: align column center", run: () => tableOp("align-center") },
+    { id: "table:align-right", title: "Table: align column right", run: () => tableOp("align-right") },
+    { id: "table:align-none", title: "Table: remove column alignment", run: () => tableOp("align-none") },
     { id: "fold:toggle", title: "Toggle fold", run: () => withView((v) => toggleFold(v)) },
     { id: "fold:all", title: "Fold all", run: () => withView((v) => foldAll(v)) },
     { id: "fold:unfold-all", title: "Unfold all", run: () => withView((v) => unfoldAll(v)) },

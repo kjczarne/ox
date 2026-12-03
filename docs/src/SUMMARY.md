@@ -17,6 +17,7 @@
 - [Editing and Vim](editing.md)
 - [Links, embeds and renames](links.md)
 - [Views and HTML](views.md)
+- [Tables](tables.md)
 - [Notebooks](notebooks.md)
 - [Depth (3DMD)](depth.md)
 - [Citations](citations.md)

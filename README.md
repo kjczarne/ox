@@ -14,6 +14,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | --- | --- | --- |
 | Editing | CodeMirror 6 with full Vim mode; a vimrc with `map`/`nmap`/`imap`/`vmap`/`noremap`, `exmap` to Ox commands; folding by heading and list; `[[` completion for notes, aliases, `#headings` and `#^blocks`; a pasted image is saved where Obsidian would put it (`Pasted image …png`, in the attachment folder) and embedded at the cursor | OX-1, OX-2, OX-4, OX-5 |
 | Live preview | Formatting, links, tags, callouts, KaTeX math, Mermaid, tables, images, embeds and checkboxes render in place; the lines or blocks under the cursor show source. Source view and reading view are one key away | OX-3 |
+| Tables | Wide tables scroll sideways instead of squeezing their columns. In live preview a cell is edited where it is (click it, or `table:edit`), with Tab, Enter and the arrow keys moving between cells; the table's text is lined up underneath as Obsidian's table editor writes it, rewriting only the lines that change. Commands and a right-click menu insert, delete, move and align rows and columns | OX-82–84 |
 | Code-block renderers | `tasks`, `query`, `timeline`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
 | HTML | HTML blocks in Markdown and `.html` notes render in sandboxed iframes, mounted only near the viewport, with heights cached by content hash; scripts only after opt-in. `![[report.html]]` embeds one | OX-8, OX-9, OX-10 |
 | Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf`; an embedded image opens in a tab with a middle-click or Ctrl+click, and its right-click menu opens it in a split, the default app or the file tree | OX-4, OX-21 |
@@ -115,6 +116,8 @@ Ox only writes notes you edit, task lines you change from a query, notes whose l
 ## Views
 
 Markdown notes open in **live preview**: markup is hidden and the result shows, except on the lines your selection touches (and only while the editor has focus), so you edit the source exactly where you are. Clicking a rendered link follows it (middle-click or Ctrl+click opens a new tab, as it does for notes in the file tree, search, backlinks, the graph, databases, the calendar and the timeline); clicking a tag searches for it; clicking a checkbox completes the task. Rendered blocks (diagrams, task lists, queries, tables, HTML, embeds) show an `</>` button on hover that moves the cursor into their source.
+
+**Tables** keep their columns readable and scroll sideways when they are wider than the note. Click a cell to edit it in place: it shows its Markdown, Tab, Enter and the arrow keys move between cells, and the table's text is lined up underneath as you type. Only the lines that change are rewritten. `table:edit` does the same from the keyboard, and the `table:` commands (and a cell's right-click menu) insert, delete, move and align rows and columns ([docs/src/tables.md](docs/src/tables.md)).
 
 `view:toggle-source` (Ctrl+E) switches between live preview and plain Markdown; `view:toggle-reading` switches to **reading view**, where everything renders and the note is read-only. Your Obsidian hotkeys for "Toggle reading view" and "Toggle source mode" are imported for these.
 
@@ -348,6 +351,10 @@ nmap <leader>t :today<CR>
 | `editor:follow-link` / `-tab` / `-split` | Follow the link under the cursor | `Alt+Enter`, `Mod+Alt+Enter` |
 | `editor:insert-wikilink` / `editor:go-to-line` | Editing | |
 | `editor:toggle-checkbox` | Make the line a task, or complete or reopen it | `Mod+L` |
+| `table:insert` / `table:edit` / `table:format` | Insert a table; edit the cell under the cursor in place; line up the table's text | |
+| `table:row-above` / `row-below` / `delete-row` / `move-row-up` / `move-row-down` | Rows of the table under the cursor | |
+| `table:column-left` / `column-right` / `delete-column` / `move-column-left` / `move-column-right` | Columns of the table under the cursor | |
+| `table:align-left` / `align-center` / `align-right` / `align-none` | The column's alignment | |
 | `fold:toggle` / `fold:all` / `fold:unfold-all` | Folding | |
 | `daily:today` / `daily:prev` / `daily:next` | Daily notes | |
 | `template:insert` / `template:new-note` | Insert a template at the cursor; new note from a template (templates plugin) | |
@@ -446,7 +453,7 @@ cargo test             # core (171 tests, and one with a real kernel: see kernel
                        # a vault in a folder of a repository, libgit2's HTTPS with a token against
                        # git http-backend), the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (79 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (87 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
                        # Jinja template's rounds of questions),
@@ -457,8 +464,10 @@ cd ui && npm test      # UI (79 tests): chords, fuzzy matching, links, outline, 
                        # widgets (maths in labels, buffers, safe addresses, outputs kept on reload),
                        # one pane on a phone, the Syncthing and Git plugins' status, conflict lists
                        # and conflict markers, banners (the frontmatter read and written a line at a
-                       # time, the crop dragged), pasted images (which are saved, the embeds)
-cd ui && npm run e2e   # 109 end-to-end tests in headless Chrome against a throwaway vault
+                       # time, the crop dragged), pasted images (which are saved, the embeds), pipe
+                       # tables (lined up as Obsidian writes them, wide characters, escaped pipes,
+                       # cells under the cursor, rows and columns, only changed lines rewritten)
+cd ui && npm run e2e   # 112 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

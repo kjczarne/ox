@@ -21,12 +21,12 @@ import { IMAGE_EXT, imageUrl } from "../render/images";
 import { escapeHtml } from "../render/inline";
 import { renderMath } from "../render/math";
 import { getRenderer } from "../render/renderers";
-import { tableHtml } from "../render/table";
 import { checkbox, wireLinks } from "../render/tasks";
 import { config } from "../state";
 import { codeBlocks } from "./codeblocks";
 import { markdownSupport } from "./lang";
 import { findSubpath } from "./outline";
+import { setTableEditing, TableGrid, tableEditing } from "./tablegrid";
 import { oxHighlight, oxTheme } from "./theme";
 
 export type PreviewMode = "live" | "reading";
@@ -322,17 +322,29 @@ class HtmlWidget extends BlockWidget {
   }
 }
 
+/** A table, its cells edited in place in live preview (editor/tablegrid.ts). */
 class TableWidget extends BlockWidget {
   constructor(
     readonly src: string,
     readonly path: string,
+    /** Its cells can be edited: live preview, in an editor that takes edits. (Not `editable`,
+     * which tells CodeMirror the widget's own DOM is part of the editable text.) */
+    readonly cellsEditable: boolean,
   ) {
-    super(hash(src));
+    super(hash(src) + (cellsEditable ? "e" : ""));
   }
-  render(el: HTMLElement) {
+  render(el: HTMLElement, view: EditorView) {
     el.classList.add("cm-ox-table");
-    el.innerHTML = tableHtml(this.src);
-    wireLinks(el, () => this.path);
+    const grid = new TableGrid(el, view, this.src, this.path, this.cellsEditable);
+    return () => grid.dispose();
+  }
+  /** The same table with other text (a cell typed into, say) keeps its element, and the cell
+   * being edited keeps the focus. */
+  updateDOM(dom: HTMLElement) {
+    const grid = (dom.querySelector(".cm-ox-table") as any)?.__grid as TableGrid | undefined;
+    if (!grid || grid.editable !== this.cellsEditable) return false;
+    grid.update(this.src);
+    return true;
   }
 }
 
@@ -736,6 +748,7 @@ function buildBlocks(state: EditorState): DecorationSet {
   const depth = state.facet(embedDepth);
   const head = doc.sliceString(0, Math.min(doc.length, 3000));
   const noteScripts = /^---[\s\S]*?^(ox_scripts|scripts)\s*:\s*true\s*$[\s\S]*?^---/m.test(head);
+  const editable = state.facet(EditorView.editable) && !state.readOnly && state.facet(previewMode) === "live";
   const decos: Range<Decoration>[] = [];
   const block = (a: number, b: number, w: WidgetType) => decos.push(Decoration.replace({ widget: w, block: true }).range(a, b));
   syntaxTree(state).iterate({
@@ -772,8 +785,9 @@ function buildBlocks(state: EditorState): DecorationSet {
         case "Table": {
           const a = doc.lineAt(n.from);
           const b = doc.lineAt(n.to);
-          if (touched(a.from, b.to) || a.from !== n.from) return false;
-          block(a.from, b.to, new TableWidget(doc.sliceString(a.from, b.to), path));
+          // A table whose cells are being edited stays rendered with the selection in it.
+          if ((touched(a.from, b.to) && state.field(tableEditing, false) !== a.from) || a.from !== n.from) return false;
+          block(a.from, b.to, new TableWidget(doc.sliceString(a.from, b.to), path, editable));
           return false;
         }
         case "Paragraph": {
@@ -813,7 +827,7 @@ const blockField = StateField.define<DecorationSet>({
       tr.docChanged ||
       tr.selection ||
       tr.reconfigured ||
-      tr.effects.some((e) => e.is(focusEffect) || e.is(refreshBlocks)) ||
+      tr.effects.some((e) => e.is(focusEffect) || e.is(refreshBlocks) || e.is(setTableEditing)) ||
       syntaxTree(tr.state) !== syntaxTree(tr.startState)
     ) {
       return buildBlocks(tr.state);
@@ -871,6 +885,7 @@ export function livePreview(mode: PreviewMode, path: string, depth = 0): Extensi
     embedDepth.of(depth),
     focused,
     trackFocus,
+    tableEditing,
     inlinePlugin,
     blockField,
     clicks,

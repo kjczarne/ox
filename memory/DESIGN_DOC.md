@@ -225,6 +225,14 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-80 | Dragging the image (with a mouse or pen, holding the key the options name, if any) moves the crop and, when let go, writes `banner_y` or `banner_x` into the frontmatter in the editor, rewriting only that line, so Undo takes it back; `banner_lock: true` stops it. `banners:add` sets the image from the vault's images or an address, `banners:remove` takes out every banner key (and a frontmatter left empty), `banners:toggle-lock` writes or removes `banner_lock`. | S |
 | OX-81 | The plugin's options (height, at most 45% of the window; solid or fading into the page; the frontmatter key; the drag modifier) start from the Banners plugin's settings in `.obsidian/plugins/obsidian-banners/data.json`. | S |
 
+**Tables** — added 2026-12-03, asked for directly rather than proposed. Pipe tables that stay readable when they are wide, and whose cells are edited where they are rendered, with the table's text lined up underneath the way Obsidian's table editor writes it. Tables written in Obsidian mostly are already, with pipes at both ends (`ui/src/editor/tablemodel.ts`, `ui/src/editor/tablegrid.ts`). Lining a table up rewrites rows whose padding changes, beyond the cell that was typed in: that is what was asked for, and it happens only to a table being edited.
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-82 | A rendered table (live preview and reading view) makes each column as wide as its widest cell, up to a readable width where longer cells wrap, and scrolls sideways when it is wider than the note instead of squeezing its columns; the note around it keeps its width. | S |
+| OX-83 | In live preview, clicking a cell (or `table:edit` with the cursor in the table's text) edits it in place: the cell shows its Markdown, and the rest of the table stays rendered. What is typed goes into the note as it is typed, with the table lined up: pipes at both ends; a space either side of every cell; columns as wide as their widest cell, with East Asian wide characters and emoji counted twice; cells placed by the column's alignment; dashes as wide as the column. Only the lines that change are rewritten, and a table nobody edits stays as written. A typed `\|` is written `\\|`. Tab and Shift+Tab move across cells (Tab in the last cell adds a row); Enter moves down (adding a row at the bottom); the arrow keys move across cells and out of the table; Escape goes back to the note (below the table, or to the cell's text when editing began there; with Vim, in Normal mode). Clicking a link or tag in a cell follows it. Not in reading view, embeds or source view. | S |
+| OX-84 | Commands work on the cell being edited, or on the table under the cursor in its text: insert a table; format it; insert, delete and move rows and columns (the header row stays first, and a table keeps one column); set or remove a column's alignment. Each lines the table up and leaves the cursor in its cell. A right-click menu on a cell offers the same. | S |
+
 ## Architecture
 
 ```mermaid
@@ -310,6 +318,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - **Syncthing plugin:** OX-69–73, built 2026-12-02 (proposal 6); checked against Syncthing 2.1.7 (two instances syncing a scratch vault, over HTTP and HTTPS), in WebKitGTK, on the Android 16 emulator against a stand-in, and with a stand-in for its API in the tests; not yet with Syncthing-Fork on the user's phone.
 - **Git plugin:** OX-74–78, built 2026-12-02 (proposal 7); both backends tested against local repositories and libgit2's HTTPS against `git http-backend` with a token, fetched from GitHub over HTTPS, and checked in WebKitGTK and on the Android 16 emulator.
 - **Banners:** OX-79–81, built 2026-12-03 (asked for directly); checked on a copy of a vault note with a banner in headless Chrome, at phone width, and in WebKitGTK (dragged there with GTK mouse events); not yet on the Android emulator.
+- **Tables:** OX-82–84, built 2026-12-03 (asked for directly). Checked on copies of vault notes with wide tables (up to 16 columns) in headless Chrome; at phone width with CodeMirror on Chrome's EditContext, as on Android; in WebKitGTK with GTK clicks and keys, Shift+Tab included; and on the Android 16 emulator, with taps, key events, a long press for the menu and a sideways swipe. Not yet on the user's phone.
 
 **Acceptance tests (end-to-end):**
 

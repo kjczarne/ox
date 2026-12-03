@@ -2,7 +2,7 @@
 // files. Every change is written to .ox/config.toml at once (keeping its comments), so the
 // file stays the source of truth and can still be edited by hand.
 
-import { createMemo, createSignal, For, type JSX, Match, onMount, Show, Switch } from "solid-js";
+import { createMemo, createRenderEffect, createSignal, For, type JSX, Match, onMount, Show, Switch } from "solid-js";
 import { api, call } from "../api";
 import { openPath, runCommand, saveSettings } from "../actions";
 import type { McpStatus, TagRegistryInfo } from "../types";
@@ -39,6 +39,23 @@ function Row(props: { name: string; desc?: string; children: JSX.Element; onRese
   );
 }
 
+/** A field shows the setting's value, except while it is being typed in: the settings are read
+ * again whenever a save lands or the file changes, and that must not take back what is being
+ * typed. A field left without a change shows the setting again. */
+function fieldValue(el: HTMLInputElement | HTMLTextAreaElement, value: () => unknown) {
+  const text = () => (value() == null ? "" : String(value()));
+  let typed = false;
+  createRenderEffect(() => {
+    const v = text();
+    if (document.activeElement !== el && el.value !== v) el.value = v;
+  });
+  el.addEventListener("input", () => (typed = true));
+  el.addEventListener("blur", () => {
+    if (!typed && el.value !== text()) el.value = text();
+    typed = false;
+  });
+}
+
 /** One setting's control. Text and numbers are saved when the field is left or Enter is pressed. */
 export function SettingControl(props: { spec: SettingSpec; value: any; onChange: (v: any) => void }) {
   const s = props.spec;
@@ -65,7 +82,7 @@ export function SettingControl(props: { spec: SettingSpec; value: any; onChange:
         <span class="setting-number">
           <input
             type="number"
-            value={props.value}
+            ref={(el) => fieldValue(el, () => props.value)}
             min={s.type === "number" ? s.min : undefined}
             max={s.type === "number" ? s.max : undefined}
             aria-label={s.name}
@@ -85,7 +102,7 @@ export function SettingControl(props: { spec: SettingSpec; value: any; onChange:
       <Match when={s.type === "text" && s.multiline}>
         <textarea
           class="setting-textarea"
-          value={props.value}
+          ref={(el) => fieldValue(el, () => props.value)}
           rows={4}
           spellcheck={false}
           aria-label={s.name}
@@ -98,7 +115,7 @@ export function SettingControl(props: { spec: SettingSpec; value: any; onChange:
         <input
           type={s.type === "text" && s.secret ? "password" : "text"}
           autocomplete="off"
-          value={props.value}
+          ref={(el) => fieldValue(el, () => props.value)}
           spellcheck={false}
           aria-label={s.name}
           placeholder={s.type === "text" ? s.placeholder : undefined}

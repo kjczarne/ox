@@ -210,6 +210,11 @@ put("Banner note.md", '---\nbanner: "![[tall.svg]]"\nbanner_y: 0.5\n---\n# Banne
 // Pasted images go beside the note (Obsidian's "./"); a note to paste into.
 put(".obsidian/app.json", JSON.stringify({ attachmentFolderPath: "./" }));
 put("Clips/Paste board.md", "# Paste board\n\nFirst line.\n");
+// Tables: a ragged one to edit in place, one wider than the note, one to change from its text.
+put("Tables/Groceries.md", "# Groceries\n\nWhat to buy.\n\n|Item|Qty|Note|\n|:-|-:|-|\n|apples|3|red|\n|pears||ripe|\n\nThat is all.\n");
+const wideCols = Array.from({ length: 14 }, (_, i) => `Column ${i + 1}`);
+put("Tables/Wide table.md", `# Wide table\n\n| ${wideCols.join(" | ")} |\n| ${wideCols.map(() => "---").join(" | ")} |\n| ${wideCols.map((c) => `the value of ${c}`).join(" | ")} |\n\nA line after the table, ${"long enough to wrap onto a second line in the note, ".repeat(4)}\n`);
+put("Tables/From text.md", "# From text\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nEnd.\n");
 // A note long enough to scroll, with callouts drawn as blocks along the way.
 put("Long read.md", `# Long read\n\n${Array.from({ length: 80 }, (_, i) => `## Part ${i + 1}\n\nThe text of part ${i + 1}, ${"long enough to wrap onto a second line at most widths, ".repeat(3)}\n${i % 10 === 9 ? "\n> [!note] A callout\n> Drawn as a block.\n" : ""}`).join("\n")}`);
 // For Git: a note to change in two places, and .git left out of Syncthing (else both warn).
@@ -1851,6 +1856,116 @@ await check("an image in a note opens in a new tab with Ctrl+click or the middle
   await press("Escape");
 });
 
+/** The table cell being edited: "row,col:text", or null. */
+const cellEditing = () =>
+  page.evaluate(() => {
+    const a = document.activeElement;
+    return a?.classList.contains("ox-cell-edit") ? `${a.parentElement.dataset.row},${a.parentElement.dataset.col}:${a.textContent}` : null;
+  });
+const tableCell = (r, c) => `.pane.active .cm-ox-table [data-row="${r}"][data-col="${c}"] .ox-cell`;
+/** The line the cursor is on. */
+const cursorLine = () =>
+  page.evaluate(() => {
+    const v = ((e) => (e.cmTile ?? e.cmView).view)(document.querySelector(".pane.active .cm-content"));
+    return v.state.doc.lineAt(v.state.selection.main.head).text;
+  });
+
+await check("a table wider than the note scrolls sideways, and the note keeps its width", async () => {
+  await openNote("Wide table", "Wide table");
+  await putCursor(0);
+  const sizes = () =>
+    page.evaluate(() => {
+      const w = document.querySelector(".pane.active .ox-table-wrap");
+      const v = ((e) => (e.cmTile ?? e.cmView).view)(document.querySelector(".pane.active .cm-content"));
+      const line = [...document.querySelectorAll(".pane.active .cm-line")].find((l) => l.textContent.startsWith("A line after"));
+      if (!w || !line) return null;
+      const cells = [...w.querySelectorAll("td")].map((td) => Math.round(td.getBoundingClientRect().height));
+      return { table: w.clientWidth, scrolls: w.scrollWidth, editor: v.scrollDOM.clientWidth, editorScrolls: v.scrollDOM.scrollWidth, lineRight: line.getBoundingClientRect().right, editorRight: v.scrollDOM.getBoundingClientRect().right, cells: new Set(cells).size };
+    });
+  await waitFor(async () => !!(await sizes()), "the table drawn");
+  const r = await sizes();
+  assert(r.scrolls > r.table + 200, `the table scrolls sideways (${JSON.stringify(r)})`);
+  assert(r.editorScrolls <= r.editor && r.lineRight <= r.editorRight, `the note does not widen with it (${JSON.stringify(r)})`);
+  assert(r.cells === 1, `no column is squeezed onto two lines (${JSON.stringify(r)})`);
+  await page.$eval(".pane.active .ox-table-wrap", (w) => (w.scrollLeft = 300));
+  assert((await page.$eval(".pane.active .ox-table-wrap", (w) => w.scrollLeft)) === 300, "it scrolls");
+});
+
+await check("a rendered table's cells are edited in place, and the table's text is lined up as they change", async () => {
+  await openNote("Groceries", "Groceries");
+  // The note has loaded (its editor takes the focus then) before a cell is clicked.
+  await editorFocused();
+  await putCursor(0);
+  await page.waitForSelector(tableCell(1, 1));
+  // A click on "3" (right-aligned, so at the cell's right) edits it with the caret there.
+  const box = await (await page.$(tableCell(1, 1))).boundingBox();
+  await page.mouse.click(box.x + box.width - 2, box.y + box.height / 2);
+  await waitFor(async () => (await cellEditing()) === "1,1:3", "the cell edited");
+  assert((await page.$$(".pane.active .cm-ox-table .ox-cell-edit")).length === 1, "only that cell shows its text");
+  await type("0");
+  const top = "# Groceries\n\nWhat to buy.\n\n";
+  await waitFor(async () => (await docText()) === `${top}| Item   | Qty | Note |\n| :----- | --: | ---- |\n| apples |  30 | red  |\n| pears  |     | ripe |\n\nThat is all.\n`, "the table lined up as it is typed in");
+  // Tab to the next cell; a pipe typed there is escaped.
+  await press("Tab");
+  await waitFor(async () => (await cellEditing()) === "1,2:red", "Tab: the next cell");
+  await type(" | dark");
+  await chord(["Shift"], "Tab");
+  await waitFor(async () => (await cellEditing()) === "1,1:30", "Shift+Tab: back");
+  await press("Enter");
+  await waitFor(async () => (await cellEditing()) === "2,1:", "Enter: the cell below");
+  await type("2");
+  // Tab in the last cell adds a row.
+  await press("Tab", "Tab");
+  await waitFor(async () => (await cellEditing()) === "3,0:", "a new row");
+  await type("plums");
+  const table = "| Item   | Qty | Note        |\n| :----- | --: | ----------- |\n| apples |  30 | red \\| dark |\n| pears  |   2 | ripe        |\n| plums  |     |             |";
+  await waitFor(async () => (await docText()) === `${top}${table}\n\nThat is all.\n`, "every change in the note's text");
+  // Escape: back to the note below the table, which stays rendered.
+  await press("Escape");
+  await editorFocused();
+  assert((await cursorLine()) === "", "the cursor on the line after the table");
+  await waitFor(() => page.$eval(tableCell(1, 2), (e) => e.textContent).catch(() => null), "the cell rendered");
+  assert((await page.$eval(tableCell(1, 2), (e) => e.textContent)) === "red | dark", "the escaped pipe shows as a pipe");
+  await ex("w");
+  await waitFor(() => disk("Tables/Groceries.md") === `${top}${table}\n\nThat is all.\n`, "saved");
+  // The right button's menu changes rows and columns.
+  const b2 = await (await page.$(tableCell(2, 0))).boundingBox();
+  await page.mouse.click(b2.x + 5, b2.y + b2.height / 2, { button: "right" });
+  const menu = () => page.$$eval(".context-menu button", (bs) => bs.map((b) => b.textContent));
+  await waitFor(async () => (await menu()).includes("Move row up"), "the table's menu");
+  await page.evaluate(() => [...document.querySelectorAll(".context-menu button")].find((b) => b.textContent === "Move row up").click());
+  await waitFor(async () => (await docText()).includes("| :----- | --: | ----------- |\n| pears  |   2 | ripe        |\n| apples |  30 | red \\| dark |"), "the row moved up");
+});
+
+await check("table commands work in the table's text, Edit table cells edits the cell under the cursor, and reading view leaves cells alone", async () => {
+  await openNote("From text", "From text");
+  await editorFocused();
+  await putCursor((await docText()).indexOf("| 2 |") + 2);
+  await palette("Table: insert column right");
+  await waitFor(async () => (await docText()) === "# From text\n\n| a   | b   |     |\n| --- | --- | --- |\n| 1   | 2   |     |\n\nEnd.\n", "a column after b, lined up");
+  // The cursor went to the new cell: edit it in place.
+  await palette("Edit table cells");
+  await waitFor(async () => (await cellEditing()) === "1,2:", "the new cell edited in place");
+  await type("x");
+  await press("Escape");
+  // Escape goes back to the cell in the text (which shows as text again).
+  await editorFocused();
+  await waitFor(async () => (await cursorLine()) === "| 1   | 2   | x   |", "the cursor back in the table's text");
+  await palette("Table: move column left");
+  await palette("Table: align column right");
+  await waitFor(async () => (await docText()) === "# From text\n\n| a   |     | b   |\n| --- | --: | --- |\n| 1   |   x | 2   |\n\nEnd.\n", "moved and aligned");
+  await ex("w");
+  // Reading view: clicking a cell does nothing.
+  await putCursor(0);
+  await palette("Toggle reading view");
+  await page.waitForSelector(".pane.active .ox-reading " + tableCell(1, 0).replace(".pane.active ", ""));
+  const box = await (await page.$(tableCell(1, 0))).boundingBox();
+  await page.mouse.click(box.x + 3, box.y + box.height / 2);
+  await sleep(200);
+  assert((await cellEditing()) === null && (await page.$$(".pane.active .ox-cell-edit")).length === 0, "no cell edited in reading view");
+  await palette("Toggle reading view");
+});
+
 await check("the middle button on a link in a note opens it in a new tab", async () => {
   await openNote("Export Me", "Export Me");
   // Links show as links on lines away from the cursor.
@@ -2392,7 +2507,7 @@ await check("Syncthing: switched on, its API key kept on this device, the status
   await setOption("API key", "e2e-key");
   await waitFor(() => deviceToml().includes('api_key = "e2e-key"'), "the key in this computer's settings");
   assert(!configToml().includes("e2e-key") && !configToml().includes("127.0.0.1:1"), `nothing of it in the vault: ${configToml()}`);
-  await waitFor(async () => (await stItem()) === "Syncthing: not running · 2 conflicts", "not running at a closed port", 6000);
+  await waitFor(async () => (await stItem()) === "Syncthing: not running · 2 conflicts", `not running at a closed port (${await stItem()})`, 6000);
   await setOption("Syncthing's address", `http://127.0.0.1:${syncthing.address().port}`);
   await waitFor(async () => (await stItem()) === "Syncthing: up to date · 2 conflicts", "up to date", 6000);
   await press("Escape");

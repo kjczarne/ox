@@ -41,6 +41,16 @@ export function inlineHtml(src: string): string {
         continue;
       }
     }
+    if (c === "<") {
+      // A line break, as table cells write one.
+      const m = /^<br\s*\/?>/i.exec(s.slice(i, i + 6));
+      if (m) {
+        flush();
+        out.push("<br>");
+        i += m[0].length;
+        continue;
+      }
+    }
     if (s.startsWith("[[", i) || s.startsWith("![[", i)) {
       const open = s.startsWith("![[", i) ? i + 3 : i + 2;
       const end = s.indexOf("]]", open);
