@@ -48,8 +48,11 @@ import {
   replaceLayout,
   selectTab,
   setTab,
+  setZoom,
   splitLeaf,
   togglePin,
+  toggleZoom,
+  zoomedLeafId,
   type LayoutNode,
   type Leaf,
 } from "./layout";
@@ -579,6 +582,8 @@ export function workspaceSnapshot() {
     version: 1,
     layout: serializeNode(layout.root),
     active: Math.max(0, ls.findIndex((l) => l.id === activeLeafId())),
+    // Only ever the active pane is zoomed.
+    ...(zoomedLeafId() ? { zoomed: true } : {}),
     left: sideSnapshot("left"),
     right: sideSnapshot("right"),
     expanded: [...expanded()],
@@ -609,6 +614,7 @@ export function restoreWorkspace(ws: any, full = true): boolean {
   replaceLayout(root);
   const ls = leaves();
   markActive(ls[Math.min(ws.active ?? 0, ls.length - 1)].id);
+  if (ws.zoomed === true && !narrow()) toggleZoom(activeLeafId());
   if (ws.left) restoreSide("left", ws.left);
   if (ws.right) restoreSide("right", ws.right);
   placeMissing();
@@ -802,6 +808,25 @@ function focusLeaf(id: string | null) {
   if (!id) return;
   markActive(id);
   focusActive();
+}
+
+/** Move to the pane beside the active one. A zoomed pane unzooms first, as in tmux, so the
+ * panes are where they show; with no pane that way, it stays zoomed. */
+function focusDir(dir: "left" | "right" | "up" | "down") {
+  const zoomed = zoomedLeafId();
+  if (zoomed) setZoom(null);
+  const id = neighbour(dir);
+  if (!id && zoomed) setZoom(zoomed);
+  focusLeaf(id);
+}
+
+function zoomActive() {
+  onActive((l) => {
+    if (narrow()) return void notify("On a phone the pane already fills the screen");
+    if (zoomedLeafId() !== l.id && leaves().length < 2) return void notify("There is only one pane");
+    toggleZoom(l.id);
+    focusActive();
+  });
 }
 
 function stepTab(dir: 1 | -1) {
@@ -1059,10 +1084,11 @@ export function registerCommands() {
         }),
     },
     { id: "pane:toggle-pin", title: "Pin or unpin pane", run: () => onActive((l) => togglePin(l.id)) },
-    { id: "pane:focus-left", title: "Focus pane to the left", run: () => focusLeaf(neighbour("left")) },
-    { id: "pane:focus-right", title: "Focus pane to the right", run: () => focusLeaf(neighbour("right")) },
-    { id: "pane:focus-up", title: "Focus pane above", run: () => focusLeaf(neighbour("up")) },
-    { id: "pane:focus-down", title: "Focus pane below", run: () => focusLeaf(neighbour("down")) },
+    { id: "pane:toggle-zoom", title: "Zoom or unzoom pane", run: zoomActive },
+    { id: "pane:focus-left", title: "Focus pane to the left", run: () => focusDir("left") },
+    { id: "pane:focus-right", title: "Focus pane to the right", run: () => focusDir("right") },
+    { id: "pane:focus-up", title: "Focus pane above", run: () => focusDir("up") },
+    { id: "pane:focus-down", title: "Focus pane below", run: () => focusDir("down") },
     {
       id: "pane:focus-next",
       title: "Focus next pane",

@@ -483,6 +483,45 @@ await check("notes opened from the pinned pane go elsewhere", async () => {
   assert(s.panes[0].tab === TODAY, "pinned pane unchanged");
 });
 
+await check("Alt+Z zooms the active pane to fill the workspace, and again brings the other panes back as they were", async () => {
+  const geometry = () =>
+    page.evaluate(() => ({
+      workspace: Math.round(document.querySelector(".workspace").getBoundingClientRect().width),
+      panes: [...document.querySelectorAll(".pane")].map((p) => {
+        const r = p.getBoundingClientRect();
+        return { id: p.dataset.leaf, x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height), zoomed: p.classList.contains("zoomed") };
+      }),
+    }));
+  const act = (await state()).active.id;
+  const before = await geometry();
+  assert(before.panes.length >= 2 && before.panes.findIndex((p) => p.id === act) > 0, "panes to the left of the active one");
+  const zoomedAlone = async () => {
+    const g = await geometry();
+    return g.panes.every((p) => (p.id === act ? p.zoomed && Math.abs(p.w - g.workspace) <= 1 : p.w === 0));
+  };
+  await editorFocused();
+  await chord(["Alt"], "z");
+  await waitFor(zoomedAlone, "the active pane alone, as wide as the workspace");
+  assert(await page.$eval(`[data-leaf="${act}"] .zoom-btn`, (b) => b.getAttribute("aria-pressed") === "true"), "its zoom button shows the zoom");
+  await editorFocused();
+  await waitFor(() => JSON.parse(disk(".ox/workspace.json")).zoomed === true, "the zoom saved with the workspace");
+  await chord(["Alt"], "z");
+  await waitFor(async () => JSON.stringify(await geometry()) === JSON.stringify(before), "every pane back, at its size");
+  // The button zooms too; moving to another pane shows them all again, as in tmux.
+  await page.click(`[data-leaf="${act}"] .zoom-btn`);
+  await waitFor(zoomedAlone, "zoomed by the button");
+  await editorFocused();
+  await chord(["Alt"], "h");
+  await waitFor(async () => {
+    const s = await state();
+    return s.active.id !== act && JSON.stringify(await geometry()) === JSON.stringify(before);
+  }, "the pane to the left active, and the layout as it was");
+  await waitFor(() => JSON.parse(disk(".ox/workspace.json")).zoomed === undefined, "the saved workspace unzoomed");
+  await chord(["Alt"], "l");
+  await waitFor(async () => (await state()).active.id === act, "back to the first pane");
+  await editorFocused();
+});
+
 await check("vimrc exmap runs Ox commands (:today, :dark)", async () => {
   await ex("today");
   await waitTab(TODAY);
@@ -2604,6 +2643,7 @@ await check("at phone size: one pane, a bottom bar, and the sidebars as drawers"
   await waitFor(() => page.$(".app.phone"), "the phone layout");
   const visiblePanes = () => page.$$eval(".pane", (ps) => ps.filter((p) => p.offsetParent).length);
   assert((await visiblePanes()) === 1, "one pane shows");
+  assert(!(await page.$(".zoom-btn")), "no zoom button: the one pane fills the screen already");
   assert(!(await page.$(".statusbar")), "the bottom bar instead of the status bar");
   const labels = await page.$$eval(".phone-btn .phone-label", (b) => b.map((x) => x.textContent).join());
   assert(labels === "Files,Open,Today,Search,Commands,Panels", labels);

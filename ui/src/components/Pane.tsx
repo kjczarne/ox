@@ -3,7 +3,7 @@ import { api } from "../api";
 import { acquireDoc, getDoc, releaseDoc, type Doc } from "../docs";
 import { editorFor } from "../editor/tabeditor";
 import { bindingsFor, displayBinding } from "../keymap";
-import { activeLeaf, activeLeafId, closeTab, findLeaf, leafOfTab, markActive, moveTab, moveTabToSplit, selectTab, setTab, togglePin, type Leaf, type Tab } from "../layout";
+import { activeLeaf, activeLeafId, closeTab, findLeaf, leafOfTab, leaves, markActive, moveTab, moveTabToSplit, selectTab, setTab, togglePin, toggleZoom, zoomedLeafId, type Leaf, type Tab } from "../layout";
 import { draggingPath, draggingTab, endPaneDrag, setDraggingTab, zoneAt, type DropZone } from "../dnd";
 import { editorTick, features, fileMap } from "../state";
 import { imageAuxClick, imageContextMenu, imageMouseDown, openExternal } from "../render/imagemenu";
@@ -11,6 +11,7 @@ import { basename, editorMode, focusActive, handleOpenError, openPath, runComman
 import { fileViewFor, isViewPath, onFileViewLine, viewFor, viewOwner, viewTitle, type FileViewSpec, type ViewSpec } from "../plugins";
 import { openMergeDialog } from "./MergeDialog";
 import { keepScroll } from "../viewscroll";
+import { narrow } from "../screen";
 import { destroyEditor } from "../editor/tabeditor";
 
 function navKey(id: string): string {
@@ -429,6 +430,7 @@ function PaneDrop(props: { leaf: Leaf }) {
 
 export function PaneView(props: { leaf: Leaf }) {
   const active = () => activeLeafId() === props.leaf.id;
+  const zoomed = () => zoomedLeafId() === props.leaf.id;
   const tab = () => props.leaf.tabs[props.leaf.active];
   let strip!: HTMLDivElement;
   // Insert position from the pointer: before the first tab whose middle is right of it.
@@ -459,7 +461,7 @@ export function PaneView(props: { leaf: Leaf }) {
     focusActive();
   };
   return (
-    <div class="pane" classList={{ active: active(), pinned: props.leaf.pinned }} data-leaf={props.leaf.id} onMouseDown={() => markActive(props.leaf.id)}>
+    <div class="pane" classList={{ active: active(), pinned: props.leaf.pinned, zoomed: zoomed() }} data-leaf={props.leaf.id} onMouseDown={() => markActive(props.leaf.id)}>
       <div class="tabbar">
         <div class="nav-btns">
           <button
@@ -503,8 +505,33 @@ export function PaneView(props: { leaf: Leaf }) {
           <For each={props.leaf.tabs}>{(t, i) => <TabButton leaf={props.leaf} tab={t} index={i()} />}</For>
           <span class="tabs-end" classList={{ "drop-before": tabDrop()?.leafId === props.leaf.id && tabDrop()?.at === props.leaf.tabs.length }} />
         </div>
+        <Show when={!narrow() && (zoomed() || leaves().length > 1)}>
+          <button
+            type="button"
+            class="pane-btn zoom-btn"
+            classList={{ on: zoomed() }}
+            aria-pressed={zoomed()}
+            title={zoomed() ? `Zoomed: the other panes are hidden. Click to show them again${navKey("pane:toggle-zoom")}` : `Zoom this pane to fill the window${navKey("pane:toggle-zoom")}`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              toggleZoom(props.leaf.id);
+              focusActive();
+            }}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path
+                d={zoomed() ? "M5.5 2v3.5H2M10.5 2v3.5H14M14 10.5h-3.5V14M2 10.5h3.5V14" : "M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"}
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </Show>
         <button
-          class="pin-btn"
+          class="pane-btn pin-btn"
           classList={{ on: props.leaf.pinned }}
           title={props.leaf.pinned ? "Pinned: notes you open go to another pane. Click to unpin." : "Pin this pane"}
           onClick={() => togglePin(props.leaf.id)}

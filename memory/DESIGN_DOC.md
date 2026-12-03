@@ -233,6 +233,13 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-83 | In live preview, clicking a cell (or `table:edit` with the cursor in the table's text) edits it in place: the cell shows its Markdown, and the rest of the table stays rendered. What is typed goes into the note as it is typed, with the table lined up: pipes at both ends; a space either side of every cell; columns as wide as their widest cell, with East Asian wide characters and emoji counted twice; cells placed by the column's alignment; dashes as wide as the column. Only the lines that change are rewritten, and a table nobody edits stays as written. A typed `\|` is written `\\|`. Tab and Shift+Tab move across cells (Tab in the last cell adds a row); Enter moves down (adding a row at the bottom); the arrow keys move across cells and out of the table; Escape goes back to the note (below the table, or to the cell's text when editing began there; with Vim, in Normal mode). Clicking a link or tag in a cell follows it. Not in reading view, embeds or source view. | S |
 | OX-84 | Commands work on the cell being edited, or on the table under the cursor in its text: insert a table; format it; insert, delete and move rows and columns (the header row stays first, and a table keeps one column); set or remove a column's alignment. Each lines the table up and leaves the cursor in its cell. A right-click menu on a cell offers the same. | S |
 
+**Pane zoom** — added 2026-12-03, asked for directly rather than proposed. One pane fills the workspace for a while and the layout comes back as it was, as tmux's zoom does (`zoomedLeafId` in `ui/src/layout.ts`). Obsidian has no zoom command whose hotkey could be imported; Alt+Z follows tmux's `z`, beside Alt+H/J/K/L for moving between panes.
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-85 | `pane:toggle-zoom` (Alt+Z by default), or a button in a pane's tab bar, zooms the active pane: it fills the space the panes share, and the other panes are hidden, keeping their tabs, editors, sizes and places; zooming again shows them as they were. The sidebars are left as they are. With one pane there is nothing to hide: the command says so, and the button is not shown. Not on a phone, where the one pane fills the screen already. | S |
+| OX-86 | A zoom ends, as in tmux, when another pane becomes the active one (moving by direction or to the next pane, or a note opened in another pane, as from a pinned pane), when a pane is split or a tab dropped onto a pane's edge, and when the zoomed pane closes; moving by direction where there is no pane leaves the zoom on. The zoom is saved with the workspace and restored with it. | S |
+
 ## Architecture
 
 ```mermaid
@@ -319,6 +326,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - **Git plugin:** OX-74–78, built 2026-12-02 (proposal 7); both backends tested against local repositories and libgit2's HTTPS against `git http-backend` with a token, fetched from GitHub over HTTPS, and checked in WebKitGTK and on the Android 16 emulator.
 - **Banners:** OX-79–81, built 2026-12-03 (asked for directly); checked on a copy of a vault note with a banner in headless Chrome, at phone width, and in WebKitGTK (dragged there with GTK mouse events); not yet on the Android emulator.
 - **Tables:** OX-82–84, built 2026-12-03 (asked for directly). Checked on copies of vault notes with wide tables (up to 16 columns) in headless Chrome; at phone width with CodeMirror on Chrome's EditContext, as on Android; in WebKitGTK with GTK clicks and keys, Shift+Tab included; and on the Android 16 emulator, with taps, key events, a long press for the menu and a sideways swipe. Not yet on the user's phone.
+- **Pane zoom:** OX-85–86, built 2026-12-03 (asked for directly). Checked in headless Chrome (Alt+Z, the button, the palette, moving to other panes, a split, a reload) and in WebKitGTK with GTK keys and clicks; the phone shows no button.
 
 **Acceptance tests (end-to-end):**
 

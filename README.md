@@ -18,7 +18,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Code-block renderers | `tasks`, `query`, `timeline`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
 | HTML | HTML blocks in Markdown and `.html` notes render in sandboxed iframes, mounted only near the viewport, with heights cached by content hash; scripts only after opt-in. `![[report.html]]` embeds one | OX-8, OX-9, OX-10 |
 | Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf`; an embedded image opens in a tab with a middle-click or Ctrl+click, and its right-click menu opens it in a split, the default app or the file tree | OX-4, OX-21 |
-| Navigation | Split panes, tabs you drag to reorder or onto half of a pane to split it, pinned panes, focus by direction, back and forward (buttons in each tab bar, Alt+arrows, mouse buttons), quick switcher, command palette with help for every command, outline, file tree | OX-12, OX-14 to OX-17, OX-21 |
+| Navigation | Split panes, tabs you drag to reorder or onto half of a pane to split it, pinned panes, a pane zoomed to fill the window and back (Alt+Z, as in tmux), focus by direction, back and forward (buttons in each tab bar, Alt+arrows, mouse buttons), quick switcher, command palette with help for every command, outline, file tree | OX-12, OX-14 to OX-17, OX-21, OX-85–86 |
 | Sidebars | Panels as tabs in sidebars of one or two sections; drag panels between sections and sidebars; hide either sidebar with buttons or commands; the arrangement is saved with the workspace | OX-12 |
 | Workspaces | Save, load and delete named layouts; the default layout pins today's daily note on the left | OX-13 |
 | Hotkeys | Every action is a command with a stable ID; `.ox/keymap.toml`; Obsidian's `hotkeys.json` is imported automatically; conflicts are reported | OX-16 |
@@ -283,6 +283,8 @@ Every action is a command. The palette (Ctrl+P) lists each command with its ID a
 
 **Pinned panes:** pin a pane (the pin icon, or `pane:toggle-pin`) and the switcher, links and the file tree never replace its note. They open in another pane instead, and Ox splits one off if needed. Daily note commands run in a pinned daily-note pane move that pane to the other day.
 
+**Pane zoom:** Alt+Z (`pane:toggle-zoom`, or the corners button in a pane's tab bar) zooms the active pane to fill the window, as tmux does, hiding the other panes without changing them; again brings them back as they were. Moving to another pane, or splitting one, unzooms. The zoom is saved with the workspace.
+
 **Vim:** everything `@replit/codemirror-vim` supports (motions, operators, text objects, registers, marks, macros, visual block, `:s`, `/`), plus:
 
 | Keys | Action |
@@ -344,6 +346,7 @@ nmap <leader>t :today<CR>
 | `pane:split-right` / `pane:split-down` | Split | `Mod+\`, `Mod+Shift+\` |
 | `pane:focus-left` / `-right` / `-up` / `-down` / `-next` | Move focus between panes | |
 | `pane:close` / `pane:close-others` / `pane:toggle-pin` | Panes | |
+| `pane:toggle-zoom` | Zoom the active pane to fill the window, or show every pane again | `Alt+Z` |
 | `tab:new` / `tab:close` / `tab:close-others` | Tabs | `Mod+T`, `Mod+W` |
 | `tab:move-left` / `tab:move-right` / `tab:split-right` / `tab:split-down` | Move a tab along its bar or into a new pane (also by dragging the tab) | |
 | `tab:next` / `tab:prev` | Cycle tabs | `Ctrl+Tab`, `Ctrl+Shift+Tab` |
@@ -453,9 +456,9 @@ cargo test             # core (171 tests, and one with a real kernel: see kernel
                        # a vault in a folder of a repository, libgit2's HTTPS with a token against
                        # git http-backend), the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (87 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (88 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
-                       # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
+                       # sidebar panels, moving tabs and drop zones, pane zoom, the calendar, templates (and a
                        # Jinja template's rounds of questions),
                        # appearance, help coverage, Kanban boards (read and written unchanged),
                        # database cells, sorting and cell edits, notebook cells (the cell map
@@ -467,7 +470,7 @@ cd ui && npm test      # UI (87 tests): chords, fuzzy matching, links, outline, 
                        # time, the crop dragged), pasted images (which are saved, the embeds), pipe
                        # tables (lined up as Obsidian writes them, wide characters, escaped pipes,
                        # cells under the cursor, rows and columns, only changed lines rewritten)
-cd ui && npm run e2e   # 112 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 113 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

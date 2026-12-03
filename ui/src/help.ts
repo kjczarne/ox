@@ -31,6 +31,7 @@ export const HELP: Record<string, string> = {
   "pane:close": "Closes the active pane and its tabs.",
   "pane:close-others": "Closes every pane except the active one.",
   "pane:toggle-pin": "Pins or unpins the active pane. A pinned pane keeps its note: links followed from it open in another pane. Ox pins today's daily note on the left at startup.",
+  "pane:toggle-zoom": "Zooms the active pane to fill the window, as tmux does, hiding the other panes; again shows them where they were. Moving to another pane, or splitting one, unzooms.",
   "pane:focus-left": "Moves to the pane on the left.",
   "pane:focus-right": "Moves to the pane on the right.",
   "pane:focus-up": "Moves to the pane above.",

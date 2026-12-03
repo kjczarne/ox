@@ -9,6 +9,7 @@ Split the active pane with `pane:split-right` (Ctrl+\\) or `pane:split-down` (Ct
 | `pane:focus-left` / `-right` / `-up` / `-down` | `Ctrl-w h/l/k/j` in Vim | Move to the neighbouring pane |
 | `pane:focus-next` | `Ctrl-w w` | Next pane |
 | `pane:close` / `pane:close-others` | `Ctrl-w q` / `Ctrl-w o` | Close panes |
+| `pane:toggle-zoom` | Alt+Z | Zoom the active pane to fill the window, or show every pane again |
 | `tab:new` / `tab:close` | Ctrl+T / Ctrl+W | New tab, close tab |
 | `tab:next` / `tab:prev` | Ctrl+Tab / Ctrl+Shift+Tab, `gt` / `gT` | Switch tabs |
 | `tab:close-others` | | Close the other tabs in the pane |
@@ -16,6 +17,19 @@ Split the active pane with `pane:split-right` (Ctrl+\\) or `pane:split-down` (Ct
 Middle-click a tab to close it.
 
 A tab shows its note where you left it: switch to another tab and back, or move the tab to another pane, and the same lines are in view with the cursor where it was. Boards and databases come back scrolled as they were, too: a wide table still moved sideways, a list of cards still moved down.
+
+### Zooming a pane
+
+Zoom the active pane with `pane:toggle-zoom` (Alt+Z), or the corners button at the right of its tab bar, and it fills the space the panes share, as tmux zooms a pane. The other panes are hidden, and keep their notes, sizes and places. Zoom again, with the same key or button, to bring them back as they were.
+
+While a pane is zoomed, its button is highlighted. The other panes come back when you:
+
+- move to another pane (`pane:focus-left` and the rest; Alt+H and its neighbours, if you had them in Obsidian), unless there is no pane that way;
+- split a pane, or drop a tab onto the edge of one;
+- open a note that goes to another pane, as notes opened from a pinned pane do;
+- close the zoomed pane.
+
+The zoom is saved with the workspace, so a pane zoomed when you quit is zoomed when you come back. The sidebars are not part of it: `sidebar:toggle-both` hides them too. On a phone the one pane fills the screen already, so there is nothing to zoom.
 
 ### Moving tabs
 

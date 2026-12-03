@@ -25,6 +25,8 @@ export const DEFAULT_BINDINGS: Record<string, string[]> = {
   "nav:forward": ["Mod+Alt+ArrowRight", isMac ? "Mod+]" : "Alt+ArrowRight"],
   "pane:split-right": ["Mod+\\"],
   "pane:split-down": ["Mod+Shift+\\"],
+  // tmux zooms a pane with its prefix and z.
+  "pane:toggle-zoom": ["Alt+Z"],
   "editor:follow-link": ["Alt+Enter"],
   "editor:toggle-checkbox": ["Mod+L"],
   // 3DMD (the threedmd plugin): as the user had it in Obsidian.

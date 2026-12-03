@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeLeafId, layout, leaves, markActive, moveTab, moveTabToSplit, navTarget, newLeaf, newTab, replaceLayout, type LayoutNode } from "../../src/layout.ts";
+import { activeLeafId, closeLeaf, layout, leaves, markActive, moveTab, moveTabToSplit, navTarget, newLeaf, newTab, replaceLayout, splitLeaf, toggleZoom, zoomedLeafId, type LayoutNode } from "../../src/layout.ts";
 import { setNarrow } from "../../src/screen.ts";
 import { zoneAt } from "../../src/dnd.ts";
 
@@ -76,4 +76,45 @@ test("on a phone, notes open in the one pane: never a new split, pinned or not",
   } finally {
     setNarrow(false);
   }
+});
+
+test("zoom: one pane fills the workspace until another pane comes forward or the layout changes", () => {
+  const { la, lb, tab } = setup();
+  const sizes = JSON.stringify(layout.root);
+  assert.equal(toggleZoom(la.id), true);
+  assert.equal(zoomedLeafId(), la.id);
+  assert.equal(activeLeafId(), la.id, "the zoomed pane is the active one");
+  assert.equal(JSON.stringify(layout.root), sizes, "zooming leaves the layout as it was");
+  assert.equal(toggleZoom(la.id), false, "again: unzoomed");
+  assert.equal(zoomedLeafId(), null);
+
+  toggleZoom(lb.id);
+  markActive(lb.id);
+  assert.equal(zoomedLeafId(), lb.id, "the zoomed pane coming forward again keeps the zoom");
+  markActive(la.id);
+  assert.equal(zoomedLeafId(), null, "another pane coming forward unzooms, as in tmux");
+
+  toggleZoom(la.id);
+  moveTab(tab("a2"), lb.id, 0);
+  assert.equal(zoomedLeafId(), null, "a tab moved to another pane shows that pane");
+
+  toggleZoom(la.id);
+  splitLeaf(la.id, "column", null);
+  assert.equal(zoomedLeafId(), null, "a split unzooms");
+  assert.equal(leaves().length, 3);
+
+  toggleZoom(la.id);
+  closeLeaf(leaves()[1].id);
+  assert.equal(zoomedLeafId(), la.id, "closing a hidden pane keeps the zoom");
+  closeLeaf(leaves()[1].id);
+  assert.equal(zoomedLeafId(), null, "a lone pane is not zoomed");
+  assert.equal(toggleZoom(la.id), false, "and cannot be");
+
+  const { lb: b2 } = setup();
+  toggleZoom(b2.id);
+  closeLeaf(b2.id);
+  assert.equal(zoomedLeafId(), null, "closing the zoomed pane unzooms");
+  toggleZoom(leaves()[0].id);
+  setup();
+  assert.equal(zoomedLeafId(), null, "a new layout starts unzoomed");
 });

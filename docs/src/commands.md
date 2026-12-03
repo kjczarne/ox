@@ -80,6 +80,7 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `pane:focus-next` | Focus next pane | |
 | `pane:close`, `pane:close-others` | Close panes | |
 | `pane:toggle-pin` | Pin or unpin pane | |
+| `pane:toggle-zoom` | Zoom the active pane to fill the window, or show every pane again | Alt+Z |
 | `tab:new`, `tab:close` | New tab, close tab | Ctrl+T, Ctrl+W |
 | `tab:next`, `tab:prev` | Switch tabs | Ctrl+Tab, Ctrl+Shift+Tab |
 | `tab:close-others` | Close other tabs in this pane | |

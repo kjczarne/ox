@@ -43,6 +43,7 @@ function defineBuiltins() {
     ["c", "pane:close"],
     ["w", "pane:focus-next"],
     ["o", "pane:close-others"],
+    ["z", "pane:toggle-zoom"],
   ];
   for (const [k, id] of win) action(`oxWin_${k}`, `<C-w>${k}`, () => void runCommand(id));
 

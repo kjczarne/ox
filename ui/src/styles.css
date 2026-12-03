@@ -261,6 +261,16 @@ mark {
 .resizer:hover::after {
   background: var(--accent);
 }
+/* A zoomed pane fills the workspace, as tmux zooms one; the others keep their places, hidden. */
+.workspace.zoomed .split > .resizer {
+  display: none;
+}
+.workspace.zoomed .split-cell:not(:has(.pane.zoomed)) {
+  display: none;
+}
+.workspace.zoomed .split-cell {
+  flex: 1 1 0 !important;
+}
 
 /* Panes and tabs */
 
@@ -386,7 +396,7 @@ mark {
   display: none;
 }
 
-.pin-btn {
+.pane-btn {
   flex: none;
   border: none;
   background: none;
@@ -394,11 +404,14 @@ mark {
   padding: 0 10px;
   cursor: pointer;
 }
-.pin-btn:hover {
+.pane-btn:hover {
   color: var(--text);
 }
-.pin-btn.on {
+.pane-btn.on {
   color: var(--accent);
+}
+.zoom-btn {
+  padding: 0 2px 0 8px;
 }
 
 .pane-body {

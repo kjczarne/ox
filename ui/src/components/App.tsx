@@ -1,6 +1,6 @@
 import { createEffect, For, Show } from "solid-js";
 import { getDoc } from "../docs";
-import { layout } from "../layout";
+import { layout, zoomedLeafId } from "../layout";
 import {
   closeModal,
   connected,
@@ -143,7 +143,7 @@ export function App() {
     <div class="app" classList={{ phone: narrow() }}>
       <div class="main">
         <Sidebar side="left" />
-        <div class="workspace">
+        <div class="workspace" classList={{ zoomed: !!zoomedLeafId() && !narrow() }}>
           <NodeView node={layout.root} />
         </div>
         <Sidebar side="right" />

@@ -1,5 +1,6 @@
 // Pane layout: a tree of splits whose leaves are panes holding tabs. A pinned pane is never
-// the target of navigation; notes opened from it go to another pane.
+// the target of navigation; notes opened from it go to another pane. A zoomed pane fills the
+// workspace, as tmux zooms one, while the others keep their places, hidden.
 
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
@@ -50,6 +51,7 @@ export function newLeaf(tabs: Tab[] = [], pinned = false): Leaf {
 export const [layout, setLayout] = createStore<{ root: LayoutNode }>({ root: newLeaf() });
 export const [activeLeafId, setActiveLeafId] = createSignal<string>("");
 let lastUnpinned = "";
+const [zoomId, setZoomId] = createSignal<string | null>(null);
 
 export function leaves(node: LayoutNode = layout.root): Leaf[] {
   return node.type === "leaf" ? [node] : node.children.flatMap((c) => leaves(c));
@@ -92,9 +94,36 @@ export function activeTab(leaf = activeLeaf()): Tab | undefined {
 }
 
 export function markActive(leafId: string) {
+  // Another pane coming forward ends a zoom, as moving to another pane does in tmux.
+  if (zoomId() && zoomId() !== leafId) setZoomId(null);
   setActiveLeafId(leafId);
   const l = findLeaf(leafId);
   if (l && !l.pinned) lastUnpinned = leafId;
+}
+
+/** The zoomed pane: it fills the workspace and the other panes are hidden. Only ever the
+ * active pane, and only while there is another pane to hide. */
+export function zoomedLeafId(): string | null {
+  const id = zoomId();
+  return id && leaves().length > 1 && findLeaf(id) ? id : null;
+}
+
+/** Zoom pane `leafId` (making it the active pane), or show the whole layout again (null). */
+export function setZoom(leafId: string | null) {
+  if (leafId) markActive(leafId);
+  setZoomId(leafId);
+}
+
+/** Zoom a pane, or unzoom it if it is zoomed. Returns whether it is zoomed now; a lone pane
+ * has nothing to hide, so it isn't. */
+export function toggleZoom(leafId: string): boolean {
+  if (zoomedLeafId() === leafId) {
+    setZoom(null);
+    return false;
+  }
+  if (leaves().length < 2 || !findLeaf(leafId)) return false;
+  setZoom(leafId);
+  return true;
 }
 
 /** The pane that navigation should open notes in. A pinned pane keeps its note, but an empty
@@ -212,6 +241,8 @@ export function closeOtherTabs(leafId: string): string[] {
 
 /** Split a pane, putting a new pane (with `path`, if given) after it. */
 export function splitLeaf(leafId: string, dir: "row" | "column", path: string | null): Leaf {
+  // A new pane must be seen: a split ends a zoom, as in tmux.
+  setZoomId(null);
   const fresh = newLeaf(path ? [newTab(path)] : []);
   mutate((s) => {
     const target = findIn(s.root, leafId);
@@ -235,6 +266,7 @@ export function splitLeaf(leafId: string, dir: "row" | "column", path: string | 
 export function closeLeaf(leafId: string): string[] {
   const leaf = findLeaf(leafId);
   if (!leaf) return [];
+  if (zoomId() === leafId) setZoomId(null);
   const removed = leaf.tabs.map((t) => t.id);
   if (leaves().length <= 1) {
     mutate((s) => {
@@ -301,6 +333,7 @@ export function moveTabToSplit(tabId: string, targetId: string, side: "left" | "
   const target = findLeaf(targetId);
   if (!from || !target) return null;
   if (from.id === target.id && from.tabs.length <= 1) return null;
+  setZoomId(null);
   const dir = side === "left" || side === "right" ? "row" : "column";
   const before = side === "left" || side === "top";
   const fresh = newLeaf([]);
@@ -348,6 +381,7 @@ export function setSizes(splitId: string, sizes: number[]) {
 }
 
 export function replaceLayout(root: LayoutNode) {
+  setZoomId(null);
   setLayout({ root });
   markActive(leaves()[0].id);
 }
