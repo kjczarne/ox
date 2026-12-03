@@ -27,6 +27,7 @@ Ox reads these files and never writes to `.obsidian/`:
 | `.obsidian/hotkeys.json` | Hotkeys, until you create `.ox/keymap.toml` |
 | `.obsidian.vimrc` (or the vimrc plugin's file) | Vim mappings, until you create `.ox/vimrc` |
 | `.obsidian/plugins/obsidian-tasks-plugin/data.json` | Task format (Dataview or emoji), custom statuses, presets, done and cancelled dates, the global filter and global query |
+| `.obsidian/plugins/obsidian-banners/data.json` | Banners' height, style, frontmatter key and drag modifier |
 
 Settings you change in Ox go to `.ox/config.toml` and override what came from Obsidian. See [Settings and plugins](settings.md).
 

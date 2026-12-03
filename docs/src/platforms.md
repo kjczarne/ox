@@ -31,6 +31,7 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Kanban boards, databases (Bases) | Yes | Yes | Yes |
 | Depth (3DMD) | Yes | Yes | Yes |
 | Citations from a `.bib` or CSL JSON file | Yes | Yes | Yes |
+| Banners: an image across the top of a note ([Banners](banners.md)) | Yes | Yes | Yes; the image is not dragged with a finger: set `banner_y` in the frontmatter |
 | Citations from Zotero's database | Yes | Yes | No: Zotero does not run on the phone; export a `.bib` file with Better BibTeX instead |
 | Notebooks: open, edit, saved outputs, widgets from their saved state | Yes | Yes | Yes |
 | Notebooks: running cells, live widgets | Yes, with Jupyter kernels installed | Yes, with Jupyter kernels installed | No: no Jupyter kernels on the phone |

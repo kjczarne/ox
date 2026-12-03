@@ -182,6 +182,16 @@ Each plugin has a table with `enabled` and its options.
 | `lane_width` | `272` | The width of a list, in pixels |
 | `show_archive` | `false` | Show archived cards as a last list |
 
+**`[plugins.banners]`** ([Banners](banners.md)). The Banners plugin's settings in Obsidian give `height`, `style`, `field` and `drag_modifier` their first values.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `height` | `250` | How tall a banner is, in pixels (at most 45% of the window) |
+| `style` | `"solid"` | `"solid"`, or `"gradient"`: the image fades into the page at the bottom |
+| `field` | `"banner"` | The frontmatter key naming the image; the others are this with `_x`, `_y`, `_icon` and `_lock` |
+| `drag_modifier` | `"none"` | The key to hold while dragging the image: `"none"`, `"shift"`, `"ctrl"` or `"alt"` |
+
 **`[plugins.database]`** ([Databases](database.md)) has only `enabled` (default `true`).
 
 **`[plugins.notebook]`** ([Notebooks](notebooks.md))

@@ -4199,6 +4199,69 @@ h5.ox-group {
   gap: 10px;
 }
 
+/* Banners: an image across the top of a note. The widget holds the space (its height is the
+   banner's less the content's top padding); the frame reaches the editor's edges and top, which
+   view.ts measures into --ox-banner-left, --ox-banner-width and --ox-banner-pad. */
+.ox-banner {
+  position: relative;
+  height: calc(var(--ox-banner-h) - var(--ox-banner-pad, 24px));
+}
+.ox-banner.with-icon {
+  height: calc(var(--ox-banner-h) - var(--ox-banner-pad, 24px) + 32px);
+}
+.ox-banner-frame {
+  position: absolute;
+  top: calc(-1 * var(--ox-banner-pad, 24px));
+  left: calc(-1 * var(--ox-banner-left, 0px));
+  width: var(--ox-banner-width, 100%);
+  height: var(--ox-banner-h);
+  overflow: hidden;
+  /* Above the gutters (200), which the banner spans. */
+  z-index: 201;
+  background: var(--bg-alt);
+  cursor: grab;
+  touch-action: pan-y;
+}
+.ox-banner.locked .ox-banner-frame {
+  cursor: default;
+}
+.ox-banner.dragging .ox-banner-frame {
+  cursor: grabbing;
+}
+.ox-banner-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.ox-banner.gradient .ox-banner-frame {
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+.ox-banner-frame.missing .ox-banner-img {
+  display: none;
+}
+.ox-banner-missing {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+  font: 12px var(--font-ui);
+}
+.ox-banner-icon {
+  position: absolute;
+  left: 28px;
+  bottom: 4px;
+  z-index: 202;
+  font-size: 44px;
+  line-height: 56px;
+  user-select: none;
+}
+
 /* 3DMD: depth tags dimmed; lines and text deeper than the depth hidden */
 .cm-line.ox-3d-tag {
   opacity: 0.4;

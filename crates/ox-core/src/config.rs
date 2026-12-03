@@ -490,6 +490,28 @@ pub fn from_obsidian(root: &Path) -> Config {
             c.citations.note_name = v.to_string();
         }
     }
+    // The Banners plugin: its height, style, frontmatter key and drag modifier.
+    if let Some(b) = read_json(&ob.join("plugins/obsidian-banners/data.json")) {
+        let mut m = serde_json::Map::new();
+        if let Some(h) = b.get("height").and_then(Value::as_f64).filter(|h| *h > 0.0) {
+            m.insert("height".into(), Value::from(h.round() as i64));
+        }
+        if let Some(s) = str_of(&b, "style").filter(|s| ["solid", "gradient"].contains(s)) {
+            m.insert("style".into(), Value::from(s));
+        }
+        if let Some(f) = str_of(&b, "frontmatterField").filter(|f| !f.trim().is_empty()) {
+            m.insert("field".into(), Value::from(f.trim()));
+        }
+        if let Some(d) = str_of(&b, "bannerDragModifier") {
+            let d = if d == "meta" { "ctrl" } else { d };
+            if ["none", "shift", "ctrl", "alt"].contains(&d) {
+                m.insert("drag_modifier".into(), Value::from(d));
+            }
+        }
+        if !m.is_empty() {
+            c.plugins.insert("banners".into(), Value::Object(m));
+        }
+    }
     c
 }
 
@@ -1014,6 +1036,50 @@ mod tests {
         // A missing file gets the usual header.
         let fresh = set(None, r#"{"plugins.timeline.enabled": false}"#).unwrap();
         assert!(fresh.starts_with("# Ox vault configuration"), "{fresh}");
+    }
+
+    #[test]
+    fn the_banners_plugins_settings_from_obsidian() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".obsidian/plugins/obsidian-banners")).unwrap();
+        // As Banners 1.3.3 writes it.
+        std::fs::write(
+            root.join(".obsidian/plugins/obsidian-banners/data.json"),
+            r#"{"height":350,"style":"solid","showInInternalEmbed":true,"frontmatterField":null,"bannerDragModifier":"none"}"#,
+        )
+        .unwrap();
+        let (c, _) = load(root, &Local::default());
+        assert_eq!(
+            c.plugins["banners"],
+            json!({ "height": 350, "style": "solid", "drag_modifier": "none" })
+        );
+        // Ox's own settings win.
+        std::fs::create_dir_all(root.join(".ox")).unwrap();
+        std::fs::write(
+            root.join(".ox/config.toml"),
+            "[plugins.banners]\nheight = 200\n",
+        )
+        .unwrap();
+        let (c, _) = load(root, &Local::default());
+        assert_eq!(
+            (
+                c.plugins["banners"]["height"].as_i64(),
+                c.plugins["banners"]["style"].as_str()
+            ),
+            (Some(200), Some("solid"))
+        );
+        std::fs::write(
+            root.join(".obsidian/plugins/obsidian-banners/data.json"),
+            r#"{"height":0,"style":"gradient","frontmatterField":"cover","bannerDragModifier":"meta"}"#,
+        )
+        .unwrap();
+        std::fs::remove_file(root.join(".ox/config.toml")).unwrap();
+        let (c, _) = load(root, &Local::default());
+        assert_eq!(
+            c.plugins["banners"],
+            json!({ "style": "gradient", "field": "cover", "drag_modifier": "ctrl" })
+        );
     }
 
     #[test]

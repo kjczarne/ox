@@ -20,6 +20,7 @@
 - [Notebooks](notebooks.md)
 - [Depth (3DMD)](depth.md)
 - [Citations](citations.md)
+- [Banners](banners.md)
 - [Exporting notes](export.md)
 
 # Finding things

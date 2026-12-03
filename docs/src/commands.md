@@ -98,6 +98,16 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 
 See [Citations](citations.md).
 
+## Banners
+
+| ID | Title | Default keys |
+| --- | --- | --- |
+| `banners:add` | Banners: add or change the note's banner (an image from the vault, or an `https://` address) | |
+| `banners:remove` | Banners: remove the note's banner | |
+| `banners:toggle-lock` | Banners: lock or unlock the banner's position | |
+
+See [Banners](banners.md).
+
 ## Syncthing
 
 | ID | Title | Default keys |

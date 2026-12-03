@@ -204,6 +204,9 @@ const deviceToml = () => (existsSync(join(xdgDir, "config/ox/device.toml")) ? re
 put("Synced/Shared.md", "# Shared\n\nThe quokka meeting is on Monday.\n\nBring the slides.\n");
 put("Synced/Shared.sync-conflict-20261202-102644-EHZ6OV2.md", "# Shared\n\nThe quokka meeting is on Tuesday.\n\nBring the slides.\n");
 put("Synced/Gone.sync-conflict-20261201-090000-EHZ6OV2.md", "# Gone\n\nOnly the copy is left.\n");
+// Banners: a tall image (so the crop has room to move) and a note with it across the top.
+put("Images/tall.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="800"><rect width="400" height="400" fill="#c33"/><rect y="400" width="400" height="400" fill="#33c"/></svg>');
+put("Banner note.md", '---\nbanner: "![[tall.svg]]"\nbanner_y: 0.5\n---\n# Banner note\n\nUnder the banner.\n');
 // For Git: a note to change in two places, and .git left out of Syncthing (else both warn).
 // A daily note's shape: rendered task blocks, then a heading over a list of tasks.
 put("Stacked.md", `# Stacked\n\n## Due\n\n${"```"}tasks\nnot done\npath includes Todo\n${"```"}\n\n### Also\n\n${"```"}tasks\nnot done\npath includes Todo\n${"```"}\n\n### Chores\n\n- [ ] one\n- [ ] two\n    - [ ] three\n    - [ ] four\n- [ ] five\n`);
@@ -299,6 +302,11 @@ let currentTest = "";
 page.on("pageerror", (e) => {
   pageErrors.push(`${e.message} (during: ${currentTest})`);
   if (process.env.OX_E2E_DEBUG) log(`        pageerror during ${currentTest}: ${e.stack}`);
+});
+// A crashed page fails every check after it: say where it went.
+page.on("error", (e) => {
+  pageErrors.push(`the page crashed: ${e.message} (during: ${currentTest})`);
+  log(`        the page crashed during ${currentTest}: ${e.message}`);
 });
 page.on("console", (m) => {
   if (m.type() !== "error") return;
@@ -1632,6 +1640,61 @@ await check("a database's columns can be frozen, and stay in view as the table s
   await press("Escape");
 });
 
+await check("Banners: an image across the top of a note, moved by dragging, locked, removed and added", async () => {
+  await roomForNotes();
+  await openNote("Banner note", "Banner note");
+  await page.waitForSelector(".pane.active .ox-banner-img[src]");
+  await waitFor(() => page.$eval(".pane.active .ox-banner-img", (i) => i.naturalWidth === 400), "the image loaded");
+  // From one edge of the editor to the other, from its top.
+  const geo = () =>
+    page.evaluate(() => {
+      const f = document.querySelector(".pane.active .ox-banner-frame").getBoundingClientRect();
+      const sc = document.querySelector(".pane.active .cm-scroller");
+      const s = sc.getBoundingClientRect();
+      return { left: Math.round(f.left - s.left), right: Math.round(s.left + sc.clientWidth - f.right), top: Math.round(f.top - s.top), h: Math.round(f.height) };
+    });
+  await waitFor(async () => JSON.stringify(await geo()) === JSON.stringify({ left: 0, right: 0, top: 0, h: 250 }), `edge to edge (${JSON.stringify(await geo())})`);
+  assert((await page.$eval(".pane.active .ox-banner-img", (i) => i.style.objectPosition)) === "50% 50%", "the crop in the middle");
+  await heightsAgree("a banner");
+  // Dragged down: more of the top shows, written into the frontmatter.
+  const drag = async (dy) => {
+    const b = await (await page.$(".pane.active .ox-banner-frame")).boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + dy, { steps: 6 });
+    await page.mouse.up();
+  };
+  await drag(80);
+  await waitFor(() => /\nbanner_y: 0\.(\d+)\n/.test(disk("Banner note.md")) && Number(/\nbanner_y: ([\d.]+)\n/.exec(disk("Banner note.md"))[1]) < 0.5, "banner_y moved up the image");
+  const y = /\nbanner_y: ([\d.]+)\n/.exec(disk("Banner note.md"))[1];
+  assert((await page.$eval(".pane.active .ox-banner-img", (i) => i.style.objectPosition)) === `50% ${Math.round(Number(y) * 100000) / 1000}%`, "the crop shows it");
+  assert(disk("Banner note.md").startsWith('---\nbanner: "![[tall.svg]]"\nbanner_y: '), "only its line changed");
+  // Locked, a drag moves nothing.
+  await palette("banners lock or unlock");
+  await waitFor(() => disk("Banner note.md").includes("\nbanner_lock: true\n"), "banner_lock written");
+  await drag(80);
+  await sleep(600);
+  assert(disk("Banner note.md").includes(`\nbanner_y: ${y}\n`), "a locked banner stays");
+  // Source view shows the YAML only.
+  await editorFocused();
+  await chord(["Control"], "e");
+  await waitFor(async () => !(await page.$(".pane.active .ox-banner")), "no banner in source view");
+  await chord(["Control"], "e");
+  await page.waitForSelector(".pane.active .ox-banner");
+  // Removed, and added back from the vault's images.
+  await palette("banners remove");
+  // Every banner key goes, and the frontmatter with them, since nothing else was in it.
+  await waitFor(() => disk("Banner note.md") === "# Banner note\n\nUnder the banner.\n", `every banner key gone (${JSON.stringify(disk("Banner note.md"))})`);
+  await waitFor(async () => !(await page.$(".pane.active .ox-banner")), "no banner");
+  await palette("banners add or change");
+  await page.waitForSelector(".picker-input");
+  await type("tall");
+  await waitFor(async () => (await pickerRows())[0] === "tall.svg", "the image listed");
+  await press("Enter");
+  await waitFor(() => disk("Banner note.md").startsWith('---\nbanner: "![[tall.svg]]"\n---\n'), "banner written");
+  await page.waitForSelector(".pane.active .ox-banner-img[src]");
+});
+
 await check("the middle button on a link in a note opens it in a new tab", async () => {
   await openNote("Export Me", "Export Me");
   // Links show as links on lines away from the cursor.
@@ -1727,28 +1790,34 @@ await check("the file tree's right-click menu: new note and new folder in a fold
   await waitFor(() => existsSync(join(vault, "Projects/Sub")), "the folder made");
 });
 
-await check("citations: [@key] and [[@key]] show as the style writes them, with the reference on hover; an unknown key is marked", async () => {
-  // Earlier checks leave the window split three ways, the last pane too narrow to hover in
-  // (under about 50 px a citation's pieces are a character wide): one unpinned pane is enough.
+/** Earlier checks leave the window split into narrow panes: keep the pinned pane and one other,
+ * and give that one room (at least `min` pixels) by dragging the divider between them. */
+async function roomForNotes(min = 400) {
   for (let i = 0; i < 6 && (await state()).panes.length > 2; i++) {
     const s = await state();
     if (s.active?.pinned) await palette("focus next pane");
     else await palette("close pane");
   }
-  await openNote("cites", "Cites");
-  // And the pinned pane beside it may hold nearly all the width: give this one room.
-  const paneWidth = () => page.$eval(".pane.active", (p) => p.getBoundingClientRect().width);
-  if ((await paneWidth()) < 300) {
+  const width = () => page.$$eval(".pane", (ps) => Math.min(...ps.filter((p) => !p.classList.contains("pinned")).map((p) => p.getBoundingClientRect().width)));
+  if ((await width()) < min) {
     const r = await page.$eval(".split > .resizer", (el) => {
       const b = el.getBoundingClientRect();
       return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
     });
+    const by = min + 100 - (await width());
     await page.mouse.move(r.x, r.y);
     await page.mouse.down();
-    await page.mouse.move(r.x - 400, r.y, { steps: 8 });
+    await page.mouse.move(r.x - by, r.y, { steps: 8 });
     await page.mouse.up();
-    await waitFor(async () => (await paneWidth()) >= 300, "a pane wide enough to read in");
+    await waitFor(async () => (await width()) >= min, "a pane wide enough to work in");
   }
+}
+
+await check("citations: [@key] and [[@key]] show as the style writes them, with the reference on hover; an unknown key is marked", async () => {
+  // Earlier checks leave the window split three ways, the last pane too narrow to hover in
+  // (under about 50 px a citation's pieces are a character wide).
+  await roomForNotes();
+  await openNote("cites", "Cites");
   await page.evaluate(() => document.activeElement?.blur());
   await waitFor(
     async () => JSON.stringify(await page.$$eval(".pane.active .cm-ox-cite", (c) => c.map((x) => x.textContent))) === JSON.stringify(["(Smith & Jones, 2020, p. 3)", "(Doe, 2021)"]),

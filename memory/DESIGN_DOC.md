@@ -6,7 +6,7 @@ tags:
   - hydrox
   - requirements
 created: 2026-11-26
-updated: 2026-12-02
+updated: 2026-12-03
 status: draft
 ---
 
@@ -217,6 +217,14 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-77 | Conflicts from a pull stop it with markers in the files; nothing is committed until they are resolved. Each opens in the compare view, yours against the remote's, with only the clashing parts differing; keeping either side (or a merge) stages it, the rebase carries on after the last, and a sync that stopped for them pushes. `git:abort` gives the pull up. Changed files open beside their committed version, to go back to it; a deleted one can be restored. | S |
 | OX-78 | Automatic sync, off by default: every N minutes, when Ox opens, and when it goes to the background or closes; quiet unless it did something or failed. | S |
 
+**Banners** — added 2026-12-03, asked for directly rather than proposed. An image across the top of a note, in the frontmatter of Obsidian's Banners plugin, so a banner set in either app shows in both (`ui/src/plugins/banners/`).
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-79 | A note whose frontmatter has `banner` (a link to an image in the vault, a path, or an `https://` address) shows the image across the top of its editor in live preview: from one edge of the editor to the other, over the gutters and past the readable line width, flush with its top, the image covering the banner and cropped by `banner_x` and `banner_y` (0 to 1, the middle by default); `banner_icon` sits across its lower edge, and a missing image says which. Not in source view, embeds or exports. The banner is a block widget without margins, so the editor's heights stay right and Vim's j and k are not thrown off by it. | S |
+| OX-80 | Dragging the image (with a mouse or pen, holding the key the options name, if any) moves the crop and, when let go, writes `banner_y` or `banner_x` into the frontmatter in the editor, rewriting only that line, so Undo takes it back; `banner_lock: true` stops it. `banners:add` sets the image from the vault's images or an address, `banners:remove` takes out every banner key (and a frontmatter left empty), `banners:toggle-lock` writes or removes `banner_lock`. | S |
+| OX-81 | The plugin's options (height, at most 45% of the window; solid or fading into the page; the frontmatter key; the drag modifier) start from the Banners plugin's settings in `.obsidian/plugins/obsidian-banners/data.json`. | S |
+
 ## Architecture
 
 ```mermaid
@@ -301,6 +309,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - **Ox on Android:** OX-64–68, built 2026-12-01 (proposal 5); checked on an Android 16 emulator, not yet on the user's phone.
 - **Syncthing plugin:** OX-69–73, built 2026-12-02 (proposal 6); checked against Syncthing 2.1.7 (two instances syncing a scratch vault, over HTTP and HTTPS), in WebKitGTK, on the Android 16 emulator against a stand-in, and with a stand-in for its API in the tests; not yet with Syncthing-Fork on the user's phone.
 - **Git plugin:** OX-74–78, built 2026-12-02 (proposal 7); both backends tested against local repositories and libgit2's HTTPS against `git http-backend` with a token, fetched from GitHub over HTTPS, and checked in WebKitGTK and on the Android 16 emulator.
+- **Banners:** OX-79–81, built 2026-12-03 (asked for directly); checked on a copy of a vault note with a banner in headless Chrome, at phone width, and in WebKitGTK (dragged there with GTK mouse events); not yet on the Android emulator.
 
 **Acceptance tests (end-to-end):**
 

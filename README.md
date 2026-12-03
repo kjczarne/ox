@@ -31,6 +31,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Kanban | Boards in the Obsidian Kanban plugin's format (read and written unchanged): drag cards and lists, complete lists, due dates; cards are tasks on the deadline timeline, and a board opens the timeline with one lane per list | beyond the design doc |
 | Depth (3DMD) | [3DMarkdown](https://github.com/kjczarne/3dmd) depth tags: a tab shows a note at a level of detail (deeper blocks and text hidden, Alt+D), exports and agents' `read_note` work at a depth, `.3dmd` files are notes; rendering tested against the reference implementation | OX-47–51 |
 | Citations | References from Zotero (read from a copy of its database, with Better BibTeX's keys) or a `.bib` or CSL JSON file: `[@key]` and `[[@key]]` links show as formatted citations (APA, or any CSL style), with the reference and abstract on hover; `[@` and `[[@` complete from the library; following one makes its literature note from the Citations plugin's template; citations are backlinks; exports format them with a bibliography, or write Pandoc citations and a CSL JSON file | OX-56–60 |
+| Banners | An image across the top of a note, edge to edge, from the frontmatter Obsidian's Banners plugin writes (`banner: "![[image.jpg]]"`, `banner_y` for which part shows); drag the image to move the crop, written back into `banner_y`; add, remove and lock from the palette ([docs/src/banners.md](docs/src/banners.md)) | OX-79 to OX-81 |
 | Notebooks | Jupyter notebooks (`.ipynb`) are notes: Markdown cells with links, tags, tasks and headings; code cells with their saved outputs (text, pandas tables, images, Plotly charts); edited as one document with cell commands, and saved back cell by cell in the file's own layout; outputs are searchable. Cells run in your installed Jupyter kernels (Ctrl+Enter, Shift+Enter, run all, interrupt, restart), with outputs streaming in and saved into the notebook. A Markdown note with `jupyter:` in its frontmatter runs too: its Python blocks are cells, its outputs go in a notebook beside it that Ox keeps (out of the switcher and search, moved and trashed with the note), and edited blocks show *code changed* ([memory/NOTEBOOKS.md](memory/NOTEBOOKS.md)). ipywidgets work as in JupyterLab (sliders, `interact`, Output widgets, linked widgets), anywidgets such as Plotly's `FigureWidget` in sandboxed frames, and widget state is saved in the notebook so widgets show without a kernel | beyond the design doc; widgets OX-61 to OX-63 |
 | Export | A note as GitHub-Flavored Markdown, CommonMark, self-contained HTML (typeset maths, drawn diagrams, embedded images, and task, query and timeline blocks drawn as in the note) or PDF (printed by headless Chrome), from the app or `ox export`; Obsidian syntax and query blocks become plain Markdown | OX-11 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
@@ -94,6 +95,7 @@ Ox reads these Obsidian settings and never writes to `.obsidian/`:
 | `.obsidian/hotkeys.json` | Hotkeys, until `.ox/keymap.toml` exists |
 | `.obsidian.vimrc` (or the vimrc plugin's file name) | Vim mappings, until `.ox/vimrc` exists |
 | `.obsidian/plugins/obsidian-tasks-plugin/data.json` | Task format (Dataview or emoji), custom statuses and what clicking them does, presets, done and cancelled dates, global filter and query |
+| `.obsidian/plugins/obsidian-banners/data.json` | Banners' height, style, frontmatter key and drag modifier |
 
 Ox's own files live in `.ox/`, which is hidden from the file tree and the switcher:
 
@@ -208,7 +210,7 @@ dim_blocked = true
 default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
-Built-in plugins: 3DMD (depth), Agent chat, Calendar, Citations, Database, Deadline timeline, Export, Git and Syncthing (both off until switched on), Kanban, Notebooks, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
+Built-in plugins: 3DMD (depth), Agent chat, Banners, Calendar, Citations, Database, Deadline timeline, Export, Git and Syncthing (both off until switched on), Kanban, Notebooks, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
 
 ## Tags and schemas
 
@@ -356,6 +358,7 @@ nmap <leader>t :today<CR>
 | `kanban:new` / `kanban:timeline` | A new board; the board on the timeline (Kanban plugin) | |
 | `depth:set` / `deeper` / `shallower` / `all` / `repair` | A note at a level of detail (3DMD plugin) | `Alt+D` (set) |
 | `citations:insert` / `open-note` / `open-in-zotero` / `reload` | Cite a reference; open its literature note; show it in Zotero; read the library again (citations plugin) | |
+| `banners:add` / `remove` / `toggle-lock` | Give the note a banner from the vault's images (or an address); take it out; lock its position (Banners plugin) | |
 | `syncthing:scan` / `conflicts` / `open` | Have Syncthing scan the vault now; resolve its conflict copies in the compare view; open its web page (Syncthing plugin) | |
 | `git:sync` / `commit` / `pull` / `push` / `changes` / `conflicts` / `abort` | Commit, pull and push in one go; each step alone; changed files and conflicts in the compare view; give up a stopped pull (Git plugin) | |
 | `notebook:run-cell` / `run-all` / `interrupt` / `restart` / `choose-kernel` … | Running notebook cells in a Jupyter kernel | `Mod+Enter`, `Shift+Enter` in a notebook |
@@ -421,7 +424,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (167 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (168 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -441,8 +444,8 @@ cargo test             # core (167 tests, and one with a real kernel: see kernel
                        # out of the index while the plugin is on), Git (the git program and libgit2
                        # through the same round trip against local repositories, conflicts resolved,
                        # a vault in a folder of a repository, libgit2's HTTPS with a token against
-                       # git http-backend)
-cd ui && npm test      # UI (71 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # git http-backend), the Banners plugin's settings from Obsidian
+cd ui && npm test      # UI (75 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, the calendar, templates (and a
                        # Jinja template's rounds of questions),
@@ -452,8 +455,9 @@ cd ui && npm test      # UI (71 tests): chords, fuzzy matching, links, outline, 
                        # terminal colours, outputs, 3DMD lines and depths, citations in notes,
                        # widgets (maths in labels, buffers, safe addresses, outputs kept on reload),
                        # one pane on a phone, the Syncthing and Git plugins' status, conflict lists
-                       # and conflict markers
-cd ui && npm run e2e   # 105 end-to-end tests in headless Chrome against a throwaway vault
+                       # and conflict markers, banners (the frontmatter read and written a line at a
+                       # time, the crop dragged)
+cd ui && npm run e2e   # 106 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 
