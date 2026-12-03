@@ -207,6 +207,8 @@ put("Synced/Gone.sync-conflict-20261201-090000-EHZ6OV2.md", "# Gone\n\nOnly the 
 // Banners: a tall image (so the crop has room to move) and a note with it across the top.
 put("Images/tall.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="800"><rect width="400" height="400" fill="#c33"/><rect y="400" width="400" height="400" fill="#33c"/></svg>');
 put("Banner note.md", '---\nbanner: "![[tall.svg]]"\nbanner_y: 0.5\n---\n# Banner note\n\nUnder the banner.\n');
+// A note long enough to scroll, with callouts drawn as blocks along the way.
+put("Long read.md", `# Long read\n\n${Array.from({ length: 80 }, (_, i) => `## Part ${i + 1}\n\nThe text of part ${i + 1}, ${"long enough to wrap onto a second line at most widths, ".repeat(3)}\n${i % 10 === 9 ? "\n> [!note] A callout\n> Drawn as a block.\n" : ""}`).join("\n")}`);
 // For Git: a note to change in two places, and .git left out of Syncthing (else both warn).
 // A daily note's shape: rendered task blocks, then a heading over a list of tasks.
 put("Stacked.md", `# Stacked\n\n## Due\n\n${"```"}tasks\nnot done\npath includes Todo\n${"```"}\n\n### Also\n\n${"```"}tasks\nnot done\npath includes Todo\n${"```"}\n\n### Chores\n\n- [ ] one\n- [ ] two\n    - [ ] three\n    - [ ] four\n- [ ] five\n`);
@@ -1693,6 +1695,56 @@ await check("Banners: an image across the top of a note, moved by dragging, lock
   await press("Enter");
   await waitFor(() => disk("Banner note.md").startsWith('---\nbanner: "![[tall.svg]]"\n---\n'), "banner written");
   await page.waitForSelector(".pane.active .ox-banner-img[src]");
+});
+
+await check("a tab shows its note or database where it was left, after another tab", async () => {
+  await roomForNotes();
+  await openNote("Long read", "Long read");
+  const v = () =>
+    page.evaluate(() => {
+      const sc = document.querySelector(".pane.active .cm-scroller");
+      const el = document.querySelector(".pane.active .cm-content");
+      const view = (el.cmTile ?? el.cmView).view;
+      return { top: sc.scrollTop, line: view.state.doc.lineAt(view.lineBlockAtHeight(sc.scrollTop).from).number, cursor: view.state.selection.main.head };
+    });
+  await waitFor(
+    () => page.evaluate(() => document.querySelector(".pane.active .cm-scroller").scrollHeight > 4000),
+    "the note loaded",
+  );
+  await page.$eval(".pane.active .cm-scroller", (s) => (s.scrollTop = 2500));
+  await waitFor(async () => (await v()).top > 2000, "scrolled down");
+  await sleep(300);
+  const note = await v();
+  assert(note.line > 20, `scrolled down (${JSON.stringify(note)})`);
+  // A database in a new tab, scrolled sideways.
+  await chord(["Control"], "t");
+  await chord(["Control"], "o");
+  await type("Wide shelf.base");
+  await waitFor(async () => ((await pickerRows())[0] ?? "").endsWith("Wide shelf.base"), "the base first in the switcher");
+  await press("Enter");
+  await waitTab("Wide shelf.base");
+  await page.waitForSelector(".pane.active .db-table tbody tr");
+  await page.$eval(".pane.active .db-table-wrap", (w) => (w.scrollLeft = 300));
+  await sleep(300);
+  // Back to the note, by its tab: the same lines in view, the cursor where it was.
+  const clickTab = async (title) => {
+    for (const t of await page.$$(".pane.active .tab")) {
+      if ((await t.$eval(".tab-title", (e) => e.textContent)) !== title) continue;
+      const b = await t.boundingBox();
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      return waitTab(title);
+    }
+    throw new Error(`no tab ${title}`);
+  };
+  await clickTab("Long read");
+  await waitFor(async () => {
+    const now = await v();
+    return Math.abs(now.top - note.top) <= 2 && now.line === note.line && now.cursor === note.cursor;
+  }, `the note where it was (${JSON.stringify(note)}, now ${JSON.stringify(await v())})`);
+  // And to the database: built again, scrolled sideways as it was.
+  await clickTab("Wide shelf.base");
+  await waitFor(() => page.$eval(".pane.active .db-table-wrap", (w) => w.scrollLeft === 300), "the table scrolled as it was");
+  await chord(["Control"], "w");
 });
 
 await check("the middle button on a link in a note opens it in a new tab", async () => {

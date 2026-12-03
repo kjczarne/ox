@@ -15,6 +15,8 @@ Split the active pane with `pane:split-right` (Ctrl+\\) or `pane:split-down` (Ct
 
 Middle-click a tab to close it.
 
+A tab shows its note where you left it: switch to another tab and back, or move the tab to another pane, and the same lines are in view with the cursor where it was. Boards and databases come back scrolled as they were, too: a wide table still moved sideways, a list of cards still moved down.
+
 ### Moving tabs
 
 Drag a tab to move it:

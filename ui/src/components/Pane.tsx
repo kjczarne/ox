@@ -9,6 +9,7 @@ import { editorTick, fileMap } from "../state";
 import { basename, editorMode, focusActive, handleOpenError, openPath, runCommand, saveSettings, stem, tabView } from "../actions";
 import { fileViewFor, isViewPath, onFileViewLine, viewFor, viewOwner, viewTitle, type FileViewSpec, type ViewSpec } from "../plugins";
 import { openMergeDialog } from "./MergeDialog";
+import { keepScroll } from "../viewscroll";
 import { destroyEditor } from "../editor/tabeditor";
 
 function navKey(id: string): string {
@@ -83,10 +84,7 @@ function TabButton(props: { leaf: Leaf; tab: Tab; index: number }) {
 function EditorHost(props: { tab: Tab }) {
   let host!: HTMLDivElement;
   const ed = editorFor(props.tab.id);
-  onMount(() => {
-    host.appendChild(ed.view.dom);
-    ed.view.requestMeasure();
-  });
+  onMount(() => ed.attach(host));
   createEffect(() => {
     const p = props.tab.path;
     const mode = editorMode(p, props.tab.mode);
@@ -95,9 +93,7 @@ function EditorHost(props: { tab: Tab }) {
       ed.open(p).catch((e) => handleOpenError(p, e));
     } else ed.setMode(mode);
   });
-  onCleanup(() => {
-    if (ed.view.dom.parentNode === host) host.removeChild(ed.view.dom);
-  });
+  onCleanup(() => ed.detach(host));
   const doc = () => docOf(props.tab.path);
   return (
     <div class="editor-wrap">
@@ -287,7 +283,11 @@ function FileViewHost(props: { tab: Tab; view: FileViewSpec; path: string }) {
         offTarget = onFileViewLine(props.tab.id, fn);
       },
     });
+    // Built afresh each time the tab shows: scrolled back to where it was. (Views that are not
+    // files keep their own place: the terminal follows its output, the deadlines open at today.)
+    const unkeep = keepScroll(props.tab.id, props.path, el);
     onCleanup(() => {
+      unkeep();
       offTarget();
       dispose();
     });

@@ -5,6 +5,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { acquireDoc, releaseDoc, remoteChange, setViewRebuild, type Doc } from "../docs";
 import { config } from "../state";
+import { forgetScroll } from "../viewscroll";
 import { findSubpath } from "./outline";
 import { buildExtensions, docKind, loadLanguageFor, markdownLike, previewExtension, previewSlot, type EditorEnv, type EditorMode } from "./setup";
 
@@ -17,6 +18,8 @@ export interface Target {
 
 const positions = new Map<string, { anchor: number; head: number; top: number }>();
 const byView = new WeakMap<EditorView, TabEditor>();
+
+type Snapshot = ReturnType<EditorView["scrollSnapshot"]>;
 let env: EditorEnv;
 
 export function configureEditors(e: EditorEnv) {
@@ -30,6 +33,10 @@ export class TabEditor {
   private seq = 0;
   private loading: { path: string; promise: Promise<void> } | null = null;
   mode: EditorMode = "live";
+  /** Where the view was scrolled to when its tab was hidden. An element taken out of the page
+   * forgets its scroll position (WebKitGTK does not get it back), so it is put back when the
+   * tab shows again: as a place in the text, kept in step with edits made meanwhile. */
+  private parked: { snapshot: Snapshot; top: number } | null = null;
 
   constructor(public readonly tabId: string) {
     this.view = this.makeView(EditorState.create({ doc: "" }));
@@ -42,6 +49,10 @@ export class TabEditor {
         v.update(trs);
         for (const tr of trs) {
           if (tr.docChanged && !tr.annotation(remoteChange) && this.doc) this.doc.localChange(v, tr);
+          if (tr.docChanged && this.parked && v === this.view) {
+            const snapshot = this.parked.snapshot.map(tr.changes);
+            this.parked = snapshot ? { ...this.parked, snapshot } : null;
+          }
         }
       },
     });
@@ -72,7 +83,30 @@ export class TabEditor {
   private remember() {
     if (!this.path) return;
     const sel = this.view.state.selection.main;
-    positions.set(this.path, { anchor: sel.anchor, head: sel.head, top: this.view.scrollDOM.scrollTop });
+    const top = this.view.dom.isConnected ? this.view.scrollDOM.scrollTop : (this.parked?.top ?? 0);
+    positions.set(this.path, { anchor: sel.anchor, head: sel.head, top });
+  }
+
+  /** Show the view in `host` (its tab is showing), scrolled to where it was when hidden. */
+  attach(host: HTMLElement) {
+    // Moved from another pane: take where it is first, as moving it loses that too.
+    if (this.view.dom.isConnected && this.view.dom.parentNode !== host) this.park();
+    host.appendChild(this.view.dom);
+    this.view.requestMeasure();
+    const parked = this.parked;
+    this.parked = null;
+    if (parked) this.view.dispatch({ effects: parked.snapshot });
+  }
+
+  /** Take the view out of `host` (its tab is hidden), remembering where it is scrolled to. */
+  detach(host: HTMLElement) {
+    if (this.view.dom.parentNode !== host) return;
+    if (this.view.dom.isConnected) this.park();
+    host.removeChild(this.view.dom);
+  }
+
+  private park() {
+    this.parked = { snapshot: this.view.scrollSnapshot(), top: this.view.scrollDOM.scrollTop };
   }
 
   /** Show `path` (loading it if needed) and move to `target`. Throws on unreadable files. */
@@ -103,6 +137,7 @@ export class TabEditor {
       return;
     }
     this.remember();
+    this.parked = null;
     if (this.doc) {
       this.doc.views.delete(this.view);
       releaseDoc(this.doc, this);
@@ -153,6 +188,8 @@ export class TabEditor {
     let line = target.line ?? null;
     if (target.subpath) line = findSubpath(state, target.subpath, this.kind) ?? line;
     if (line == null) return;
+    // Asked for a place: not the one it had when its tab was hidden.
+    this.parked = null;
     const l = state.doc.line(Math.max(1, Math.min(line + 1, state.doc.lines)));
     this.view.dispatch({ selection: { anchor: l.from }, effects: EditorView.scrollIntoView(l.from, { y: "start", yMargin: 60 }) });
   }
@@ -184,9 +221,11 @@ export function existingEditor(tabId: string): TabEditor | undefined {
   return editors.get(tabId);
 }
 
+/** A tab is closed: its editor goes, and where its plugin views were scrolled to. */
 export function destroyEditor(tabId: string) {
   editors.get(tabId)?.destroy();
   editors.delete(tabId);
+  forgetScroll(tabId);
 }
 
 export function allEditors(): TabEditor[] {

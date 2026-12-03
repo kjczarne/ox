@@ -21,6 +21,7 @@ import { linkAt } from "./links";
 import { markdownSupport } from "./lang";
 import { noteChecks, noteCompletionSource } from "./notecheck";
 import { pluginCompletions } from "./pluginext";
+import { remeasure } from "./remeasure";
 import { oxHighlight, oxTheme } from "./theme";
 
 export type FollowMode = "current" | "tab" | "split-right";
@@ -99,6 +100,7 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
     search({ top: true }),
     syntaxHighlighting(oxHighlight),
     oxTheme,
+    remeasure,
     EditorState.tabSize.of(ed.tab_size),
     indentUnit.of(" ".repeat(Math.max(1, ed.tab_size))),
     EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
