@@ -2,7 +2,7 @@
 
 Notes can change on disk while Ox has them open: Obsidian, Git, Syncthing, a script, or an agent writing through [MCP](mcp.md). Ox notices at once and keeps your work.
 
-**A note without unsaved edits** reloads, keeping your cursor where it can.
+**A note without unsaved edits** reloads, keeping your cursor where it can. Anything you type while the new version is being read in is kept, and merged with it as below.
 
 **A note with unsaved edits** is merged: Ox reads the new version and, if it changed different lines from the ones you are editing (with at least one line between), applies that change on top of your edits and tells you so. Your edits stay unsaved until the next autosave, which writes both. An agent can append to the daily note you are typing in without interrupting you.
 

@@ -115,6 +115,7 @@ export class Doc {
       v.dispatch({ changes: { from: a, to: cur.length - b, insert: text.slice(a, text.length - b) }, annotations: remoteChange.of(true) });
     }
     this.local = this.crlf ? text.replace(/\n/g, "\r\n") : text;
+    this.edits++;
     this.setDirty(true);
     this.setVersion((n) => n + 1);
     void this.save();
@@ -126,6 +127,7 @@ export class Doc {
     for (const v of this.views) {
       if (v !== from) v.dispatch({ changes: tr.changes, effects, annotations: [remoteChange.of(true), Transaction.addToHistory.of(false)] });
     }
+    this.edits++;
     this.setDirty(true);
     this.setVersion((n) => n + 1);
     clearTimeout(this.timer);
@@ -268,6 +270,21 @@ export class Doc {
   async reload() {
     const r = await api.read(this.path);
     this.applyDisk(r.content, r.hash, r.notebook);
+  }
+
+  /** Edits made in an editor or a view, counted: a read that overlaps one is out of date. */
+  private edits = 0;
+
+  /** The note changed on disk and has no unsaved edits: show the new version. If it was edited
+   * while that version was being read (a cell added as a run's outputs land, say), the edits
+   * are kept and false is returned: merge them with `mergeDisk`. */
+  async refresh(): Promise<boolean> {
+    const edits = this.edits;
+    if (this.dirty()) return false;
+    const r = await api.read(this.path);
+    if (this.dirty() || this.edits !== edits) return false;
+    this.applyDisk(r.content, r.hash, r.notebook);
+    return true;
   }
 
   /** The note changed on disk while it has unsaved edits: apply the disk change on top of the
@@ -417,11 +434,12 @@ export async function handleFileEvent(e: OxEvent) {
   if (e.hash && e.hash === d.hash) return;
   if (!d.dirty()) {
     try {
-      await d.reload();
+      // False when it was edited while the new version was read: merged below.
+      if (await d.refresh()) return;
     } catch (err) {
       console.warn("reload failed", err);
+      return;
     }
-    return;
   }
   if (await d.mergeDisk()) {
     notify(`${e.path} changed on disk; the change was merged with your unsaved edits.`);

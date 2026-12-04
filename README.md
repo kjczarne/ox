@@ -470,7 +470,7 @@ cd ui && npm test      # UI (91 tests): chords, fuzzy matching, links, outline, 
                        # time, the crop dragged), pasted images (which are saved, the embeds), pipe
                        # tables (lined up as Obsidian writes them, wide characters, escaped pipes,
                        # cells under the cursor, rows and columns, only changed lines rewritten)
-cd ui && npm run e2e   # 115 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 116 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

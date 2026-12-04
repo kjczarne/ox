@@ -691,7 +691,7 @@ export async function handleEvent(e: OxEvent) {
       break;
     case "resync":
       scheduleFilesRefresh();
-      for (const d of openDocs()) if (!d.dirty()) d.reload().catch(() => {});
+      for (const d of openDocs()) d.refresh().catch(() => {});
       break;
     case "connection":
       setConnected(!!e.connected);

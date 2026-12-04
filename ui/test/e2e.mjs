@@ -325,6 +325,27 @@ page.on("console", (m) => {
   pageErrors.push(`${m.text()} (during: ${currentTest})`);
   if (process.env.OX_E2E_DEBUG) log(`        console.error during ${currentTest}: ${m.text()}\n${m.stackTrace().map((f) => `          at ${f.url}:${f.lineNumber}:${f.columnNumber}`).join("\n")}`);
 });
+// A check can hold back the replies to reads of notes for a while (window.__oxHoldReads, in ms),
+// to act while one is in flight; window.__oxHeld counts those held. The client makes its socket
+// as the page loads, so this goes in first.
+await page.evaluateOnNewDocument(() => {
+  window.__oxHeld = 0;
+  Object.defineProperty(WebSocket.prototype, "onmessage", {
+    configurable: true,
+    set(fn) {
+      if (!fn) return;
+      this.addEventListener("message", (m) => {
+        const ms = window.__oxHoldReads;
+        if (!ms || typeof m.data !== "string" || !m.data.includes('"result":{"content":')) return fn.call(this, m);
+        window.__oxHeld++;
+        setTimeout(() => {
+          window.__oxHeld--;
+          fn.call(this, m);
+        }, ms);
+      });
+    },
+  });
+});
 await page.goto(`http://127.0.0.1:${PORT}/#token=e2e`);
 await page.waitForSelector(".app");
 
@@ -604,6 +625,28 @@ await check("an external edit on the same line shows a conflict; Compare merges 
   await page.evaluate(() => [...document.querySelectorAll(".merge-dialog .btn")].find((b) => b.textContent.includes("Keep the left side")).click());
   await waitFor(() => disk("Gamma.md").includes("SECOND EXTERNAL EDIT MINE") && !disk("Gamma.md").includes("THEIRS"), "kept version saved");
   await waitFor(async () => !(await page.$(".banner.warn")), "conflict cleared");
+});
+
+await check("typing while an external edit is being read in is kept, merged with it", async () => {
+  await page.focus(".pane.active .cm-content");
+  await editorFocused();
+  // The new version's text is held back, so the typing lands while it is on its way.
+  await page.evaluate(() => (window.__oxHoldReads = 1000));
+  try {
+    put("Gamma.md", disk("Gamma.md").replace("# Gamma\n", "# Gamma\n\nTHIRD EXTERNAL EDIT\n"));
+    await waitFor(() => page.evaluate(() => window.__oxHeld > 0), "the new version being read", 5000);
+    await press("Escape", "G", "o");
+    await type("typed meanwhile");
+  } finally {
+    await page.evaluate(() => (window.__oxHoldReads = 0));
+  }
+  await waitFor(async () => {
+    const t = await editorText();
+    return t.includes("THIRD EXTERNAL EDIT") && t.includes("typed meanwhile");
+  }, "both in the editor", 5000);
+  await waitFor(() => disk("Gamma.md").includes("THIRD EXTERNAL EDIT") && disk("Gamma.md").includes("typed meanwhile"), "both saved", 5000);
+  assert(!(await page.$(".banner.warn")), "no conflict");
+  await press("Escape");
 });
 
 await check("HTML notes render sandboxed; scripts stay off without opt-in", async () => {
