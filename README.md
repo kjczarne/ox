@@ -434,7 +434,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (171 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (173 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -443,7 +443,7 @@ cargo test             # core (171 tests, and one with a real kernel: see kernel
                        # notebooks (byte-for-byte round trips, cell edits, links, search in outputs),
                        # kernels (found as Jupyter finds them; cells run in a stand-in kernel),
                        # paired notes (sidecars matched, kept, moved; outputs searched with the note),
-                       # 3DMD (rendering against the reference implementation's output, export at a depth),
+                       # 3DMD (rendering against the reference implementation's output, spec 1.0, export at a depth),
                        # Jinja templates (placeholders translated, questions, lookups, errors by line),
                        # citations (Pandoc syntax, a Zotero database, BibLaTeX and CSL JSON, APA and IEEE,
                        # literature notes, backlinks, queries, export, the reference tools),
@@ -456,7 +456,7 @@ cargo test             # core (171 tests, and one with a real kernel: see kernel
                        # a vault in a folder of a repository, libgit2's HTTPS with a token against
                        # git http-backend), the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (88 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (90 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, pane zoom, the calendar, templates (and a
                        # Jinja template's rounds of questions),

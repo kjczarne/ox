@@ -6,7 +6,7 @@ tags:
   - hydrox
   - requirements
 created: 2026-11-26
-updated: 2026-12-03
+updated: 2026-12-04
 status: draft
 ---
 
@@ -154,7 +154,7 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 
 | ID | Requirement | Pri |
 | --- | --- | --- |
-| OX-47 | Depth-tagged Markdown ([3DMarkdown](https://github.com/kjczarne/3dmd) spec v0.1): block tags (`{dN}`, `{depth=N}`), spans (`{sdN}`…`{e}`) and inline tags are read in `.md` and `.3dmd` notes; `.3dmd` files are notes. Rendering at depth N matches the reference implementation (tested against its output), except where the reference departs from the spec, where Ox follows the spec. | S |
+| OX-47 | Depth-tagged Markdown ([3DMarkdown](https://github.com/kjczarne/3dmd) spec 1.0): block tags (`{dN}`, `{depth=N}`), spans (`{sdN}`…`{e}`) and inline tags are read in `.md` and `.3dmd` notes; `.3dmd` files are notes. Rendering at depth N matches the reference implementation, threedmd 1.0 (tested against its output): a trailing tag reaches back no further than its list item, heading or table row; inline tags and spans apply inside tagged blocks; inline code and TeX math, like fenced code, are never read for tags. | S |
 | OX-48 | A tab shows a note at a depth, chosen from the depths the note uses (status bar, `depth:set` on Alt+D, deeper, shallower, all) and saved with the workspace. In live preview and reading view deeper content and the tags are hidden, the selection's lines show their source; in source view and at "all" everything shows, tags dimmed. | S |
 | OX-49 | Export at a depth (the tab's depth, a choice in the export dialog, `ox export --depth N`); a tagged note exported without one is exported whole without its tags. Agents read at a depth (`read_note`'s `depth`). Search snippets leave the tags out. | S |
 | OX-50 | `depth:repair`: the note rendered at the tab's depth into a new note, with a request to the agent chat to smooth the transitions; the note itself is never changed. | L |
@@ -317,7 +317,7 @@ Each milestone ends with Ox usable for something real, so daily use starts early
 
 After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of their own) and added here when built:
 
-- **Depth (3DMD):** OX-47–51, built 2026-11-28 (proposal 3).
+- **Depth (3DMD):** OX-47–51, built 2026-11-28 (proposal 3). Brought to spec 1.0 on 2026-12-04, when the reference and the spec settled where they had differed.
 - **Templates with logic:** OX-52–55, built 2026-11-28 (proposal 1).
 - **Citations:** OX-56–60, built 2026-11-28 (proposal 2).
 - **ipywidgets in notebooks:** OX-61–63, built 2026-12-01 (proposal 4). Widgets in exports wait for exports of notebook outputs (step 5 of [NOTEBOOKS.md](NOTEBOOKS.md)).

@@ -2,7 +2,7 @@
 
 [3DMarkdown](https://github.com/kjczarne/3dmd) (3DMD) gives a note a depth axis. You write at full detail and tag what belongs to deeper levels; Ox then shows the note at any level of detail, and exports it or lets agents read it at that level. One note can be the one-line summary, the update for a meeting and the full methods at once.
 
-The tags are plain text, so the note stays ordinary Markdown. Ox follows the spec (v0.1): `.md` and `.3dmd` files work the same, and a `.3dmd` file is a note like any other.
+The tags are plain text, so the note stays ordinary Markdown. Ox follows the spec (version 1.0): `.md` and `.3dmd` files work the same, and a `.3dmd` file is a note like any other.
 
 ## Tags
 
@@ -10,10 +10,20 @@ The tags are plain text, so the note stays ordinary Markdown. Ox follows the spe
 | --- | --- |
 | `{d2}` or `{depth=2}` on a line of its own | The block after it (a paragraph, list, table or code block) |
 | `{sd2}` … `{e}` (or `{start depth=2}` … `{end}`) on lines of their own | Every block between them. A `{d3}` before one of them gives that block depth 3 instead. |
-| Text`{d3}` | The text before the tag, back to the previous tag or the start of the paragraph |
+| Text`{d3}` | The text before the tag, back to the previous tag or the start of its paragraph, list item, heading or table row. A paragraph's earlier lines are included; the items before it in a list are not |
 | `{sd3}`text`{e}` within text | The text between them; it may run on across paragraphs, and spans nest |
 
-Untagged content always shows. Code in fenced blocks is never read for tags.
+Untagged content always shows. Inline tags and spans work inside a tagged block or span as well: that text shows only when both depths allow it. Code (fenced blocks and `inline code`) and maths (`$…$` and `$$…$$`) are never read for tags, so `$\mathrm{e}^x$` stays as it is.
+
+Tagging one item of a list, one row of a table or the text under a heading hides only that:
+
+```markdown
+- LST-07: period 3.4 d
+- LST-11: period 1.9 d{d2}
+- LST-19: period 5.7 d
+```
+
+At depth 1 this shows the first and last items.
 
 ```markdown
 ## Results
@@ -65,4 +75,4 @@ Dropping detail can leave abrupt transitions, as the spec notes. `depth:repair` 
 
 ## How Ox reads the tags
 
-Ox renders depth as the reference implementation (`threedmd`) does, and its tests compare Ox's output with the reference's on the spec's examples. In two places the reference does not do what the spec says, and Ox follows the spec: a block tag inside a span overrides the span for its block (section 3.2), and inline tags inside a tagged block are applied rather than left in the output (section 4).
+Ox renders depth as the reference implementation, `threedmd` 1.0, does: its tests compare Ox's output with the reference's on the spec's examples and the reference's own test cases. The depth view in the editor follows the same rules, a line at a time.

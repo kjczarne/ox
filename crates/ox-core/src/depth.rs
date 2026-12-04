@@ -1,14 +1,13 @@
-//! 3DMarkdown (3DMD): a depth axis for Markdown (spec v0.1, github.com/kjczarne/3dmd,
+//! 3DMarkdown (3DMD): a depth axis for Markdown (spec 1.0, github.com/kjczarne/3dmd,
 //! `docs/SPEC.md`). Content tagged `{dN}` / `{depth=N}` (a block, or the text before an inline
-//! tag), or inside a span `{sdN}` … `{e}` (`{start depth=N}` … `{end}`), belongs to depth N;
+//! tag, back to the previous tag or the start of its paragraph, list item, heading or table
+//! row), or inside a span `{sdN}` … `{e}` (`{start depth=N}` … `{end}`), belongs to depth N;
 //! rendering at depth N keeps untagged content and everything at depth N or less, drops the
-//! rest, and removes the tags. Fenced code is left alone.
+//! rest, and removes the tags. Fenced code, inline code and TeX math are left alone.
 //!
-//! This is a port of the reference implementation (`src/threedmd/parser.py` and `renderer.py`),
-//! tested against its output (`testdata/3dmd/golden.json`), with two differences where the
-//! reference does not do what the spec says: a block tag inside a span overrides the span for
-//! that block (spec 3.2), and inline tags inside a tagged block are applied, not left in the
-//! output (spec 4: "no depth tags present").
+//! This is a port of the reference implementation, threedmd 1.0 (`src/threedmd/parser.py` and
+//! `renderer.py`), tested against its output (`testdata/3dmd/golden.json`, made by
+//! `testdata/3dmd/generate.py`).
 
 use regex::Regex;
 use std::sync::LazyLock;
@@ -67,6 +66,13 @@ static INLINE_MARKER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{d(?:epth=)?(\d+)\}|\{(?:start[ \t]+depth=|sd)(\d+)\}|\{(?:end|e)\}").unwrap()
 });
 static PARAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{2,}").unwrap());
+/// A line that starts a Markdown element of its own within a block: a list item, an ATX heading
+/// or a table row, maybe in a blockquote. A trailing tag reaches back no further (spec 3.4).
+static ELEMENT_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[ \t]*(?:>[ \t]?)*(?:(#{1,6}(?:[ \t]|$))|[-*+][ \t]|\d{1,9}[.)][ \t]|\|)")
+        .unwrap()
+});
+static DIGIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d").unwrap());
 
 /// Fenced code blocks as the reference finds them: a line starting with three or more ` or ~,
 /// up to the first later line starting with the same fence.
@@ -104,6 +110,158 @@ fn fences(text: &str) -> Vec<(usize, usize)> {
 /// Whether `s` (a block, trimmed) is one fenced code block.
 fn is_fenced(s: &str) -> bool {
     matches!(fences(s).as_slice(), [(0, end)] if *end == s.len())
+}
+
+/// Whether a blank line starts at `i`: a newline, spaces or tabs, and another newline.
+fn blank_at(b: &[u8], i: usize) -> bool {
+    b.get(i) == Some(&b'\n') && {
+        let k = i
+            + 1
+            + b[i + 1..]
+                .iter()
+                .take_while(|&&c| c == b' ' || c == b'\t')
+                .count();
+        b.get(k) == Some(&b'\n')
+    }
+}
+
+/// Whitespace as Python's `\s` has it (`str.isspace`).
+fn py_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// Inline code as the reference finds it: a run of backticks (not after a backslash), then at
+/// least one character, up to a run of exactly as many, within a paragraph.
+fn code_spans(text: &str) -> Vec<(usize, usize)> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut p = 0;
+    while p < b.len() {
+        if b[p] == b'`' && (p == 0 || !matches!(b[p - 1], b'`' | b'\\')) {
+            let ticks = b[p..].iter().take_while(|&&c| c == b'`').count();
+            let mut q = p + ticks;
+            let mut end = None;
+            while q < b.len() && !blank_at(b, q) {
+                q += 1;
+                let run = b[q..].iter().take_while(|&&c| c == b'`').count();
+                if b[q - 1] != b'`' && run == ticks {
+                    end = Some(q + ticks);
+                    break;
+                }
+            }
+            if let Some(e) = end {
+                out.push((p, e));
+                p = e;
+                continue;
+            }
+        }
+        p += 1;
+    }
+    out
+}
+
+/// TeX math as the reference (and Pandoc) finds it: `$$…$$`, or `$…$` where the opening `$` is
+/// not followed by a space and the closing one not preceded by one or followed by a digit, so
+/// that "$5 and $10" is not math. Neither runs across a blank line.
+fn math_spans(text: &str) -> Vec<(usize, usize)> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut p = 0;
+    while p < b.len() {
+        if b[p] == b'$'
+            && (p == 0 || !matches!(b[p - 1], b'$' | b'\\'))
+            && let Some(e) = math_at(text, p)
+        {
+            out.push((p, e));
+            p = e;
+            continue;
+        }
+        p += 1;
+    }
+    out
+}
+
+fn math_at(text: &str, p: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    if b.get(p + 1) == Some(&b'$') {
+        // Display math: no `$` inside, closed by `$$`.
+        let mut q = p + 2;
+        if q >= b.len() || b[q] == b'$' {
+            return None;
+        }
+        while q < b.len() && b[q] != b'$' {
+            if blank_at(b, q) {
+                return None;
+            }
+            q += 1;
+        }
+        return (b.get(q + 1) == Some(&b'$')).then_some(q + 2);
+    }
+    let first = text[p + 1..].chars().next()?;
+    if py_space(first) {
+        return None;
+    }
+    let mut q = p + 1;
+    loop {
+        match *b.get(q)? {
+            b'$' => return None,
+            b'\\' => {
+                if matches!(b.get(q + 1), None | Some(b'\n')) {
+                    return None;
+                }
+                q += 1 + text[q + 1..].chars().next()?.len_utf8();
+            }
+            b'\n' => {
+                if blank_at(b, q) {
+                    return None;
+                }
+                q += 1;
+            }
+            _ => q += text[q..].chars().next()?.len_utf8(),
+        }
+        if b.get(q) == Some(&b'$') {
+            let before = text[..q].chars().next_back()?;
+            if !py_space(before) && before != '\\' && !DIGIT.is_match(&text[q + 1..]) {
+                return Some(q + 1);
+            }
+        }
+    }
+}
+
+/// Finds regions of a text: their starts and ends.
+type Scanner = fn(&str) -> Vec<(usize, usize)>;
+
+/// Regions never read for tags, as opaque tokens: fenced code (with `fenced`), then inline code,
+/// then maths. Returns the text and the tokens with what they stand for, in order.
+fn protect(text: &str, fenced: bool) -> (String, Vec<(String, String)>) {
+    let mut vault: Vec<(String, String)> = Vec::new();
+    let mut text = text.to_string();
+    let scanners: [Scanner; 3] = [fences, code_spans, math_spans];
+    for scan in scanners.iter().skip(if fenced { 0 } else { 1 }) {
+        let mut out = String::with_capacity(text.len());
+        let mut last = 0;
+        for (a, z) in scan(&text) {
+            let token = format!("\u{0}VERBATIM{}\u{0}", vault.len());
+            out.push_str(&text[last..a]);
+            out.push_str(&token);
+            vault.push((token, text[a..z].to_string()));
+            last = z;
+        }
+        out.push_str(&text[last..]);
+        text = out;
+    }
+    (text, vault)
+}
+
+/// The text with its tokens put back, newest first: maths may hold a token for code.
+fn restore(text: &str, vault: &[(String, String)]) -> String {
+    let mut s = text.to_string();
+    for (token, orig) in vault.iter().rev() {
+        if s.contains(token.as_str()) {
+            s = s.replace(token.as_str(), orig);
+        }
+    }
+    s
 }
 
 /// Spans of blocks as `{depth=N}` before each block they hold. A block tag inside a span
@@ -200,20 +358,50 @@ fn split_blocks(text: &str) -> Vec<(String, Option<u32>)> {
     out
 }
 
-/// A block's text in runs: text before `{dN}` has depth N; `{sdN}` … `{e}` gives what is
-/// between depth N (spans nest, and may carry on from the block before: `entry`). Returns the
-/// runs and the span still open at the end.
+/// Where the elements of a block start: the newline before each list item, heading or table
+/// row, and the one after a heading.
+fn element_starts(raw: &str) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut offset = 0;
+    let mut after_heading = false;
+    for line in raw.split('\n') {
+        let m = ELEMENT_LINE.captures(line);
+        if offset > 0 && (m.is_some() || after_heading) {
+            starts.push(offset - 1);
+        }
+        after_heading = m.is_some_and(|c| c.get(1).is_some());
+        offset += line.len() + 1;
+    }
+    starts
+}
+
+/// A block's text in runs: text before `{dN}` has depth N, back to the previous tag or the start
+/// of its element (a list item, heading or table row: the newline before it goes with it);
+/// `{sdN}` … `{e}` gives what is between depth N (spans nest, and may carry on from the block
+/// before: `entry`). Returns the runs and the span still open at the end.
 fn inline(raw: &str, entry: Option<u32>) -> (Vec<Span>, Option<u32>) {
     let mut spans = Vec::new();
     let mut stack: Vec<u32> = entry.into_iter().collect();
+    let starts = element_starts(raw);
     let mut pos = 0;
     for c in INLINE_MARKER.captures_iter(raw) {
         let m = c.get(0).unwrap();
         let before = &raw[pos..m.start()];
         if let Some(d) = c.get(1) {
-            if !before.is_empty() {
+            let i = starts.partition_point(|&s| s < m.start());
+            let start = match i.checked_sub(1).map(|i| starts[i]) {
+                Some(s) if s > pos => s,
+                _ => pos,
+            };
+            if start > pos {
                 spans.push(Span {
-                    text: before.into(),
+                    text: raw[pos..start].into(),
+                    depth: stack.last().copied(),
+                });
+            }
+            if m.start() > start {
+                spans.push(Span {
+                    text: raw[start..m.start()].into(),
                     depth: d.as_str().parse().ok(),
                 });
             }
@@ -244,53 +432,36 @@ fn inline(raw: &str, entry: Option<u32>) -> (Vec<Span>, Option<u32>) {
 
 pub fn parse(source: &str) -> Document {
     let source = source.replace("\r\n", "\n");
-    // Fenced code out of the way, as opaque tokens.
-    let mut vault: Vec<(String, String)> = Vec::new();
-    let mut protected = String::new();
-    let mut last = 0;
-    for (i, (a, z)) in fences(&source).into_iter().enumerate() {
-        let token = format!("\u{0}FENCE{i}\u{0}");
-        protected.push_str(&source[last..a]);
-        protected.push_str(&token);
-        vault.push((token, source[a..z].to_string()));
-        last = z;
-    }
-    protected.push_str(&source[last..]);
-    let restore = |s: &str| {
-        let mut s = s.to_string();
-        for (t, orig) in &vault {
-            if s.contains(t.as_str()) {
-                s = s.replace(t.as_str(), orig);
-            }
-        }
-        s
-    };
+    // Code and maths out of the way, as opaque tokens.
+    let (protected, vault) = protect(&source, true);
     let mut blocks = Vec::new();
+    // An inline span still open carries on into the blocks after it, tagged or not.
     let mut open: Option<u32> = None;
-    for (raw, depth) in split_blocks(&expand_spans(&protected)) {
-        let raw = restore(&raw);
-        let verbatim = is_fenced(raw.trim());
-        if verbatim {
+    for (block, depth) in split_blocks(&expand_spans(&protected)) {
+        let raw = restore(&block, &vault);
+        if is_fenced(raw.trim()) {
             blocks.push(Block {
                 raw,
                 depth,
                 spans: vec![],
-                verbatim,
+                verbatim: true,
             });
             continue;
         }
-        // Inline tags apply in tagged blocks too; an inline span open across a tagged block
-        // carries on past it, as across others.
-        let (spans, exit) = inline(&raw, if depth.is_some() { None } else { open });
-        if depth.is_none() {
-            open = exit;
+        // Inline tags apply in tagged blocks too (spec 3.5), and never inside code or maths.
+        let (mut spans, exit) = inline(&block, open);
+        open = exit;
+        for s in &mut spans {
+            s.text = restore(&s.text, &vault);
         }
-        let tagged = spans.iter().any(|s| s.depth.is_some());
+        // Runs whenever there is a marker, even one that changes nothing (a stray `{e}`), so
+        // that no marker is left in the output.
+        let marked = spans.iter().any(|s| s.depth.is_some()) || INLINE_MARKER.is_match(&block);
         blocks.push(Block {
             raw,
             depth,
-            spans: if tagged { spans } else { vec![] },
-            verbatim,
+            spans: if marked { spans } else { vec![] },
+            verbatim: false,
         });
     }
     Document { blocks }
@@ -346,9 +517,11 @@ static ANY_MARKER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\{d(?:epth=)?\d+\}|\{(?:start[ \t]+depth=|sd)\d+\}|\{(?:end|e)\}").unwrap()
 });
 
-/// A line without its depth tags (for search snippets of notes that use them).
+/// A line without its depth tags (for search snippets of notes that use them). Code and maths
+/// keep theirs.
 pub fn strip_markers(line: &str) -> String {
-    ANY_MARKER.replace_all(line, "").into_owned()
+    let (text, vault) = protect(line, false);
+    restore(&ANY_MARKER.replace_all(&text, ""), &vault)
 }
 
 #[cfg(test)]
@@ -357,34 +530,11 @@ mod tests {
 
     const GOLDEN: &str = include_str!("../testdata/3dmd/golden.json");
 
-    /// Where Ox follows the spec and the reference does not (see the module's notes).
-    fn spec_cases() -> Vec<(&'static str, u32, &'static str)> {
-        vec![
-            ("tag_in_span", 2, "Span A.\n\nSpan B.\n\nOut."),
-            (
-                "tag_in_span",
-                3,
-                "Span A.\n\nInner deep.\n\nSpan B.\n\nOut.",
-            ),
-            // The text before a trailing tag has its depth.
-            ("inline_in_tagged", 2, "tag.\n\nPlain."),
-            (
-                "inline_in_tagged",
-                3,
-                "Tagged block with inline tag.\n\nPlain.",
-            ),
-        ]
-    }
-
     #[test]
     fn renders_as_the_reference_does() {
         let golden: serde_json::Value = serde_json::from_str(GOLDEN).unwrap();
-        let special: Vec<&str> = spec_cases().iter().map(|c| c.0).collect();
         let mut checked = 0;
         for (name, case) in golden.as_object().unwrap() {
-            if special.contains(&name.as_str()) {
-                continue;
-            }
             let doc = parse(case["source"].as_str().unwrap());
             let levels: Vec<u32> = case["levels"]
                 .as_array()
@@ -399,24 +549,53 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 100, "{checked}");
+        assert!(checked >= 300, "{checked}");
     }
 
     #[test]
-    fn follows_the_spec_where_the_reference_does_not() {
-        let golden: serde_json::Value = serde_json::from_str(GOLDEN).unwrap();
-        for (name, d, want) in spec_cases() {
-            let doc = parse(golden[name]["source"].as_str().unwrap());
-            assert_eq!(render(&doc, d), want, "{name} at depth {d}");
-        }
-        assert_eq!(
-            parse(golden["tag_in_span"]["source"].as_str().unwrap()).levels(),
-            [2, 3]
-        );
-        // Inside a tagged block, depth 2 keeps the text before the deeper inline tag.
-        let doc = parse("{d2}\nKeep{d3} drop.\n");
+    fn tags_inside_tagged_blocks_and_spans() {
+        // Spec 3.5: both depths apply; a block tag inside a span overrides the span.
+        let doc = parse("{d2}\nKeep{d3} drop{d2}.\n");
         assert_eq!(render(&doc, 1), "");
         assert_eq!(render(&doc, 2), "drop.");
+        let doc = parse("{sd2}\nSpan.\n\n{d3}\nOverride.\n{e}\n");
+        assert_eq!(doc.levels(), [2, 3]);
+        assert_eq!(render(&doc, 2), "Span.");
+        // A stray end or an empty span leaves nothing behind.
+        assert_eq!(render(&parse("A {e}b {sd2}{e}c."), 1), "A b c.");
+    }
+
+    #[test]
+    fn a_trailing_tag_stays_in_its_item_heading_or_row() {
+        let at1 = |s: &str| render(&parse(s), 1);
+        assert_eq!(at1("- one\n- two{d2}\n- three"), "- one\n- three");
+        assert_eq!(at1("1. one\n   wraps{d2}\n2. two"), "2. two");
+        assert_eq!(at1("- [ ] a\n- [x] b{d2}"), "- [ ] a");
+        assert_eq!(at1("> - a\n> - b{d2}"), "> - a");
+        assert_eq!(at1("## H\nText.{d2}\n## I"), "## H\n## I");
+        assert_eq!(at1("| a |\n|---|\n| 1 |\n| 2 |{d2}"), "| a |\n|---|\n| 1 |");
+        // Within a paragraph a tag still reaches across its lines.
+        assert_eq!(at1("One{d1} two\nthree{d2}."), "One.");
+    }
+
+    #[test]
+    fn code_and_maths_are_never_read_for_tags() {
+        let at1 = |s: &str| render(&parse(s), 1);
+        assert_eq!(at1("Use `x{d2}` here."), "Use `x{d2}` here.");
+        assert_eq!(at1("Run ``a{e}`` now{d2}."), ".");
+        assert_eq!(
+            at1("$\\mathrm{e}^x$ and $x_{d2}$."),
+            "$\\mathrm{e}^x$ and $x_{d2}$."
+        );
+        assert_eq!(at1("$$\n\\sum_{d1} x\n$$"), "$$\n\\sum_{d1} x\n$$");
+        assert_eq!(at1("{d2}\nSee{d3}:\n```\nx = '{d3}'\n```"), "");
+        assert_eq!(
+            render(&parse("{d2}\nSee{d3}:\n```\nx = '{d3}'\n```"), 2),
+            ":\n```\nx = '{d3}'\n```"
+        );
+        // Dollar amounts are not maths.
+        assert_eq!(at1("It cost $5 and $10{d2}."), ".");
+        assert!(!has_tags("Math: $x_{d2}$ and `{sd3}`."));
     }
 
     #[test]
@@ -433,6 +612,10 @@ mod tests {
         assert_eq!(
             strip_markers("Text{d2} and {sd3}more{e}."),
             "Text and more."
+        );
+        assert_eq!(
+            strip_markers("$\\mathrm{e}$ and `{d2}`{d3}."),
+            "$\\mathrm{e}$ and `{d2}`."
         );
     }
 }

@@ -34,3 +34,37 @@ test("inline tags and spans, and code left alone", () => {
   assert.deepEqual(e.map((i) => i.kind), ["text", "text", "text"]);
   assert.equal(e[2].segs.length, 0, "the span is closed");
 });
+
+test("a trailing tag takes its list item, heading or table row, and reaches over a wrapped paragraph's lines", () => {
+  assert.deepEqual(shown("- one\n- two{d2}\n- three", 1), ["a:- one", "n:- two{d2}", "a:- three"]);
+  assert.deepEqual(shown("Intro:\n- a{d2}\n- b", 1), ["a:Intro:", "n:- a{d2}", "a:- b"]);
+  assert.deepEqual(shown("- one\n- two wraps\n  onto a second line{d2}", 1), ["a:- one", "n:- two wraps", "n:  onto a second line{d2}"]);
+  assert.deepEqual(shown("- parent\n  - child{d3}\n- sibling", 2), ["a:- parent", "n:  - child{d3}", "a:- sibling"]);
+  assert.deepEqual(shown("> - one\n> - two{d2}", 1), ["a:> - one", "n:> - two{d2}"]);
+  assert.deepEqual(shown("## Methods\nWe did X.{d2}\n## Results\nY.", 1), ["a:## Methods", "n:We did X.{d2}", "a:## Results", "a:Y."]);
+  assert.deepEqual(shown("| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |{d3}", 2), ["a:| a | b |", "a:|---|---|", "a:| 1 | 2 |", "n:| 3 | 4 |{d3}"]);
+  // In a paragraph, the tag takes the text back to the tag before it, on the line before too.
+  const text = "Six years{d1}, starting in Poland\nin 1939{d2}.";
+  const infos = scanDepth(text.split("\n"));
+  const runs = (i: number) => infos[i].segs.map((g) => (g.marker ? "#" : `${text.split("\n")[i].slice(g.from, g.to)}@${g.depth ?? "-"}`));
+  assert.deepEqual(runs(0), ["Six years@1", "#", ", starting in Poland@2"]);
+  assert.deepEqual(runs(1), ["in 1939@2", "#", ".@-"]);
+  assert.deepEqual(shown(text, 1), ["p:Six years{d1}, starting in Poland", "p:in 1939{d2}."]);
+  // A block's start stops it: the paragraph before a blank line keeps its text.
+  assert.deepEqual(shown("Before.\n\nAfter{d2}.", 1), ["a:Before.", "a:", "p:After{d2}."]);
+});
+
+test("code and maths are not read for tags", () => {
+  const runs = (text: string, i = 0) => {
+    const infos = scanDepth(text.split("\n"));
+    return infos[i].segs.map((g) => (g.marker ? "#" : `${text.split("\n")[i].slice(g.from, g.to)}@${g.depth ?? "-"}`));
+  };
+  assert.deepEqual(runs("Write `x{d2}` or ``{e}`` to tag{d3}."), ["Write `x{d2}` or ``{e}`` to tag@3", "#", ".@-"]);
+  assert.deepEqual(runs("Euler: $\\mathrm{e}^x$ and $x_{d2}$."), [], "no tags outside the maths");
+  const display = scanDepth("{d2}\n$$\n\\sum_{d1} \\mathrm{e}\n$$".split("\n"));
+  assert.deepEqual(display.map((i) => `${i.kind}${i.depth ?? ""}:${i.segs.length}`), ["tag:0", "text2:0", "text2:0", "text2:0"]);
+  assert.deepEqual(scanDepth("$$\n{d1}\n$$".split("\n")).map((i) => i.kind), ["text", "text", "text"], "a tag line inside maths is maths");
+  assert.deepEqual(runs("It cost $5 and $10{d2}."), ["It cost $5 and $10@2", "#", ".@-"], "dollar amounts are not maths");
+  assert.deepEqual(runs("Run `make`{d2}, then wait."), ["Run `make`@2", "#", ", then wait.@-"]);
+  assert.deepEqual(depthLevels(scanDepth(["Math: $x_{d2}$ and `{sd3}`."])), []);
+});
