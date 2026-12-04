@@ -38,6 +38,20 @@ export const embedDepth = Facet.define<number, number>({ combine: (v) => v[0] ??
 const previewMode = Facet.define<PreviewMode, PreviewMode>({ combine: (v) => v[0] ?? "live" });
 
 const focusEffect = StateEffect.define<boolean>();
+
+/** What a rendered table shows of its text, for plugins that hide part of a note (3DMD's depth
+ * view): the text to draw, "" to draw nothing (and leave the lines to the plugin), or null for
+ * the table as written. A table drawn other than as written is not edited in place: a click
+ * puts the cursor in its text, as the `</>` button does. Dispatch `refreshBlocks` when the
+ * answer changes without an edit. */
+export const tableText = Facet.define<(state: EditorState, from: number, to: number) => string | null>();
+
+/** Put the cursor at the start of a rendered block's source. */
+function editSource(view: EditorView, wrap: HTMLElement) {
+  const pos = view.posAtDOM(wrap);
+  view.focus();
+  view.dispatch({ selection: { anchor: pos }, effects: [focusEffect.of(true), EditorView.scrollIntoView(pos, { y: "nearest" })] });
+}
 const focused = StateField.define<boolean>({
   create: () => false,
   update(v, tr) {
@@ -269,9 +283,7 @@ abstract class BlockWidget extends WidgetType {
       edit.addEventListener("mousedown", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const pos = view.posAtDOM(wrap);
-        view.focus();
-        view.dispatch({ selection: { anchor: pos }, effects: [focusEffect.of(true), EditorView.scrollIntoView(pos, { y: "nearest" })] });
+        editSource(view, wrap);
       });
       wrap.append(edit);
     }
@@ -330,19 +342,32 @@ class TableWidget extends BlockWidget {
     /** Its cells can be edited: live preview, in an editor that takes edits. (Not `editable`,
      * which tells CodeMirror the widget's own DOM is part of the editable text.) */
     readonly cellsEditable: boolean,
+    /** Drawn other than as written (see `tableText`): a click goes to its text. */
+    readonly toSource: boolean,
   ) {
-    super(hash(src) + (cellsEditable ? "e" : ""));
+    super(hash(src) + (cellsEditable ? "e" : "") + (toSource ? "s" : ""));
   }
   render(el: HTMLElement, view: EditorView) {
     el.classList.add("cm-ox-table");
     const grid = new TableGrid(el, view, this.src, this.path, this.cellsEditable);
+    if (this.toSource) {
+      el.classList.add("ox-table-to-source");
+      el.addEventListener("mousedown", (e) => {
+        // Links in its cells still open.
+        if (e.button !== 0 || (e.target as HTMLElement).closest("a, [data-open-path]")) return;
+        e.preventDefault();
+        const wrap = el.closest<HTMLElement>(".cm-ox-block");
+        if (wrap) editSource(view, wrap);
+      });
+    }
     return () => grid.dispose();
   }
   /** The same table with other text (a cell typed into, say) keeps its element, and the cell
    * being edited keeps the focus. */
   updateDOM(dom: HTMLElement) {
-    const grid = (dom.querySelector(".cm-ox-table") as any)?.__grid as TableGrid | undefined;
-    if (!grid || grid.editable !== this.cellsEditable) return false;
+    const el = dom.querySelector<HTMLElement>(".cm-ox-table");
+    const grid = (el as any)?.__grid as TableGrid | undefined;
+    if (!grid || grid.editable !== this.cellsEditable || el!.classList.contains("ox-table-to-source") !== this.toSource) return false;
     grid.update(this.src);
     return true;
   }
@@ -787,7 +812,10 @@ function buildBlocks(state: EditorState): DecorationSet {
           const b = doc.lineAt(n.to);
           // A table whose cells are being edited stays rendered with the selection in it.
           if ((touched(a.from, b.to) && state.field(tableEditing, false) !== a.from) || a.from !== n.from) return false;
-          block(a.from, b.to, new TableWidget(doc.sliceString(a.from, b.to), path, editable));
+          // A plugin may show less of it (3DMD at a depth): then it is not edited in place.
+          const shown = state.facet(tableText).reduce<string | null>((s, f) => s ?? f(state, a.from, b.to), null);
+          if (shown === "") return false;
+          block(a.from, b.to, new TableWidget(shown ?? doc.sliceString(a.from, b.to), path, editable && shown === null, editable && shown !== null));
           return false;
         }
         case "Paragraph": {

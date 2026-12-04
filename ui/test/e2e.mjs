@@ -52,6 +52,8 @@ put("Projects/Alpha.md", "---\naliases: [First Project]\ntags: [project]\n---\n#
 put("Projects/Beta.md", "# Beta\n\n## Details\nBack to [[Alpha]]. ^block-1\n");
 put("Gamma.md", "# Gamma\n\nLinks: [[Alpha]], [[report.html]]\n");
 put("Checklist.md", "# Checklist\n\nBuy milk\n- bread\n- [ ] eggs\n");
+// A table with rows and text tagged deeper, and one without tags.
+put("Depth/Stock.md", "# Stock\n\nSummary.{d1}\n\n| Fruit | Count |\n|---|---|\n| figs | 3 |\n| dates | 2 |{d2}\n| limes | {sd3}5, bruised{e} |\n\n| Plain | Table |\n|---|---|\n| x | y |\n\nThe end.\n");
 put("Depth/Survey.3dmd", "# Survey\n\nThree candidates passed.{d1} Two were close calls.{d3}\n\n{d2}\nBatch details.\n\n{sd3}\nDeep one.\n\nDeep two.\n{e}\n\nThe end.\n");
 // Notebooks: one written as Jupyter writes them (crates/ox-core/testdata), and a Plotly chart.
 put("Reports/Growth report.ipynb", readFileSync(join(here, "../../crates/ox-core/testdata/notebooks/jupyter.ipynb"), "utf8"));
@@ -2258,6 +2260,41 @@ await check("3DMD: a note at a depth hides what is tagged deeper, and exports as
   await palette("depth: show all");
   await waitFor(async () => (await status()) === "Depth: all", "all again");
   await waitFor(async () => (await shown()).includes("Deep two."), "all of it shown");
+});
+
+await check("3DMD: a rendered table shows the rows its depth shows, without the tags, and a click goes to its text", async () => {
+  await openNote("stock", "Stock");
+  await editorFocused();
+  await putCursor(0);
+  const status = () => page.$eval('.statusbar .status-item[data-status="threedmd"]', (s) => s.textContent).catch(() => "");
+  await waitFor(async () => (await status()) === "Depth: all", "the depth in the status bar");
+  /** Each rendered table's rows: "cell|cell", joined by " / ". */
+  const tables = () => page.$$eval(".pane.active .cm-ox-table", (ts) => ts.map((t) => [...t.querySelectorAll("tr")].map((r) => [...r.children].map((c) => c.textContent.trim()).join("|")).join(" / ")));
+  // At "all", every row, without its tags.
+  await waitFor(async () => (await tables())[0] === "Fruit|Count / figs|3 / dates|2 / limes|5, bruised", `all the rows (${await tables()})`);
+  assert((await tables())[1] === "Plain|Table / x|y", `the other table (${await tables()})`);
+  const how = () => page.$$eval(".pane.active .cm-ox-table", (ts) => ts.map((t) => (t.classList.contains("ox-table-editable") ? "cells" : t.classList.contains("ox-table-to-source") ? "text" : "none")).join());
+  assert((await how()) === "text,cells", `the tagged table is edited in its text, the other in place (${await how()})`);
+  await page.evaluate(() => document.activeElement?.blur());
+  await chord(["Alt"], "d");
+  await waitFor(async () => (await pickerRows()).includes("Depth 1"), "the depths the note uses");
+  await type("Depth 1");
+  await press("Enter");
+  await waitFor(async () => (await status()) === "Depth: 1 of 3", "depth 1");
+  await waitFor(async () => (await tables())[0] === "Fruit|Count / figs|3 / limes|", `the rows and text tagged deeper left out (${await tables()})`);
+  assert(!(await page.$(".pane.active .ox-3d-run")), "no marker under the table: it shows what is left");
+  await heightsAgree("a table at a depth");
+  await palette("depth: show more detail");
+  await waitFor(async () => (await status()) === "Depth: 2 of 3", "depth 2");
+  await waitFor(async () => (await tables())[0] === "Fruit|Count / figs|3 / dates|2 / limes|", `depth 2's rows (${await tables()})`);
+  // A click on a cell puts the cursor in the table's text, where the tags are.
+  const box = await (await page.$(tableCell(1, 0))).boundingBox();
+  await page.mouse.click(box.x + 4, box.y + box.height / 2);
+  await waitFor(async () => (await cursorLine()) === "| Fruit | Count |", `the cursor in the table's text (${await cursorLine()})`);
+  await waitFor(async () => (await tables()).length === 1, "the table shows its text");
+  assert((await cellEditing()) === null, "no cell edited in place");
+  await palette("depth: show all");
+  await waitFor(async () => (await status()) === "Depth: all", "all again");
 });
 
 // Notebooks

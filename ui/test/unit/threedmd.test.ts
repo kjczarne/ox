@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { depthLevels, lineShows, scanDepth } from "../../src/plugins/threedmd/scan.ts";
+import { depthLevels, lineShows, scanDepth, shownText } from "../../src/plugins/threedmd/scan.ts";
 
 const shown = (text: string, max: number) => {
   const lines = text.split("\n");
@@ -67,4 +67,24 @@ test("code and maths are not read for tags", () => {
   assert.deepEqual(runs("It cost $5 and $10{d2}."), ["It cost $5 and $10@2", "#", ".@-"], "dollar amounts are not maths");
   assert.deepEqual(runs("Run `make`{d2}, then wait."), ["Run `make`@2", "#", ", then wait.@-"]);
   assert.deepEqual(depthLevels(scanDepth(["Math: $x_{d2}$ and `{sd3}`."])), []);
+});
+
+test("a table's text as it shows at a depth: deeper rows left out, tags removed", () => {
+  const text = "| Item | Qty |\n|---|---|\n| apples | 3 |\n| pears | 2 |{d2}\n| plums | {sd3}5, bruised{e} |";
+  const lines = text.split("\n");
+  const infos = scanDepth(lines);
+  assert.equal(shownText(infos, lines, 1), "| Item | Qty |\n|---|---|\n| apples | 3 |\n| plums |  |");
+  assert.equal(shownText(infos, lines, 2), "| Item | Qty |\n|---|---|\n| apples | 3 |\n| pears | 2 |\n| plums |  |");
+  assert.equal(shownText(infos, lines, Infinity), "| Item | Qty |\n|---|---|\n| apples | 3 |\n| pears | 2 |\n| plums | 5, bruised |", "all of it, without the tags");
+  // A table without tags is as written.
+  const plain = ["| a |", "|---|", "| 1 |"];
+  assert.equal(shownText(scanDepth(plain), plain, 1), null);
+  // A row whose text is all deeper goes, pipes and all; without its header there is no table.
+  const cell = ["| a | b |", "|---|---|", "| {sd2}x{e} | {sd2}y{e} |", "| 1 | 2 |"];
+  assert.equal(shownText(scanDepth(cell), cell, 1), "| a | b |\n|---|---|\n| 1 | 2 |");
+  const head = ["| a | b |{d2}", "|---|---|", "| 1 | 2 |"];
+  assert.equal(shownText(scanDepth(head), head, 1), "");
+  // A block-tagged table: nothing at depth 1.
+  const tagged = ["{d2}", "| a |", "|---|", "| 1 |"];
+  assert.equal(shownText(scanDepth(tagged).slice(1), tagged.slice(1), 1), "");
 });

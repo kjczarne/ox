@@ -4,11 +4,12 @@
 // their source, dimmed where hidden, so hidden text is never edited unseen. In source view, and
 // at "all", everything shows with the tags dimmed.
 
-import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
+import { syntaxTree } from "@codemirror/language";
+import { EditorState, RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { blockShell } from "../../editor/blockshell";
-import { previewOn, revealsSelection } from "../../editor/livepreview";
-import { lineShows, scanDepth, type LineInfo } from "./scan";
+import { previewOn, refreshBlocks, revealsSelection, tableText } from "../../editor/livepreview";
+import { lineShows, scanDepth, shownText, type LineInfo } from "./scan";
 
 /** Show the note at a depth (null: all of it). */
 export const setDepth = StateEffect.define<number | null>();
@@ -63,6 +64,33 @@ class HiddenRun extends WidgetType {
   }
 }
 
+/** The lines of the tables live preview draws at this depth: those show what the depth shows by
+ * themselves (see `tables`), so no line of theirs is hidden here. Not a table whose text shows
+ * (the selection is in it), nor one the depth hides whole, nor one live preview leaves as text
+ * (in a quote or a list item). */
+function drawnTableLines(s: EditorState, infos: LineInfo[], max: number, touched: Set<number>): Set<number> {
+  const out = new Set<number>();
+  const doc = s.doc;
+  syntaxTree(s).iterate({
+    enter: (n) => {
+      if (["Document", "BulletList", "OrderedList", "ListItem", "Blockquote"].includes(n.name)) return true;
+      if (n.name !== "Table") return false;
+      const a = doc.lineAt(n.from);
+      const b = doc.lineAt(n.to);
+      if (a.from !== n.from) return false;
+      const lines: string[] = [];
+      for (let k = a.number; k <= b.number; k++) {
+        if (touched.has(k)) return false;
+        lines.push(doc.line(k).text);
+      }
+      if (shownText(infos.slice(a.number - 1, b.number), lines, max) === "") return false;
+      for (let k = a.number; k <= b.number; k++) out.add(k);
+      return false;
+    },
+  });
+  return out;
+}
+
 const tagLine = Decoration.line({ class: "ox-3d-tag" });
 const revealedLine = Decoration.line({ class: "ox-3d-revealed" });
 const markerMark = Decoration.mark({ class: "ox-3d-marker" });
@@ -90,6 +118,7 @@ function build(s: EditorState): DecorationSet {
       for (let n = doc.lineAt(r.from).number; n <= doc.lineAt(r.to).number; n++) touched.add(n);
     }
   }
+  const drawn = drawnTableLines(s, infos, max, touched);
   let run: { from: number; to: number; lines: number } | null = null;
   const flush = () => {
     // Only tags hidden (a tag before a block that shows): nothing to point out.
@@ -97,6 +126,10 @@ function build(s: EditorState): DecorationSet {
     run = null;
   };
   for (let n = 1; n <= doc.lines; n++) {
+    if (drawn.has(n)) {
+      flush();
+      continue;
+    }
     const info = infos[n - 1];
     const line = doc.line(n);
     // A blank line after hidden lines goes with them, so the blocks shown keep one blank line.
@@ -129,13 +162,30 @@ const decorations = StateField.define<DecorationSet>({
       tr.selection ||
       tr.reconfigured ||
       tr.effects.some((e) => e.is(setDepth)) ||
+      syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
       revealsSelection(tr.state) !== revealsSelection(tr.startState);
     return again ? build(tr.state) : d;
   },
   provide: (f) => EditorView.decorations.from(f),
 });
 
+/** Rendered tables show what the depth shows: rows tagged deeper left out, the tags removed
+ * (at "all" too). */
+const tables = tableText.of((state, from, to) => {
+  const infos = state.field(infoField, false);
+  if (!infos || previewOn(state) === null) return null;
+  const doc = state.doc;
+  const a = doc.lineAt(from).number;
+  const b = doc.lineAt(to).number;
+  const lines: string[] = [];
+  for (let n = a; n <= b; n++) lines.push(doc.line(n).text);
+  return shownText(infos.slice(a - 1, b), lines, state.field(depthField, false) ?? Infinity);
+});
+
+/** A new depth redraws the rendered tables. */
+const redraw = EditorState.transactionExtender.of((tr) => (tr.effects.some((e) => e.is(setDepth)) ? { effects: refreshBlocks.of(null) } : null));
+
 /** The 3DMD layer of an editor, starting at `depth`. */
 export function depthExtension(depth: number | null): Extension {
-  return [depthField.init(() => depth), infoField, decorations];
+  return [depthField.init(() => depth), infoField, decorations, tables, redraw];
 }

@@ -42,7 +42,7 @@ A `|` typed in a cell is written as `\|`, so it stays in its cell. That includes
 
 Right-click a cell (or press and hold it, on a phone) to insert, delete or move rows and columns, set the column's alignment, or edit the table's source.
 
-Reading view, embeds and source view never edit cells in place. In source view the table is plain text, and the commands below still work on it.
+Reading view, embeds and source view never edit cells in place. In source view the table is plain text, and the commands below still work on it. A table with [depth tags](depth.md) in it (`{d2}` after a row, say) is not edited in place either: it shows its rows at the tab's depth, and a click on it puts the cursor in its text.
 
 ## Commands
 

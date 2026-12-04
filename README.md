@@ -456,7 +456,7 @@ cargo test             # core (173 tests, and one with a real kernel: see kernel
                        # a vault in a folder of a repository, libgit2's HTTPS with a token against
                        # git http-backend), the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (90 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (91 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, merging,
                        # sidebar panels, moving tabs and drop zones, pane zoom, the calendar, templates (and a
                        # Jinja template's rounds of questions),
@@ -470,7 +470,7 @@ cd ui && npm test      # UI (90 tests): chords, fuzzy matching, links, outline, 
                        # time, the crop dragged), pasted images (which are saved, the embeds), pipe
                        # tables (lined up as Obsidian writes them, wide characters, escaped pipes,
                        # cells under the cursor, rows and columns, only changed lines rewritten)
-cd ui && npm run e2e   # 114 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 115 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

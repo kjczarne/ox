@@ -257,6 +257,39 @@ export function depthLevels(infos: readonly LineInfo[]): number[] {
   return [...s].sort((a, b) => a - b);
 }
 
+/** A block's lines as they show at depth `max` (Infinity: all of it, tags removed): a line whose
+ * text is all deeper is left out, and the tags and deeper text go from the others. "" when
+ * nothing shows, or when the first line goes (a table without its header is not a table); null
+ * when that is the text as written. Live preview draws tables from it. */
+export function shownText(infos: readonly LineInfo[], lines: readonly string[], max: number): string | null {
+  const words = (s: string) => /[^|\s]/.test(s);
+  const out: string[] = [];
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const info = infos[i];
+    const line = lines[i];
+    let kept = line;
+    if (lineShows(info, line, max) === "none") kept = "";
+    else if (info.segs.length) {
+      const text = info.segs.filter((g) => !g.marker);
+      kept = text.filter((g) => !(g.depth !== null && g.depth > max)).map((g) => line.slice(g.from, g.to)).join("");
+      // A row left with only its pipes, when it had text, goes too.
+      if (!words(kept) && words(text.map((g) => line.slice(g.from, g.to)).join(""))) kept = "";
+    }
+    if (kept === line) {
+      out.push(line);
+      continue;
+    }
+    changed = true;
+    if (!kept) {
+      if (i === 0) return "";
+      continue;
+    }
+    out.push(kept);
+  }
+  return changed ? out.join("\n") : null;
+}
+
 /** Whether a line shows at depth `max`: "all", "none", or "part" (some runs hidden). */
 export function lineShows(info: LineInfo, line: string, max: number): "all" | "none" | "part" {
   if (info.kind === "tag") return "none";

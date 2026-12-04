@@ -1528,10 +1528,13 @@ mark {
   overflow-wrap: break-word;
 }
 .ox-table-editable th,
-.ox-table-editable td {
+.ox-table-editable td,
+.ox-table-to-source th,
+.ox-table-to-source td {
   cursor: text;
 }
-.ox-table-editable a {
+.ox-table-editable a,
+.ox-table-to-source a {
   cursor: pointer;
 }
 /* The cell being edited shows its Markdown. */
