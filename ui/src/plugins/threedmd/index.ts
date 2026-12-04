@@ -12,7 +12,7 @@ import { activeLeaf, activeTab, leafOfTab, setTab } from "../../layout";
 import { pluginEnabled, type PluginSpec } from "../../plugins";
 import { editorTick, fileMap, notify, setEditorTick } from "../../state";
 import { draftAgentMessage } from "../agent";
-import { depthLevels } from "./scan";
+import { depthChoices, depthLevels } from "./scan";
 import { depthExtension, depthField, infoField, setDepth } from "./view";
 
 const isNote = (p: string) => /\.(md|markdown|3dmd)$/i.test(p);
@@ -33,10 +33,13 @@ function active(): { leafId: string; tabId: string; path: string; view: EditorVi
   return { leafId: leaf.id, tabId: tab.id, path: tab.path, view: ed.view };
 }
 
-const levelsOf = (v: EditorView): number[] => {
+/** The depths the note's tags use. */
+const usedOf = (v: EditorView): number[] => {
   const infos = v.state.field(infoField, false);
   return infos ? depthLevels(infos) : [];
 };
+/** The depths to offer: depth 1 (the untagged text) and those the tags use. */
+const levelsOf = (v: EditorView): number[] => depthChoices(usedOf(v));
 
 /** Show the active note at `depth` (null: all of it). */
 function show(depth: number | null) {
@@ -66,7 +69,11 @@ function noteLevels(): { a: NonNullable<ReturnType<typeof active>>; levels: numb
 async function pick() {
   const n = noteLevels();
   if (!n) return;
-  const labels = ["All of it", ...n.levels.map((d) => `Depth ${d}${d === n.levels[n.levels.length - 1] ? " (the most detail)" : ""}`)];
+  const untaggedOnly = !usedOf(n.a.view).includes(1);
+  const labels = [
+    "All of it",
+    ...n.levels.map((d) => `Depth ${d}${d === n.levels[n.levels.length - 1] ? " (the most detail)" : d === 1 && untaggedOnly ? " (the untagged text only)" : ""}`),
+  ];
   const choice = await pickFrom(n.cur === null ? "Show the note at a depth (now: all)" : `Show the note at a depth (now: ${n.cur})`, labels);
   if (!choice) return;
   const i = labels.indexOf(choice);

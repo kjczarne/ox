@@ -54,6 +54,8 @@ put("Gamma.md", "# Gamma\n\nLinks: [[Alpha]], [[report.html]]\n");
 put("Checklist.md", "# Checklist\n\nBuy milk\n- bread\n- [ ] eggs\n");
 // A table with rows and text tagged deeper, and one without tags.
 put("Depth/Stock.md", "# Stock\n\nSummary.{d1}\n\n| Fruit | Count |\n|---|---|\n| figs | 3 |\n| dates | 2 |{d2}\n| limes | {sd3}5, bruised{e} |\n\n| Plain | Table |\n|---|---|\n| x | y |\n\nThe end.\n");
+// Tagged only deeper than 1: untagged text, and text at depths 2 and 3.
+put("Depth/Brief.md", "# Brief\n\nThe gist. {sd2}Some colour.{e}\n\n{d3}\nDeep detail.\n\nThe end.\n");
 put("Depth/Survey.3dmd", "# Survey\n\nThree candidates passed.{d1} Two were close calls.{d3}\n\n{d2}\nBatch details.\n\n{sd3}\nDeep one.\n\nDeep two.\n{e}\n\nThe end.\n");
 // Notebooks: one written as Jupyter writes them (crates/ox-core/testdata), and a Plotly chart.
 put("Reports/Growth report.ipynb", readFileSync(join(here, "../../crates/ox-core/testdata/notebooks/jupyter.ipynb"), "utf8"));
@@ -2336,6 +2338,34 @@ await check("3DMD: a rendered table shows the rows its depth shows, without the 
   await waitFor(async () => (await cursorLine()) === "| Fruit | Count |", `the cursor in the table's text (${await cursorLine()})`);
   await waitFor(async () => (await tables()).length === 1, "the table shows its text");
   assert((await cellEditing()) === null, "no cell edited in place");
+  await palette("depth: show all");
+  await waitFor(async () => (await status()) === "Depth: all", "all again");
+});
+
+await check("3DMD: a note tagged only at 2 and 3 still reads at depth 1, its untagged text alone", async () => {
+  await openNote("brief", "Brief");
+  const status = () => page.$eval('.statusbar .status-item[data-status="threedmd"]', (s) => s.textContent).catch(() => "");
+  await waitFor(async () => (await status()) === "Depth: all", "the depth in the status bar");
+  await page.evaluate(() => document.activeElement?.blur());
+  await chord(["Alt"], "d");
+  await waitFor(async () => (await pickerRows()).includes("Depth 2"), "the depths offered");
+  assert((await pickerRows()).join("|") === "All of it|Depth 1 (the untagged text only)|Depth 2|Depth 3 (the most detail)", `rows: ${await pickerRows()}`);
+  await type("Depth 1");
+  await press("Enter");
+  await waitFor(async () => (await status()) === "Depth: 1 of 3", "depth 1");
+  await page.evaluate(() => document.activeElement?.blur());
+  const shown = () => page.$eval(".pane.active .cm-content", (c) => c.innerText);
+  await waitFor(async () => {
+    const t = await shown();
+    return t.includes("The gist.") && t.includes("The end.") && !t.includes("Some colour") && !t.includes("Deep detail") && !t.includes("{");
+  }, "the untagged text alone", 5000);
+  // The export dialog offers depth 1 too, chosen as the tab shows it.
+  await palette("export note…");
+  await page.waitForSelector(".export-dialog .export-depth select");
+  const depths = await page.$eval(".export-dialog .export-depth select", (s) => [...s.options].map((o) => o.value || "all").join() + ` (${s.value})`);
+  assert(depths === "all,1,2,3 (1)", `the export dialog's depths: ${depths}`);
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".export-dialog")), "the dialog closed");
   await palette("depth: show all");
   await waitFor(async () => (await status()) === "Depth: all", "all again");
 });

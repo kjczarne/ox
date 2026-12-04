@@ -44,7 +44,7 @@ At depth 1 this reads "LST-07, LST-11 and LST-14 were selected for follow-up."; 
 
 ## Showing a note at a depth
 
-When a note has depth tags, the status bar shows its depth: **Depth: all**, or **Depth: 2 of 4** (the note's deepest level is 4). Click it, or press Alt+D (`depth:set`), to pick a depth from the levels the note uses.
+When a note has depth tags, the status bar shows its depth: **Depth: all**, or **Depth: 2 of 4** (the note's deepest level is 4). Click it, or press Alt+D (`depth:set`), to pick a depth: depth 1 and the levels the note's tags use. Untagged text shows at every depth, so depth 1 is always there, even in a note tagged only `{d2}` and `{d3}`; there it shows the untagged text alone. The export dialog offers the same depths.
 
 At a depth, in live preview and reading view:
 

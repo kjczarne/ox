@@ -4,6 +4,7 @@
 // diagrams before HTML and PDF are saved, so the files need nothing from the network.
 
 import { activeDepth } from "../threedmd";
+import { depthChoices } from "../threedmd/scan";
 import katex from "katex";
 import { createResource, createSignal, For, onMount, Show } from "solid-js";
 import { api, RpcError } from "../../api";
@@ -102,7 +103,7 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
   const [format, setFormat] = createSignal<ExportFormat>(props.initial);
   const [opts, setOpts] = createSignal<ExportOptions>({ ...optionsOf(s), depth: activeDepth(props.path) });
   // A note with depth tags (3DMD) can be exported at a level of detail.
-  const [levels] = createResource(() => props.path, (path) => api.depthRender({ path }).then((r) => r.levels, () => [] as number[]));
+  const [levels] = createResource(() => props.path, (path) => api.depthRender({ path }).then((r) => depthChoices(r.levels), () => [] as number[]));
   const [folder, setFolder] = createSignal<string>(s.folder ?? "");
   const [busy, setBusy] = createSignal(false);
   const [err, setErr] = createSignal("");

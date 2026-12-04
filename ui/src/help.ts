@@ -98,7 +98,7 @@ export const HELP: Record<string, string> = {
   "notebook:shutdown-kernel": "Stops the notebook's kernel. It starts again when you next run a cell; closing the notebook's last tab also stops it.",
   "notebook:clear-outputs": "Removes the outputs and run numbers of every code cell and saves the notebook.",
   "notebook:choose-kernel": "Picks the kernel the notebook runs in, from the Jupyter kernels installed on this computer, and records it in the notebook (metadata.kernelspec), as Jupyter does.",
-  "depth:set": "Shows the note at a level of detail (3DMD depth tags: {d1}, {d2}…): a picker lists the depths the note uses, and content tagged deeper is hidden in this tab. Alt+D.",
+  "depth:set": "Shows the note at a level of detail (3DMD depth tags: {d1}, {d2}…): a picker lists depth 1 (where untagged text shows alone, if nothing is tagged 1) and the depths the note's tags use, and content tagged deeper is hidden in this tab. Alt+D.",
   "depth:deeper": "Shows the note one level of detail deeper (more of what is tagged with depths); past its deepest level, all of it.",
   "depth:shallower": "Shows the note one level of detail shallower: content tagged deeper than the new depth is hidden.",
   "depth:all": "Shows all of the note again, with its depth tags dimmed.",

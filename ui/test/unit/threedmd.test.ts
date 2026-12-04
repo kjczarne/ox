@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { depthLevels, lineShows, scanDepth, shownText } from "../../src/plugins/threedmd/scan.ts";
+import { depthChoices, depthLevels, lineShows, scanDepth, shownText } from "../../src/plugins/threedmd/scan.ts";
 
 const shown = (text: string, max: number) => {
   const lines = text.split("\n");
@@ -87,4 +87,16 @@ test("a table's text as it shows at a depth: deeper rows left out, tags removed"
   // A block-tagged table: nothing at depth 1.
   const tagged = ["{d2}", "| a |", "|---|", "| 1 |"];
   assert.equal(shownText(scanDepth(tagged).slice(1), tagged.slice(1), 1), "");
+});
+
+test("the depths offered: depth 1, where the untagged text shows alone, and those the tags use", () => {
+  const text = "# Brief\n\nThe gist. {sd2}Some colour.{e}\n\n{d3}\nDeep detail.\n\nThe end.";
+  const lines = text.split("\n");
+  const infos = scanDepth(lines);
+  assert.deepEqual(depthLevels(infos), [2, 3], "the depths the tags use");
+  assert.deepEqual(depthChoices(depthLevels(infos)), [1, 2, 3]);
+  // At depth 1 the untagged text shows, and nothing tagged.
+  assert.deepEqual(shown(text, 1), ["a:# Brief", "a:", "p:The gist. {sd2}Some colour.{e}", "a:", "n:{d3}", "n:Deep detail.", "a:", "a:The end."]);
+  assert.deepEqual(depthChoices([1, 4]), [1, 4], "depth 1 once, and no depths the note does not use");
+  assert.deepEqual(depthChoices([]), [], "none for a note without tags");
 });

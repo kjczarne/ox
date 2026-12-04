@@ -257,6 +257,13 @@ export function depthLevels(infos: readonly LineInfo[]): number[] {
   return [...s].sort((a, b) => a - b);
 }
 
+/** The depths to offer for a note whose tags use `levels`: those, and depth 1. Untagged text
+ * shows at every depth (spec 3.6), so a note tagged only 2 and 3 still reads at depth 1, as its
+ * untagged text alone. None for a note without tags. */
+export function depthChoices(levels: readonly number[]): number[] {
+  return levels.length ? [...new Set([1, ...levels])].sort((a, b) => a - b) : [];
+}
+
 /** A block's lines as they show at depth `max` (Infinity: all of it, tags removed): a line whose
  * text is all deeper is left out, and the tags and deeper text go from the others. "" when
  * nothing shows, or when the first line goes (a table without its header is not a table); null
