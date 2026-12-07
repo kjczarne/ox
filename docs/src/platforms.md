@@ -50,5 +50,9 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Opening files and links in other apps | Yes | Yes | Not yet |
 | Syncthing plugin: sync status, scans after saves, conflict copies ([Syncing with Syncthing](syncthing.md)) | Yes: Syncthing's address and key read from its settings on the computer | Yes, the same | Yes: its API key set in the plugin's options; its status at the foot of the Files drawer, conflicts compared in one column; `syncthing:open` cannot open the Syncthing app yet |
 | Git plugin: status, sync, commit, pull and push, changed files and conflicts ([Syncing with Git](git.md)) | Yes, through the `git` program (your own credentials), or Ox's own Git where it is missing | Yes, the same | Yes, through Ox's own Git (libgit2): HTTPS remotes with a token in the plugin's options; the repository put on the phone once with a Git app or copied, as Ox does not clone |
+| Quick capture into an inbox, and reviewing it (proposal 8) | Proposed: a capture box in Ox, and `ox capture` | Proposed: also a small capture window for a GNOME keyboard shortcut | Proposed: also from other apps' Share menu and a launcher shortcut |
+| Review reminders (proposal 8) | Proposed: while Ox is open | Proposed: while Ox is open | Proposed: a notification from the system, whether Ox is open or not |
+| Authorship: a note's history, who wrote each line, agents' changes (proposal 9) | Proposed: history and lines need the vault in Git | Proposed, the same | Proposed, through Ox's own Git |
+| Comments in Markdown notes, HTML notes and notebooks, with a comments panel (proposal 10) | Proposed | Proposed | Proposed: the panel as a drawer |
 
 The vault itself is the same folder everywhere; Ox keeps nothing about your notes outside it except, on Android, the settings for that device, and on every device how to reach Syncthing there and its Git token.

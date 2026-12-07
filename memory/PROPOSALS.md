@@ -5,13 +5,13 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-12-02
+updated: 2026-12-06
 status: proposed
 ---
 
-# Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android, Syncthing, Git
+# Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android, Syncthing, Git, Capture, Authorship, Comments
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 7 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 and 7 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 7 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 and 7 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Proposals 8 to 10 were added on 2026-12-06, and their main decisions taken the same day; a few are still open, and 9 is built before 10. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
@@ -22,6 +22,9 @@ Features proposed after M4 and the first round of UI changes, kept here to pick 
 | 5 | Ox on Android | built 2026-12-01 | — (now OX-64–68 in the design doc) |
 | 6 | A Syncthing plugin | built 2026-12-02 | — (now OX-69–73 in the design doc) |
 | 7 | A Git plugin | built 2026-12-02 | — (now OX-74–78 in the design doc) |
+| 8 | Quick capture and a review cycle | about 8 days | how often; a record in the weekly note; suggestions; paper notes |
+| 9 | Authorship and collaboration | about 4 days | identity where the vault is not in Git; agents in commits; live editing |
+| 10 | Comments | about 11 days (7 for Markdown notes), after 9 | telling comments from footnotes; author and time; colour; code cells; exports |
 
 Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here.
 
@@ -578,3 +581,278 @@ Proposed on 2026-12-01, from the same decision as proposal 6. A simple plugin th
 - **Git and Syncthing on the same folder** fight each other; each plugin should notice the other and say so.
 - **Git libraries on Android** differ in what they can do: gitoxide's push support is young, and libgit2 brings OpenSSL for HTTPS.
 - **Conflicts on a phone** are harder to resolve on a small screen; the compare view must work in the phone layout.
+
+## 8. Quick capture and a review cycle
+
+Proposed on 2026-12-06, from the user's note: "When I take notes in different sources, e.g. on paper, I periodically go over all of the notes collected and sort the content out into different destination locations. Some are tasks that are actionable and have to be scheduled, some are tasks that were already completed. Some are thoughts and ideas that need to be fit into my second brain framework so I can act on these in the future." Obsidian, and Ox with it, has no quick way to capture something without opening a note, and nothing that says when it is time to go through what was captured.
+
+**Status: proposed.** Its main decisions were taken on 2026-12-06 (8.4); a few are still open.
+
+### 8.1 Today
+
+- **In Ox:**
+  - Daily notes and templates, tasks with scheduled and due dates (Tasks and Dataview formats), Tasks queries, Kanban boards, and full-text search.
+  - Two ways in from outside: the MCP server, whose `write_note` can append to a note, and the Android app.
+  - **Missing:**
+    - Capturing without opening a note.
+    - An inbox, and a way to go through it.
+    - Reminders: Ox's notices show only inside its window, while it is open.
+
+### 8.2 Proposal
+
+**Capture** is quick, from anywhere, into one inbox:
+
+- **The inbox** is a folder, `Inbox/` by default. Each capture is a note of its own, named by when it was taken (`2026-12-06 14.03.md`), with `captured:` and `source:` in its frontmatter. Notes are what Obsidian sees, and one file per capture never clashes when two devices sync.
+- **`capture:quick`** opens a small box over whatever is open. Type, press Enter, and it is in the inbox. The tabs are left as they were. A leading `[ ]` makes the capture a task.
+- **From outside Ox:**
+  - **The command line:** `ox capture "text"`, or `ox capture --file photo.jpg`, or from stdin.
+  - **The desktop app:** a small capture window (`ox-desktop --capture`) that a GNOME keyboard shortcut can open. GNOME on Wayland does not let an app take a shortcut for the whole system, so GNOME's own custom shortcuts are the way in.
+  - **Agents:** an MCP `capture` tool.
+- **On Android:**
+  - Ox is a share target: text, links and images from other apps go into the inbox.
+  - A launcher shortcut opens the capture box.
+  - A photo of a paper note is captured as an image, with room for words.
+
+**The review** goes through the inbox one item at a time, from the keyboard (`review:inbox`, a view of its own). Each item takes one key:
+
+| Key | What happens to the item |
+| --- | --- |
+| `t` | **Task**: asks for a scheduled or due date and the note it belongs in (a project in `Projects/Tasks`, say), and writes `- [ ] … ⏳ 2026-12-08` there, as the Tasks plugin writes it. |
+| `x` | **Done already**: written as `- [x] … ✅ date` under **Work Log** in the daily note of the day it was captured, so the log and the Tasks queries see it. |
+| `m` | **Move into a note**: under a heading of an existing note. Suggested: notes found by searching the item's words, and the last places used. |
+| `n` | **New note** from the item, in a chosen folder, with a template. |
+| `s` | **Skip**: leave it for the next review. |
+| `d` | **Delete**: to the trash. |
+| `u` | **Undo** the last item. |
+
+- An item can be split first: one paper page often holds a task, a done task and an idea.
+- **What the review covers:**
+  - the inbox;
+  - folders added in the settings (`Clippings/`, say);
+  - open tasks left in daily notes older than a week. Each goes where a task should go, or is marked done or dropped.
+- **Every move goes through the save path:**
+  - each item is two edits, taken out of the inbox and written where it goes;
+  - only those lines change;
+  - an item whose source changed since the review began is skipped, with a notice.
+
+**The reminder** makes it a cycle:
+
+- **A setting** says how often: weekly on a chosen day by default.
+- **A status bar item** shows how many items are waiting, and that a review is due. Click it to start the review.
+- **The last review's date** is kept in the vault (`.ox/review.toml`), so every device knows it.
+- **When a review is due:**
+  - on the desktop, a notification while Ox is open;
+  - on Android, a notification from the system, whether Ox is open or not.
+
+### 8.3 Steps
+
+1. The inbox, `capture:quick`, `ox capture` and the MCP tool. 1.5 days.
+2. The review view: the keys above, splitting, undo, search suggestions. 2.5 days.
+3. More sources: folders, and tasks left in daily notes. 1 day.
+4. The reminder: the setting, the status item, the last review's date, notifications (and Android's scheduled one). 1.5 days.
+5. Android: the share target and the launcher shortcut. The desktop app's capture window. 1.5 days.
+6. A guide page and the parity table. 0.5 day.
+
+About 8 days in all.
+
+### 8.4 Decisions
+
+Taken on 2026-12-06:
+
+| Question | Answer |
+| --- | --- |
+| The inbox | A folder, `Inbox/`, with a note per capture, not one `Inbox.md` or a heading in the daily note. On some platforms, sharing into Ox as a note of its own is much easier than appending to the daily note. |
+| Tasks left in daily notes | In the review: the open tasks in daily notes older than a week. |
+| Done tasks | Under **Work Log** in the daily note of the day they were captured. |
+
+Still open, with the recommendations:
+
+- **How often:** weekly on a chosen day (recommended), every N days, or no reminder.
+- **A record of each review** in the weekly note (what went where), or nothing (recommended).
+- **Suggestions for where an item goes:** full-text search and the last places used (recommended), or an agent as well, later.
+- **Paper notes:** photos captured as they are, and typed up in the review (recommended), or transcribed by a vision model first, later.
+
+### 8.5 Risks
+
+- **A tool that nags is ignored.** One reminder when a review is due, and the count in the status bar, not a notice on every start.
+- **A review that takes too long is put off.** Every action has to be one key and quick. Skipping must cost nothing.
+- **Notifications on Android** have to survive restarts and the battery saver. Check this on the phone, not only on the emulator.
+- **Two ways in, one inbox.** The share target and the capture window are new code on each platform (Kotlin on Android, a second window in Tauri), and each has to reach the same core call.
+- **It must stay a review, not a task manager.** Tasks go where tasks already live, in the Tasks format, and the queries the user already has find them.
+
+## 9. Authorship and collaboration
+
+Proposed on 2026-12-06, from the user's note: "Accounts and collaboration – this does not have to be done with a full authentication system being solved. One can rely on authorship tags which should seamlessly integrate with Git." Knowing who wrote what is also what comments need (proposal 10), and agents now write into notes too.
+
+**Status: proposed.** Its main decisions were taken on 2026-12-06 (9.4): authorship comes from Git only, and this is built before proposal 10. A few are still open.
+
+### 9.1 Today
+
+- **In Ox:**
+  - **Who is writing:** Ox does not know.
+  - **History:** the Git plugin (proposal 7) commits, pulls and pushes, but Ox shows no history of a note.
+  - **The Git identity:** commits carry the repository's or the machine's identity. On Android it comes from the plugin's **Author name** and **Author email**, kept on the device.
+  - **Agents:** an agent writing through MCP (`write_note`) is not told apart from the person using Ox.
+  - **`authors:` is taken.** Literature notes commonly hold a paper's authors in it, and web clippings use `author:`.
+- **Git's conventions to follow:**
+  - `user.name` and `user.email` for who you are;
+  - `.mailmap` for one person under several names;
+  - `git log` and `git blame` for who wrote what;
+  - `Co-authored-by:` trailers for work done together.
+
+### 9.2 Proposal
+
+No accounts and no logins. Who you are is your Git identity, and Git keeps the record. Ox shows it and adds the little Git cannot see.
+
+- **Identity:**
+  - **Your name and email** are Git's: the repository's or the machine's `git config` on a computer, and the Git plugin's author settings on Android. Where the vault is not in Git, see Decisions.
+  - **People:** the vault's `.mailmap` joins one person's names. Optional colours per person, in `.ox/config.toml`, are for their comments and their lines.
+- **History of a note** (`git:history`), from Git, through both of the Git plugin's backends:
+  - its commits, newest first: who, when, the message;
+  - each commit's changes in the compare view.
+- **Who wrote each line** (`git:blame`), a toggle:
+  - a narrow gutter, coloured by person, with the commit on hover;
+  - lines not committed yet show as yours, on this device.
+- **Nothing is written into notes.** Authorship comes from Git only: no `contributors:` list in the frontmatter (decided on 2026-12-06), and Ox never touches `authors:`.
+- **Agents as authors:**
+  - **Recorded:** a change an agent makes through MCP is noted with the agent's name, the note and the time, in the vault's `.ox/` folder.
+  - **The next commit:**
+    - names the agent in a `Co-authored-by:` trailer;
+    - can list the notes the agent changed in its message.
+- **Working together** is asynchronous, through a shared Git remote (or Syncthing, without history):
+  - **Access:** the Git host decides who may read and write.
+  - **Conflicts:** resolved in the compare view, as now.
+
+### 9.3 Steps
+
+1. Identity: from Git, or set in Ox; `.mailmap`; colours. 0.5 day.
+2. A note's history and its diffs, from both backends. 1 day.
+3. The blame gutter, both backends. 1 day.
+4. Agents: the record of their changes, the trailer, the commit message. 1 day.
+5. A guide page and the parity table. 0.5 day.
+
+About 4 days in all.
+
+### 9.4 Decisions
+
+Taken on 2026-12-06:
+
+| Question | Answer |
+| --- | --- |
+| Contributors in the note | None. Authorship comes from Git only: a note's history and who wrote each line. A `contributors:` list in the frontmatter would be much harder to keep tidy. |
+| Order | Before proposal 10: who wrote what has to be settled before comments can be built. |
+
+Still open, with the recommendations:
+
+- **Identity where the vault is not in Git:** Git's own settings still name you, the machine's `git config` on a computer and the Git plugin's author settings on Android, so comments can be signed (recommended, in keeping with Git only); or no authorship until the vault is in Git.
+- **Agents:** named in a `Co-authored-by:` trailer, and their notes listed in the commit message (recommended), or not told apart from the person.
+- **Live editing together** (two people in one note at once): not in this proposal (recommended); it needs a server and changes how saves work.
+
+### 9.5 Risks
+
+- **Commits by device, not by person.** If one person commits for a whole vault (the Git plugin's automatic sync), Git credits them with everyone's work on that device. Each person needs their own device and identity, or the attribution is only as good as that.
+- **Email addresses are personal.** Ox writes names into notes, never emails; emails stay in Git.
+
+## 10. Comments
+
+Proposed on 2026-12-06, from the user's note: "We would need a way to include comments in the notes. A smart way of doing that would be to simply rely on footnotes and an aggregate sidebar viewer for comments so you can easily respond. Highlights are already supported with custom colors in Obsidian Markdown, so this would be simply leveraging the same language. A similar system must be used for HTML notes and for Notebooks." It builds on proposal 9 for who wrote each comment.
+
+**Status: proposed.** Its main decisions were taken on 2026-12-06 (10.4): it is built after proposal 9. A few are still open.
+
+### 10.1 Today
+
+- **In Ox:**
+  - **Highlights:** `==highlights==` are drawn in live preview.
+  - **Hidden comments:** `%%comments%%` are hidden there.
+  - **Footnotes:**
+    - are read only by exports (the core's Markdown renderer);
+    - in the editor, `[^1]` and its definition are plain text;
+    - there is no footnote panel.
+  - **Agents:** they can read and write notes, but cannot leave a remark beside the text.
+  - **Footnotes:**
+- **Jupyter** has no comment format of its own. Cell metadata is the place it leaves for tools, and Ox already keeps its own keys there (`metadata.ox`).
+
+### 10.2 Proposal
+
+**A comment is a footnote**, so it reads in Obsidian and in any Markdown tool:
+
+```markdown
+Periods ranged from ==1.0–5.7 d==[^c1], with false-alarm probabilities below 0.005.
+
+[^c1]: **Chris Czarnecki**, 2026-12-06 14:03: The table says 5.4 d at most.
+    - **Ana Nowak**, 2026-12-07 09:12: Fixed in the table; 5.7 is right.
+```
+
+- **Telling comments from footnotes:**
+  - comment footnotes are labelled `c1`, `c2`, and so on;
+  - ordinary footnotes keep their numbers;
+- **The anchor** is the highlighted text before the reference: `==…==`, the highlight Obsidian already has. A comment with no selection is a reference alone. A comment's highlight is coloured by its author (proposal 9) when Ox draws it; nothing about colour is written into the file.
+- **Replies** are indented list items in the footnote, each with its author and time.
+- **In live preview:**
+  - **References:** a comment reference is a small marker; hovering shows the thread.
+  - **Definitions:** comment definitions at the foot of the note are folded away and shown in the panel instead.
+  - **Ordinary footnotes** are drawn too, as superscripts with their text on hover, which Ox lacks today.
+- **The Comments panel** (a sidebar panel; a drawer on a phone):
+  - the active note's threads, in the order they come in the note, each with its anchor;
+  - click one to go to it, `r` to reply, `e` to edit your own, and `Enter` in a reply box to send;
+  - **Resolve** removes the thread: the reference, the definition and the highlight around the anchor (Git keeps the history);
+  - a filter for **all comments in the vault**, open threads newest first, from the index.
+- **Commands:**
+  - `comment:add`, on the selection or the cursor;
+  - `comment:reply` and `comment:resolve`;
+  - `comment:next` and `comment:prev`;
+  - `comment:panel` and `comment:all`.
+- **Agents:**
+  - MCP tools list a note's comments, add one on a quoted passage, and reply;
+  - an agent can review a note and leave its remarks as comments, under its own name;
+  - resolving is left to people by default; a setting lets agents resolve too.
+- **Exports** leave comments out by default: the references, the definitions, and the highlights they added. An option keeps them, as footnotes.
+- **HTML notes** follow Pandoc's footnote markup, with a class that says they are comments:
+  - **The markup:** `<mark>…</mark><a class="comment-ref" href="#c1">`, and the threads in a `<section class="comments">` at the end.
+  - **Adding:** in source view, the way HTML notes are edited.
+  - **Showing:** the panel lists the threads, and the rendered note shows the marks.
+- **Notebooks:**
+  - **Markdown cells** take comments as Markdown notes do.
+  - **Code cells** keep theirs in the cell's metadata (`metadata.ox.comments`: the thread, its author, time and the line it is on), as code has no room for footnotes.
+  - **Paired notes:** the same goes for code blocks in a paired note, whose comments go in the sidecar's cells.
+
+### 10.3 Steps
+
+1. The core: comment threads read from and written to footnotes (add, reply, edit, resolve), with round-trip tests on copies of real notes. 2 days.
+2. The editor: comment markers, folded definitions, coloured anchors, and ordinary footnotes drawn. 1.5 days.
+3. The Comments panel and the commands, and the vault-wide list from the index. 2 days.
+4. Exports without comments, and the option. 0.5 day.
+5. MCP tools for agents. 1 day.
+6. HTML notes. 1.5 days.
+7. Notebooks: code cells' comments in metadata, Markdown cells as notes, paired notes. 2 days.
+8. A guide page and the parity table. 0.5 day.
+
+About 11 days in all; steps 1 to 5 make it useful for Markdown notes, in about 7.
+
+### 10.4 Decisions
+
+Taken on 2026-12-06:
+
+| Question | Answer |
+| --- | --- |
+| Resolving | Removes the thread: the reference, the definition and the highlight around the anchor. Git keeps the history. |
+| Agents | May add comments and reply, but not resolve, by default; a setting lets them resolve. |
+| Order | After proposal 9: who wrote what has to be settled before comments can be built. |
+
+Still open, with the recommendations:
+
+- **How comments are told apart:** a `c` label (recommended), or a mark in the definition (a `💬`).
+- **Author and time:** written in the comment as `**Name**, date time:` (recommended: readable in Obsidian), or hidden in a `%%…%%`.
+- **Colour:** by author when Ox draws the note (recommended), or written into the file as Highlightr's `<mark style=…>`, which Obsidian shows in colour only with that plugin.
+- **Code cells:** comments in the cell's metadata (recommended), or as a comment line in the code.
+- **Exports:** without comments by default (recommended), or with them, as footnotes.
+
+### 10.5 Risks
+
+- **Removing a highlight on resolving.** If the commented text was highlighted before the comment, resolving would take the user's own highlight with it. Ox can leave an existing highlight alone when the comment is added (adding only the reference), but it cannot tell later which highlight it made, unless it records that in the comment.
+- **Edits in other apps.**
+  - **Highlights:** Obsidian keeps the `==` and the reference as text, but someone editing there can break a highlight pair or move a reference away from its text. Comments must still be listed, with the anchor shown as missing.
+  - **Replies:** Obsidian's reading view must show the indented replies under the footnote. Check this before settling the format.
+- **Long threads** make long footnotes at the foot of the note; they are folded in Ox, but not in Obsidian.
+- **Jupyter and metadata.** Tools that strip metadata (nbstripout, some exports) drop code cells' comments, and JupyterLab does not show them.
+- **Comments wait for proposal 9**, and for its answer on who signs a comment where the vault is not in Git (9.4).
