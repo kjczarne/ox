@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { changeRow, describe, pollDelay, sides, splitConflicts, type GitStatus } from "../../src/plugins/git/model.ts";
+import { ago, changeLetter, changeRow, describe, describeAll, pollDelay, repoFor, sides, splitConflicts, syncAllSummary, type GitStatus } from "../../src/plugins/git/model.ts";
 
 const clean: GitStatus = {
-  enabled: true,
+  folder: "",
+  name: "vault",
+  listed: false,
+  auto: { every: 0, on_start: false, when_hidden: false },
   running: null,
   last: null,
   pending_push: false,
@@ -24,7 +27,7 @@ const clean: GitStatus = {
 const text = (s: Partial<GitStatus>) => describe({ ...clean, ...s }).text;
 
 test("git: the status item says where the branch is", () => {
-  assert.deepEqual(describe(clean), { text: "Git: main ✓", title: "Branch main, following origin/main\nClick for the changed files", level: "ok" });
+  assert.deepEqual(describe(clean), { text: "Git: main ✓", title: "Branch main, following origin/main", level: "ok" });
   assert.equal(text({ changes: [{ path: "a.md", kind: "modified" }, { path: "b.md", kind: "untracked" }] }), "Git: main · 2 changed");
   assert.equal(text({ ahead: 2, behind: 1 }), "Git: main · ↑2 ↓1");
   assert.equal(text({ upstream: null }), "Git: main · not pushed yet");
@@ -34,15 +37,16 @@ test("git: the status item says where the branch is", () => {
   assert.equal(c.text, "Git: main · 1 conflict", "no counts mid-pull");
   assert.equal(c.level, "error");
   assert.match(c.title, /A pull \(rebase\) is under way: 1 file in conflict/);
-  assert.match(c.title, /pushes once the conflicts are resolved\nClick to resolve the conflicts$/);
+  assert.match(c.title, /pushes once the conflicts are resolved$/);
   assert.match(describe({ ...clean, prefix: "notes/", top: "/r" }).title, /The repository is \/r; the vault is notes in it/);
+  assert.match(describe({ ...clean, folder: "Daily", prefix: "Daily/", top: "/r" }).title, /The repository is \/r; this folder is Daily in it/);
   assert.match(describe({ ...clean, backend: "library" }).title, /libgit2/);
 });
 
 test("git: problems, work under way, failures and Syncthing", () => {
   const p = describe({ ...clean, problem: { code: "no_repo", message: "The vault is not in a Git repository." } });
   assert.deepEqual([p.text, p.level], ["Git: no repository", "warn"]);
-  assert.match(p.title, /^The vault is not in a Git repository\.\nClick for the plugin's options$/);
+  assert.equal(p.title, "The vault is not in a Git repository.");
   assert.equal(describe({ ...clean, problem: { code: "not_installed", message: "m" } }).level, "error");
   assert.deepEqual([describe(clean, null, "sync").text, describe(clean, null, "sync").level], ["Git: syncing…", "busy"]);
   assert.equal(describe({ ...clean, running: "push" }).text, "Git: pushing…");
@@ -54,8 +58,11 @@ test("git: problems, work under way, failures and Syncthing", () => {
   const st = describe({ ...clean, syncthing: true });
   assert.equal(st.level, "warn");
   assert.match(st.title, /Syncthing syncs this vault too, \.git and all/);
-  assert.equal(pollDelay({ ...clean, running: "sync" }), 1500);
-  assert.equal(pollDelay(clean), 10000);
+  const all = (...repos: GitStatus[]) => ({ enabled: true, repos });
+  assert.equal(pollDelay(all({ ...clean, running: "sync" })), 1500);
+  assert.equal(pollDelay(all(clean)), 10000);
+  assert.equal(pollDelay(all()), 30000);
+  assert.equal(pollDelay(null), 5000);
 });
 
 test("git: conflict markers split into the two versions", () => {
@@ -77,4 +84,59 @@ test("git: changed files as rows", () => {
   assert.deepEqual(changeRow({ path: "Projects/Plan.md", kind: "modified" }), { label: "Plan", detail: "Projects", hint: "changed" });
   assert.deepEqual(changeRow({ path: "New.md", kind: "untracked" }), { label: "New", detail: "", hint: "new" });
   assert.deepEqual(changeRow({ path: "B/Two.md", kind: "renamed", from: "A/One.md" }), { label: "Two", detail: "B · was A/One.md", hint: "renamed" });
+});
+
+const team: GitStatus = { ...clean, folder: "Group/Shared", name: "Team", listed: true, top: "/v/Group/Shared" };
+const all = (...repos: GitStatus[]) => ({ enabled: true, repos });
+
+test("git: several repositories summed up in the status item", () => {
+  const one = describeAll(all(clean));
+  assert.equal(one.text, "Git: main ✓");
+  assert.match(one.title, /\nClick for the Git panel$/);
+  assert.deepEqual(describeAll(all()), { text: "Git: no repositories", title: "The Git plugin syncs no repository in this vault.\nClick for the Git panel, to add one", level: "ok" });
+  assert.equal(describeAll(all(clean, team)).text, "Git: 2 repos ✓");
+  const busy = describeAll(all(clean, team), null, { "Group/Shared": "sync" });
+  assert.deepEqual([busy.text, busy.level], ["Git: syncing… (Team)", "busy"]);
+  const mixed = describeAll(
+    all(
+      { ...clean, changes: [{ path: "a.md", kind: "modified" }], ahead: 1 },
+      { ...team, conflicts: ["Group/Shared/x.md"], operation: "rebase", behind: 4 },
+      { ...team, folder: "Gone", name: "Gone", problem: { code: "no_folder", message: "Gone is not a folder of the vault" } },
+    ),
+  );
+  assert.equal(mixed.text, "Git: 3 repos · 1 conflict · 1 problem · 1 changed · ↑1", "no counts from a repository mid-pull");
+  assert.equal(mixed.level, "error");
+  assert.equal(mixed.title, "vault: main · 1 changed · ↑1\nTeam: main · 1 conflict\nGone: error\nClick for the Git panel");
+  assert.equal(describeAll(null, "Lost the connection").text, "Git: ?");
+});
+
+test("git: which repository holds a note", () => {
+  const list = [clean, team, { ...team, folder: "Notes", name: "Notes" }];
+  assert.equal(repoFor("Group/Shared/Plan.md", list)?.name, "Team", "the longest folder");
+  assert.equal(repoFor("Notes/Other.md", list)?.folder, "Notes");
+  assert.equal(repoFor("Brainstorm/a.md", list)?.folder, "", "a folder name is not a prefix");
+  assert.equal(repoFor("Daily/a.md", [team]), null);
+  assert.equal(repoFor(null, list), null);
+});
+
+test("git: letters, times and the sum of a sync", () => {
+  assert.deepEqual(["modified", "untracked", "added", "deleted", "renamed", "odd"].map(changeLetter), ["M", "?", "A", "D", "R", "M"]);
+  const now = Date.UTC(2026, 11, 7, 12, 0, 0);
+  const s = now / 1000;
+  assert.equal(ago(s - 20, now), "just now");
+  assert.equal(ago(s - 5 * 60, now), "5 min ago");
+  assert.equal(ago(s - 3 * 3600, now), "3 h ago");
+  assert.equal(ago(s - 30 * 3600, now), "yesterday");
+  assert.equal(ago(s - 4 * 86400, now), "4 days ago");
+  assert.match(ago(s - 40 * 86400, now), /^2026-10-2[78]$/);
+  assert.deepEqual(syncAllSummary([]), { text: "no repository to sync", ok: true });
+  assert.deepEqual(syncAllSummary([{ name: "a", ok: true, summary: "Up to date" }, { name: "b", ok: true, summary: "Nothing to commit" }]), { text: "Up to date", ok: true });
+  assert.deepEqual(
+    syncAllSummary([
+      { name: "a", ok: true, summary: "Up to date" },
+      { name: "b", ok: true, summary: "Committed 2 files, pushed 1 commit" },
+      { name: "c", ok: false, summary: "Could not reach the remote" },
+    ]),
+    { text: "b: Committed 2 files, pushed 1 commit; c: Could not reach the remote", ok: false },
+  );
 });

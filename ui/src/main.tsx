@@ -16,6 +16,8 @@ import { syncthingPlugin } from "./plugins/syncthing";
 import { gitPlugin } from "./plugins/git";
 import { bannersPlugin } from "./plugins/banners";
 import { remindersPlugin } from "./plugins/reminders";
+import { CaptureWindow, inboxPlugin } from "./plugins/inbox";
+import { commentsPlugin } from "./plugins/comments";
 import { exportPlugin } from "./plugins/export";
 import { templatesPlugin } from "./plugins/templates";
 import { terminalPlugin } from "./plugins/terminal";
@@ -29,6 +31,8 @@ import "./styles.css";
 
 async function boot() {
   setTheme(theme());
+  // `ox-desktop --capture` (or `?capture` in a browser): the capture box alone, which closes.
+  if (new URLSearchParams(location.search).has("capture")) return bootCapture();
   registerCommands();
   registerBuiltinPanels();
   registerPlugin(timelinePlugin);
@@ -45,6 +49,8 @@ async function boot() {
   registerPlugin(gitPlugin);
   registerPlugin(bannersPlugin);
   registerPlugin(remindersPlugin);
+  registerPlugin(inboxPlugin);
+  registerPlugin(commentsPlugin);
   installKeymap();
   installDragCleanup();
   onEvent((e) => void handleEvent(e));
@@ -82,6 +88,14 @@ async function boot() {
     document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && rescan());
     setInterval(() => document.visibilityState === "visible" && rescan(), 60_000);
   }
+}
+
+function bootCapture() {
+  document.title = "Capture · Ox";
+  document.documentElement.classList.add("capture-only");
+  const root = document.getElementById("root")!;
+  root.textContent = "";
+  render(() => <CaptureWindow />, root);
 }
 
 /** In the app, until a vault is open: the chooser. */

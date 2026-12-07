@@ -1,6 +1,6 @@
 // The sidebars: sections of panel tabs, with drag and drop between them (see sidebars.ts).
 
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import { runCommand } from "../commands";
 import {
   draggingPanel,
@@ -101,6 +101,20 @@ function SectionView(props: { side: Side; index: number; first: boolean; last: b
   const tabs = createMemo(() => (sec() ? shownTabs(sec()) : []));
   const active = () => (sec() ? shownActive(sec()) : undefined);
   let strip!: HTMLDivElement;
+  // The chosen tab scrolls into sight when the tabs do not all fit (a panel shown by a command
+  // or a click elsewhere may be past the edge).
+  createEffect(
+    on(active, (id) => {
+      requestAnimationFrame(() => {
+        const b = id ? strip?.querySelector<HTMLElement>(`button[data-panel="${CSS.escape(id)}"]`) : null;
+        if (!b) return;
+        const s = strip.getBoundingClientRect();
+        const r = b.getBoundingClientRect();
+        if (r.left < s.left) strip.scrollLeft -= s.left - r.left + 8;
+        else if (r.right > s.right) strip.scrollLeft += r.right - s.right + 8;
+      });
+    }),
+  );
 
   // Insert position from the pointer: before the first tab whose middle is right of it.
   const insertAt = (x: number) => {

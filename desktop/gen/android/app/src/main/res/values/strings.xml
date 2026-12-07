@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">"Ox"</string>
     <string name="main_activity_title">"Ox"</string>
+    <string name="shortcut_capture">Capture</string>
+    <string name="shortcut_capture_long">Capture into the inbox</string>
+    <string name="shortcut_review">Review</string>
+    <string name="shortcut_review_long">Review the inbox</string>
 </resources>

@@ -18,21 +18,23 @@ ox index [VAULT] [--rebuild] [--json] [--unresolved]
 ox search QUERY [-v VAULT] [--limit 20]
 ox find QUERY [-v VAULT] [--limit 20]
 ox validate [NOTE] [-v VAULT]
+ox capture [TEXT…] [-v VAULT] [--file FILE] [--source NAME]
 ```
 
 - `ox index` indexes the vault and prints counts and timings. `--rebuild` deletes and rebuilds the full-text index (`.ox/index.sqlite`); `--unresolved` lists links that point to no file; `--json` prints the statistics as JSON.
 - `ox search` searches note text, with the [search filters](search.md).
 - `ox find` searches note names, aliases and headings, like the quick switcher.
 - `ox validate` prints [problems](schemas.md#problems) as `path:line:column: severity: message`, for one note or every note, and exits with status 1 if there are any.
+- `ox capture` puts text (or stdin, when no text is given and stdin is not a terminal) and a picture or other file into the vault's inbox, a note of its own, for the next [review](inbox.md). It writes the files directly, without opening the vault, and prints the new note's path. `--source` is kept as the capture's `source:` (default `cli`).
 
 ## Exporting
 
 ```text
 ox export NOTE [-f gfm|commonmark|html|pdf] [-o FILE] [--depth N] [-v VAULT]
-              [--frontmatter] [--no-embeds] [--no-queries] [--no-title] [--no-citations]
+              [--frontmatter] [--no-embeds] [--no-queries] [--no-title] [--no-citations] [--comments]
 ```
 
-Exports a note (a path or a name, as in a link) the way [Export](export.md) does in the app: GitHub-Flavored Markdown by default, to your Downloads folder unless `-o` names a file; `-o -` prints Markdown or HTML to standard output. From the command line, maths in HTML stays as TeX and `tasks`, `query` and `timeline` blocks are lists and tables (the app typesets and draws them), and PDF needs Chrome or Chromium. A Markdown export that cites references writes them beside it as CSL JSON; `--no-citations` leaves citations as written (see [Citations](citations.md#exporting)).
+Exports a note (a path or a name, as in a link) the way [Export](export.md) does in the app: GitHub-Flavored Markdown by default, to your Downloads folder unless `-o` names a file; `-o -` prints Markdown or HTML to standard output. From the command line, maths in HTML stays as TeX and `tasks`, `query` and `timeline` blocks are lists and tables (the app typesets and draws them), and PDF needs Chrome or Chromium. A Markdown export that cites references writes them beside it as CSL JSON; `--no-citations` leaves citations as written (see [Citations](citations.md#exporting)). Comments are left out unless `--comments` keeps them (see [Comments](comments.md#exports)).
 
 ```sh
 ox export "Grant Proposal" -f pdf -o ~/Desktop/grant.pdf -v ~/notes

@@ -269,7 +269,7 @@ fn sync_through_the_vault(backend: &str) {
     std::fs::write(r.a.join(".ox/workspace.json"), "{}").unwrap();
     std::fs::write(r.a.join(".ox/index.sqlite"), "db").unwrap();
     v.write("Fresh.md", "# Fresh\n", None, false).unwrap();
-    let st = call(&v, "git.status", json!({})).unwrap();
+    let st = call(&v, "git.status", json!({})).unwrap()["repos"][0].clone();
     assert_eq!(
         st["backend"],
         if backend == "library" {
@@ -333,7 +333,7 @@ fn sync_through_the_vault(backend: &str) {
     .unwrap();
     let s = call(&v, "git.sync", json!({})).unwrap();
     assert_eq!(s["conflicts"], json!(["Note.md"]), "{s}");
-    let st = call(&v, "git.status", json!({})).unwrap();
+    let st = call(&v, "git.status", json!({})).unwrap()["repos"][0].clone();
     assert_eq!(
         (st["operation"].as_str(), st["pending_push"].as_bool()),
         (Some("rebase"), Some(true))
@@ -389,7 +389,7 @@ fn sync_through_the_vault(backend: &str) {
     let shown = call(&v, "git.show", json!({ "path": "Other.md" })).unwrap();
     assert_eq!(shown["text"], "pulled in\n");
     // Ox's last operation, for the status bar.
-    let st = call(&v, "git.status", json!({})).unwrap();
+    let st = call(&v, "git.status", json!({})).unwrap()["repos"][0].clone();
     assert_eq!(
         (st["last"]["action"].as_str(), st["last"]["ok"].as_bool()),
         (Some("push"), Some(true))
@@ -464,7 +464,7 @@ fn a_vault_in_a_folder_of_the_repository_commits_only_its_own_files() {
     for backend in ["git", "library"] {
         let v = vault_at(&r.a.join("notes"), backend);
         std::fs::write(r.a.join("notes/In.md"), format!("in, {backend}\n")).unwrap();
-        let st = call(&v, "git.status", json!({})).unwrap();
+        let st = call(&v, "git.status", json!({})).unwrap()["repos"][0].clone();
         assert_eq!(st["prefix"], "notes/", "{backend}");
         let paths: Vec<&str> = st["changes"]
             .as_array()
@@ -499,7 +499,7 @@ fn a_vault_in_a_folder_of_the_repository_commits_only_its_own_files() {
 fn not_a_repository_and_the_message_template() {
     let d = tempfile::tempdir().unwrap();
     let v = vault_at(d.path(), "auto");
-    let st = call(&v, "git.status", json!({})).unwrap();
+    let st = call(&v, "git.status", json!({})).unwrap()["repos"][0].clone();
     assert_eq!(st["problem"]["code"], "no_repo", "{st}");
     let lib = vault_at(d.path(), "library");
     assert_eq!(
@@ -525,12 +525,25 @@ fn not_a_repository_and_the_message_template() {
 /// A Git server over HTTP for the library's transport: `git http-backend` behind Basic
 /// authentication (user "me", token "secret"). Returns its base address.
 fn http_server(project_root: std::path::PathBuf) -> String {
+    http_server_with(project_root, &[("/", "me:secret")])
+}
+
+/// The same, with a login of its own for each repository: the first whose path prefix matches.
+fn http_server_with(project_root: std::path::PathBuf, logins: &[(&str, &str)]) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let expected = format!(
-        "Basic {}",
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "me:secret")
-    );
+    let logins: Vec<(String, String)> = logins
+        .iter()
+        .map(|(prefix, login)| {
+            (
+                prefix.to_string(),
+                format!(
+                    "Basic {}",
+                    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, login)
+                ),
+            )
+        })
+        .collect();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut r = BufReader::new(stream.try_clone().unwrap());
@@ -557,6 +570,12 @@ fn http_server(project_root: std::path::PathBuf) -> String {
             let mut body = vec![0; len];
             r.read_exact(&mut body).unwrap();
             let mut w = stream;
+            let target_path = line.split_whitespace().nth(1).unwrap_or("/");
+            let expected = logins
+                .iter()
+                .find(|(prefix, _)| target_path.starts_with(prefix.as_str()))
+                .map(|(_, e)| e.as_str())
+                .unwrap_or("");
             if auth != expected {
                 let _ = write!(
                     w,
@@ -655,4 +674,581 @@ fn the_library_over_http_with_a_token() {
     let s = call(&v, "git.sync", json!({})).unwrap();
     assert_eq!(s["pulled"], 1, "{s}");
     assert_eq!(read(&r.a.join("Other.md")), "over http, from b\n");
+}
+
+/// A bare remote and a repository with these files, committed and pushed.
+fn repo_with_remote(remote: &Path, dir: &Path, files: &[(&str, &str)]) {
+    std::fs::create_dir_all(remote).unwrap();
+    git_cmd(remote, &["init", "-q", "--bare", "-b", "main"]);
+    std::fs::create_dir_all(dir).unwrap();
+    git_cmd(dir, &["init", "-q", "-b", "main"]);
+    test_repo_config(dir);
+    for (f, text) in files {
+        if let Some(parent) = dir.join(f).parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(dir.join(f), text).unwrap();
+    }
+    git_cmd(dir, &["add", "-A"]);
+    git_cmd(dir, &["commit", "-q", "-m", "start"]);
+    git_cmd(dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git_cmd(dir, &["push", "-q", "-u", "origin", "main"]);
+}
+
+fn vault_with(path: &Path, config: &str) -> Arc<Vault> {
+    std::fs::create_dir_all(path.join(".ox")).unwrap();
+    std::fs::write(path.join(".ox/config.toml"), config).unwrap();
+    let v = Vault::open(path).unwrap();
+    let none = tempfile::tempdir().unwrap();
+    v.set_computer_dir(Some(none.path().join("ox")));
+    v
+}
+
+fn changed(st: &Value) -> Vec<String> {
+    let mut out: Vec<String> = st["changes"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|c| c["path"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// The vault is a repository; `Team` is a repository of its own inside it, with its own remote;
+/// `Daily` is a folder of the vault's repository, synced on its own.
+fn several_repositories(backend: &str) {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let vault = root.join("vault");
+    repo_with_remote(
+        &root.join("vault.git"),
+        &vault,
+        &[
+            (".gitignore", ".ox/index.sqlite*\n.ox/workspace.json\n"),
+            ("Home.md", "home\n"),
+            ("Daily/2026-12-07.md", "today\n"),
+        ],
+    );
+    let team = vault.join("Team");
+    repo_with_remote(
+        &root.join("team.git"),
+        &team,
+        &[("Note.md", "# Note\n\nfirst\n\nsecond\n")],
+    );
+    git_cmd(
+        &root,
+        &[
+            "clone",
+            "-q",
+            root.join("team.git").to_str().unwrap(),
+            "team-b",
+        ],
+    );
+    let team_b = root.join("team-b");
+    test_repo_config(&team_b);
+    let v = vault_with(
+        &vault,
+        &format!(
+            r#"[plugins.git]
+enabled = true
+backend = "{backend}"
+
+[[plugins.git.repos]]
+folder = ""
+
+[[plugins.git.repos]]
+folder = "Team"
+name = "Team"
+commit_message = "team notes from {{{{hostname}}}}"
+
+[[plugins.git.repos]]
+folder = "Daily"
+"#
+        ),
+    );
+    v.write("Home.md", "home, changed\n", None, true).unwrap();
+    v.write(
+        "Team/Note.md",
+        "# Note\n\nfirst, mine\n\nsecond\n",
+        None,
+        true,
+    )
+    .unwrap();
+    v.write("Team/New.md", "new\n", None, false).unwrap();
+    v.write("Daily/2026-12-08.md", "tomorrow\n", None, false)
+        .unwrap();
+    // Someone opened the team's repository as a vault of its own: its index is that machine's.
+    std::fs::create_dir_all(team.join(".ox")).unwrap();
+    std::fs::write(team.join(".ox/index.sqlite"), "db").unwrap();
+    std::fs::write(team.join(".ox/config.toml"), "[editor]\nvim = false\n").unwrap();
+
+    let all = call(&v, "git.status", json!({})).unwrap();
+    let repos = all["repos"].as_array().unwrap();
+    let names: Vec<&str> = repos.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["vault", "Team", "Daily"], "{backend}");
+    assert_eq!(
+        changed(&repos[0]),
+        [".ox/config.toml", "Home.md"],
+        "{backend}: the vault's repository leaves Team (a repository) and Daily (listed) alone"
+    );
+    assert_eq!(
+        changed(&repos[1]),
+        ["Team/.ox/config.toml", "Team/New.md", "Team/Note.md"],
+        "{backend}: vault paths, and not the machine's own files at any depth"
+    );
+    assert_eq!(changed(&repos[2]), ["Daily/2026-12-08.md"], "{backend}");
+    assert_eq!(repos[2]["prefix"], "Daily/", "{backend}");
+
+    // Which repository, when there are several.
+    assert_eq!(
+        call(&v, "git.sync", json!({})).unwrap_err().code,
+        "which",
+        "{backend}"
+    );
+    assert_eq!(
+        call(&v, "git.sync", json!({ "repo": "Elsewhere" }))
+            .unwrap_err()
+            .code,
+        "not_listed"
+    );
+
+    let s = call(&v, "git.sync", json!({ "repo": "" })).unwrap();
+    assert_eq!(
+        (
+            s["committed"].as_u64(),
+            s["pushed"].as_bool(),
+            s["repo"].as_str()
+        ),
+        (Some(2), Some(true), Some("")),
+        "{backend}: {s}"
+    );
+    let tracked = git_cmd(
+        &root.join("vault.git"),
+        &["ls-tree", "-r", "--name-only", "main"],
+    );
+    assert!(
+        tracked.contains("Home.md") && !tracked.contains("Team") && !tracked.contains("2026-12-08"),
+        "{backend}: {tracked}"
+    );
+    let s = call(&v, "git.sync", json!({ "repo": "Daily/" })).unwrap();
+    assert_eq!(s["committed"], 1, "{backend}: {s}");
+    let tracked = git_cmd(
+        &root.join("vault.git"),
+        &["ls-tree", "-r", "--name-only", "main"],
+    );
+    assert!(
+        tracked.contains("Daily/2026-12-08.md"),
+        "{backend}: {tracked}"
+    );
+
+    let s = call(&v, "git.sync", json!({ "repo": "Team" })).unwrap();
+    assert_eq!(s["committed"], 3, "{backend}: {s}");
+    let msg = git_cmd(&root.join("team.git"), &["log", "--format=%s", "-1"]);
+    assert!(msg.starts_with("team notes from "), "{backend}: {msg}");
+    let tracked = git_cmd(
+        &root.join("team.git"),
+        &["ls-tree", "-r", "--name-only", "main"],
+    );
+    assert!(
+        tracked.contains("New.md")
+            && tracked.contains(".ox/config.toml")
+            && !tracked.contains("sqlite"),
+        "{backend}: {tracked}"
+    );
+
+    // A conflict in the team's repository, settled by its vault path.
+    other_device(&team_b, "Note.md", "# Note\n\nfirst, theirs\n\nsecond\n");
+    v.write(
+        "Team/Note.md",
+        "# Note\n\nfirst, ours\n\nsecond\n",
+        None,
+        true,
+    )
+    .unwrap();
+    let s = call(&v, "git.sync", json!({ "repo": "Team" })).unwrap();
+    assert_eq!(s["conflicts"], json!(["Team/Note.md"]), "{backend}: {s}");
+    let c = call(&v, "git.conflict", json!({ "path": "Team/Note.md" })).unwrap();
+    assert!(c["text"].as_str().unwrap().contains("<<<<<<<"), "{backend}");
+    let r2 = call(
+        &v,
+        "git.resolve",
+        json!({ "path": "Team/Note.md", "content": "# Note\n\nfirst, both\n\nsecond\n" }),
+    )
+    .unwrap();
+    assert_eq!(
+        (r2["finished"].as_bool(), r2["pushed"].as_bool()),
+        (Some(true), Some(true)),
+        "{backend}: {r2}"
+    );
+    let shown = call(&v, "git.show", json!({ "path": "Team/Note.md" })).unwrap();
+    assert_eq!(
+        shown["text"], "# Note\n\nfirst, both\n\nsecond\n",
+        "{backend}"
+    );
+    // The other repositories did not hear of it.
+    let all = call(&v, "git.status", json!({})).unwrap();
+    assert!(all["repos"][0]["last"]["action"] == "sync", "{backend}");
+    assert!(all["repos"][1]["last"]["action"] == "resolve", "{backend}");
+
+    // History: the repository's, and a file's.
+    let log = call(&v, "git.log", json!({ "repo": "Team", "limit": 2 })).unwrap();
+    let commits = log["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 2, "{backend}: {log}");
+    assert!(commits[0]["time"].as_i64().unwrap() > 1_700_000_000);
+    assert_eq!(commits[0]["author"], "Test", "{backend}");
+    let log = call(&v, "git.log", json!({ "path": "Daily/2026-12-08.md" })).unwrap();
+    assert_eq!(log["repo"], "Daily", "{backend}");
+    let commits = log["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 1, "{backend}: {log}");
+    let log = call(&v, "git.log", json!({ "repo": "Daily" })).unwrap();
+    assert_eq!(
+        log["commits"].as_array().unwrap().len(),
+        2,
+        "{backend}: the folder's own history, not the whole repository's"
+    );
+}
+
+#[test]
+fn several_repositories_with_the_git_program() {
+    several_repositories("git");
+}
+
+#[test]
+fn several_repositories_with_the_library() {
+    several_repositories("library");
+}
+
+#[test]
+fn the_list_of_repositories_through_the_rpc() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let vault = root.join("vault");
+    std::fs::create_dir_all(vault.join("Group/Shared")).unwrap();
+    std::fs::create_dir_all(vault.join("Literature")).unwrap();
+    std::fs::create_dir_all(vault.join(".hidden/repo")).unwrap();
+    git_cmd(&vault.join("Group/Shared"), &["init", "-q", "-b", "main"]);
+    git_cmd(&vault.join(".hidden/repo"), &["init", "-q", "-b", "main"]);
+    let v = vault_with(
+        &vault,
+        "# My vault\n[plugins.git]\nenabled = true\n\n[appearance]\ntext_size = 14\n",
+    );
+    let l = call(&v, "git.repos", json!({})).unwrap();
+    assert_eq!(l["candidates"], json!(["Group/Shared"]), "{l}");
+    assert_eq!(l["has_list"], false);
+    assert_eq!(l["repos"][0]["folder"], "", "with no list, the root");
+
+    let l = call(
+        &v,
+        "git.repos.set",
+        json!({ "folder": "Group/Shared", "values": { "name": "Team", "auto_sync": 10 },
+                "device": { "token": "secret", "username": "me" } }),
+    )
+    .unwrap();
+    let folders: Vec<&str> = l["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["folder"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        folders,
+        ["Group/Shared"],
+        "the root is no repository: not kept"
+    );
+    assert_eq!(l["repos"][0]["auto"]["every"], 10);
+    assert_eq!(l["repos"][0]["own"]["device"]["token"], true);
+    assert_eq!(l["candidates"], json!([]));
+    let text = std::fs::read_to_string(vault.join(".ox/config.toml")).unwrap();
+    assert!(
+        text.starts_with("# My vault\n") && text.contains("text_size = 14"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("secret"),
+        "the token stays on the device: {text}"
+    );
+    let r = &pick(&v, Some("Group/Shared")).unwrap();
+    assert_eq!(
+        (r.settings.token.as_str(), r.settings.username.as_str()),
+        ("secret", "me")
+    );
+    let device = std::fs::read_to_string(v.local().file().unwrap()).unwrap();
+    assert!(
+        device.contains("[plugins.git.device.\"Group/Shared\"]"),
+        "{device}"
+    );
+
+    // A folder that is not one, and taking it off the list.
+    assert_eq!(
+        call(&v, "git.repos.set", json!({ "folder": "Nowhere" }))
+            .unwrap_err()
+            .code,
+        "invalid"
+    );
+    let l = call(
+        &v,
+        "git.repos.set",
+        json!({ "folder": "Group/Shared", "remove": true }),
+    )
+    .unwrap();
+    assert_eq!(l["repos"], json!([]));
+    assert_eq!(l["has_list"], true);
+    assert_eq!(
+        call(&v, "git.status", json!({})).unwrap()["repos"],
+        json!([])
+    );
+    assert_eq!(
+        call(&v, "git.sync", json!({})).unwrap_err().code,
+        "no_repos"
+    );
+}
+
+#[test]
+fn machine_files_at_any_depth() {
+    assert!(machine_file(".ox/index.sqlite-wal"));
+    assert!(machine_file("Team/.ox/workspace.json"));
+    assert!(machine_file("a/b/.ox/index.sqlite"));
+    assert!(!machine_file("Team/.ox/config.toml"));
+    assert!(!machine_file("x.ox/index.sqlite"));
+}
+
+#[test]
+fn each_repository_with_its_own_token_over_http() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let vault = root.join("vault");
+    repo_with_remote(
+        &root.join("vault.git"),
+        &vault,
+        &[(
+            ".gitignore",
+            ".ox/index.sqlite*\n.ox/workspace.json\nTeam/\n",
+        )],
+    );
+    repo_with_remote(
+        &root.join("team.git"),
+        &vault.join("Team"),
+        &[("Plan.md", "plan\n")],
+    );
+    let base = http_server_with(
+        root.clone(),
+        &[
+            ("/vault.git", "me:secret"),
+            ("/team.git", "colleague:team-token"),
+        ],
+    );
+    git_cmd(
+        &vault,
+        &["remote", "set-url", "origin", &format!("{base}/vault.git")],
+    );
+    git_cmd(
+        &vault.join("Team"),
+        &["remote", "set-url", "origin", &format!("{base}/team.git")],
+    );
+    let v = vault_with(
+        &vault,
+        "[plugins.git]\nenabled = true\nbackend = \"library\"\n\n[[plugins.git.repos]]\nfolder = \"\"\n\n[[plugins.git.repos]]\nfolder = \"Team\"\n",
+    );
+    call(
+        &v,
+        "config.set",
+        json!({ "values": { "plugins.git.username": "me", "plugins.git.token": "secret" } }),
+    )
+    .unwrap();
+    v.write("Mine.md", "mine\n", None, false).unwrap();
+    v.write("Team/Theirs.md", "theirs\n", None, false).unwrap();
+    let s = call(&v, "git.sync", json!({ "repo": "" })).unwrap();
+    assert_eq!(s["pushed"], true, "{s}");
+    // The plugin's login is not the team's.
+    let e = call(&v, "git.sync", json!({ "repo": "Team" })).unwrap_err();
+    assert_eq!(e.code, "auth", "{}", e.message);
+    call(
+        &v,
+        "git.repos.set",
+        json!({ "folder": "Team", "device": { "username": "colleague", "token": "team-token" } }),
+    )
+    .unwrap();
+    assert!(!read(&vault.join(".ox/config.toml")).contains("team-token"));
+    let s = call(&v, "git.sync", json!({ "repo": "Team" })).unwrap();
+    assert_eq!(s["pushed"], true, "{s}");
+    assert!(
+        git_cmd(
+            &root.join("team.git"),
+            &["ls-tree", "-r", "--name-only", "main"]
+        )
+        .contains("Theirs.md")
+    );
+    // The vault's repository still uses the plugin's.
+    v.write("Mine.md", "mine, again\n", None, true).unwrap();
+    assert_eq!(
+        call(&v, "git.sync", json!({ "repo": "" })).unwrap()["pushed"],
+        true
+    );
+}
+
+/// A note's history, who wrote each line, `.mailmap`, who you are, and the agents a commit
+/// names.
+fn authorship(backend: &str) {
+    let (_d, r) = repos();
+    // Someone else changes the last line, under an old address that `.mailmap` joins to hers,
+    // with a co-author.
+    git_cmd(&r.b, &["pull", "-q", "--rebase"]);
+    std::fs::write(
+        r.b.join("Note.md"),
+        "# Note\n\nfirst line\n\nsecond line, Jane's\n",
+    )
+    .unwrap();
+    git_cmd(&r.b, &["add", "-A"]);
+    git_cmd(
+        &r.b,
+        &[
+            "commit",
+            "-q",
+            "--author",
+            "jd <jd@old.example>",
+            "-m",
+            "Jane's change",
+            "-m",
+            "Co-authored-by: Bot <bot@old.example>",
+        ],
+    );
+    git_cmd(&r.b, &["push", "-q"]);
+    git_cmd(&r.a, &["pull", "-q", "--rebase"]);
+    let v = vault_at(&r.a, backend);
+    std::fs::write(
+        r.a.join(".mailmap"),
+        "Jane Doe <jane@example.com> <jd@old.example>\nThe Bot <bot@example.com> <bot@old.example>\n",
+    )
+    .unwrap();
+    // The note's history, newest first, as `.mailmap` shows it.
+    let h = call(&v, "git.log", json!({ "path": "Note.md", "limit": 50 })).unwrap();
+    let commits = h["commits"].as_array().unwrap();
+    assert_eq!(commits.len(), 2, "{backend}: {h}");
+    assert_eq!(
+        (&commits[0]["author"], &commits[0]["email"]),
+        (&json!("Jane Doe"), &json!("jane@example.com")),
+        "{backend}"
+    );
+    assert_eq!(
+        commits[0]["coauthors"],
+        json!(["The Bot <bot@example.com>"]),
+        "{backend}"
+    );
+    assert_eq!(commits[1]["summary"], "start");
+    assert!(commits[1].get("coauthors").is_none(), "{backend}");
+    // What a commit changed: the note after it and before it.
+    let id = commits[0]["id"].as_str().unwrap();
+    let ver = call(&v, "git.version", json!({ "path": "Note.md", "id": id })).unwrap();
+    assert_eq!(
+        ver["after"],
+        "# Note\n\nfirst line\n\nsecond line, Jane's\n"
+    );
+    assert_eq!(ver["before"], "# Note\n\nfirst line\n\nsecond line\n");
+    let first = commits[1]["id"].as_str().unwrap();
+    let ver = call(&v, "git.version", json!({ "path": "Note.md", "id": first })).unwrap();
+    assert!(ver["before"].is_null() && ver["after"].is_string(), "{ver}");
+    assert!(
+        call(
+            &v,
+            "git.version",
+            json!({ "path": "Note.md", "id": "--output=x" })
+        )
+        .is_err()
+    );
+    // Who wrote each line.
+    let bl = call(&v, "git.blame", json!({ "path": "Note.md" })).unwrap();
+    let who: Vec<&str> = bl["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            bl["commits"][i.as_u64().unwrap() as usize]["author"]
+                .as_str()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        who,
+        ["Test", "Test", "Test", "Test", "Jane Doe"],
+        "{backend}"
+    );
+    assert_eq!(bl["text"], "# Note\n\nfirst line\n\nsecond line, Jane's\n");
+    let hers = bl["lines"][4].as_u64().unwrap() as usize;
+    assert_eq!(
+        bl["commits"][hers]["coauthors"],
+        json!(["The Bot <bot@example.com>"]),
+        "{backend}"
+    );
+    assert_eq!(
+        (&bl["me"]["name"], &bl["me"]["from"]),
+        (&json!("Test"), &json!("git"))
+    );
+    // A note not committed yet: none of its lines are anyone's yet.
+    v.write("Fresh.md", "new\n", None, false).unwrap();
+    let bl = call(&v, "git.blame", json!({ "path": "Fresh.md" })).unwrap();
+    assert_eq!(bl["lines"], json!([]));
+    assert!(bl["text"].is_null());
+    // An agent's change: the status says so, and the next commit names the agent and lists
+    // the note. The record is this machine's, never committed, and cleared by the commit.
+    crate::agent_changes::record(&v, "claude-code", "Fresh.md");
+    let st = call(&v, "git.status", json!({})).unwrap()["repos"][0].clone();
+    assert_eq!(st["agents"]["Fresh.md"], json!(["claude-code"]), "{st}");
+    assert!(
+        !changed(&st).iter().any(|p| p.contains("agents.json")),
+        "{st}"
+    );
+    call(&v, "git.commit", json!({ "message": "Fresh" })).unwrap();
+    let msg = git_cmd(&r.a, &["log", "-1", "--format=%B"]);
+    assert!(
+        msg.starts_with("Fresh\n\nclaude-code changed:\n- Fresh.md\n\nCo-authored-by: claude-code <claude-code@agents.invalid>"),
+        "{backend}: {msg}"
+    );
+    assert!(crate::agent_changes::list(&v).is_empty());
+    let h = call(&v, "git.log", json!({ "path": "Fresh.md" })).unwrap();
+    assert_eq!(
+        h["commits"][0]["coauthors"],
+        json!(["claude-code <claude-code@agents.invalid>"])
+    );
+}
+
+#[test]
+fn authorship_with_the_git_program() {
+    authorship("git");
+}
+
+#[test]
+fn authorship_with_the_library() {
+    authorship("library");
+}
+
+#[test]
+fn who_you_are_without_git() {
+    NO_MACHINE_IDENTITY.with(|c| c.set(true));
+    let d = tempfile::tempdir().unwrap();
+    let v = vault_with(d.path(), "");
+    assert_eq!(
+        crate::people::me(&v, None),
+        crate::people::Person::default()
+    );
+    // The Git plugin's author settings, on this device; `.mailmap` applies to them too.
+    call(
+        &v,
+        "config.set",
+        json!({ "values": { "plugins.git.author_name": "jd", "plugins.git.author_email": "jd@old.example" } }),
+    )
+    .unwrap();
+    std::fs::write(
+        d.path().join(".mailmap"),
+        "Jane Doe <jane@example.com> <jd@old.example>\n",
+    )
+    .unwrap();
+    let me = call(&v, "people.me", json!({})).unwrap();
+    assert_eq!(
+        me,
+        json!({ "name": "Jane Doe", "email": "jane@example.com", "from": "ox" })
+    );
+    NO_MACHINE_IDENTITY.with(|c| c.set(false));
 }

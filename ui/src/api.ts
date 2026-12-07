@@ -2,13 +2,30 @@
 // Both speak the same methods (crates/ox-core/src/rpc.rs).
 
 import type { Conflict as SyncConflict, SyncStatus } from "./plugins/syncthing/model";
-import type { GitStatus } from "./plugins/git/model";
+import type { BlameData, Commit, GitOverview, GitRepoList, GitStatus, Person } from "./plugins/git/model";
+import type { Acted, Action, ReviewItem, ReviewStatus, Step } from "./plugins/inbox/model";
+import type { ListedThread, Thread } from "./comments";
+
+/** A note an agent changed, recorded on this device until a commit names the agent. */
+export interface AgentChange {
+  agent: string;
+  path: string;
+  /** Seconds since 1970. */
+  time: number;
+}
 
 /** What a Git operation says it did. */
 export interface GitResult {
   summary: string;
 }
 import type { BaseResult, CellSpan, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+
+/** What `comments.edit` does (crates/ox-core/src/comments.rs `Op`). */
+export type CommentOp =
+  | { op: "add"; from: number; to: number; text: string; defs_at?: number }
+  | { op: "reply"; id: string; text: string }
+  | { op: "edit"; id: string; reply?: number; text: string }
+  | { op: "resolve"; id: string };
 
 export class RpcError extends Error {
   constructor(
@@ -276,6 +293,14 @@ export const api = {
   appDirs: (path?: string): Promise<{ path: string; parent: string | null; dirs: string[]; vault_like: boolean }> => call("app.dirs", { path }),
   /** Open a folder as the vault, and remember it. */
   appOpen: (path: string): Promise<AppStatus> => call("app.open", { path }),
+  /** Close the app (its capture window, `ox-desktop --capture`). */
+  appClose: (): Promise<unknown> => call("app.close"),
+  /** What other apps shared into Ox, and whether the launcher's capture shortcut or the review
+   * notification opened it, since last asked (Android). */
+  appPendingCapture: (): Promise<{ shared: { text?: string; ext?: string; data?: string; mime?: string; name?: string }[]; open: boolean; review: boolean }> =>
+    call("app.pending_capture"),
+  /** The system's notification that a review is due, at `at` (ms since 1970; null: none). */
+  appScheduleReview: (p: { at: number | null; title: string; text: string }): Promise<unknown> => call("app.schedule_review", p),
   /** Android: open the settings page that grants All files access. */
   appRequestStorage: (): Promise<unknown> => call("app.request_storage"),
   meta: (path: string): Promise<NoteMeta> => call("note.meta", { path }),
@@ -362,23 +387,59 @@ export const api = {
   syncthingConflicts: (): Promise<SyncConflict[]> => call("syncthing.conflicts"),
   /** Open Syncthing's web page in the system's browser (the app). */
   syncthingOpen: (): Promise<{ url: string }> => call("syncthing.open"),
-  /** The vault's Git repository (problems are in `problem`). */
-  gitStatus: (): Promise<GitStatus> => call("git.status"),
-  /** The commit message the template gives now. */
-  gitMessage: (): Promise<{ message: string }> => call("git.message"),
+  /** Every repository the Git plugin syncs (problems are in each one's `problem`). */
+  gitStatus: (): Promise<GitOverview> => call("git.status"),
+  /** One repository, by its folder. */
+  gitRepoStatus: (repo: string): Promise<GitStatus> => call("git.status", { repo }),
+  /** The commit message the template gives now. `repo`: a repository's folder (needed only
+   * when there are several, as for every call below that takes it). */
+  gitMessage: (repo?: string): Promise<{ message: string }> => call("git.message", { repo }),
   /** Commit every change, pull (rebasing), push; stops at conflicts. */
-  gitSync: (): Promise<GitResult & { committed: number; pulled: number; pushed: boolean; conflicts: string[] }> => call("git.sync"),
-  gitCommit: (message?: string): Promise<GitResult & { committed: number }> => call("git.commit", { message }),
-  gitPull: (): Promise<GitResult & { pulled: number; conflicts: string[] }> => call("git.pull"),
-  gitPush: (): Promise<GitResult & { pushed: number }> => call("git.push"),
-  /** A file as the last commit has it (`text` null: not in it, or binary). */
+  gitSync: (repo?: string): Promise<GitResult & { committed: number; pulled: number; pushed: boolean; conflicts: string[] }> => call("git.sync", { repo }),
+  gitCommit: (message?: string, repo?: string): Promise<GitResult & { committed: number }> => call("git.commit", { message, repo }),
+  gitPull: (repo?: string): Promise<GitResult & { pulled: number; conflicts: string[] }> => call("git.pull", { repo }),
+  gitPush: (repo?: string): Promise<GitResult & { pushed: number }> => call("git.push", { repo }),
+  /** A file as its repository's last commit has it (`text` null: not in it, or binary). */
   gitShow: (path: string): Promise<{ text: string | null; binary: boolean }> => call("git.show", { path }),
   /** Settle a conflicted file: its resolved text, or deleted. */
   gitResolve: (path: string, content: string | null): Promise<GitResult & { remaining: string[]; finished: boolean; pushed: boolean }> =>
     call("git.resolve", content === null ? { path, delete: true } : { path, content }),
-  gitAbort: (): Promise<GitResult> => call("git.abort"),
+  gitAbort: (repo?: string): Promise<GitResult> => call("git.abort", { repo }),
   /** A conflicted file's text with Git's markers (hidden settings files too). */
   gitConflict: (path: string): Promise<{ text: string | null; binary: boolean; exists: boolean }> => call("git.conflict", { path }),
+  /** A repository's last commits, or a file's (its repository found from the path). */
+  gitLog: (opts: { repo?: string; path?: string; limit?: number }): Promise<{ repo: string; commits: Commit[] }> => call("git.log", opts),
+  /** A note as a commit left it, and before it (null: not there). */
+  gitVersion: (path: string, id: string): Promise<{ before: string | null; after: string | null; binary: boolean }> => call("git.version", { path, id }),
+  /** Who wrote each line of a note as its last commit has it. */
+  gitBlame: (path: string): Promise<BlameData> => call("git.blame", { path }),
+  /** Who you are: for a note (its repository's Git settings), or for the vault. */
+  peopleMe: (path?: string): Promise<Person> => call("people.me", path ? { path } : {}),
+  /** The notes agents changed (through MCP or the agent chat) that are not committed yet. */
+  agentsChanges: (): Promise<{ changes: AgentChange[] }> => call("agents.changes"),
+  /** Into the inbox: text, and a picture or file (base64, with its extension). */
+  captureAdd: (p: { text: string; source?: string; ext?: string; data?: string }): Promise<{ path: string; attachment?: string }> => call("capture.add", p),
+  /** What the review goes through, in order. */
+  reviewItems: (): Promise<{ items: ReviewItem[] }> => call("review.items"),
+  /** How many items wait, and when the review is due. */
+  reviewStatus: (): Promise<ReviewStatus> => call("review.status"),
+  /** Do something with an item; the steps undo it. */
+  reviewAct: (p: { path: string; hash?: string; line?: number; raw?: string; part?: string; nth?: number; action: Action; target?: string; heading?: string; scheduled?: string; due?: string; template?: string }): Promise<Acted> =>
+    call("review.act", p),
+  reviewUndo: (steps: Step[]): Promise<Record<string, never>> => call("review.undo", { steps }),
+  /** The review is done: its date is kept for every device. */
+  reviewFinish: (): Promise<{ last: string }> => call("review.finish"),
+  /** An edit to the comments in an open note's text: the changes to make (editor offsets). */
+  commentsEdit: (path: string, text: string, op: CommentOp): Promise<{ id: string; changes: { from: number; to: number; insert: string }[]; who: string }> =>
+    call("comments.edit", { path, text, op }),
+  commentsList: (path: string): Promise<Thread[]> => call("comments.list", { path }),
+  commentsAll: (): Promise<ListedThread[]> => call("comments.all"),
+  /** The repositories on the list, each one's own settings, and folders with a `.git` not on it. */
+  gitRepos: (): Promise<GitRepoList> => call("git.repos"),
+  /** Add a repository to the list, change its settings (`values` in the vault, `device` on this
+   * device), or take it off. */
+  gitReposSet: (folder: string, change: { values?: Record<string, unknown>; device?: Record<string, string | null>; remove?: boolean }): Promise<GitRepoList> =>
+    call("git.repos.set", { folder, ...change }),
   mcpStatus: (): Promise<McpStatus> => call("mcp.status"),
   mcpInstall: (scope = "local", name = "ox"): Promise<{ output: string }> => call("mcp.install", { scope, name }),
 };

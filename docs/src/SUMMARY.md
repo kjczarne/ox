@@ -9,6 +9,7 @@
 - [Ox on Android](android.md)
 - [Syncing with Syncthing](syncthing.md)
 - [Syncing with Git](git.md)
+- [Who wrote what](authorship.md)
 - [Open your vault](vault.md)
 - [The window](window.md)
 
@@ -22,6 +23,7 @@
 - [Depth (3DMD)](depth.md)
 - [Citations](citations.md)
 - [Banners](banners.md)
+- [Comments](comments.md)
 - [Exporting notes](export.md)
 
 # Finding things
@@ -36,6 +38,7 @@
 - [Daily notes and templates](daily.md)
 - [Tasks](tasks.md)
 - [Reminders](reminders.md)
+- [Capture and review](inbox.md)
 - [Queries](queries.md)
   - [Example: a timeline from a query](examples/deadline-timeline-query.md)
 - [Deadline timeline](timeline.md)

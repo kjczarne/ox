@@ -2,7 +2,7 @@
 // pickers, text prompts and confirmations. All keyboard driven.
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
-import { api } from "../api";
+import { api, type AgentChange } from "../api";
 import { allCommands, getCommand, recentCommandIds, runCommand } from "../commands";
 import { HELP } from "../help";
 import { headingsOf } from "../editor/outline";
@@ -490,6 +490,39 @@ export function confirmModal(message: string, yesLabel = "Yes"): Promise<boolean
 }
 
 /** Every problem the core finds in the vault's notes (frontmatter, schemas, tags); Enter jumps. */
+/** The notes agents changed (through MCP or the agent chat) that no commit has named them for
+ * yet: this device's record. */
+export function showAgentChanges() {
+  let all: Promise<AgentChange[]> | null = null;
+  const load = () => (all ??= api.agentsChanges().then((r) => r.changes));
+  openModal(() => (
+    <Picker
+      placeholder="Notes agents changed, not committed yet: filter by note or agent"
+      source={async (q) => rank(await load(), q, (c) => `${c.path}  ${c.agent}`).map((r) => ({ c: r.item, idx: r.indices }))}
+      row={({ c, idx }) => ({
+        label: c.path.replace(/\.md$/, ""),
+        labelIdx: idx.filter((i) => i < c.path.length - (c.path.endsWith(".md") ? 3 : 0)),
+        detail: c.agent,
+        hint: agoText(c.time),
+        icon: "✎",
+      })}
+      empty={(q) => (q ? "No matching notes" : "No agent has changed a note since the last commit")}
+      onPick={(item, how) => {
+        closeModal(false);
+        if (item) void openPath(item.c.path, { mode: howToMode(how) });
+      }}
+    />
+  ));
+}
+
+const agoText = (seconds: number) => {
+  const d = Math.max(0, Date.now() / 1000 - seconds);
+  if (d < 60) return "just now";
+  if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+  return new Date(seconds * 1000).toLocaleDateString();
+};
+
 export function showVaultProblems() {
   let all: Promise<{ path: string; line: number; message: string; severity: string }[]> | null = null;
   const load = () =>

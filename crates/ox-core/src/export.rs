@@ -78,6 +78,9 @@ pub struct Options {
     /// CSL JSON file of the references beside the export (Markdown). `[[@key]]` links to a
     /// reference in the library count as citations.
     pub citations: bool,
+    /// Keep comments (proposal 10), as footnotes; without this they are left out: their
+    /// references, their definitions, and the highlights they added.
+    pub comments: bool,
 }
 
 impl Default for Options {
@@ -89,12 +92,20 @@ impl Default for Options {
             title: true,
             depth: None,
             citations: true,
+            comments: false,
         }
     }
 }
 
-/// A note's text at the export's depth (3DMD), or as it is if it has no depth tags.
+/// A note's text at the export's depth (3DMD), or as it is if it has no depth tags; without its
+/// comments unless they are kept.
 fn at_depth(text: String, opts: &Options) -> String {
+    let text =
+        if opts.comments || !crate::comments::may_have(crate::comments::Kind::Markdown, &text) {
+            text
+        } else {
+            crate::comments::strip(crate::comments::Kind::Markdown, &text)
+        };
     match opts.depth {
         Some(d) => crate::depth::render_text(&text, d),
         None if crate::depth::has_tags(&text) => crate::depth::render_text(&text, u32::MAX),
@@ -1437,6 +1448,39 @@ mod tests {
 
     fn md(v: &Vault, path: &str, f: Format) -> String {
         render(v, path, f, &Options::default()).unwrap().text
+    }
+
+    #[test]
+    fn comments_are_left_out_unless_kept() {
+        let note = "# A\n\nOne ==two==[^c1] ==three[^c2]== four.[^1]\n\n[^1]: A footnote.\n\n[^c1]: **Ana**, 2026-12-07 09:00: Hm.\n    - **Bo**, 2026-12-07 10:00: Yes.\n[^c2]: **Ana**, 2026-12-07 09:05: Kept.\n";
+        let (_d, v) = vault(&[("A.md", note), ("B.md", "Before\n\n![[A]]\n")]);
+        let out = md(&v, "A.md", Format::Gfm);
+        assert!(
+            out.contains("One two <mark>three</mark> four.[^1]"),
+            "{out}"
+        );
+        assert!(
+            !out.contains("c1") && !out.contains("Ana") && out.contains("[^1]: A footnote."),
+            "{out}"
+        );
+        // Embedded, too.
+        let out = md(&v, "B.md", Format::Gfm);
+        assert!(out.contains("One two") && !out.contains("Ana"), "{out}");
+        let kept = render(
+            &v,
+            "A.md",
+            Format::Gfm,
+            &Options {
+                comments: true,
+                ..Options::default()
+            },
+        )
+        .unwrap()
+        .text;
+        assert!(
+            kept.contains("[^c1]") && kept.contains("**Bo**, 2026-12-07 10:00: Yes."),
+            "{kept}"
+        );
     }
 
     #[test]

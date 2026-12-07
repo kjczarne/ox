@@ -100,12 +100,28 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `reminders:set` | Set a reminder on this task | |
 | `reminders:open-last`, `reminders:complete-last`, `reminders:snooze-last` | Open, complete or snooze the task of the reminder shown last | |
 | `reminders:test` | Show a test reminder, in Ox and from the system | |
+| `capture:quick` | Quick capture into the inbox ([Capture and review](inbox.md)) | Alt+C |
+| `review:inbox` | Review the inbox: one key for each item | |
 | `calendar:show` | Show the calendar | |
 | `kanban:new` | New Kanban board | |
 | `kanban:timeline` | Show this board on the timeline | |
 | `database:new` | New database for this folder | |
 | `database:insert-block` | Insert database block | |
 | `database:freeze-columns` | Database: freeze columns (the Freeze menu of the table in the active tab) | |
+
+## Comments
+
+| ID | Title | Default keys |
+| --- | --- | --- |
+| `comment:add` | Comment on the selection, or at the cursor | |
+| `comment:reply` | Reply to the comment at the cursor | |
+| `comment:edit` | Edit your words in the comment at the cursor | |
+| `comment:resolve` | Resolve the comment at the cursor: its reference, footnote and highlight go | |
+| `comment:next`, `comment:prev` | Go to the next or previous comment | |
+| `comment:panel` | Show the Comments panel with the note's threads | |
+| `comment:all` | Show every comment in the vault | |
+
+These need the Comments plugin; see [Comments](comments.md).
 
 ## Citations
 
@@ -142,12 +158,19 @@ These need the Syncthing plugin; see [Syncing with Syncthing](syncthing.md).
 
 | ID | Title | Default keys |
 | --- | --- | --- |
-| `git:sync` | Sync: commit every change, pull and push | |
-| `git:commit` | Commit every change, with a message | |
+| `git:sync` | Sync every repository: commit every change, pull and push | |
+| `git:sync-repo` | Sync one repository (the panel's, else the active note's) | |
+| `git:commit` | Commit every change in one repository, with a message | |
 | `git:pull`, `git:push` | Pull the remote's commits; push | |
 | `git:changes` | Changed files, each beside its committed version | |
 | `git:conflicts` | Resolve the files a pull left in conflict | |
 | `git:abort` | Give up a pull stopped at conflicts | |
+| `git:panel` | Show the Git panel | |
+| `git:add-repo`, `git:remove-repo` | Add a folder of the vault to the repositories to sync; stop syncing one | |
+| `git:repo-options` | A repository's own options | |
+| `git:history` | The active note's commits; each one's change in the compare view | |
+| `git:blame` | Who wrote each line: a gutter, on or off in this tab | |
+| `git:line-history` | What last changed the line at the cursor | |
 
 These need the Git plugin; see [Syncing with Git](git.md).
 
@@ -195,6 +218,7 @@ These need the Git plugin; see [Syncing with Git](git.md).
 | `tags:init-registry` | Create the tag registry (`.ox/tags.yaml`) from the tags in use |
 | `problems:note` | Show problems in this note |
 | `problems:vault` | Show problems in every note |
+| `agents:changes` | Notes agents changed (through MCP or the agent chat), not committed yet; see [Who wrote what](authorship.md#agents) |
 
 ## Agents and terminal
 

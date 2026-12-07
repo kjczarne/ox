@@ -141,6 +141,41 @@ pub fn tools() -> Vec<Value> {
             false,
         ),
         tool(
+            "capture",
+            "Capture into the inbox",
+            "Put a thought, task or link into the user's inbox, a note of its own for them to sort out in their next review. A line that begins with [ ] is a task. Use it for things the user should decide about later; use write_note to change a note now.",
+            json!({ "type": "object", "properties": { "text": { "type": "string" } }, "required": ["text"] }),
+            false,
+        ),
+        tool(
+            "comments",
+            "Read a note's comments",
+            "The comment threads in a Markdown or HTML note: each with its label (c1, c2…), the passage it is on, who wrote it and when, and its replies.",
+            json!({ "type": "object", "properties": { "path": path }, "required": ["path"] }),
+            true,
+        ),
+        tool(
+            "add_comment",
+            "Comment on a note",
+            "Leave a comment on a passage of a note, under your name, for the user to read and answer, without changing the note's words: quote the passage exactly as it is written (nth: which time it occurs, from 0, if it occurs more than once). The passage is highlighted and the comment becomes a footnote labelled c1, c2…. Use it to review a note; use reply_comment to answer a thread.",
+            json!({ "type": "object", "properties": { "path": path, "quote": { "type": "string", "description": "The passage, exactly as in the note, within one line" }, "nth": { "type": "integer", "minimum": 0, "default": 0 }, "text": { "type": "string" } }, "required": ["path", "quote", "text"] }),
+            false,
+        ),
+        tool(
+            "reply_comment",
+            "Reply to a comment",
+            "Reply in a comment thread of a note (its label, such as c1, from the comments tool), under your name.",
+            json!({ "type": "object", "properties": { "path": path, "id": { "type": "string" }, "text": { "type": "string" } }, "required": ["path", "id", "text"] }),
+            false,
+        ),
+        tool(
+            "resolve_comment",
+            "Resolve a comment thread",
+            "Take a thread away once it is dealt with: its reference, its footnote and the highlight it added. Only if the user lets agents resolve (the Comments plugin's setting); otherwise tell the user it can be resolved.",
+            json!({ "type": "object", "properties": { "path": path, "id": { "type": "string" } }, "required": ["path", "id"] }),
+            false,
+        ),
+        tool(
             "validate",
             "Validate notes",
             "Problems in a note's frontmatter (YAML, dates, tags, schema) and undeclared tags; without a path, every note that has problems.",
@@ -267,10 +302,56 @@ fn task_line(t: &Value) -> String {
 
 /// Run a tool for another client of the tools (the agent): its text, or the error's.
 pub fn call_tool_text(v: &Vault, name: &str, args: &Value) -> Result<String, String> {
-    call_tool(v, name, args).map_err(|e| e.0)
+    call_tool_text_as(v, name, args, "agent")
 }
 
-fn call_tool(v: &Vault, name: &str, args: &Value) -> ToolResult {
+/// The same, for `agent`, who is named in the record of agents' changes (`agent_changes`).
+pub fn call_tool_text_as(
+    v: &Vault,
+    name: &str,
+    args: &Value,
+    agent: &str,
+) -> Result<String, String> {
+    call_tool(v, name, args, agent).map_err(|e| e.0)
+}
+
+/// The name an agent gives in `initialize` (its `clientInfo`): its title, else its name.
+pub fn client_name(msg: &Value) -> Option<String> {
+    if msg.get("method").and_then(Value::as_str) != Some("initialize") {
+        return None;
+    }
+    let info = msg.get("params")?.get("clientInfo")?;
+    let name = ["title", "name"].iter().find_map(|k| {
+        info.get(*k)
+            .and_then(Value::as_str)
+            .filter(|n| !n.trim().is_empty())
+    })?;
+    Some(crate::agent_changes::clean_name(name))
+}
+
+/// The agent in each HTTP session: the session's id, given in the reply to `initialize`.
+static SESSIONS: parking_lot::Mutex<Vec<(String, String)>> = parking_lot::Mutex::new(Vec::new());
+const MAX_SESSIONS: usize = 256;
+
+fn new_session(agent: &str) -> String {
+    let id = random_token();
+    let mut s = SESSIONS.lock();
+    if s.len() >= MAX_SESSIONS {
+        s.remove(0);
+    }
+    s.push((id.clone(), agent.to_string()));
+    id
+}
+
+fn session_agent(id: &str) -> Option<String> {
+    SESSIONS
+        .lock()
+        .iter()
+        .find(|(s, _)| s == id)
+        .map(|(_, a)| a.clone())
+}
+
+fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
     match name {
         "search" => {
             let q = req_str(args, "query")?;
@@ -798,6 +879,7 @@ fn call_tool(v: &Vault, name: &str, args: &Value) -> ToolResult {
                     )));
                 }
             };
+            crate::agent_changes::record(v, agent, &path);
             let mut out = format!(
                 "{} {path} (hash {})",
                 if w.created { "Created" } else { "Wrote" },
@@ -812,6 +894,113 @@ fn call_tool(v: &Vault, name: &str, args: &Value) -> ToolResult {
                 }
             }
             Ok(out)
+        }
+        "capture" => {
+            let text = req_str(args, "text")?;
+            let c = crate::inbox::capture(v, text, agent, None)?;
+            crate::agent_changes::record(v, agent, &c.path);
+            Ok(format!("Captured into {}", c.path))
+        }
+        "comments" => {
+            let path = resolve_note(v, req_str(args, "path")?)?;
+            let kind = crate::comments::Kind::of(&path).ok_or_else(|| {
+                ToolError(format!("{path}: comments are in Markdown and HTML notes"))
+            })?;
+            let threads = crate::comments::threads(kind, &v.read(&path)?.content);
+            if threads.is_empty() {
+                return Ok(format!("{path}: no comments"));
+            }
+            let mut out = format!("{path}: {} comment threads", threads.len());
+            for t in &threads {
+                let on = match (&t.anchor, t.line) {
+                    (Some(a), Some(l)) => format!(" on \"{a}\", line {}", l + 1),
+                    (None, Some(l)) => format!(" at line {}", l + 1),
+                    (_, None) => " (its place in the note is gone)".to_string(),
+                };
+                let who = |r: &crate::comments::Remark| {
+                    if r.author.is_empty() {
+                        "someone".to_string()
+                    } else {
+                        format!("{} ({})", r.author, r.time)
+                    }
+                };
+                let _ = write!(
+                    out,
+                    "\n\n[{}]{on}\n  {}: {}",
+                    t.id,
+                    who(&t.comment),
+                    t.comment.text
+                );
+                for r in &t.replies {
+                    let _ = write!(out, "\n  reply, {}: {}", who(r), r.text);
+                }
+            }
+            Ok(out)
+        }
+        "add_comment" => {
+            let path = resolve_note(v, req_str(args, "path")?)?;
+            // The passage exactly as given: not trimmed.
+            let quote = args
+                .get("quote")
+                .and_then(Value::as_str)
+                .filter(|q| !q.trim().is_empty())
+                .ok_or_else(|| ToolError("`quote` is required".into()))?;
+            let nth = uint_arg(args, "nth").unwrap_or(0) as usize;
+            let text = req_str(args, "text")?.to_string();
+            let (id, _) = crate::comments::edit_note_with(v, &path, agent, |content| {
+                let (from, to) =
+                    crate::comments::find_quote(content, quote, nth).ok_or_else(|| {
+                        format!(
+                            "the passage {quote:?} is not in {path}{}: quote it exactly as written",
+                            if nth > 0 {
+                                format!(" {} times", nth + 1)
+                            } else {
+                                String::new()
+                            }
+                        )
+                    })?;
+                Ok(crate::comments::Op::Add {
+                    from,
+                    to,
+                    text,
+                    defs_at: None,
+                })
+            })?;
+            crate::agent_changes::record(v, agent, &path);
+            Ok(format!("Commented on {path}: {id}"))
+        }
+        "reply_comment" => {
+            let path = resolve_note(v, req_str(args, "path")?)?;
+            let id = req_str(args, "id")?.to_string();
+            let text = req_str(args, "text")?.to_string();
+            crate::comments::edit_note(
+                v,
+                &path,
+                &crate::comments::Op::Reply {
+                    id: id.clone(),
+                    text,
+                },
+                agent,
+            )?;
+            crate::agent_changes::record(v, agent, &path);
+            Ok(format!("Replied in {id} of {path}"))
+        }
+        "resolve_comment" => {
+            let path = resolve_note(v, req_str(args, "path")?)?;
+            let id = req_str(args, "id")?.to_string();
+            if !crate::comments::agents_resolve(v) {
+                return Err(ToolError(format!(
+                    "Agents may not resolve comments here: tell the user that {id} in {path} can be resolved (the Comments plugin's setting lets agents resolve)."
+                )));
+            }
+            crate::comments::edit_note(
+                v,
+                &path,
+                &crate::comments::Op::Resolve { id: id.clone() },
+                agent,
+            )?;
+            crate::agent_changes::record(v, agent, &path);
+            Ok(format!("Resolved {id} in {path}"))
         }
         "validate" => {
             let fmt = |d: &crate::lint::Diagnostic| {
@@ -876,8 +1065,17 @@ fn error(id: Value, code: i64, message: impl Into<String>) -> Value {
 /// Handle one JSON-RPC message (or a batch). Returns the response, or `None` for notifications
 /// and responses.
 pub fn handle(v: &Vault, msg: &Value) -> Option<Value> {
+    handle_as(v, msg, None)
+}
+
+/// Handle a message from `agent` (as it named itself in `initialize`; None: unknown), whose
+/// changes to notes are recorded under that name.
+pub fn handle_as(v: &Vault, msg: &Value, agent: Option<&str>) -> Option<Value> {
     if let Value::Array(items) = msg {
-        let out: Vec<Value> = items.iter().filter_map(|m| handle(v, m)).collect();
+        let out: Vec<Value> = items
+            .iter()
+            .filter_map(|m| handle_as(v, m, agent))
+            .collect();
         return (!out.is_empty()).then_some(Value::Array(out));
     }
     let method = msg.get("method").and_then(Value::as_str)?;
@@ -917,7 +1115,7 @@ pub fn handle(v: &Vault, msg: &Value) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let (text, is_error) = match call_tool(v, name, &args) {
+            let (text, is_error) = match call_tool(v, name, &args, agent.unwrap_or("agent")) {
                 Ok(t) => (t, false),
                 Err(ToolError(e)) => (e, true),
             };
@@ -1060,16 +1258,27 @@ fn serve_conn(stream: TcpStream, v: &Vault, token: &str) {
                         .as_bytes(),
                     "",
                 ),
-                Ok(msg) => match handle(v, &msg) {
-                    Some(r) => write_http(
-                        &mut writer,
-                        "200 OK",
-                        Some("application/json"),
-                        r.to_string().as_bytes(),
-                        "",
-                    ),
-                    None => write_http(&mut writer, "202 Accepted", None, b"", ""),
-                },
+                Ok(msg) => {
+                    // Who is asking: the bridge (`ox mcp`) says; a client of its own has the
+                    // session its `initialize` began.
+                    let agent = header("x-ox-agent")
+                        .map(crate::agent_changes::clean_name)
+                        .or_else(|| header("mcp-session-id").and_then(session_agent));
+                    let extra = match client_name(&msg) {
+                        Some(name) => format!("Mcp-Session-Id: {}\r\n", new_session(&name)),
+                        None => String::new(),
+                    };
+                    match handle_as(v, &msg, agent.as_deref()) {
+                        Some(r) => write_http(
+                            &mut writer,
+                            "200 OK",
+                            Some("application/json"),
+                            r.to_string().as_bytes(),
+                            &extra,
+                        ),
+                        None => write_http(&mut writer, "202 Accepted", None, b"", &extra),
+                    }
+                }
             }
         };
         if res.is_err() || close {
@@ -1124,6 +1333,16 @@ pub fn random_token() -> String {
 
 /// POST one message to a running Ox. `Ok(None)` for an accepted notification.
 pub fn post(url: &str, token: &str, body: &str) -> Result<Option<String>, String> {
+    post_as(url, token, body, None)
+}
+
+/// POST for the agent `agent` (sent as `X-Ox-Agent`).
+pub fn post_as(
+    url: &str,
+    token: &str,
+    body: &str,
+    agent: Option<&str>,
+) -> Result<Option<String>, String> {
     let rest = url
         .strip_prefix("http://")
         .ok_or("only http:// endpoints")?;
@@ -1133,8 +1352,11 @@ pub fn post(url: &str, token: &str, body: &str) -> Result<Option<String>, String
         .unwrap_or((rest, "/".into()));
     let mut s = TcpStream::connect(host).map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(600))).ok();
+    let who = agent
+        .map(|a| format!("X-Ox-Agent: {}\r\n", crate::agent_changes::clean_name(a)))
+        .unwrap_or_default();
     let req = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n{who}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
@@ -1165,6 +1387,8 @@ pub fn run_stdio(root: &Path) -> std::io::Result<()> {
     let mut stdout = std::io::stdout().lock();
     let mut local: Option<Arc<Vault>> = None;
     let mut watcher = None;
+    // The agent at the other end, as it named itself in `initialize`.
+    let mut agent: Option<String> = None;
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -1182,9 +1406,12 @@ pub fn run_stdio(root: &Path) -> std::io::Result<()> {
                 continue;
             }
         };
+        if let Some(name) = client_name(&msg) {
+            agent = Some(name);
+        }
         let mut reply: Option<Option<String>> = None;
         if let Some(inst) = crate::instance::find(&root) {
-            match post(&inst.url, &inst.token, &line) {
+            match post_as(&inst.url, &inst.token, &line, agent.as_deref()) {
                 Ok(r) => reply = Some(r),
                 Err(e) => eprintln!(
                     "ox mcp: the running Ox did not answer ({e}); answering from the vault directly"
@@ -1200,7 +1427,7 @@ pub fn run_stdio(root: &Path) -> std::io::Result<()> {
                     v.start_search();
                     local = Some(v);
                 }
-                handle(local.as_ref().unwrap(), &msg).map(|r| r.to_string())
+                handle_as(local.as_ref().unwrap(), &msg, agent.as_deref()).map(|r| r.to_string())
             }
         };
         if let Some(r) = reply {
@@ -1371,6 +1598,11 @@ mod tests {
                 "get_selection",
                 "open_note",
                 "write_note",
+                "capture",
+                "comments",
+                "add_comment",
+                "reply_comment",
+                "resolve_comment",
                 "validate"
             ]
         );
@@ -1378,6 +1610,98 @@ mod tests {
         assert_eq!(r["error"]["code"], -32601);
         let r = handle(&v, &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "nope" } })).unwrap();
         assert_eq!(r["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn agents_capture_into_the_inbox() {
+        let (d, v) = vault();
+        let (t, e) = call(
+            &v,
+            "capture",
+            json!({ "text": "[ ] ask about the deadline" }),
+        );
+        assert!(!e, "{t}");
+        let path = t.strip_prefix("Captured into ").unwrap();
+        assert!(path.starts_with("Inbox/"), "{path}");
+        let note = std::fs::read_to_string(d.path().join(path)).unwrap();
+        assert!(
+            note.contains("source: agent\n") && note.ends_with("- [ ] ask about the deadline\n"),
+            "{note}"
+        );
+        assert_eq!(crate::agent_changes::list(&v)[0].path, path);
+        let (t, e) = call(&v, "capture", json!({ "text": "  " }));
+        assert!(e, "{t}");
+    }
+
+    #[test]
+    fn agents_comment_reply_and_resolve_only_when_allowed() {
+        let (d, v) = vault();
+        std::fs::write(
+            d.path().join("Review me.md"),
+            "# Plan\n\nShip it on Friday. Ship it twice.\n",
+        )
+        .unwrap();
+        v.rescan();
+        let (t, e) = call(
+            &v,
+            "add_comment",
+            json!({ "path": "Review me", "quote": "Ship it", "nth": 1, "text": "Twice?" }),
+        );
+        assert!(!e, "{t}");
+        assert_eq!(t, "Commented on Review me.md: c1");
+        let note = std::fs::read_to_string(d.path().join("Review me.md")).unwrap();
+        assert!(
+            note.contains("Friday. ==Ship it==[^c1] twice.") && note.contains("[^c1]: **agent**, "),
+            "{note}"
+        );
+        let (t, e) = call(
+            &v,
+            "add_comment",
+            json!({ "path": "Review me", "quote": "Ship it on Monday", "text": "x" }),
+        );
+        assert!(e && t.contains("is not in Review me.md"), "{t}");
+        let (t, e) = call(
+            &v,
+            "reply_comment",
+            json!({ "path": "Review me.md", "id": "c1", "text": "Yes, twice." }),
+        );
+        assert!(!e, "{t}");
+        let (t, _) = call(&v, "comments", json!({ "path": "Review me" }));
+        assert!(
+            t.contains("[c1] on \"Ship it\", line 3")
+                && t.contains("reply, agent (")
+                && t.contains("Yes, twice."),
+            "{t}"
+        );
+        // Resolving is the user's, unless they let agents.
+        let (t, e) = call(
+            &v,
+            "resolve_comment",
+            json!({ "path": "Review me", "id": "c1" }),
+        );
+        assert!(e && t.contains("may not resolve"), "{t}");
+        std::fs::create_dir_all(d.path().join(".ox")).unwrap();
+        std::fs::write(
+            d.path().join(".ox/config.toml"),
+            "[plugins.comments]\nagents_resolve = true\n",
+        )
+        .unwrap();
+        v.reload_config();
+        let (t, e) = call(
+            &v,
+            "resolve_comment",
+            json!({ "path": "Review me", "id": "c1" }),
+        );
+        assert!(!e, "{t}");
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("Review me.md")).unwrap(),
+            "# Plan\n\nShip it on Friday. Ship it twice.\n"
+        );
+        assert!(
+            crate::agent_changes::list(&v)
+                .iter()
+                .any(|c| c.path == "Review me.md")
+        );
     }
 
     #[test]
@@ -1557,6 +1881,65 @@ mod tests {
         assert_eq!(t, "Selection in Projects/Alpha.md, lines 10–10:\n\nplan");
         let (t, e) = call(&v, "open_note", json!({ "path": "Beta" }));
         assert!(!e && t == "Opened Projects/Beta.md in Ox", "{t}");
+    }
+
+    #[test]
+    fn agents_are_named_in_the_record_of_changes() {
+        let (_d, v) = vault();
+        let addr = serve_http(v.clone(), "sekret".into()).unwrap();
+        let url = format!("http://{addr}/mcp");
+        let write = |p: &str| {
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "write_note", "arguments": { "path": p, "content": "x" } } })
+                .to_string()
+        };
+        // Through `ox mcp`, which names the agent in a header.
+        post_as(
+            &url,
+            "sekret",
+            &write("Agents/Bridge.md"),
+            Some("claude-code"),
+        )
+        .unwrap();
+        // A client of its own: the session its `initialize` began.
+        let raw = |body: &str, session: Option<&str>| -> String {
+            let mut s = TcpStream::connect(addr).unwrap();
+            let extra = session
+                .map(|id| format!("Mcp-Session-Id: {id}\r\n"))
+                .unwrap_or_default();
+            write!(
+                s,
+                "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer sekret\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            out
+        };
+        let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "desk", "title": "Claude Desktop", "version": "1" } } });
+        let r = raw(&init.to_string(), None);
+        let id = r
+            .lines()
+            .find_map(|l| l.strip_prefix("Mcp-Session-Id: "))
+            .expect("a session")
+            .trim()
+            .to_string();
+        raw(&write("Agents/Session.md"), Some(&id));
+        // Neither: an agent with no name. A tool that only reads records nothing.
+        post(&url, "sekret", &write("Agents/Unknown.md")).unwrap();
+        call(&v, "read_note", json!({ "path": "Projects/Alpha.md" }));
+        let got: Vec<(String, String)> = crate::agent_changes::list(&v)
+            .into_iter()
+            .map(|c| (c.path, c.agent))
+            .collect();
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(got.contains(&("Agents/Bridge.md".into(), "claude-code".into())));
+        assert!(got.contains(&("Agents/Session.md".into(), "Claude Desktop".into())));
+        assert!(got.contains(&("Agents/Unknown.md".into(), "agent".into())));
+        // The name, where there is no title.
+        let init = json!({ "method": "initialize", "params": { "clientInfo": { "name": "claude-code" } } });
+        assert_eq!(client_name(&init).as_deref(), Some("claude-code"));
+        assert_eq!(client_name(&json!({ "method": "ping" })), None);
     }
 
     #[test]

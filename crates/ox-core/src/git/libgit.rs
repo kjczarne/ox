@@ -5,13 +5,17 @@
 //! which today's `git` does not read, so one device should not switch backends in the middle of
 //! one.
 
-use super::{Author, Backend, Creds, FileChange, Problem, RepoStatus, to_vault};
+use super::{
+    Author, Backend, Blame, Commit, Creds, FileChange, Problem, RepoStatus, coauthors_in,
+    commit_id_ok, to_vault,
+};
 use git2::build::CheckoutBuilder;
 use git2::{
     BranchType, ErrorClass, ErrorCode, FetchOptions, PushOptions, Rebase, RebaseOptions,
     RemoteCallbacks, Repository, RepositoryState, ResetType, Signature, Status, StatusOptions,
 };
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Lib {
@@ -539,5 +543,131 @@ impl Backend for Lib {
             }
             None => Ok(()),
         }
+    }
+
+    fn log(&self, path: &str, limit: usize) -> Result<Vec<Commit>, Problem> {
+        let Ok(head) = self.repo.head().and_then(|h| h.peel_to_commit()) else {
+            // No commits yet.
+            return Ok(vec![]);
+        };
+        let mut walk = self.repo.revwalk().map_err(ge)?;
+        walk.set_sorting(git2::Sort::TIME).map_err(ge)?;
+        walk.push(head.id()).map_err(ge)?;
+        let scope = format!("{}{path}", self.prefix)
+            .trim_end_matches('/')
+            .to_string();
+        // What the commit has at the path: its tree or blob (None: not there).
+        let at = |c: &git2::Commit<'_>| -> Option<git2::Oid> {
+            if scope.is_empty() {
+                return Some(c.tree_id());
+            }
+            c.tree()
+                .ok()?
+                .get_path(Path::new(&scope))
+                .ok()
+                .map(|e| e.id())
+        };
+        let mut out = vec![];
+        // A long history with few commits touching the path: look at so many, no more.
+        for id in walk.take(20_000) {
+            if out.len() >= limit {
+                break;
+            }
+            let c = self.repo.find_commit(id.map_err(ge)?).map_err(ge)?;
+            // As `git log -- path`: a commit that changed it (a merge, from every parent).
+            let mine = at(&c);
+            let changed = scope.is_empty()
+                || if c.parent_count() == 0 {
+                    mine.is_some()
+                } else {
+                    c.parents().all(|p| at(&p) != mine)
+                };
+            if !changed {
+                continue;
+            }
+            out.push(commit_of(&c));
+        }
+        Ok(out)
+    }
+
+    fn show_at(&self, id: &str, parent: bool, path: &str) -> Result<Option<Vec<u8>>, Problem> {
+        let oid = commit_id_ok(id)
+            .then(|| git2::Oid::from_str(id).ok())
+            .flatten()
+            .ok_or_else(|| Problem::new("git", format!("{id} is not a commit")))?;
+        let c = self.repo.find_commit(oid).map_err(ge)?;
+        let c = if parent {
+            match c.parent(0) {
+                Ok(p) => p,
+                Err(_) => return Ok(None),
+            }
+        } else {
+            c
+        };
+        let tree = c.tree().map_err(ge)?;
+        let Ok(entry) = tree.get_path(Path::new(&self.repo_path(path))) else {
+            return Ok(None);
+        };
+        let obj = entry.to_object(&self.repo).map_err(ge)?;
+        Ok(obj.as_blob().map(|b| b.content().to_vec()))
+    }
+
+    fn blame(&self, path: &str) -> Result<Blame, Problem> {
+        let rp = self.repo_path(path);
+        let Ok(head) = self.repo.head().and_then(|h| h.peel_to_commit()) else {
+            return Ok(Blame::default());
+        };
+        if head.tree().map_err(ge)?.get_path(Path::new(&rp)).is_err() {
+            return Ok(Blame::default());
+        }
+        let mut opts = git2::BlameOptions::new();
+        opts.newest_commit(head.id());
+        let blame = self
+            .repo
+            .blame_file(Path::new(&rp), Some(&mut opts))
+            .map_err(ge)?;
+        let mut out = Blame::default();
+        let mut index: HashMap<git2::Oid, u32> = HashMap::new();
+        for h in blame.iter() {
+            let id = h.final_commit_id();
+            let i = match index.get(&id) {
+                Some(i) => *i,
+                None => {
+                    let c = self.repo.find_commit(id).map_err(ge)?;
+                    out.commits.push(commit_of(&c));
+                    let i = (out.commits.len() - 1) as u32;
+                    index.insert(id, i);
+                    i
+                }
+            };
+            let start = h.final_start_line().max(1) - 1;
+            let end = start + h.lines_in_hunk();
+            if out.lines.len() < end {
+                out.lines.resize(end, 0);
+            }
+            out.lines[start..end].fill(i);
+        }
+        Ok(out)
+    }
+
+    fn identity(&self) -> Option<(String, String)> {
+        let cfg = self.repo.config().ok()?;
+        let name = cfg
+            .get_string("user.name")
+            .ok()
+            .filter(|n| !n.trim().is_empty())?;
+        Some((name, cfg.get_string("user.email").unwrap_or_default()))
+    }
+}
+
+fn commit_of(c: &git2::Commit<'_>) -> Commit {
+    let a = c.author();
+    Commit {
+        id: c.id().to_string(),
+        time: a.when().seconds(),
+        author: String::from_utf8_lossy(a.name_bytes()).into_owned(),
+        email: String::from_utf8_lossy(a.email_bytes()).into_owned(),
+        summary: String::from_utf8_lossy(c.summary_bytes().unwrap_or_default()).into_owned(),
+        coauthors: coauthors_in(&String::from_utf8_lossy(c.message_bytes())),
     }
 }

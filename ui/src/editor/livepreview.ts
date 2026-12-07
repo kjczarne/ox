@@ -8,12 +8,14 @@
 // content, so unchanged blocks keep their DOM while you type elsewhere.
 
 import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
-import { EditorState, Facet, type Extension, type Range, StateEffect, StateField } from "@codemirror/state";
+import { EditorState, Facet, type Extension, type Range, StateEffect, StateField, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { SyntaxNodeRef } from "@lezer/common";
 import { api } from "../api";
 import { onFileChange } from "../bus";
+import { commentKind, footnoteDefs, parseComments, threadSummary, type ParsedComments } from "../comments";
 import { remoteChange } from "../docs";
+import { colorOf, initials } from "../people";
 import { cachedHeight, createFrame, hash, lazyFrame, optsIntoScripts, rememberHeight } from "../render/frames";
 import { host } from "../render/host";
 import { wireImage } from "../render/imagemenu";
@@ -131,6 +133,117 @@ class TextWidget extends WidgetType {
     s.textContent = this.text;
     return s;
   }
+}
+
+/** An ordinary footnote's reference (`[^1]`, `^[inline]`): a superscript, its text on hover. */
+class FootnoteWidget extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly text: string,
+  ) {
+    super();
+  }
+  eq(o: FootnoteWidget) {
+    return o.label === this.label && o.text === this.text;
+  }
+  toDOM() {
+    const s = document.createElement("sup");
+    s.className = "cm-footnote-ref";
+    s.textContent = this.label;
+    s.title = this.text || "A footnote with no text";
+    return s;
+  }
+}
+
+/** Whether the Comments plugin is on: its panel shows the threads, so their definitions fold
+ * away, and hovering a reference shows its thread. Dispatch `refreshBlocks` after setting it. */
+let commentPanel = false;
+export function setCommentPanel(on: boolean) {
+  commentPanel = on;
+}
+
+/** A comment's reference (`[^c1]`): its author's initials in their colour; the thread on
+ * hover (the Comments plugin shows more). */
+class CommentRefWidget extends WidgetType {
+  constructor(
+    readonly id: string,
+    readonly who: string,
+    readonly color: string,
+    readonly summary: string,
+    readonly panel = commentPanel,
+  ) {
+    super();
+  }
+  eq(o: CommentRefWidget) {
+    return o.id === this.id && o.who === this.who && o.color === this.color && o.summary === this.summary && o.panel === this.panel;
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-comment-ref";
+    s.dataset.comment = this.id;
+    s.style.setProperty("--who", this.color);
+    s.textContent = this.who ? initials(this.who) : "💬";
+    // The Comments plugin shows the thread on hover, and in its panel on a click (a tap on a
+    // phone, which has no hover); without it, a tooltip says it in a line.
+    if (this.panel) {
+      s.setAttribute("aria-label", this.summary);
+      s.onmousedown = (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        host.command("comment:panel", this.id);
+      };
+    } else s.title = this.summary;
+    return s;
+  }
+}
+
+/** Comments' definitions at the foot of a note, folded: they are read in the Comments panel. */
+class CommentDefsWidget extends WidgetType {
+  constructor(
+    readonly count: number,
+    readonly at: number,
+  ) {
+    super();
+  }
+  eq(o: CommentDefsWidget) {
+    return o.count === this.count && o.at === this.at;
+  }
+  toDOM(view: EditorView) {
+    const d = document.createElement("div");
+    d.className = "cm-comment-defs";
+    const show = document.createElement("button");
+    show.className = "link";
+    show.textContent = `💬 ${this.count === 1 ? "A comment" : `${this.count} comments`}`;
+    show.title = "Show them in the Comments panel (comment:panel)";
+    show.onmousedown = (e) => e.preventDefault();
+    show.onclick = () => host.command("comment:panel");
+    const source = document.createElement("button");
+    source.className = "link cm-comment-defs-source";
+    source.textContent = "as written";
+    source.title = "Show their footnotes as text";
+    source.onmousedown = (e) => e.preventDefault();
+    source.onclick = () => {
+      view.focus();
+      view.dispatch({ selection: { anchor: this.at } });
+    };
+    d.append(show, source);
+    return d;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/** A text's comments and ordinary footnotes, read once per version of the document. */
+const commentCache = new WeakMap<Text, { comments: ParsedComments; notes: Map<string, string> }>();
+function commentsOf(doc: Text) {
+  let c = commentCache.get(doc);
+  if (!c) {
+    const text = doc.toString();
+    c = { comments: parseComments(text, "md"), notes: footnoteDefs(text) };
+    commentCache.set(doc, c);
+  }
+  return c;
 }
 
 const CALLOUT_ICON: Record<string, string> = {
@@ -612,6 +725,26 @@ function buildInline(view: EditorView): { deco: DecorationSet; atomic: Decoratio
               hide(marks[1].from, n.to);
               const external = /^[a-z][a-z0-9+.-]*:/i.test(href);
               mark(marks[0].to, marks[1].from, external ? "cm-ox-link cm-ox-external" : "cm-ox-link", external ? { "data-href": href } : { "data-md-link": href });
+            } else if (!url) {
+              // Footnotes: `[^1]`, a comment's `[^c1]`, and inline `^[text]`.
+              const raw = slice(n.from, n.to);
+              const fn = /^\[\^([^\]\s]+)\]$/.exec(raw);
+              // A footnote's definition (`[^1]: text` at the start of a line) stays as written.
+              const definition = !!fn && doc.lineAt(n.from).from === n.from && slice(n.to, n.to + 1) === ":";
+              if (fn && !definition) {
+                const { comments, notes } = commentsOf(doc);
+                const t = /^c\d+$/.test(fn[1]) ? comments.threads.find((x) => x.at === n.from) : undefined;
+                if (t) {
+                  const color = colorOf(t.comment.author || "?", config()?.people);
+                  replace(n.from, n.to, new CommentRefWidget(t.id, t.comment.author, color, threadSummary(t)));
+                  const r = comments.refs.find((x) => x.from === n.from);
+                  if (r?.mark) mark(r.mark.textFrom, r.mark.textTo, "cm-comment-anchor", { style: `--who: ${color}`, "data-comment": t.id });
+                } else if (notes.has(fn[1])) {
+                  replace(n.from, n.to, new FootnoteWidget(fn[1], notes.get(fn[1])!));
+                }
+              } else if (!fn && n.from > 0 && slice(n.from - 1, n.from) === "^" && raw.length > 2) {
+                replace(n.from - 1, n.to, new FootnoteWidget("*", raw.slice(1, -1)));
+              }
             }
             return false;
           }
@@ -750,7 +883,8 @@ const inlinePlugin = ViewPlugin.fromClass(
         u.focusChanged ||
         syntaxTree(u.state) !== syntaxTree(u.startState) ||
         u.startState.field(focused, false) !== u.state.field(focused, false) ||
-        u.startState.facet(previewMode) !== u.state.facet(previewMode)
+        u.startState.facet(previewMode) !== u.state.facet(previewMode) ||
+        u.transactions.some((t) => t.effects.some((e) => e.is(refreshBlocks)))
       ) {
         ({ deco: this.deco, atomic: this.atomic } = buildInline(u.view));
       }
@@ -842,6 +976,23 @@ function buildBlocks(state: EditorState): DecorationSet {
       }
     },
   });
+  // Comments' definitions fold away (consecutive ones together), unless the selection is in them.
+  if (commentPanel && commentKind(path) === "md") {
+    const { comments } = commentsOf(doc);
+    let group: { from: number; to: number; n: number } | null = null;
+    const flush = () => {
+      if (group && !touched(group.from, group.to)) block(group.from, group.to, new CommentDefsWidget(group.n, group.from));
+      group = null;
+    };
+    for (const d of comments.defs) {
+      if (group && doc.lineAt(d.from).number > doc.lineAt(group.to).number + 1) flush();
+      if (group) {
+        group.to = d.to;
+        group.n++;
+      } else group = { from: d.from, to: d.to, n: 1 };
+    }
+    flush();
+  }
   return Decoration.set(decos, true);
 }
 

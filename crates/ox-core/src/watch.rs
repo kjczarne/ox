@@ -16,6 +16,10 @@ fn noisy(vault_root: &std::path::Path, p: &std::path::Path) -> bool {
     let Ok(rel) = p.strip_prefix(vault_root) else {
         return true;
     };
+    // A Git repository in a folder of the vault churns its `.git` on every fetch.
+    if rel.components().any(|c| c.as_os_str() == ".git") {
+        return true;
+    }
     match rel.components().next() {
         Some(Component::Normal(first)) => {
             let first = first.to_string_lossy();
@@ -56,4 +60,21 @@ pub fn watch(vault: Arc<Vault>) -> Result<Watcher, String> {
     Ok(Watcher {
         _debouncer: debouncer,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::noisy;
+    use std::path::Path;
+
+    #[test]
+    fn git_folders_at_any_depth_are_noise() {
+        let root = Path::new("/v");
+        assert!(noisy(root, Path::new("/v/.git/index")));
+        assert!(noisy(root, Path::new("/v/Team/.git/FETCH_HEAD")));
+        assert!(noisy(root, Path::new("/v/.trash/a.md")));
+        assert!(!noisy(root, Path::new("/v/Team/a.md")));
+        assert!(!noisy(root, Path::new("/v/.ox/config.toml")));
+        assert!(!noisy(root, Path::new("/v/Team/.gitignore")));
+    }
 }

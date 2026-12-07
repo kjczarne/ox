@@ -18,6 +18,8 @@ export interface Host {
   exists(name: string): boolean;
   /** Open the task editor for a task line, optionally with a date field focused. */
   editTask(task: EditableTask, focus?: "start" | "scheduled" | "due"): void;
+  /** Run a command by its ID, if there is one (a plugin's may be switched off). */
+  command(id: string, arg?: unknown): void;
 }
 
 /** What the task editor needs: where the line is and its parsed fields. */
@@ -45,4 +47,5 @@ export const host: Host = {
   notify: () => {},
   exists: () => true,
   editTask: () => {},
+  command: () => {},
 };

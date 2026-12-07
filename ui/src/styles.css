@@ -10,6 +10,16 @@
 
   --bg: #ffffff;
   --bg-alt: #f6f6f8;
+  /* People's colours (their lines, their comments): eight hues, stepped for each theme and
+     checked for colour blindness against its background. */
+  --person-1: #257de0;
+  --person-2: #f47230;
+  --person-3: #00b894;
+  --person-4: #f2a600;
+  --person-5: #ee7fac;
+  --person-6: #008a17;
+  --person-7: #6a4ce2;
+  --person-8: #ec4647;
   --bg-sidebar: #f3f3f6;
   --bg-elevated: #ffffff;
   --bg-hover: #e9e9ee;
@@ -46,6 +56,14 @@
 
 :root[data-theme="dark"] {
   --bg: #1b1b1f;
+  --person-1: #338ced;
+  --person-2: #e76624;
+  --person-3: #00a888;
+  --person-4: #d28e05;
+  --person-5: #e24d8b;
+  --person-6: #0aac23;
+  --person-7: #9887ef;
+  --person-8: #eb6263;
   --bg-alt: #222227;
   --bg-sidebar: #18181b;
   --bg-elevated: #26262c;
@@ -4791,4 +4809,717 @@ h5.ox-group {
 .app.phone .modal {
   width: calc(100vw - 16px) !important;
   max-width: none;
+}
+
+/* The Git panel (plugins/git/panel.tsx): each repository the plugin syncs, with its buttons, a
+   commit message box, its conflicts and changes, and its last commits. */
+.git-panel {
+  flex: 1;
+  overflow: auto;
+  outline: none;
+  padding-bottom: 24px;
+}
+.git-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  background: var(--bg-sidebar);
+}
+.git-top .git-refresh {
+  margin-left: auto;
+}
+.git-empty,
+.git-problem,
+.git-warn {
+  margin: 4px 12px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.git-problem {
+  color: var(--danger);
+}
+.git-warn {
+  color: var(--warn);
+}
+.git-repo {
+  border-top: 1px solid var(--border);
+  padding: 4px 0 6px;
+}
+.git-repo:first-of-type {
+  border-top: none;
+}
+.git-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 8px;
+  margin: 0 6px;
+  border-radius: 5px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+.git-row:hover {
+  background: var(--bg-hover);
+}
+.git-row:focus {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.git-head {
+  color: var(--text);
+  font-weight: 600;
+}
+.git-fold {
+  width: 10px;
+  flex: none;
+  color: var(--faint);
+  font-size: 10px;
+}
+.git-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.git-branch {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+.git-repo.level-warn .git-branch {
+  color: var(--warn);
+}
+.git-repo.level-error .git-branch {
+  color: var(--danger);
+}
+.git-busy {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--accent);
+}
+.git-actions {
+  display: flex;
+  gap: 4px;
+  padding: 4px 14px;
+}
+.git-commit {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  padding: 4px 14px;
+}
+.git-message {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.git-message:focus {
+  border-color: var(--accent);
+}
+.git-sub {
+  margin: 8px 14px 2px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+.git-letter {
+  width: 12px;
+  flex: none;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--warn);
+}
+.git-file.untracked .git-letter,
+.git-file.added .git-letter {
+  color: var(--ok);
+}
+.git-file.deleted .git-letter,
+.git-file.conflict .git-letter {
+  color: var(--danger);
+}
+.git-file.deleted .git-file-name {
+  text-decoration: line-through;
+}
+.git-file-name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.git-file-dir {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+}
+.git-log {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  white-space: normal;
+}
+.git-log-summary {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-log-meta {
+  font-size: 11px;
+  color: var(--faint);
+}
+.git-foot {
+  margin: 6px 14px 0;
+  font-size: 11px;
+  color: var(--faint);
+}
+.git-last.bad {
+  color: var(--danger);
+}
+.git-options {
+  width: min(560px, 92vw);
+  max-height: 86vh;
+  overflow: auto;
+}
+.git-options .setting-row {
+  cursor: default;
+}
+.git-options-folder {
+  margin-left: 6px;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+}
+.app.phone .git-row {
+  min-height: 36px;
+  align-items: center;
+}
+
+/* Who wrote each line (git:blame): a bar in the person's colour, their initials where the
+   author changes, in the text's ink. */
+.cm-git-blame .cm-gutterElement {
+  padding: 0;
+}
+.git-blame-mark {
+  box-sizing: border-box;
+  height: 100%;
+  min-width: 2.6em;
+  padding: 0 4px 0 5px;
+  border-left: 3px solid var(--who);
+  font: 600 10px/1.9 var(--font-ui);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.git-blame-mark:hover {
+  background: color-mix(in srgb, var(--who) 14%, transparent);
+}
+.git-who {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--who);
+  vertical-align: 1px;
+}
+.git-file-agent {
+  flex: none;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--bg-alt);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* Inbox: the capture box and the review (plugins/inbox) */
+.capture-text {
+  margin: 8px 16px 10px;
+  padding: 8px 10px;
+  min-height: 4.5em;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 var(--font-ui);
+  outline: none;
+}
+.capture-text:focus {
+  border-color: var(--accent);
+}
+.capture-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 16px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.capture-file img {
+  max-height: 96px;
+  max-width: 50%;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+.capture-box .link,
+.review .link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.capture-box .picker-footer {
+  align-items: center;
+}
+.capture-window {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+}
+.capture-window .capture-box {
+  flex: 1;
+}
+.capture-window .capture-text {
+  flex: 1;
+  resize: none;
+}
+.review {
+  height: 100%;
+  overflow: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 820px;
+  margin: 0 auto;
+  outline: none;
+}
+.review-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.review-dim {
+  color: var(--muted);
+  font-size: 12px;
+}
+.review-reload {
+  margin-left: auto;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 15px;
+}
+.review-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: var(--bg-elevated);
+}
+.review-from {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+}
+.review-images {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+.review-images img {
+  max-height: 50vh;
+  max-width: 100%;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+.review-text {
+  min-height: 9em;
+  height: 32vh;
+  resize: vertical;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 var(--font-text);
+  outline: none;
+}
+.review-text:focus {
+  border-color: var(--border);
+}
+.review-text.editing {
+  border-color: var(--accent);
+}
+.review-item.task .review-text {
+  min-height: 3em;
+  height: auto;
+  font-family: var(--font-ui);
+}
+.review-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.review-keys button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font: 13px var(--font-ui);
+  cursor: pointer;
+}
+.review-keys button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+.review-keys button:disabled {
+  opacity: 0.5;
+}
+.review-end {
+  padding: 40px 0;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+.review-end-title {
+  font-size: 18px;
+  font-weight: 600;
+}
+.review-end-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.review-end-actions button {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  cursor: pointer;
+}
+@media (max-width: 640px) {
+  .review {
+    padding: 10px;
+  }
+  .review-text {
+    height: 38vh;
+  }
+  .review-keys button {
+    padding: 8px 10px;
+  }
+}
+
+/* Footnotes and comments in live preview (editor/livepreview.ts). A comment's highlight takes
+   its author's colour, mixed into the page so the words keep the text's ink; its reference is
+   the author's initials. */
+.cm-footnote-ref {
+  padding: 0 1px;
+  color: var(--link);
+  font: 600 0.72em/1 var(--font-ui);
+  vertical-align: super;
+  cursor: help;
+}
+.cm-content .cm-comment-anchor,
+.cm-content .cm-comment-anchor * {
+  background: color-mix(in srgb, var(--who) 24%, var(--bg));
+}
+.cm-content .cm-comment-anchor {
+  border-bottom: 2px solid var(--who);
+}
+.cm-comment-ref {
+  display: inline-block;
+  margin: 0 1px 0 2px;
+  padding: 0 4px;
+  border: 1px solid var(--who);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--who) 16%, var(--bg));
+  color: var(--text);
+  font: 600 10px/1.45 var(--font-ui);
+  vertical-align: 2px;
+  cursor: pointer;
+}
+.cm-comment-defs {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 2px 0;
+  font: 13px/1.6 var(--font-ui);
+  color: var(--muted);
+}
+.cm-comment-defs .link,
+.comments-panel .link,
+.comment-hover .link,
+.comment-box .link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.cm-comment-defs .cm-comment-defs-source {
+  color: var(--muted);
+  font-size: 12px;
+}
+.comment-box .link:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+/* The Comments panel, the hover card and the comment box (plugins/comments) */
+.comments-panel {
+  flex: 1;
+  overflow: auto;
+  outline: none;
+  padding-bottom: 24px;
+}
+.comments-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  background: var(--bg-sidebar);
+}
+.comments-modes {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.comments-modes button {
+  border: none;
+  padding: 2px 10px;
+  background: var(--bg-elevated);
+  color: var(--muted);
+  font: 12px/1.6 var(--font-ui);
+  cursor: pointer;
+}
+.comments-modes button.on {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+.comments-refresh {
+  margin-left: auto;
+}
+.comments-find {
+  box-sizing: border-box;
+  width: calc(100% - 16px);
+  margin: 0 8px 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: 13px var(--font-ui);
+  outline: none;
+}
+.comments-find:focus {
+  border-color: var(--accent);
+}
+.comments-count,
+.comments-empty {
+  margin: 2px 12px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.comment-card {
+  margin: 0 8px 8px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--who);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  cursor: pointer;
+  outline: none;
+}
+.comment-card:hover {
+  background: var(--bg-hover);
+}
+.comment-card.current {
+  border-color: color-mix(in srgb, var(--who) 55%, var(--border));
+  border-left-color: var(--who);
+}
+.comment-card:focus {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.comment-path {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.comment-anchor {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  font-style: italic;
+}
+.comment-anchor.missing {
+  color: var(--warn);
+}
+.comment-remark {
+  padding: 2px 0;
+}
+.comment-remark.reply {
+  margin-left: 10px;
+  padding-left: 8px;
+  border-left: 2px solid color-mix(in srgb, var(--who) 50%, transparent);
+}
+.comment-remark.editing {
+  opacity: 0.5;
+}
+.comment-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.comment-who {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--who);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--who) 18%, var(--bg));
+  color: var(--text);
+  font: 600 8.5px/1 var(--font-ui);
+}
+.comment-author {
+  overflow: hidden;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.comment-time {
+  margin-left: auto;
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
+}
+.comment-words {
+  margin: 2px 0 0 24px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment-actions {
+  display: flex;
+  gap: 12px;
+  margin: 4px 0 0 24px;
+  font-size: 12px;
+}
+.comment-reply-box {
+  margin: 6px 0 0 24px;
+}
+.comment-reply-box .comment-actions {
+  margin-left: 0;
+  gap: 6px;
+}
+.comment-text-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 3.2em;
+  padding: 6px 8px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 var(--font-ui);
+  outline: none;
+}
+.comment-text-input:focus {
+  border-color: var(--accent);
+}
+.comment-hover {
+  max-width: 380px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px 10px;
+  font-family: var(--font-ui);
+}
+.comment-hover .comment-remark + .comment-remark {
+  margin-top: 4px;
+}
+.comment-box .comment-text-input {
+  width: calc(100% - 32px);
+  margin: 8px 16px 10px;
+  min-height: 4.5em;
+  font-size: 15px;
+}
+.comment-quote {
+  margin: 8px 16px 0;
+  padding: 2px 10px;
+  max-height: 6em;
+  overflow: auto;
+  border-left: 3px solid var(--highlight);
+  color: var(--muted);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.comment-context {
+  margin: 6px 16px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.comment-box .picker-footer {
+  align-items: center;
+}
+.app.phone .comment-card {
+  padding: 8px 10px 8px 12px;
+}
+.app.phone .comment-actions {
+  gap: 18px;
+  font-size: 14px;
 }

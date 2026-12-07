@@ -96,6 +96,8 @@ export interface Config {
   schemas?: { dirs: string[]; rules: { folder?: string; tag?: string; schema: string }[] };
   /** `[plugins.<id>]`: `enabled` and the plugin's settings. */
   plugins: Record<string, Record<string, unknown>>;
+  /** `[people."Name"]`: a person's colour, for their lines and comments. */
+  people?: Record<string, { color: string }>;
 }
 
 export interface KeymapFile {

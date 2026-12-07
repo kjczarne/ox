@@ -28,6 +28,8 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML | OX-24, OX-28 |
 | Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo. The tab also shows the same tasks as a month calendar, and each layer says how many tasks it has | OX-29, OX-87–88 |
 | Reminders | `[remind:: 2026-12-10 09:00]` on a task: when the time comes (Ox open), a notice with Open, Done and Snooze, and a notification from the system in the desktop app and browsers (not yet on Android); set from the task editor or `reminders:set` with times such as `2h` or `tomorrow 9am`; a recurring task's reminder moves with its date ([docs/src/reminders.md](docs/src/reminders.md)) | OX-89–91 |
+| Capture and review | A thought, a task or a picture into an inbox folder, a note per capture, from anywhere: `capture:quick` (Alt+C), `ox capture`, `ox-desktop --capture` for a desktop shortcut, the MCP `capture` tool, and Android's Share menu and launcher shortcut. A weekly review (`review:inbox`) goes through the inbox, chosen folders and old daily notes' open tasks, one key per item: a task in a note with a date, done into the day's Work Log, moved under a heading, a note of its own, skipped or deleted; parts of an item go separately, and everything can be undone. The status bar counts what waits and says when a review is due, with a notification from the system (on Android, whether Ox is open or not) ([docs/src/inbox.md](docs/src/inbox.md)) | OX-100 to OX-103 |
+| Comments | Remarks on a note's words, kept in the note as footnotes labelled `c1`, `c2`… with who wrote them and when (`==words==[^c1]`, `[^c1]: **Name**, 2026-12-07 14:03: …`, replies indented under them), so Obsidian shows them too; HTML notes in Pandoc's footnote markup, a notebook's Markdown cells at the cell's end. `comment:add` on the selection or at the cursor, reply, edit your own, resolve (the reference, footnote and Ox's highlight go; undo brings them back), next and previous. In live preview, the words in their author's colour with a marker of their initials, the thread on hover, the footnotes folded; ordinary footnotes as superscripts. A Comments panel with the note's threads or the vault's, newest first. Agents comment and reply through MCP, and resolve only if allowed; exports leave comments out unless kept ([docs/src/comments.md](docs/src/comments.md)) | OX-104 to OX-108 |
 | Settings, plugins | A Settings dialog (`Mod+,`) for editor options, appearance (fonts, text and heading sizes, and each theme's colours down to the heading levels) and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
 | Databases | Obsidian Bases: `.base` files, `base` blocks and embeds open as tables and cards, with filters, formulas, sorting and grouping evaluated by the core in Bases' expression language; sorting, grouping and frozen columns (which stay in view as a wide table scrolls sideways) are saved into the base from the view, and property cells are edited in place, written to each note's frontmatter | beyond the design doc |
 | Kanban | Boards in the Obsidian Kanban plugin's format (read and written unchanged): drag cards and lists, complete lists, due dates; cards are tasks on the deadline timeline, and a board opens the timeline with one lane per list | beyond the design doc |
@@ -42,7 +44,8 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | External edits | Clean notes reload; a change on disk to a note with unsaved edits is merged when it touches other lines, and otherwise opens a side-by-side compare | OX-39 |
 | Android | The same app on a phone ([docs/src/android.md](docs/src/android.md)), built and installed by hand: it reads the vault where Syncthing or Git keeps it (All files access), in one pane with drawers and a bar along the bottom; the editor's settings and the layout are the phone's own; it looks again for other apps' changes when it comes back to the front. No terminal, Jupyter kernels or PDF export there. What runs where: [docs/src/platforms.md](docs/src/platforms.md) | OX-64 to OX-68 |
 | Syncthing | A Syncthing plugin ([docs/src/syncthing.md](docs/src/syncthing.md)): the vault's folder in the status bar (up to date, syncing, offline, paused, or what is wrong), a scan of each note Ox writes so changes leave at once, and Syncthing's conflict copies kept out of the tree and search, each opened beside its note in the compare view. The address and API key stay on each device (read from Syncthing's own settings on a computer) | OX-69 to OX-73 |
-| Git | A Git plugin ([docs/src/git.md](docs/src/git.md)): the branch, changes and commits to push or pull in the status bar; sync (commit, pull with rebase, push) in one command or on a timer; changed files and conflicts in the compare view, the sync finishing when the conflicts are resolved. The `git` program on a computer (your own credentials), and Ox's own Git (libgit2, HTTPS with a token kept on the device) on Android | OX-74 to OX-78 |
+| Git | A Git plugin ([docs/src/git.md](docs/src/git.md)): the vault's root or folders of it, each its own repository (or a folder of a bigger one), listed in the vault's `.ox/config.toml` with their own settings; a Git panel with each one's branch, Sync, Pull and Push, a commit box, conflicts, changed files and last commits; the branch, changes and commits to push or pull in the status bar; sync (commit, pull with rebase, push) of every repository in one command or on a timer; changed files and conflicts in the compare view, the sync finishing when the conflicts are resolved. The `git` program on a computer (your own credentials), and Ox's own Git (libgit2, HTTPS with a token per repository kept on the device) on Android | OX-74 to OX-78, OX-92 to OX-95 |
+| Who wrote what | No accounts: you are your Git identity ([docs/src/authorship.md](docs/src/authorship.md)). A note's history, each commit's change in the compare view; who wrote each line in a gutter, by person's colour and initials, your uncommitted lines as yours; `.mailmap` and `Co-authored-by:` shown; notes agents write through MCP or the agent chat recorded, listed, and named in the next commit's trailer. Nothing written into notes | OX-96 to OX-99 |
 | Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); Hydrox (M5) | |
 
 Open decisions from the design doc:
@@ -214,7 +217,7 @@ dim_blocked = true
 default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
-Built-in plugins: 3DMD (depth), Agent chat, Banners, Calendar, Citations, Database, Deadline timeline, Export, Git and Syncthing (both off until switched on), Kanban, Notebooks, Reminders, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
+Built-in plugins: 3DMD (depth), Agent chat, Banners, Calendar, Citations, Comments, Database, Deadline timeline, Export, Git and Syncthing (both off until switched on), Inbox and review, Kanban, Notebooks, Reminders, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
 
 ## Tags and schemas
 
@@ -246,7 +249,7 @@ In the editor, problems are underlined as you type (hover for the message); the 
 
 ## Claude Code and MCP
 
-Ox has an MCP server, so Claude Code (or any MCP client) can work with your notes and with what you have open. Its tools: `search`, `read_note`, `list_notes`, `outline`, `backlinks`, `query` (the query language above), `query_tasks` (the Tasks language), `get_active_note` and `get_selection` (the note you were last in, with unsaved edits), `open_note`, `write_note` (create, overwrite with the hash from `read_note`, or append; only `.md` and `.html`, never hidden folders) and `validate`. Notes are named by path or as a wikilink would name them.
+Ox has an MCP server, so Claude Code (or any MCP client) can work with your notes and with what you have open. Its tools: `search`, `read_note`, `list_notes`, `outline`, `backlinks`, `query` (the query language above), `query_tasks` (the Tasks language), `get_active_note` and `get_selection` (the note you were last in, with unsaved edits), `open_note`, `write_note` (create, overwrite with the hash from `read_note`, or append; only `.md` and `.html`, never hidden folders), `capture` (into your inbox), `comments`, `add_comment` and `reply_comment` (comments under the agent's name; `resolve_comment` only if you allow it) and `validate`. Notes are named by path or as a wikilink would name them.
 
 Register Ox with Claude Code once per vault, from Settings → Claude Code (**Add**) or:
 
@@ -371,7 +374,10 @@ nmap <leader>t :today<CR>
 | `citations:insert` / `open-note` / `open-in-zotero` / `reload` | Cite a reference; open its literature note; show it in Zotero; read the library again (citations plugin) | |
 | `banners:add` / `remove` / `toggle-lock` | Give the note a banner from the vault's images (or an address); take it out; lock its position (Banners plugin) | |
 | `syncthing:scan` / `conflicts` / `open` | Have Syncthing scan the vault now; resolve its conflict copies in the compare view; open its web page (Syncthing plugin) | |
-| `git:sync` / `commit` / `pull` / `push` / `changes` / `conflicts` / `abort` | Commit, pull and push in one go; each step alone; changed files and conflicts in the compare view; give up a stopped pull (Git plugin) | |
+| `git:sync` / `sync-repo` / `commit` / `pull` / `push` / `changes` / `conflicts` / `abort` | Commit, pull and push every repository in one go, or one; each step alone; changed files and conflicts in the compare view; give up a stopped pull (Git plugin) | |
+| `git:panel` / `add-repo` / `remove-repo` / `repo-options` | The Git panel; add a folder of the vault to sync, stop syncing one, its own options | |
+| `git:history` / `blame` / `line-history` | A note's commits, each one's change in the compare view; who wrote each line, a gutter on or off; what last changed the line at the cursor | |
+| `agents:changes` | Notes agents changed through MCP or the agent chat, not committed yet | |
 | `notebook:run-cell` / `run-all` / `interrupt` / `restart` / `choose-kernel` … | Running notebook cells in a Jupyter kernel | `Mod+Enter`, `Shift+Enter` in a notebook |
 | `notebook:split-cell` / `merge-cell` / `insert-code-below` / `to-code` … | Notebook cells (Notebooks plugin) | |
 | `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
@@ -381,6 +387,9 @@ nmap <leader>t :today<CR>
 | `settings:open` / `settings:plugins` | Settings | `Mod+,` |
 | `timeline:open` / `timeline:insert-block` | Deadlines tab; insert a `timeline` block (deadline timeline plugin) | |
 | `reminders:list` / `set` / `open-last` / `complete-last` / `snooze-last` / `test` | Open tasks with reminders; set one on the task at the cursor; the task of the reminder shown last; a test reminder (Reminders plugin) | |
+| `capture:quick` | Capture a thought, a task or a picture into the inbox, over whatever is open (Inbox plugin) | Alt+C |
+| `review:inbox` | Review the inbox: one key per item, to put each where it belongs (Inbox plugin) | |
+| `comment:add` / `reply` / `edit` / `resolve` / `next` / `prev` / `panel` / `all` | Comment on the selection; reply to, edit or resolve the comment at the cursor; go between comments; the Comments panel, for the note or the vault (Comments plugin) | |
 | `frontmatter:insert-required` | Add the schema's missing required keys | |
 | `problems:note` / `problems:vault` | Problems in this note / in every note | |
 | `tags:init-registry` | Write `.ox/tags.yaml` from the tags in use | |
@@ -400,6 +409,7 @@ ox find QUERY [-v VAULT]       search like the quick switcher, with timing
 ox init [VAULT] [--force]      write .ox/config.toml and .ox/keymap.toml
 ox rpc METHOD [JSON] [-v VAULT]  call one core method, e.g. ox rpc tasks.query '{"query":"not done"}'
 ox validate [NOTE] [-v VAULT]  frontmatter, schema and tag problems (exit 1 if any)
+ox capture [TEXT…] [-v VAULT] [--file FILE]   text, stdin or a picture into the inbox
 ox export NOTE [-f gfm|commonmark|html|pdf] [-o FILE|-] [-v VAULT]   export a note
 ox mcp [-v VAULT]              the MCP server on stdin/stdout (what Claude Code runs)
 ox mcp install [-v VAULT] [--scope local|user|project] [--dry-run]   register it with Claude Code
@@ -436,7 +446,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (177 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (225 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -455,10 +465,19 @@ cargo test             # core (177 tests, and one with a real kernel: see kernel
                        # and scans after writes against a stand-in for its API; conflict copies kept
                        # out of the index while the plugin is on), Git (the git program and libgit2
                        # through the same round trip against local repositories, conflicts resolved,
-                       # a vault in a folder of a repository, libgit2's HTTPS with a token against
-                       # git http-backend), the Banners plugin's settings from Obsidian, pasted
+                       # a vault in a folder of a repository, several repositories in folders of the
+                       # vault and one inside another, the list written into the settings, libgit2's
+                       # HTTPS with a token against git http-backend; a note's history, a commit's
+                       # change, blame, .mailmap and co-authors through both), who you are without Git,
+                       # agents' changes recorded (named over MCP) and named in commits,
+                       # the inbox (captures with pictures, from the CLI and the capture window,
+                       # the review's actions and their undo, the work log, when a review is due),
+                       # comments (golden cases shared with the UI; add, reply, edit and resolve round
+                       # trips byte for byte, highlights kept, CRLF, notebook cells, HTML notes, what
+                       # is refused; exports without them; agents' tools and the setting),
+                       # the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (98 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (115 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,
                        # sidebar panels, moving tabs and drop zones, pane zoom, the calendar, templates (and a
@@ -468,12 +487,17 @@ cd ui && npm test      # UI (98 tests): chords, fuzzy matching, links, outline, 
                        # through edits, split, merge, kinds, undo), paired notes' blocks and hashes,
                        # terminal colours, outputs, 3DMD lines and depths, citations in notes,
                        # widgets (maths in labels, buffers, safe addresses, outputs kept on reload),
-                       # one pane on a phone, the Syncthing and Git plugins' status, conflict lists
+                       # one pane on a phone, the Syncthing and Git plugins' status (one repository
+                       # or several), which repository holds a note, conflict lists,
+                       # who wrote each line now (matched to the last commit's), people's colours and initials
                        # and conflict markers, banners (the frontmatter read and written a line at a
                        # time, the crop dragged), pasted images (which are saved, the embeds), pipe
                        # tables (lined up as Obsidian writes them, wide characters, escaped pipes,
-                       # cells under the cursor, rows and columns, only changed lines rewritten)
-cd ui && npm run e2e   # 121 end-to-end tests in headless Chrome against a throwaway vault
+                       # cells under the cursor, rows and columns, only changed lines rewritten),
+                       # the review (a selection's place, where things go, dates typed, the status item),
+                       # comments (read as the core reads them; at the cursor, next and previous; whose
+                       # remarks are yours, times, the vault's list, a notebook's cells)
+cd ui && npm run e2e   # 137 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

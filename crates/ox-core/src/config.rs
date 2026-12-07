@@ -19,6 +19,16 @@ pub struct Config {
     pub citations: CitationsConfig,
     /// Plugin switches and settings: `[plugins.<id>]` with `enabled` and the plugin's keys.
     pub plugins: std::collections::BTreeMap<String, Value>,
+    /// People by the name Git (and `.mailmap`) gives them: `[people."Jane Doe"]`.
+    pub people: std::collections::BTreeMap<String, PersonConfig>,
+}
+
+/// One person's settings.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct PersonConfig {
+    /// For their lines and comments, as `#rrggbb`; empty: one picked from their name.
+    pub color: String,
 }
 
 /// Fonts and colours. Empty values keep the built-in theme's.
@@ -592,7 +602,7 @@ fn import_tasks(c: &mut TasksConfig, t: &Value) {
     }
 }
 
-fn merge(base: &mut toml::Value, over: toml::Value) {
+pub(crate) fn merge(base: &mut toml::Value, over: toml::Value) {
     match (base, over) {
         (toml::Value::Table(b), toml::Value::Table(o)) => {
             for (k, v) in o {
@@ -623,6 +633,8 @@ pub const DEVICE_KEYS: &[&str] = &[
     "plugins.git.token",
     "plugins.git.author_name",
     "plugins.git.author_email",
+    // Each repository's own user name, token and author: `[plugins.git.device."<folder>"]`.
+    "plugins.git.device",
 ];
 
 /// Whether a dotted setting name is one of `DEVICE_KEYS`.
@@ -768,6 +780,15 @@ pub fn load(root: &Path, local: &Local) -> (Config, Vec<String>) {
                 c.appearance = AppearanceConfig::default();
             }
             warnings.extend(bad);
+            for (name, p) in &mut c.people {
+                if !p.color.is_empty() && !is_hex_color(&p.color) {
+                    warnings.push(format!(
+                        "people.{name:?}.color: {:?} is not a colour like #2a9d8f",
+                        p.color
+                    ));
+                    p.color.clear();
+                }
+            }
             (c, warnings)
         }
         Err(e) => (base, vec![format!(".ox/config.toml: {e}")]),
@@ -845,6 +866,9 @@ pub fn with_values(
     let cfg = merged.try_into::<Config>().map_err(|e| e.to_string())?;
     // Plugin tables are free-form here; plugins the core knows check their own keys.
     if let (_, Some(e)) = crate::timeline::Settings::from_config(&cfg) {
+        return Err(e);
+    }
+    if let (_, Some(e)) = crate::inbox::Settings::from_config(&cfg) {
         return Err(e);
     }
     if let Some(e) = cfg.appearance.check().into_iter().next() {
@@ -965,6 +989,23 @@ mod tests {
         assert_eq!(w.len(), 1);
         assert_eq!(c.appearance, AppearanceConfig::default());
         assert!(is_hex_color("#abc") && is_hex_color("#AABBCCDD") && !is_hex_color("abc"));
+    }
+
+    #[test]
+    fn people_have_colours() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        std::fs::create_dir_all(root.join(".ox")).unwrap();
+        std::fs::write(
+            root.join(".ox/config.toml"),
+            "[people.\"Jane Doe\"]\ncolor = \"#2a9d8f\"\n\n[people.Joe]\ncolor = \"red\"\n",
+        )
+        .unwrap();
+        let (c, w) = load(root, &Local::default());
+        assert_eq!(c.people["Jane Doe"].color, "#2a9d8f");
+        // A bad colour is dropped, with a warning; the rest loads.
+        assert_eq!(c.people["Joe"].color, "");
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]

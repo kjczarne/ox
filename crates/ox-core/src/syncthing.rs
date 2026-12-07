@@ -721,19 +721,21 @@ pub fn scan(v: &Vault, paths: &[String]) -> Result<Value, Problem> {
 /// Whether the vault is in a Git repository whose `.git` Syncthing would copy too (no `.git`
 /// line in an `.stignore` on the way up): the two then fight over it.
 pub fn syncs_git(root: &Path) -> bool {
-    let mut ignored = false;
-    for dir in root.ancestors() {
-        if let Ok(t) = std::fs::read_to_string(dir.join(".stignore")) {
-            ignored |= t
-                .lines()
-                .map(|l| l.trim().trim_start_matches("(?d)").trim_start_matches('/'))
-                .any(|l| l == ".git" || l == ".git/");
-        }
-        if dir.join(".git").exists() {
-            return !ignored;
-        }
+    if !root.ancestors().any(|d| d.join(".git").exists()) {
+        return false;
     }
-    false
+    !root.ancestors().any(|dir| {
+        std::fs::read_to_string(dir.join(".stignore")).is_ok_and(|t| {
+            t.lines()
+                .map(|l| {
+                    l.trim()
+                        .trim_start_matches("(?d)")
+                        .trim_start_matches("**/")
+                        .trim_start_matches('/')
+                })
+                .any(|l| l == ".git" || l == ".git/")
+        })
+    })
 }
 
 /// How the vault's folder is doing in Syncthing, for the status bar. Problems reaching it are
@@ -749,7 +751,10 @@ pub fn status(v: &Vault) -> Value {
         "config_file": null,
         "problem": null,
         "folder": null,
-        "git": syncs_git(v.root()),
+        // The Git plugin's repositories (with no list, the vault's root).
+        "git": crate::git::repos(v)
+            .iter()
+            .any(|r| syncs_git(&v.root().join(&r.folder))),
     });
     let problem = |out: &mut Value, p: Problem| {
         out["problem"] = json!(p);

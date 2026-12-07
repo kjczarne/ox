@@ -26,6 +26,8 @@ struct Opened {
 #[derive(Default)]
 struct OxState {
     opened: Mutex<Option<Opened>>,
+    /// The capture window's vault (`ox-desktop --capture`): captured into without opening it.
+    capture: Mutex<Option<PathBuf>>,
     /// Why the remembered vault could not be opened at start, for the chooser to say.
     error: Mutex<Option<String>>,
 }
@@ -218,6 +220,15 @@ fn app_call<R: Runtime>(
             request_storage_access(app);
             Ok(json!({ "ok": true }))
         }
+        // The capture window closes the app once it has captured.
+        "close" => {
+            app.exit(0);
+            Ok(json!({}))
+        }
+        // What other apps shared into Ox, the launcher's capture shortcut, and the review's
+        // notification (Android; elsewhere, nothing).
+        "pending_capture" => pending_capture(app),
+        "schedule_review" => schedule_review(app, params),
         _ => Err(err("not_found", format!("no method app.{method}"))),
     }
 }
@@ -231,6 +242,10 @@ async fn rpc(
 ) -> Result<Value, RpcError> {
     if let Some(m) = method.strip_prefix("app.") {
         return app_call(&app, &state, m, params);
+    }
+    let capture = state.capture.lock().unwrap().clone();
+    if let Some(root) = capture {
+        return rpc::capture_only(&root, &method, params);
     }
     let vault = state
         .vault()
@@ -283,6 +298,51 @@ fn request_storage_access<R: Runtime>(app: &AppHandle<R>) {
         let _ = s.0.run_mobile_plugin::<Value>("request", ());
     }
     let _ = app;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sharing into Ox, the launcher's capture shortcut and the review's notification (Android):
+// gen/android/app/src/main/java/local/ox/editor/CapturePlugin.kt.
+
+#[cfg(target_os = "android")]
+struct Capture<R: Runtime>(tauri::plugin::PluginHandle<R>);
+
+#[cfg(target_os = "android")]
+fn capture_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("oxcapture")
+        .setup(|app, api| {
+            let handle = api.register_android_plugin("local.ox.editor", "CapturePlugin")?;
+            app.manage(Capture(handle));
+            Ok(())
+        })
+        .build()
+}
+
+/// What was shared into Ox since the UI last asked, and whether the capture shortcut or the
+/// review's notification opened it.
+fn pending_capture<R: Runtime>(app: &AppHandle<R>) -> Result<Value, RpcError> {
+    #[cfg(target_os = "android")]
+    if let Some(c) = app.try_state::<Capture<R>>() {
+        return c
+            .0
+            .run_mobile_plugin::<Value>("pending", ())
+            .map_err(|e| err("internal", e.to_string()));
+    }
+    let _ = app;
+    Ok(json!({ "shared": [], "open": false, "review": false }))
+}
+
+/// The system's notification that a review is due, at `at` (ms since 1970; null: none).
+fn schedule_review<R: Runtime>(app: &AppHandle<R>, params: Value) -> Result<Value, RpcError> {
+    #[cfg(target_os = "android")]
+    if let Some(c) = app.try_state::<Capture<R>>() {
+        return c
+            .0
+            .run_mobile_plugin::<Value>("schedule", params)
+            .map_err(|e| err("internal", e.to_string()));
+    }
+    let _ = (app, params);
+    Ok(json!({}))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -366,11 +426,12 @@ fn in_app(url: &tauri::Url, dev: Option<&tauri::Url>) -> bool {
 }
 
 /// Run the app. `vault`: the vault to open at once (the desktop's command line); without one,
-/// the vault opened last, if it can still be opened, else the UI asks for one.
-pub fn run_with(vault: Option<PathBuf>) {
+/// the vault opened last, if it can still be opened, else the UI asks for one. `capture`: only
+/// the capture window, for that vault, which is not opened (`ox-desktop --capture`).
+pub fn run_with(vault: Option<PathBuf>, capture: bool) {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(storage_plugin());
+    let builder = builder.plugin(storage_plugin()).plugin(capture_plugin());
     builder
         .manage(OxState::default())
         // The Reminders plugin shows reminders with the web's Notification API, for which
@@ -386,6 +447,32 @@ pub fn run_with(vault: Option<PathBuf>) {
             let handle = app.handle().clone();
             let state = app.state::<OxState>();
             let path = vault.or_else(|| load_settings(&handle).vault);
+            #[cfg(desktop)]
+            if capture {
+                let Some(root) = path.filter(|p| p.is_dir()) else {
+                    eprintln!("ox: which vault? ox-desktop --capture VAULT");
+                    std::process::exit(2);
+                };
+                *state.capture.lock().unwrap() = Some(root.clone());
+                let name = root
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                tauri::WebviewWindowBuilder::new(
+                    app.handle(),
+                    "main",
+                    tauri::WebviewUrl::App("index.html?capture".into()),
+                )
+                .title(format!("Capture into {name} · Ox"))
+                .inner_size(560.0, 250.0)
+                .min_inner_size(360.0, 180.0)
+                .always_on_top(true)
+                .center()
+                .focused(true)
+                .build()?;
+                return Ok(());
+            }
+            let _ = capture;
             if let Some(p) = path {
                 let r = if storage_access(&handle) {
                     open_vault(&handle, &state, &p)
@@ -443,7 +530,7 @@ pub fn run_with(vault: Option<PathBuf>) {
 /// The app's entry point on Android (and iOS).
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    run_with(None);
+    run_with(None, false);
 }
 
 #[cfg(test)]

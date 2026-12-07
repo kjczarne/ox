@@ -94,6 +94,22 @@ enum Cmd {
         #[arg(long)]
         widgets: bool,
     },
+    /// Capture text, a picture or stdin into the vault's inbox, for the next review
+    ///
+    /// `ox capture "Call Bob"`, `ox capture --file page.jpg "typed up later"`, or
+    /// `echo idea | ox capture`. A line that begins with [ ] is a task.
+    Capture {
+        /// The text (default: stdin, when it is not a terminal)
+        text: Vec<String>,
+        #[arg(long, short)]
+        vault: Option<PathBuf>,
+        /// A picture or other file to capture with it
+        #[arg(long, short)]
+        file: Option<PathBuf>,
+        /// Where it came from, kept as `source:` in the capture
+        #[arg(long, default_value = "cli")]
+        source: String,
+    },
     /// Check notes' frontmatter, schemas and tags, like the MCP `validate` tool
     Validate {
         /// A note (default: every note)
@@ -134,6 +150,9 @@ enum Cmd {
         /// Leave citations as written: no formatting, no bibliography, no references file
         #[arg(long)]
         no_citations: bool,
+        /// Keep comments, as footnotes (they are left out without this)
+        #[arg(long)]
+        comments: bool,
     },
 }
 
@@ -476,6 +495,7 @@ fn main() -> Result<()> {
             no_title,
             depth,
             no_citations,
+            comments,
         } => {
             use ox_core::export;
             let v = open_vault(vault)?;
@@ -494,6 +514,7 @@ fn main() -> Result<()> {
                 title: !no_title,
                 depth,
                 citations: !no_citations,
+                comments,
             };
             let r = export::render(&v, &path, fmt, &opts)?;
             if output.as_deref() == Some(std::path::Path::new("-")) {
@@ -514,6 +535,42 @@ fn main() -> Result<()> {
                     export::save_references(&v, &out, fmt, &r.text).map_err(anyhow::Error::msg)?
             {
                 eprintln!("The cited references are in {}", refs.display());
+            }
+            Ok(())
+        }
+        Cmd::Capture {
+            text,
+            vault,
+            file,
+            source,
+        } => {
+            use std::io::{IsTerminal, Read};
+            let root = vault_path(vault);
+            if !root.is_dir() {
+                bail!("{} is not a folder", root.display());
+            }
+            let mut text = text.join(" ");
+            if text.is_empty() && file.is_none() && !std::io::stdin().is_terminal() {
+                std::io::stdin().read_to_string(&mut text)?;
+            }
+            let bytes = match &file {
+                Some(f) => {
+                    Some(std::fs::read(f).with_context(|| format!("reading {}", f.display()))?)
+                }
+                None => None,
+            };
+            let ext = file
+                .as_ref()
+                .and_then(|f| f.extension())
+                .map(|e| e.to_string_lossy().to_string());
+            if bytes.is_some() && ext.is_none() {
+                bail!("the file needs an extension, such as .jpg");
+            }
+            let f = bytes.as_deref().zip(ext.as_deref()).map(|(b, e)| (e, b));
+            let c = ox_core::inbox::capture_direct(&root, &text, &source, f)?;
+            println!("{}", c.path);
+            if let Some(a) = c.attachment {
+                println!("{a}");
             }
             Ok(())
         }

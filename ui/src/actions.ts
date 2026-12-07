@@ -89,7 +89,7 @@ import {
   vault,
 } from "./state";
 import type { ConfigPayload, FileKind, OxEvent } from "./types";
-import { confirmModal, pickFolder, pickFrom, pickHeading, promptModal, showCommandHelp, showHelpPicker, showPalette, showSwitcher, showVaultProblems } from "./components/modals";
+import { confirmModal, pickFolder, pickFrom, pickHeading, promptModal, showCommandHelp, showHelpPicker, showPalette, showSwitcher, showAgentChanges, showVaultProblems } from "./components/modals";
 import { showSettings } from "./components/Settings";
 import { openTaskEditor } from "./components/TaskEditor";
 import { fileViewFor, isViewPath, showFileViewLine, syncPlugins } from "./plugins";
@@ -598,8 +598,10 @@ let lastSaved = "";
 let wsTimer: number | undefined;
 export function scheduleSaveWorkspace(snapshot: ReturnType<typeof workspaceSnapshot>) {
   const json = JSON.stringify(snapshot);
-  if (json === lastSaved) return;
+  // Back to what was saved last: a save still waiting (of a layout in between, such as a tab
+  // opened and closed again) must not happen.
   clearTimeout(wsTimer);
+  if (json === lastSaved) return;
   wsTimer = window.setTimeout(() => {
     lastSaved = json;
     api.saveWorkspace(snapshot).catch((e) => console.warn("workspace not saved", e));
@@ -767,6 +769,7 @@ host.search = (q) => openSearch(q);
 host.reveal = (path) => revealInTree(path);
 host.prompt = (title, value) => promptModal({ title, value });
 host.notify = (text, kind) => void notify(text, kind);
+host.command = (id, arg) => void runCommand(id, arg);
 host.exists = (name) => linkNames().has(name);
 host.editTask = (t, focus) => openTaskEditor(t, { focus });
 
@@ -1274,6 +1277,7 @@ export function registerCommands() {
     },
     { id: "problems:note", title: "Show problems in this note", run: () => withView((v) => openLintPanel(v)) },
     { id: "problems:vault", title: "Show problems in every note", run: () => showVaultProblems() },
+    { id: "agents:changes", title: "Notes agents changed (not committed yet)", run: () => showAgentChanges() },
     {
       id: "tags:init-registry",
       title: "Create the tag registry (.ox/tags.yaml) from the tags in use",

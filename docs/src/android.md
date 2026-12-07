@@ -37,6 +37,7 @@ Install the APK over USB with `adb install -r` and the path above (with USB debu
 - **One pane.** Notes open in the one pane, with their tabs along the top. The file tree, calendar, outline, backlinks and other panels are drawers: **Files** on the left, **Panels** on the right. Opening a note closes them.
 - **The bar along the bottom:** Files, **Open** (the switcher), **Today** (today's daily note), **Search**, **Commands** (the palette) and Panels. With a keyboard attached, the hotkeys work as on the desktop.
 - **Settings for this phone.** The editor's and appearance settings (Vim, line numbers, font and text size, colours) and the layout belong to the phone, kept in the app and not in the vault, so the phone and your computer can differ. Vim starts off. Every other setting is the vault's, shared with your computer.
+- **Capturing.** Share text, a link or a picture from another app to Ox, or long-press Ox's icon for its **Capture** shortcut, and it goes into the inbox; **Review** starts the review. When a review is due, a notification comes from the system, whether Ox is open or not. See [Capture and review](inbox.md).
 - **Notebooks** open with their saved outputs and widgets; their cells run on a computer with Jupyter.
 - **Not on the phone:** the terminal, running notebook cells, PDF export, Zotero's database (export a `.bib` file with Better BibTeX for citations), and the MCP server for Claude Code.
 

@@ -55,6 +55,13 @@ struct PathP {
     path: String,
 }
 
+/// A Git repository by its folder in the vault (None: the only one).
+#[derive(Deserialize)]
+struct RepoP {
+    #[serde(default)]
+    repo: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct DepthP {
     path: Option<String>,
@@ -433,6 +440,67 @@ pub fn features() -> Value {
         // Changes by other apps may not reach the watcher (shared storage on Android): the UI
         // asks for a rescan when it comes back and now and then.
         "rescan": android,
+    })
+}
+
+/// `capture.add`: text, and a file (base64) with its extension.
+#[derive(Deserialize)]
+struct CaptureP {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    ext: Option<String>,
+    #[serde(default)]
+    data: Option<String>,
+}
+
+fn capture_params(p: Value) -> Result<(CaptureP, Option<Vec<u8>>), RpcError> {
+    let c: CaptureP = params(p)?;
+    let bytes = match &c.data {
+        Some(d) => Some(
+            base64::engine::general_purpose::STANDARD
+                .decode(d.as_bytes())
+                .map_err(|e| invalid(format!("not base64: {e}")))?,
+        ),
+        None => None,
+    };
+    if bytes.is_some() && c.ext.is_none() {
+        return Err(invalid("a file needs its extension"));
+    }
+    Ok((c, bytes))
+}
+
+/// The capture window's one call (`ox-desktop --capture`): `capture.add` into the vault at
+/// `root`, without opening it (a running Ox sees the new note through its watcher).
+pub fn capture_only(root: &std::path::Path, method: &str, p: Value) -> Result<Value, RpcError> {
+    if method != "capture.add" {
+        return Err(RpcError {
+            code: "no_vault".into(),
+            message: format!("{method}: the capture window only captures"),
+            data: None,
+        });
+    }
+    let (c, bytes) = capture_params(p)?;
+    let file = c.ext.as_deref().zip(bytes.as_deref());
+    ok(crate::inbox::capture_direct(
+        root,
+        &c.text,
+        c.source.as_deref().unwrap_or("desktop"),
+        file,
+    )?)
+}
+
+/// The kind of text a note's comments are in: a notebook's text view is Markdown.
+fn comment_kind(path: &str) -> Result<crate::comments::Kind, RpcError> {
+    if path.to_ascii_lowercase().ends_with(".ipynb") {
+        return Ok(crate::comments::Kind::Markdown);
+    }
+    crate::comments::Kind::of(path).ok_or_else(|| {
+        invalid(format!(
+            "{path}: comments go in Markdown and HTML notes and notebooks"
+        ))
     })
 }
 
@@ -1432,23 +1500,132 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             open_external(&url).map_err(|e| invalid(e.to_string()))?;
             Ok(json!({ "url": url }))
         }
-        "git.status" => Ok(crate::git::status(v)),
-        "git.message" => Ok(crate::git::default_message(v)),
-        "git.sync" => crate::git::sync(v).map_err(git_error),
+        "git.status" => {
+            // Every repository's status; with `repo`, that one's.
+            let RepoP { repo } = params(p)?;
+            match repo {
+                None => Ok(crate::git::status(v)),
+                Some(f) => {
+                    let r = crate::git::pick(v, Some(&f)).map_err(git_error)?;
+                    Ok(crate::git::status_of(v, r))
+                }
+            }
+        }
+        "git.message" => {
+            let RepoP { repo } = params(p)?;
+            let r = crate::git::pick(v, repo.as_deref()).map_err(git_error)?;
+            Ok(crate::git::default_message(v, r))
+        }
+        "git.sync" => {
+            let RepoP { repo } = params(p)?;
+            let r = crate::git::pick(v, repo.as_deref()).map_err(git_error)?;
+            crate::git::sync(v, r).map_err(git_error)
+        }
         "git.commit" => {
             #[derive(Deserialize)]
             struct CommitP {
                 message: Option<String>,
+                repo: Option<String>,
             }
             let c: CommitP = params(p)?;
-            crate::git::commit(v, c.message.as_deref()).map_err(git_error)
+            let r = crate::git::pick(v, c.repo.as_deref()).map_err(git_error)?;
+            crate::git::commit(v, r, c.message.as_deref()).map_err(git_error)
         }
-        "git.pull" => crate::git::pull(v).map_err(git_error),
-        "git.push" => crate::git::push(v).map_err(git_error),
+        "git.pull" => {
+            let RepoP { repo } = params(p)?;
+            let r = crate::git::pick(v, repo.as_deref()).map_err(git_error)?;
+            crate::git::pull(v, r).map_err(git_error)
+        }
+        "git.push" => {
+            let RepoP { repo } = params(p)?;
+            let r = crate::git::pick(v, repo.as_deref()).map_err(git_error)?;
+            crate::git::push(v, r).map_err(git_error)
+        }
         "git.show" => {
             let PathP { path } = params(p)?;
             crate::git::show(v, &path).map_err(git_error)
         }
+        "git.version" => {
+            // A note as a commit left it, and before it: for its history.
+            #[derive(Deserialize)]
+            struct VersionP {
+                path: String,
+                id: String,
+            }
+            let r: VersionP = params(p)?;
+            crate::git::version(v, &r.path, &r.id).map_err(git_error)
+        }
+        "git.blame" => {
+            let PathP { path } = params(p)?;
+            crate::git::blame(v, &path).map_err(git_error)
+        }
+        "people.me" => {
+            // Who you are: for a note (its repository's Git settings), or for the vault.
+            #[derive(Deserialize)]
+            struct MeP {
+                path: Option<String>,
+            }
+            let m: MeP = params(p)?;
+            Ok(json!(crate::people::me(v, m.path.as_deref())))
+        }
+        "agents.changes" => Ok(json!({ "changes": crate::agent_changes::list(v) })),
+        "capture.add" => {
+            // Into the inbox: text, and a picture or file (base64) with its extension.
+            let (c, bytes) = capture_params(p)?;
+            let file = c.ext.as_deref().zip(bytes.as_deref());
+            ok(crate::inbox::capture(
+                v,
+                &c.text,
+                c.source.as_deref().unwrap_or("ox"),
+                file,
+            )?)
+        }
+        "review.items" => Ok(json!({ "items": crate::inbox::items(v) })),
+        "review.status" => ok(crate::inbox::status(v)),
+        "review.act" => {
+            let a: crate::inbox::Act = params(p)?;
+            ok(crate::inbox::act(v, &a)?)
+        }
+        "review.undo" => {
+            #[derive(Deserialize)]
+            struct UndoP {
+                steps: Vec<crate::inbox::Step>,
+            }
+            let u: UndoP = params(p)?;
+            crate::inbox::undo(v, &u.steps)?;
+            Ok(json!({}))
+        }
+        "review.finish" => Ok(json!({ "last": crate::inbox::finish(v)? })),
+        "comments.edit" => {
+            // An edit to the comments in an open note's text (the editor's, unsaved changes and
+            // all): the changes to make, in the editor's offsets. You sign what you add.
+            #[derive(Deserialize)]
+            struct EditP {
+                path: String,
+                text: String,
+                op: crate::comments::Op,
+            }
+            let e: EditP = params(p)?;
+            let kind = comment_kind(&e.path)?;
+            let me = crate::people::me(v, Some(&e.path));
+            let r = crate::comments::edit(kind, &e.text, &e.op, &me.name, &crate::comments::now())
+                .map_err(invalid)?;
+            Ok(json!({
+                "id": r.id,
+                "changes": crate::comments::for_editor(&e.text, &r.changes),
+                "who": me.name,
+            }))
+        }
+        "comments.list" => {
+            // A note's threads, as saved.
+            let PathP { path } = params(p)?;
+            let kind = comment_kind(&path)?;
+            Ok(json!(crate::comments::threads(
+                kind,
+                &v.read(&path)?.content
+            )))
+        }
+        "comments.all" => Ok(json!(crate::comments::all(v))),
         "git.resolve" => {
             // A conflicted file settled: its text as resolved, or deleted.
             #[derive(Deserialize)]
@@ -1464,11 +1641,47 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             }
             crate::git::resolve(v, &r.path, r.content.as_deref()).map_err(git_error)
         }
-        "git.abort" => crate::git::abort(v).map_err(git_error),
+        "git.abort" => {
+            let RepoP { repo } = params(p)?;
+            let r = crate::git::pick(v, repo.as_deref()).map_err(git_error)?;
+            crate::git::abort(v, r).map_err(git_error)
+        }
         "git.conflict" => {
             // A conflicted file's text with its markers (settings in hidden folders too).
             let PathP { path } = params(p)?;
             crate::git::conflict_text(v, &path).map_err(git_error)
+        }
+        "git.log" => {
+            // A repository's last commits, or a file's (its repository found from its path).
+            #[derive(Deserialize)]
+            struct LogP {
+                repo: Option<String>,
+                path: Option<String>,
+                limit: Option<usize>,
+            }
+            let l: LogP = params(p)?;
+            let r = match (&l.path, &l.repo) {
+                (Some(path), None) => crate::git::owner(v, path),
+                _ => crate::git::pick(v, l.repo.as_deref()),
+            }
+            .map_err(git_error)?;
+            crate::git::log(v, r, l.path.as_deref(), l.limit.unwrap_or(10)).map_err(git_error)
+        }
+        "git.repos" => Ok(crate::git::list_repos(v)),
+        "git.repos.set" => {
+            // A repository added to the list, its settings changed, or taken off.
+            #[derive(Deserialize)]
+            struct SetP {
+                folder: String,
+                #[serde(default)]
+                values: serde_json::Map<String, Value>,
+                #[serde(default)]
+                device: serde_json::Map<String, Value>,
+                #[serde(default)]
+                remove: bool,
+            }
+            let s: SetP = params(p)?;
+            crate::git::set_repo(v, &s.folder, &s.values, &s.device, s.remove).map_err(git_error)
         }
         "agent.models" => {
             #[derive(Deserialize)]

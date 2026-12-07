@@ -39,6 +39,11 @@ Then start Claude Code in the vault, for example with `terminal:claude` in Ox, a
 | `get_selection` | The text you have selected there |
 | `open_note` | Opens a note in Ox for you, beside the note you were in |
 | `write_note` | Creates a note, replaces one, or appends to one |
+| `capture` | Puts something into your inbox, a note of its own for you to sort out in your next [review](inbox.md), with the agent as its source |
+| `comments` | A note's comment threads: each one's label, the words it is on, its remarks and their authors |
+| `add_comment` | Comments on a passage it quotes, under the agent's name, without changing the note's words ([Comments](comments.md)) |
+| `reply_comment` | Replies in a thread |
+| `resolve_comment` | Resolves a thread, only if you let agents (`agents_resolve` in `[plugins.comments]`) |
 | `validate` | [Problems](schemas.md#problems) in a note or the vault |
 
 Notes can be named by path (`Projects/Alpha.md`) or as a wikilink names them (`Alpha`).
@@ -50,6 +55,8 @@ Notes can be named by path (`Projects/Alpha.md`) or as a wikilink names them (`A
 - **append** adds to the end.
 
 It writes only `.md` and `.html` notes, never inside hidden folders such as `.ox` or `.obsidian`, and reports any problems the new note has. A note Claude writes appears in Ox at once; if you have it open with unsaved edits, the change is merged with yours (see [Changes from outside Ox](external-edits.md)).
+
+Ox records each note an agent writes, under the name the agent gives itself (`claude-code` for Claude Code). The Git plugin's next commit of the note names the agent in a `Co-authored-by:` line, and `agents:changes` lists them until then; see [Who wrote what](authorship.md#agents).
 
 ## How it works
 

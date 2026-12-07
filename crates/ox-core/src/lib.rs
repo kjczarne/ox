@@ -2,8 +2,10 @@
 //! the desktop app, `ox serve` and (later) the MCP server.
 
 pub mod agent;
+pub mod agent_changes;
 pub mod bases;
 pub mod cite;
+pub mod comments;
 pub mod config;
 pub mod daily;
 pub mod dates;
@@ -12,6 +14,7 @@ pub mod export;
 pub mod git;
 pub mod graph;
 pub mod hotkeys;
+pub mod inbox;
 pub mod index;
 pub mod instance;
 pub mod jinja;
@@ -22,6 +25,7 @@ pub mod lint;
 pub mod mcp;
 pub mod notebook;
 pub mod parse;
+pub mod people;
 pub mod query;
 pub mod reminders;
 pub mod rpc;

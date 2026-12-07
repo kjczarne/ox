@@ -23,6 +23,7 @@ Your note stays as it is; the exported file is plain Markdown or HTML that other
 | `> [!warning] Title` callouts | GitHub alerts (`> [!WARNING]`) where GitHub has one (note, tip, important, warning, caution, and the callout types like them), else a quote with the title in bold; in HTML, a coloured box |
 | `==highlight==` | `<mark>highlight</mark>` |
 | `%%comments%%` and block IDs (` ^abc123`) | Removed |
+| [Comments](comments.md) (`==words==[^c1]` and their footnotes) | Left out, with the highlights they added, unless **Keep comments** is on: then footnotes with who wrote them |
 | Task statuses such as `[/]` or `[-]` | `[ ]` or `[x]`, by the status's type |
 | `tasks`, `query` and `timeline` blocks | Their results as of the export. In HTML and PDF they are drawn as they look in the note: the deadline timeline as its chart, tasks with their dates and links, query tables, and what a query's `VIEW` script draws. In Markdown they become task lists, tables and lists of deadlines. |
 | Maths | Left as `$…$` in Markdown; typeset in HTML and PDF |
@@ -44,6 +45,7 @@ Drawn blocks are pictures of the block at the moment of export: nothing in them 
 | Keep the frontmatter (Markdown) | Off |
 | Note name as the title (HTML and PDF) | On |
 | Format citations | On |
+| Keep comments | Off |
 | Export folder | Your Downloads folder |
 
 Set the defaults in Settings → Plugin options → Export, or under `[plugins.export]` in `.ox/config.toml`; the dialog can change them for one export.

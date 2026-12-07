@@ -41,6 +41,8 @@ desktop/target/release/ox-desktop ~/notes
 
 Without a vault on its command line, the desktop app opens the vault it opened last, or asks you to choose a folder.
 
+`ox-desktop --capture [VAULT]` opens only a small window that captures into the vault's inbox and closes, for a keyboard shortcut of the desktop's own; see [Capture and review](inbox.md#capturing).
+
 The app window and the desktop app behave the same, with one difference: in a browser app window the browser keeps Ctrl+W, Ctrl+T and Ctrl+N for itself, so close tabs with `:q` or the palette there.
 
 ## On Android

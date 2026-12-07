@@ -48,6 +48,11 @@ put(".obsidian.vimrc", '" test vimrc\nexmap today daily:today\nexmap dark ox the
 put("Templates/Daily.md", "---\ntags:\n  - daily\ndate: {{date}}\n---\n\n# {{title}}\n\n## Tasks\n\n## Notes\n");
 put("Daily/2026-11-20.md", "# 2026-11-20\nOlder entry, see [[Alpha]].\n");
 put("Daily/2026-11-24.md", "# 2026-11-24\nWorked on [[Beta]].\n");
+// For the review: open tasks left in an old daily note, a note to put things in, and a review
+// done today (so none is due until the check makes one due).
+put("Daily/2026-11-10.md", "# 2026-11-10\n\n## Tasks\n- [ ] oil the bicycle chain\n- [ ] an old idea to drop\n");
+put("Projects/Home.md", "# Home\n\n## Tasks\n- [ ] fix the gate\n\n## Ideas\n");
+put(".ox/review.toml", `last = "${TODAY}"\n`);
 put("Projects/Alpha.md", "---\naliases: [First Project]\ntags: [project]\n---\n# Alpha\n\nLinks to [[Beta]] and [md](Beta.md).\n\n## Plans\nplan\n\n## Notes\nnotes\n");
 put("Projects/Beta.md", "# Beta\n\n## Details\nBack to [[Alpha]]. ^block-1\n");
 put("Gamma.md", "# Gamma\n\nLinks: [[Alpha]], [[report.html]]\n");
@@ -272,7 +277,14 @@ async function check(name, fn) {
       log(`        focus: ${focus}; state: ${JSON.stringify(await state())}`);
       await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, `fail-${failures}.png`) });
     }
+    // A check that fails at phone size must not leave the ones after it there.
+    if ((page.viewport()?.width ?? 1400) < 1000) await page.setViewport({ width: 1400, height: 900 }).catch(() => {});
   }
+  // A panic in one of the server's threads (the watcher's, say) fails no check by itself, and
+  // the checks that fail later would not say why: name the check it came during.
+  const panics = serverOut.slice(serverSeen).split("\n").filter((l) => l.includes("panicked"));
+  if (panics.length) log(`        the server panicked during this check:\n${panics.map((l) => `          ${l}`).join("\n")}`);
+  serverSeen = serverOut.length;
 }
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
@@ -304,6 +316,7 @@ mkdirSync(join(jupyterDir, "kernels/oxwidgets"), { recursive: true });
 writeFileSync(join(jupyterDir, "kernels/oxwidgets/kernel.json"), JSON.stringify({ argv: [OX, "test-kernel", "--widgets", "{connection_file}"], display_name: "Widget kernel", language: "python" }));
 const server = spawn(OX, ["serve", vault, "--port", String(PORT), "--token", "e2e"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, JUPYTER_PATH: jupyterDir, XDG_CONFIG_HOME: join(xdgDir, "config"), XDG_STATE_HOME: join(xdgDir, "state"), STHOMEDIR: "", STCONFDIR: "" } });
 let serverOut = "";
+let serverSeen = 0;
 server.stdout.on("data", (d) => (serverOut += d));
 server.stderr.on("data", (d) => (serverOut += d));
 await waitFor(() => serverOut.includes("serving at"), "ox serve to start", 10000);
@@ -1625,8 +1638,15 @@ await check("export: GitHub-flavored Markdown, HTML with typeset maths, and PDF"
   await palette("export note…");
   await page.waitForSelector(".export-dialog");
   await page.click('.export-format input[value="pdf"]');
-  await page.click(".export-dialog .btn.primary");
-  await waitFor(() => existsSync(join(exportDir, "Export Me.pdf")), "PDF printed", 60000);
+  // Where it goes is asked again for the new format, and the dialog's lines change with it: click
+  // Export once they have.
+  await waitFor(() => page.$eval(".export-target code", (c) => c.textContent.endsWith("Export Me.pdf")).catch(() => false), "the PDF's path shown");
+  // The dialog's own key: the notices of the two exports above stand over its lower right corner.
+  await chord(["Control"], "Enter");
+  await waitFor(() => page.$eval(".export-dialog .btn.primary", (b) => b.textContent === "Exporting…").catch(() => true), "the export started");
+  await waitFor(() => existsSync(join(exportDir, "Export Me.pdf")), "PDF printed", 60000).catch(async (e) => {
+    throw new Error(`${e.message}; the dialog says: ${await page.$eval(".export-dialog", (d) => d.textContent).catch(() => "(closed)")}`);
+  });
   assert(readFileSync(join(exportDir, "Export Me.pdf")).subarray(0, 5).toString() === "%PDF-", "a PDF");
 });
 
@@ -2911,6 +2931,103 @@ await check("Vim's j and k go one line at a time below rendered blocks", async (
   }
 });
 
+const inboxItem = () => page.$eval('.status-item[data-status="inbox"]', (e) => e.textContent).catch(() => null);
+const inboxNotes = () => (existsSync(join(vault, "Inbox")) ? readdirSync(join(vault, "Inbox")).filter((f) => f.endsWith(".md")) : []);
+const reviewText = () => page.$eval(".review-text", (a) => a.value).catch(() => null);
+/** Wait for the review to show `want`; on failure, say what it shows. */
+const reviewShows = async (want, what) => {
+  let seen = null;
+  await waitFor(async () => (seen = await reviewText()) === want, what).catch(async (e) => {
+    const view = await page.$eval(".review", (r) => r.innerText.replace(/\s+/g, " ").slice(0, 300)).catch(() => "no review");
+    throw new Error(`${e.message}; it shows ${JSON.stringify(seen)}: ${view}`);
+  });
+};
+const selectInReview = (part) =>
+  page.evaluate((t) => {
+    const a = document.querySelector(".review-text");
+    const i = a.value.indexOf(t);
+    a.focus();
+    a.setSelectionRange(i, i + t.length);
+  }, part);
+const pickFirst = async (query, label) => {
+  await page.waitForSelector(".picker-input");
+  await type(query);
+  await waitFor(async () => (await pickerRows())[0] === label, `${label} first among ${query}`);
+  await press("Enter");
+};
+
+await check("Inbox: Alt+C captures into a note of its own; the status bar counts what waits, and says a review is due", async () => {
+  await focusUnpinned();
+  await waitFor(async () => (await inboxItem()) === "📥 2", "the two old tasks counted");
+  // A review last done long ago: due now.
+  put(".ox/review.toml", 'last = "2026-01-05"\n');
+  await chord(["Alt"], "c");
+  await page.waitForSelector(".capture-box .capture-text");
+  await type("Call the plumber");
+  await chord(["Shift"], "Enter");
+  await type("[ ] buy milk");
+  await chord(["Shift"], "Enter");
+  await type("An idea for the house");
+  await press("Enter");
+  await waitFor(async () => !(await page.$(".capture-box")) && inboxNotes().length === 1, "captured, the box gone");
+  const note = disk(`Inbox/${inboxNotes()[0]}`);
+  assert(/^---\ncaptured: \d{4}-\d\d-\d\dT\d\d:\d\d\nsource: ox\n---\nCall the plumber\n- \[ \] buy milk\nAn idea for the house\n$/.test(note), note);
+  assert(inboxNotes()[0].startsWith(TODAY), inboxNotes()[0]);
+  await waitFor(async () => (await inboxItem()) === "📥 3 · review due", "three waiting, a review due", 6000);
+  const notice = await waitFor(() => page.$$eval(".notice.review-due", (n) => n.map((x) => x.textContent).join("|")), "the review-due notice", 6000);
+  assert(notice.includes("A review is due: 3 items waiting") && notice.includes("Start"), notice);
+});
+
+await check("Review: a part as a task, a part done, the rest moved; tasks in old daily notes dropped, undone and done", async () => {
+  await page.$$eval(".notice.review-due button", (b) => b.find((x) => x.textContent === "Start").click());
+  await waitFor(async () => (await reviewText())?.startsWith("Call the plumber"), "the capture first");
+  const capture = `Inbox/${inboxNotes()[0]}`;
+  // A part as a task under a heading, scheduled for Friday.
+  await selectInReview("- [ ] buy milk");
+  await press("t");
+  await pickFirst("Home#Tasks", "Home › Tasks");
+  await page.waitForSelector(".prompt-title");
+  assert((await page.$eval(".prompt-title", (e) => e.textContent)).startsWith("When?"), "asks when");
+  await type("fri");
+  await press("Enter");
+  const now = new Date();
+  const fri = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ((5 - now.getDay() + 7) % 7 || 7));
+  const friday = `${fri.getFullYear()}-${String(fri.getMonth() + 1).padStart(2, "0")}-${String(fri.getDate()).padStart(2, "0")}`;
+  await waitFor(() => /## Tasks\n- \[ \] fix the gate\n- \[ \] buy milk .*\n\n## Ideas\n$/.test(disk("Projects/Home.md")) && disk("Projects/Home.md").includes(friday), "the task in Home, scheduled");
+  await reviewShows("Call the plumber\nAn idea for the house\n", "the rest stays");
+  // A part done already: under the Work Log of today's daily note.
+  await selectInReview("Call the plumber");
+  await press("x");
+  await waitFor(() => /## Work Log\n- \[x\] Call the plumber/.test(disk(`Daily/${TODAY}.md`)), "in the Work Log");
+  await reviewShows("An idea for the house\n", "the idea left");
+  // The rest moved under a heading: the capture is used up.
+  await press("m");
+  await pickFirst("Home#Ideas", "Home › Ideas");
+  await waitFor(() => disk("Projects/Home.md").endsWith("## Ideas\nAn idea for the house\n") && !existsSync(join(vault, capture)), "moved; the capture in the trash");
+  // The old daily note's tasks: dropped, undone, done; the last skipped.
+  await reviewShows("- [ ] oil the bicycle chain", "the first old task");
+  assert((await page.$eval(".review-from", (e) => e.textContent)).includes("daily note of 2026-11-10"), "says where it is from");
+  await press("d");
+  await waitFor(() => disk("Daily/2026-11-10.md").includes("- [-] oil the bicycle chain"), "dropped");
+  await reviewShows("- [ ] an old idea to drop", "the next");
+  await press("u");
+  await waitFor(() => disk("Daily/2026-11-10.md").includes("- [ ] oil the bicycle chain\n"), "undone");
+  await reviewShows("- [ ] oil the bicycle chain", "shown again");
+  await press("x");
+  await waitFor(() => disk("Daily/2026-11-10.md").includes("- [x] oil the bicycle chain"), "done in place");
+  // Keys wait while an action is under way: the next item first.
+  await reviewShows("- [ ] an old idea to drop", "the last item");
+  await press("s");
+  await waitFor(() => page.$eval(".review-end-title", (e) => e.textContent).catch(() => null), "the end");
+  assert((await page.$eval(".review-end", (e) => e.textContent)).includes("4 items put away, 1 left for next time"), await page.$eval(".review-end", (e) => e.textContent));
+  await waitFor(() => disk(".ox/review.toml").includes(`last = "${TODAY}"`), "the review's date kept");
+  await waitFor(async () => (await inboxItem()) === "📥 1", "one left, no review due", 6000);
+  await chord(["Control"], "w");
+  await waitFor(async () => !(await page.$(".review")), "the review's tab closed").catch(async (e) => {
+    throw new Error(`${e.message}; ${JSON.stringify(await state())}, focus on ${await page.evaluate(() => document.activeElement?.className)}`);
+  });
+});
+
 await check("workspace layout survives a reload", async () => {
   await sleep(1800); // workspace saves are debounced
   const before = await state();
@@ -2922,6 +3039,8 @@ await check("workspace layout survives a reload", async () => {
   assert(existsSync(join(vault, ".ox/workspace.json")), "workspace.json written");
   const right = await sideTabs("right");
   assert(right.length === 2 && right[1].includes("Graph"), `sidebar sections restored: ${JSON.stringify(right)}`);
+  // The review, opened and closed again before the layout was saved, stays closed.
+  assert(!(await page.$(".review")), "the review's tab, closed before the reload, is not back");
 });
 
 await check("at phone size: one pane, a bottom bar, and the sidebars as drawers", async () => {
@@ -3003,7 +3122,7 @@ await check("Git: switched on, the status bar shows the branch; sync commits and
   sh(bare, "init", "-q", "--bare", "-b", "main");
   sh(vault, "init", "-q", "-b", "main");
   for (const [k, v] of [["user.name", "E2E"], ["user.email", "e2e@example.org"], ["commit.gpgsign", "false"], ["core.hooksPath", "/dev/null"]]) sh(vault, "config", k, v);
-  sh(vault, "add", "-A", "--", ".", ":(exclude).ox/workspace.json", ":(exclude).ox/index.sqlite*");
+  sh(vault, "add", "-A", "--", ".", ":(exclude).ox/workspace.json", ":(exclude).ox/index.sqlite*", ":(exclude).ox/agents.json");
   sh(vault, "commit", "-q", "-m", "start");
   sh(vault, "remote", "add", "origin", bare);
   sh(vault, "push", "-q", "-u", "origin", "main");
@@ -3044,7 +3163,17 @@ await check("Git: a conflict stops the sync; resolved in the compare view, the s
   await palette("git sync commit pull and push");
   await waitFor(async () => (await gitItem()) === "Git: main · 1 conflict", "one conflict", 10000);
   assert(disk("GitNote.md").includes("<<<<<<<"), "markers in the file");
+  // The status item opens the Git panel, the conflict at the top of the repository's files.
   await page.click('.status-item[data-status="git"]');
+  await page.waitForSelector(".git-panel .git-file.conflict");
+  assert(
+    await page.$eval(".git-panel", (p) => {
+      const sec = p.closest(".sidebar.right .side-section");
+      return !!sec && sec.querySelector(".side-tabs")?.textContent.includes("Outline");
+    }),
+    "the panel is in the right sidebar, beside the outline",
+  );
+  await page.click(".git-panel .git-file.conflict");
   await page.waitForSelector(".merge-dialog .cm-mergeView");
   const sides = await page.$$eval(".merge-dialog .cm-content", (els) => els.map((e) => e.textContent));
   assert(sides[0].includes("at noon. Here too.") && sides[1].includes("at one, elsewhere.") && !sides.join().includes("<<<<<<<"), `yours and the remote's: ${sides}`);
@@ -3063,11 +3192,16 @@ await check("Git: a changed note opens beside the last commit; going back restor
   await press("Escape");
   await waitFor(() => disk("GitNote.md").includes("Scratch that."), "saved");
   await waitFor(async () => /^Git: main · \d+ changed$/.test((await gitItem()) ?? ""), "changed", 8000);
-  await page.click('.status-item[data-status="git"]');
+  // git:changes lists them in a picker.
+  await palette("git changed files");
   await page.waitForSelector(".picker-input");
   await type("GitNote");
   await waitFor(async () => (await pickerRows())[0] === "GitNote", "the note listed");
-  await press("Enter");
+  await press("Escape");
+  // The panel lists them too: a click compares.
+  await page.click('.status-item[data-status="git"]');
+  await waitFor(async () => (await page.$$eval(".git-panel .git-file .git-file-name", (els) => els.map((e) => e.textContent))).includes("GitNote"), "the change in the panel", 8000);
+  await page.evaluate(() => [...document.querySelectorAll(".git-panel .git-file")].find((r) => r.querySelector(".git-file-name")?.textContent === "GitNote").click());
   await page.waitForSelector(".merge-dialog .cm-mergeView");
   const sides = await page.$$eval(".merge-dialog .cm-content", (els) => els.map((e) => e.textContent));
   assert(sides[0].includes("Scratch that.") && !sides[1].includes("Scratch that."), `now and committed: ${sides}`);
@@ -3075,6 +3209,391 @@ await check("Git: a changed note opens beside the last commit; going back restor
   await waitFor(() => !disk("GitNote.md").includes("Scratch that."), "back to the last commit");
   await waitFor(async () => !(await editorText()).includes("Scratch that."), "the editor too");
   await waitFor(async () => (await gitItem()) === "Git: main ✓", "nothing changed", 8000);
+});
+
+// Git: the panel, and several repositories (proposal 11).
+const gitRows = (sel) => page.$$eval(`.git-panel ${sel}`, (els) => els.map((e) => e.textContent.trim()));
+
+await check("Git panel: the commit box commits with its message; the last commits are listed", async () => {
+  put("GitPanel.md", "# Panel\n");
+  await palette("git show the git panel");
+  await page.waitForSelector(".git-panel .git-message");
+  await waitFor(
+    () =>
+      page.$eval('.sidebar.right .side-tabs button[data-panel="git"]', (b) => {
+        const s = b.closest(".side-tab-list").getBoundingClientRect();
+        const r = b.getBoundingClientRect();
+        return b.classList.contains("on") && r.left >= s.left - 1 && r.right <= s.right + 1;
+      }),
+    "the Git tab chosen and in sight",
+  );
+  await waitFor(async () => (await gitRows(".git-file .git-file-name")).includes("GitPanel"), "the new note listed", 8000);
+  assert((await gitRows(".git-file .git-letter")).includes("?"), "marked new");
+  await page.click(".git-panel .git-message");
+  await page.keyboard.type("Notes from the panel");
+  await chord(["Control"], "Enter");
+  await waitFor(() => sh(vault, "log", "-1", "--format=%s").trim() === "Notes from the panel", "committed with the message", 8000);
+  await waitFor(async () => (await page.$eval(".git-panel .git-message", (e) => e.value)) === "", "the box emptied");
+  await waitFor(async () => (await gitRows(".git-log-summary"))[0] === "Notes from the panel", "listed first among the last commits", 8000);
+  assert((await gitRows(".git-log-meta"))[0].startsWith("E2E · "), "who and when");
+  // Keys: j moves through the rows; the header names the branch.
+  await page.focus(".git-panel .git-head");
+  await press("j");
+  assert(await page.evaluate(() => document.activeElement?.classList.contains("git-row") && !document.activeElement.classList.contains("git-head")), "j moved down a row");
+  assert((await gitRows(".git-head .git-branch"))[0].startsWith("main"), "the branch in the header");
+  await palette("git sync every repository");
+  await waitFor(async () => (await gitItem()) === "Git: main ✓", "pushed", 10000);
+});
+
+const teamBare = join(gitDir, "team.git");
+const team = join(vault, "Team");
+await check("Git: a second repository in a folder of the vault, added from the panel's list", async () => {
+  mkdirSync(teamBare);
+  sh(teamBare, "init", "-q", "--bare", "-b", "main");
+  mkdirSync(team);
+  writeFileSync(join(team, "Plan.md"), "# Plan\n\nThe team's plan.\n");
+  sh(team, "init", "-q", "-b", "main");
+  for (const [k, v] of [["user.name", "E2E"], ["user.email", "e2e@example.org"], ["commit.gpgsign", "false"], ["core.hooksPath", "/dev/null"]]) sh(team, "config", k, v);
+  sh(team, "add", "-A");
+  sh(team, "commit", "-q", "-m", "team start");
+  sh(team, "remote", "add", "origin", teamBare);
+  sh(team, "push", "-q", "-u", "origin", "main");
+  await palette("git add a repository");
+  await page.waitForSelector(".picker-input");
+  await waitFor(async () => (await pickerRows()).includes("Team"), "the folder with a .git offered", 6000);
+  await type("Team");
+  await waitFor(async () => (await pickerRows())[0] === "Team", "picked");
+  await press("Enter");
+  await waitFor(() => /\[\[plugins\.git\.repos\]\]\s*\nfolder = ""/.test(configToml()) && /folder = "Team"/.test(configToml()), "the list, with the root kept", 6000);
+  await waitFor(async () => /^Git: 2 repos/.test((await gitItem()) ?? ""), "two repositories", 8000);
+  await waitFor(async () => (await gitRows(".git-head .git-name")).length === 2, "a section each", 6000);
+  const names = await gitRows(".git-head .git-name");
+  assert(names[1] === "Team", `the sections: ${names}`);
+  // The vault's repository leaves the team's folder alone.
+  await page.waitForSelector(".git-repo[data-folder=''] .git-sub");
+  const rootFiles = await page.$$eval(".git-repo[data-folder=''] .git-file", (els) => els.map((e) => e.title));
+  assert(!rootFiles.some((f) => f.startsWith("Team")), `the root does not list Team: ${rootFiles}`);
+});
+
+await check("Git: commands act on the active note's repository; git:sync syncs them all", async () => {
+  await openNote("Plan", "Plan");
+  await waitFor(async () => (await editorText()).includes("The team's plan."), "the note's text loaded");
+  assert(await cursorTo(/team's plan/), "the line");
+  await press("Escape", "A");
+  await type(" Agreed.");
+  await press("Escape");
+  await waitFor(() => readFileSync(join(team, "Plan.md"), "utf8").includes("Agreed."), "saved");
+  put("RootToo.md", "# Root\n");
+  await palette("git sync this repository");
+  await waitFor(() => sh(teamBare, "show", "main:Plan.md").includes("Agreed."), "the team's repository pushed", 10000);
+  assert(!sh(bare, "ls-tree", "-r", "--name-only", "main").includes("RootToo.md"), "the vault's repository left as it was");
+  await palette("git sync every repository");
+  await waitFor(() => sh(bare, "ls-tree", "-r", "--name-only", "main").includes("RootToo.md"), "the vault's repository pushed too", 10000);
+  const tracked = sh(bare, "ls-tree", "-r", "--name-only", "main");
+  assert(!tracked.split("\n").some((f) => f.startsWith("Team")), `Team is not in the vault's repository: ${tracked}`);
+  await waitFor(async () => (await gitItem()) === "Git: 2 repos ✓", "both in step", 10000);
+});
+
+// Authorship (proposal 9): a note's history, who wrote each line, and agents in commits.
+await check("Git: a note's history, as .mailmap names people; a commit opens beside the note before it", async () => {
+  writeFileSync(join(vault, ".mailmap"), "Jane Doe <jane@example.com> <jd@old.example>\nThe Bot <bot@example.com> <bot@old.example>\n");
+  sh(elsewhere, "pull", "-q", "--rebase");
+  writeFileSync(join(elsewhere, "GitNote.md"), readFileSync(join(elsewhere, "GitNote.md"), "utf8").replace("Agenda follows", "Agenda follows (Jane)"));
+  sh(elsewhere, "commit", "-q", "--author", "jd <jd@old.example>", "-am", "Jane's agenda", "-m", "Co-authored-by: Bot <bot@old.example>");
+  sh(elsewhere, "push", "-q");
+  await openNote("GitNote", "GitNote");
+  await palette("git sync every repository");
+  await waitFor(async () => (await editorText()).includes("Agenda follows (Jane)"), "her change came in", 10000);
+  await palette("git the note's history");
+  await page.waitForSelector(".picker-input");
+  await waitFor(async () => (await pickerRows())[0] === "Jane's agenda", "newest first", 6000);
+  const detail = await page.$eval(".picker-row .picker-detail", (e) => e.textContent);
+  assert(detail === "Jane Doe · with The Bot", `who, as .mailmap names them: ${detail}`);
+  assert((await pickerRows()).includes("start"), "back to the first commit");
+  await press("Enter");
+  await page.waitForSelector(".merge-dialog .cm-mergeView");
+  const sides = await page.$$eval(".merge-dialog .cm-content", (els) => els.map((e) => e.textContent));
+  assert(!sides[0].includes("(Jane)") && sides[1].includes("Agenda follows (Jane)"), `before and after: ${sides}`);
+  assert(await page.$$eval(".merge-dialog .cm-content", (els) => els.every((e) => e.getAttribute("contenteditable") === "false")), "only to look at");
+  await clickButton("Back to the history");
+  await page.waitForSelector(".picker-input");
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".picker-input")), "closed");
+});
+
+await check("Git: who wrote each line, in a gutter; lines changed since the last commit are yours", async () => {
+  const marks = () => page.$$eval(".pane.active .cm-git-blame .git-blame-mark", (els) => els.map((e) => ({ label: e.textContent, title: e.title })));
+  await palette("git who wrote each line");
+  await page.waitForSelector(".pane.active .cm-git-blame .git-blame-mark");
+  const m = await marks();
+  const jane = m.find((x) => x.title.startsWith("Jane Doe"));
+  assert(jane && jane.label === "JD" && jane.title.includes("with The Bot") && jane.title.includes("Jane's agenda"), `her line: ${JSON.stringify(m.slice(0, 8))}`);
+  assert(m.some((x) => x.title.startsWith("E2E,")), "the rest are E2E's");
+  // An edited line is yours.
+  assert(await cursorTo(/meeting is at noon/), "the line");
+  await press("Escape", "A");
+  await type(" Mine now.");
+  await press("Escape");
+  await waitFor(async () => (await marks()).some((x) => x.title.startsWith("E2E: not committed yet")), "the edited line is yours", 4000);
+  // A click on her line shows what her commit changed.
+  const handles = await page.$$(".pane.active .git-blame-mark");
+  for (const h of handles) {
+    if ((await h.evaluate((e) => e.title)).startsWith("Jane Doe")) {
+      await h.click();
+      break;
+    }
+  }
+  await page.waitForSelector(".merge-dialog .cm-mergeView");
+  assert((await page.$eval(".merge-dialog .prompt-title", (e) => e.textContent)).includes("Jane's agenda"), "her commit");
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".merge-dialog")), "closed with Escape");
+  await palette("git who wrote each line");
+  await waitFor(async () => (await marks()).length === 0, "the gutter off again");
+});
+
+await check("Agents: a note an agent writes is listed, and named in the next commit", async () => {
+  const mcp = mcpClient();
+  try {
+    await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "e2e" } });
+    const w = await mcp.tool("write_note", { path: "From an agent.md", content: "# From an agent\n" });
+    assert(!w.error, w.text);
+  } finally {
+    mcp.close();
+  }
+  await palette("notes agents changed");
+  await page.waitForSelector(".picker-input");
+  await waitFor(async () => (await pickerRows()).includes("From an agent"), "listed", 6000);
+  assert((await page.$$eval(".picker-row .picker-detail", (els) => els.map((e) => e.textContent))).includes("claude-code"), "with the agent");
+  await press("Escape");
+  await palette("git show the git panel");
+  await waitFor(async () => (await gitRows(".git-repo[data-folder=''] .git-file-agent")).includes("claude-code"), "the panel says which agent", 8000);
+  await page.click(".git-repo[data-folder=''] .git-message");
+  await page.keyboard.type("With an agent");
+  await chord(["Control"], "Enter");
+  await waitFor(() => sh(vault, "log", "-1", "--format=%s").trim() === "With an agent", "committed", 8000);
+  const body = sh(vault, "log", "-1", "--format=%B");
+  assert(body.includes("claude-code changed:\n- From an agent.md") && body.includes("Co-authored-by: claude-code <claude-code@agents.invalid>"), body);
+  assert(!sh(vault, "ls-files").includes("agents.json"), "the record is never committed");
+  await palette("notes agents changed");
+  await page.waitForSelector(".picker-input");
+  await waitFor(async () => !(await pickerRows()).includes("From an agent"), "no longer listed");
+  await press("Escape");
+});
+
+await check("Git panel on a phone: in the Panels drawer", async () => {
+  await page.setViewport({ width: 390, height: 800, isMobile: true, hasTouch: true });
+  await waitFor(async () => !!(await page.$(".app.phone")), "the phone layout");
+  await palette("git show the git panel");
+  await waitFor(async () => page.$eval(".git-panel", (p) => p.getBoundingClientRect().width > 200).catch(() => false), "the panel shown", 6000);
+  assert(await page.$eval(".git-panel", (p) => p.closest(".sidebar")?.getBoundingClientRect().right <= window.innerWidth + 1), "inside the screen");
+  assert((await gitRows(".git-head .git-name")).length === 2, "both repositories");
+  await page.setViewport({ width: 1400, height: 900 });
+  await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+});
+
+// Comments (proposal 10): after the Git checks, so you are E2E (the vault's repository says so).
+const REPORT = "Comments/Telescope report.md";
+const REPORT_TEXT =
+  "# Telescope report\n\nPeriods ranged from 1.0–5.7 d, with false-alarm probabilities below 0.005.\n\nThe rest is ==already highlighted== here, with a footnote[^1].\n\nAna thinks this is fine[^c1].\n\n[^1]: An ordinary footnote.\n\n[^c1]: **Ana Nowak**, 2026-12-06 14:03: Is it, though?\n";
+const selectText = (text) =>
+  page.evaluate((t) => {
+    const el = document.querySelector(".pane.active .cm-content");
+    const v = (el.cmTile ?? el.cmView).view;
+    const i = v.state.doc.toString().indexOf(t);
+    if (i < 0) return false;
+    v.dispatch({ selection: { anchor: i, head: i + t.length } });
+    v.focus();
+    return true;
+  }, text);
+const selection = () =>
+  page.evaluate(() => {
+    const el = document.querySelector(".pane.active .cm-content");
+    const s = (el.cmTile ?? el.cmView).view.state.selection.main;
+    return { from: s.from, to: s.to };
+  });
+const commentCards = () =>
+  page.$$eval(".comments-panel .comment-card", (els) =>
+    els.map((e) => ({
+      id: e.dataset.comment,
+      anchor: e.querySelector(".comment-anchor").textContent,
+      authors: [...e.querySelectorAll(".comment-author")].map((a) => a.textContent),
+      words: [...e.querySelectorAll(".comment-words")].map((a) => a.textContent),
+      path: e.querySelector(".comment-path")?.textContent ?? null,
+    })),
+  );
+const notices = () => page.$$eval(".notice", (n) => n.map((x) => x.textContent).join("|"));
+
+/** Open a file just written: the switcher lists it once the core has indexed it. */
+const openFresh = async (q, title, row = title) => {
+  await waitFor(async () => {
+    await chord(["Control"], "o");
+    await page.waitForSelector(".picker-input");
+    await type(q);
+    const found = await waitFor(async () => (await pickerRows())[0]?.startsWith(row), `${title} row`, 1000).then(
+      () => true,
+      () => false,
+    );
+    if (!found) await press("Escape");
+    return found;
+  }, `${title} in the switcher`, 8000);
+  await press("Enter");
+  await waitTab(title);
+};
+
+await check("Comments: a comment on the selected words, drawn in its author's colour; footnotes folded away", async () => {
+  put(REPORT, REPORT_TEXT);
+  // The panes again, after the phone layout.
+  await waitFor(async () => (await state()).panes.some((p) => !p.pinned), "the panes");
+  await focusUnpinned();
+  await openFresh("telescope report", "Telescope report");
+  await page.waitForSelector(".pane.active .cm-comment-ref");
+  assert((await page.$$eval(".pane.active .cm-comment-ref", (els) => els.map((e) => e.textContent))).join() === "AN", "Ana's marker, her initials");
+  const fn = await page.$$eval(".pane.active .cm-footnote-ref", (els) => els.map((e) => [e.textContent, e.title]));
+  assert(fn.length === 1 && fn[0][0] === "1" && fn[0][1] === "An ordinary footnote.", `an ordinary footnote, drawn: ${JSON.stringify(fn)}`);
+  assert((await page.$eval(".pane.active .cm-comment-defs", (e) => e.textContent)).includes("A comment"), "her footnote folded");
+  assert(!(await editorText()).includes("Is it, though?"), "its words are not in the text");
+  assert(await selectText("1.0–5.7 d"), "the words selected");
+  await palette("comments comment on the selection");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".comment-box .comment-text-input")), "the comment box, focused");
+  assert((await page.$eval(".comment-box .comment-quote", (e) => e.textContent)) === "1.0–5.7 d", "the box quotes them");
+  await type("The table says 5.4 d at most.");
+  await press("Enter");
+  await waitFor(async () => {
+    const t = await docText();
+    return t.includes("Periods ranged from ==1.0–5.7 d==[^c2], with") && /\n\[\^c1\]: \*\*Ana Nowak\*\*, 2026-12-06 14:03: Is it, though\?\n\[\^c2\]: \*\*E2E\*\*, \d{4}-\d\d-\d\d \d\d:\d\d: The table says 5\.4 d at most\.\n$/.test(t);
+  }, "the comment in the note, signed");
+  await putCursor(0);
+  await waitFor(async () => (await page.$$eval(".pane.active .cm-comment-anchor", (els) => els.map((e) => e.textContent))).includes("1.0–5.7 d"), "its words highlighted");
+  const who = await page.$$eval(".pane.active .cm-comment-ref", (els) => els.map((e) => [e.textContent, e.style.getPropertyValue("--who")]));
+  // Each in its author's colour: one of eight picked from the name (two names may share one).
+  assert(who.length === 2 && who[0][0] === "E2" && who.every(([, c]) => /^var\(--person-[1-8]\)$/.test(c)), `markers in each author's colour: ${JSON.stringify(who)}`);
+  await waitFor(async () => (await page.$eval(".pane.active .cm-comment-defs", (e) => e.textContent)).includes("2 comments"), "both footnotes folded together");
+  await waitFor(() => disk(REPORT).includes("[^c2]: **E2E**"), "saved", 6000);
+});
+
+await check("Comments panel: the note's threads in order; r replies, e edits your own, x resolves, and the note is as it was", async () => {
+  await palette("comments show the note's comments");
+  await waitFor(async () => (await commentCards()).length === 2, "two threads");
+  const cards = await commentCards();
+  assert(cards[0].id === "c2" && cards[0].anchor === "“1.0–5.7 d”" && cards[1].id === "c1" && cards[1].anchor === "At line 7", JSON.stringify(cards));
+  await waitFor(() => page.evaluate(() => document.activeElement?.dataset.comment === "c2"), "the first thread focused");
+  await press("r");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".comments-panel .comment-reply-box textarea")), "the reply box, focused");
+  await type("Fixed in the table.");
+  await press("Enter");
+  await waitFor(async () => /: The table says 5\.4 d at most\.\n {4}- \*\*E2E\*\*, \d{4}-\d\d-\d\d \d\d:\d\d: Fixed in the table\.\n$/.test(await docText()), "the reply in the footnote");
+  await waitFor(async () => (await commentCards())[0].words.join("|") === "The table says 5.4 d at most.|Fixed in the table.", "the card shows it");
+  await waitFor(() => page.evaluate(() => document.activeElement?.dataset.comment === "c2"), "the card keeps focus");
+  // Your own last remark, edited.
+  await press("e");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".comments-panel .comment-reply-box textarea")), "the edit box, focused");
+  assert((await page.$eval(".comments-panel .comment-reply-box textarea", (a) => a.value)) === "Fixed in the table.", "your words to edit");
+  await page.$eval(".comments-panel .comment-reply-box textarea", (a) => a.select());
+  await type("Fixed; 5.7 d is right.");
+  await press("Enter");
+  await waitFor(async () => (await docText()).includes(": Fixed; 5.7 d is right.\n") && !(await docText()).includes("Fixed in the table."), "edited");
+  // Ana's is not yours.
+  await waitFor(() => page.evaluate(() => document.activeElement?.dataset.comment === "c2"), "back on the card");
+  await press("j");
+  await press("e");
+  await waitFor(async () => (await notices()).includes("None of this thread's remarks is yours"), "hers stays hers");
+  assert(!(await page.$(".comments-panel .comment-reply-box")), "no box");
+  // Resolved: the reference, the footnote and the highlight go.
+  await press("k");
+  await press("x");
+  await waitFor(async () => (await docText()) === REPORT_TEXT, "the note as it was");
+  await waitFor(async () => (await commentCards()).map((c) => c.id).join() === "c1", "one thread left");
+  await waitFor(() => disk(REPORT) === REPORT_TEXT, "saved as it was", 6000);
+});
+
+await check("Comments: next and previous go round the note; hovering a marker shows its thread", async () => {
+  await focusUnpinned();
+  await cursorTo(/^# Telescope/);
+  await palette("comments go to the next comment");
+  const at = (await docText()).indexOf("[^c1]");
+  await waitFor(async () => (await selection()).from === at, "at Ana's reference");
+  await palette("comments go to the previous comment");
+  await waitFor(async () => (await selection()).from === at, "round to it again");
+  await putCursor(0);
+  const marker = await page.waitForSelector(".pane.active .cm-comment-ref");
+  await marker.hover();
+  const card = await waitFor(() => page.$eval(".cm-tooltip .comment-hover", (e) => e.textContent).catch(() => ""), "the thread on hover");
+  assert(card.includes("Ana Nowak") && card.includes("Is it, though?") && card.includes("Reply") && card.includes("Resolve"), card);
+  await page.mouse.move(5, 5);
+});
+
+await check("Comments from an agent: under its name, through MCP; resolving is left to people", async () => {
+  const mcp = mcpClient();
+  try {
+    await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "e2e" } });
+    const r = await mcp.tool("add_comment", { path: REPORT, quote: "false-alarm probabilities", text: "Which test gave these?" });
+    assert(!r.error, r.text);
+    const no = await mcp.tool("resolve_comment", { path: REPORT, id: "c1" });
+    assert(no.error && /resolve/i.test(no.text), `refused: ${no.text}`);
+  } finally {
+    mcp.close();
+  }
+  await waitFor(() => disk(REPORT).includes("[^c2]: **claude-code**, "), "on disk, signed by the agent");
+  await waitFor(async () => (await docText()).includes("==false-alarm probabilities==[^c2]"), "in the open note", 6000);
+  await waitFor(async () => (await commentCards()).map((c) => `${c.id}:${c.authors.join()}`).join("|") === "c2:claude-code|c1:Ana Nowak", "the panel lists it first, in the note's order");
+});
+
+await check("Comments in every note: newest first, found by words; Enter opens the note at the comment", async () => {
+  await focusUnpinned();
+  await openNote("beta", "Beta");
+  await palette("comments every comment in the vault");
+  await waitFor(async () => (await commentCards()).filter((c) => c.path === "Telescope report").map((c) => c.id).join() === "c2,c1", "the agent's first, then Ana's", 6000);
+  await waitFor(() => page.evaluate(() => !!document.activeElement?.closest(".comments-panel")), "the panel focused");
+  await press("/");
+  await type("nowak");
+  await waitFor(async () => (await commentCards()).map((c) => c.id).join() === "c1", "found by her name");
+  await press("Enter");
+  await waitFor(() => page.evaluate(() => document.activeElement?.dataset.comment === "c1"), "on her card");
+  await press("Enter");
+  await waitTab("Telescope report");
+  await waitFor(async () => (await selection()).from === (await docText()).indexOf("[^c1]"), "at her comment");
+  await palette("comments show the note's comments");
+});
+
+await check("Comments on an HTML note: in its source, as a mark and a section of comments", async () => {
+  put("Comments/Reviewed page.html", "<!doctype html>\n<html>\n<body>\n<p>Some words here.</p>\n</body>\n</html>\n");
+  await focusUnpinned();
+  await openFresh("reviewed page", "Reviewed page.html", "Reviewed page");
+  await page.waitForSelector(".pane.active .html-frame");
+  await palette("comments comment on the selection");
+  await waitFor(async () => (await notices()).includes("Comment on an HTML note in its source"), "says where");
+  // Rendered, the note is in no editor: the panel lists it as saved, not the note shown before.
+  await waitFor(() => page.$eval(".comments-panel .comments-count", (e) => e.textContent === "No comments in Reviewed page.html").catch(() => false), "the panel on this note");
+  await palette("toggle source view");
+  await waitFor(async () => (await editorText()).includes("<p>Some words here.</p>"), "source view");
+  assert(await selectText("words"), "selected");
+  await palette("comments comment on the selection");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".comment-box .comment-text-input")), "the comment box, focused");
+  await type("Which words?");
+  await press("Enter");
+  await waitFor(async () => {
+    const t = await docText();
+    return (
+      t.includes('<p>Some <mark>words</mark><a class="comment-ref" href="#c1" id="c1-ref"><sup>c1</sup></a> here.</p>') &&
+      /<section class="comments">\n<div class="comment" id="c1">\n<p><strong>E2E<\/strong>, \d{4}-\d\d-\d\d \d\d:\d\d: Which words\?<\/p>\n<\/div>\n<\/section>\n<\/body>/.test(t)
+    );
+  }, "the mark, and the thread before </body>");
+  await waitFor(async () => (await commentCards()).map((c) => `${c.anchor}:${c.authors.join()}`).join() === "“words”:E2E", "in the panel");
+  await palette("comments resolve the comment at the cursor");
+  await waitFor(async () => (await docText()) === "<!doctype html>\n<html>\n<body>\n<p>Some words here.</p>\n</body>\n</html>\n", "resolved: as it was");
+  await palette("toggle source view");
+});
+
+await check("Comments panel on a phone: in the Panels drawer", async () => {
+  await page.setViewport({ width: 390, height: 800, isMobile: true, hasTouch: true });
+  await waitFor(async () => !!(await page.$(".app.phone")), "the phone layout");
+  await openNote("telescope report", "Telescope report");
+  await palette("comments show the note's comments");
+  await waitFor(async () => page.$eval(".comments-panel", (p) => p.getBoundingClientRect().width > 200).catch(() => false), "the panel shown", 6000);
+  assert(await page.$eval(".comments-panel", (p) => p.closest(".sidebar")?.getBoundingClientRect().right <= window.innerWidth + 1), "inside the screen");
+  assert((await commentCards()).length === 2, "both threads");
+  await page.setViewport({ width: 1400, height: 900 });
+  await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
 });
 
 await check("no errors in the page", async () => {

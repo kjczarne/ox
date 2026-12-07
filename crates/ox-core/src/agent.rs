@@ -319,7 +319,7 @@ fn run_tool(v: &Vault, req: &ChatRequest, name: &str, args: &Value) -> (String, 
             Err(e) => return (format!("Could not ask the user: {e}"), false),
         }
     }
-    match mcp::call_tool_text(v, name, args) {
+    match mcp::call_tool_text_as(v, name, args, &req.model) {
         Ok(t) => (t, true),
         Err(e) => (e, false),
     }

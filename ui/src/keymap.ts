@@ -37,6 +37,7 @@ export const DEFAULT_BINDINGS: Record<string, string[]> = {
   "search:open": ["Mod+Shift+F"],
   "view:toggle-source": ["Mod+E"],
   "settings:open": ["Mod+,"],
+  "capture:quick": ["Alt+C"],
 };
 
 /** Display form for a binding. */

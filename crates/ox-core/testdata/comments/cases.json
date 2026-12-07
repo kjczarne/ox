@@ -1,0 +1,72 @@
+[
+  {
+    "name": "a thread with a reply, beside an ordinary footnote",
+    "kind": "md",
+    "text": "# Results\n\nPeriods ranged from ==1.0–5.7 d==[^c1], with false-alarm probabilities below 0.005.[^1]\n\n[^1]: Ordinary footnote.\n\n[^c1]: **Chris Czarnecki**, 2026-12-06 14:03: The table says 5.4 d at most.\n    - **Ana Nowak**, 2026-12-07 09:12: Fixed in the table; 5.7 is right.\n",
+    "threads": [
+      {
+        "id": "c1", "anchor": "1.0–5.7 d", "kept": false, "line": 2, "def_line": 6,
+        "comment": { "author": "Chris Czarnecki", "time": "2026-12-06 14:03", "text": "The table says 5.4 d at most." },
+        "replies": [{ "author": "Ana Nowak", "time": "2026-12-07 09:12", "text": "Fixed in the table; 5.7 is right." }]
+      }
+    ]
+  },
+  {
+    "name": "a highlight there before, a reference alone, and words over two lines",
+    "kind": "md",
+    "text": "A ==kept highlight[^c2]== and a point.[^c3]\n\n[^c2]: **Ana Nowak**, 2026-12-07 09:00: On the highlight.\n[^c3]: **claude-code**, 2026-12-07 10:30: First line\n    and the second.\n    - **Chris Czarnecki**, 2026-12-07 11:00: A reply\n      over two lines.\n",
+    "threads": [
+      {
+        "id": "c2", "anchor": "kept highlight", "kept": true, "line": 0, "def_line": 2,
+        "comment": { "author": "Ana Nowak", "time": "2026-12-07 09:00", "text": "On the highlight." },
+        "replies": []
+      },
+      {
+        "id": "c3", "anchor": null, "kept": false, "line": 0, "def_line": 3,
+        "comment": { "author": "claude-code", "time": "2026-12-07 10:30", "text": "First line\nand the second." },
+        "replies": [{ "author": "Chris Czarnecki", "time": "2026-12-07 11:00", "text": "A reply\nover two lines." }]
+      }
+    ]
+  },
+  {
+    "name": "references in code are not references; a thread whose reference is gone is still listed",
+    "kind": "md",
+    "text": "---\nnote: \"[^c9] in frontmatter\"\n---\nUse `[^c1]` for comments.\n\n```md\n==x==[^c1]\n```\n\n[^c1]: **Ana Nowak**, 2026-12-07 09:00: Its reference was moved away in another app.\n",
+    "threads": [
+      {
+        "id": "c1", "anchor": null, "kept": false, "line": null, "def_line": 9,
+        "comment": { "author": "Ana Nowak", "time": "2026-12-07 09:00", "text": "Its reference was moved away in another app." },
+        "replies": []
+      }
+    ]
+  },
+  {
+    "name": "a definition without an author, and numbered footnotes left alone",
+    "kind": "md",
+    "text": "Text.[^1] More.[^c1]\n\n[^1]: A footnote.\n[^c1]: Just words.\n",
+    "threads": [
+      {
+        "id": "c1", "anchor": null, "kept": false, "line": 0, "def_line": 3,
+        "comment": { "author": "", "time": "", "text": "Just words." },
+        "replies": []
+      }
+    ]
+  },
+  {
+    "name": "an HTML note",
+    "kind": "html",
+    "text": "<html><body>\n<p>Periods ranged from <mark>1.0–5.7 d</mark><a class=\"comment-ref\" href=\"#c1\" id=\"c1-ref\"><sup>c1</sup></a> and <mark>kept<a class=\"comment-ref\" href=\"#c2\" id=\"c2-ref\"><sup>c2</sup></a></mark>.</p>\n<section class=\"comments\">\n<div class=\"comment\" id=\"c1\">\n<p><strong>Chris Czarnecki</strong>, 2026-12-06 14:03: 5.4 d &amp; less?</p>\n<p class=\"reply\"><strong>Ana Nowak</strong>, 2026-12-07 09:12: Fixed.<br>Twice.</p>\n</div>\n<div class=\"comment\" id=\"c2\">\n<p><strong>Ana Nowak</strong>, 2026-12-07 09:00: Kept.</p>\n</div>\n</section>\n</body></html>\n",
+    "threads": [
+      {
+        "id": "c1", "anchor": "1.0–5.7 d", "kept": false, "line": 1, "def_line": 3,
+        "comment": { "author": "Chris Czarnecki", "time": "2026-12-06 14:03", "text": "5.4 d & less?" },
+        "replies": [{ "author": "Ana Nowak", "time": "2026-12-07 09:12", "text": "Fixed.\nTwice." }]
+      },
+      {
+        "id": "c2", "anchor": "kept", "kept": true, "line": 1, "def_line": 7,
+        "comment": { "author": "Ana Nowak", "time": "2026-12-07 09:00", "text": "Kept." },
+        "replies": []
+      }
+    ]
+  }
+]

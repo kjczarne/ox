@@ -7,7 +7,7 @@ import { getChunks, MergeView, unifiedMergeView } from "@codemirror/merge";
 import { syntaxHighlighting } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
-import { createSignal, onCleanup, onMount } from "solid-js";
+import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { api } from "../api";
 import { getDoc, type Doc } from "../docs";
 import { markdownSupport } from "../editor/lang";
@@ -23,12 +23,16 @@ export interface CompareSpec {
   sub: string;
   left: { label: string; short: string; text: string };
   right: { label: string; short: string; text: string };
-  /** Keep the left side, as edited in the dialog (Ctrl+Enter). */
-  keep: { label: string; run: (text: string) => unknown };
+  /** Only to look at (a commit's change, older on the left): neither side can be edited, and
+   * there is nothing to keep. */
+  readOnly?: boolean;
+  /** Keep the left side, as edited in the dialog (Ctrl+Enter). Not when read-only. */
+  keep?: { label: string; run: (text: string) => unknown };
   /** Take the right side as it is. */
-  take: { label: string; run: () => unknown };
-  /** Close without deciding. */
+  take?: { label: string; run: () => unknown };
+  /** Close without deciding: the button's label, and what follows (Escape too). */
   later?: string;
+  onLater?: () => void;
 }
 
 function ComparePanel(props: { spec: CompareSpec }) {
@@ -42,6 +46,32 @@ function ComparePanel(props: { spec: CompareSpec }) {
   onMount(() => {
     const ext = [lineNumbers(), EditorView.lineWrapping, syntaxHighlighting(oxHighlight), oxTheme, ...(s.path.endsWith(".md") ? [markdownSupport()] : [])];
     const right = s.right.text.replace(/\r\n/g, "\n");
+    const fixed = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
+    if (s.readOnly) {
+      // Older on the left, newer on the right; in one column, the newer with the older's lines
+      // in red.
+      const left = s.left.text.replace(/\r\n/g, "\n");
+      if (unified) {
+        one = new EditorView({
+          parent: host,
+          doc: right,
+          extensions: [...ext, ...fixed, unifiedMergeView({ original: left, mergeControls: false, highlightChanges: true, gutter: true, collapseUnchanged: { margin: 3, minSize: 6 } })],
+        });
+        setChanges(getChunks(one.state)?.chunks.length ?? 0);
+      } else {
+        mv = new MergeView({
+          parent: host,
+          a: { doc: left, extensions: [...ext, ...fixed] },
+          b: { doc: right, extensions: [...ext, ...fixed] },
+          highlightChanges: true,
+          gutter: true,
+          collapseUnchanged: { margin: 3, minSize: 6 },
+        });
+        setChanges(mv.chunks.length);
+      }
+      laterButton?.focus();
+      return;
+    }
     if (unified) {
       const control = (type: "accept" | "reject", action: (e: MouseEvent) => void) => {
         const b = document.createElement("button");
@@ -69,7 +99,7 @@ function ComparePanel(props: { spec: CompareSpec }) {
         doc: s.left.text,
         extensions: [...ext, EditorView.updateListener.of(() => setChanges(mv?.chunks.length ?? 0))],
       },
-      b: { doc: right, extensions: [...ext, EditorState.readOnly.of(true), EditorView.editable.of(false)] },
+      b: { doc: right, extensions: [...ext, ...fixed] },
       revertControls: "b-to-a",
       highlightChanges: true,
       gutter: true,
@@ -82,14 +112,20 @@ function ComparePanel(props: { spec: CompareSpec }) {
     mv?.destroy();
     one?.destroy();
   });
+  let laterButton: HTMLButtonElement | undefined;
   const keep = async () => {
+    if (!s.keep) return;
     const t = text();
     closeModal(false);
     await s.keep.run(t);
   };
   const take = async () => {
     closeModal(false);
-    await s.take.run();
+    await s.take?.run();
+  };
+  const later = () => {
+    closeModal(!s.onLater);
+    s.onLater?.();
   };
   return (
     <div
@@ -100,6 +136,9 @@ function ComparePanel(props: { spec: CompareSpec }) {
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
           e.preventDefault();
           void keep();
+        } else if (e.key === "Escape" && !e.defaultPrevented) {
+          e.preventDefault();
+          later();
         }
       }}
     >
@@ -107,14 +146,14 @@ function ComparePanel(props: { spec: CompareSpec }) {
         <div>
           <div class="prompt-title">{s.title}</div>
           <div class="merge-sub">
-            {unified ? `Each change has buttons to keep ${s.left.short} or use ${s.right.short}.` : s.sub} {changes()} difference{changes() === 1 ? "" : "s"}.
+            {unified && !s.readOnly ? `Each change has buttons to keep ${s.left.short} or use ${s.right.short}.` : s.sub} {changes()} difference{changes() === 1 ? "" : "s"}.
           </div>
         </div>
       </div>
       <div class="merge-labels">
         {unified ? (
           <span>
-            {s.left.label} · in red: {s.right.label}
+            {s.readOnly ? `${s.right.label} · in red: ${s.left.label}` : `${s.left.label} · in red: ${s.right.label}`}
           </span>
         ) : (
           <>
@@ -125,16 +164,26 @@ function ComparePanel(props: { spec: CompareSpec }) {
       </div>
       <div class="merge-host" ref={host} />
       <div class="prompt-buttons">
-        <span class="hint">Ctrl+Enter keeps the left side</span>
-        <button class="btn" onClick={() => closeModal()}>
+        <Show when={s.keep}>
+          <span class="hint">Ctrl+Enter keeps the left side</span>
+        </Show>
+        <button class="btn" ref={laterButton} onClick={later}>
           {s.later ?? "Decide later"}
         </button>
-        <button class="btn" onClick={() => void take()}>
-          {s.take.label}
-        </button>
-        <button class="btn primary" onClick={() => void keep()}>
-          {unified ? "Keep as shown" : s.keep.label}
-        </button>
+        <Show when={s.take}>
+          {(t) => (
+            <button class="btn" onClick={() => void take()}>
+              {t().label}
+            </button>
+          )}
+        </Show>
+        <Show when={s.keep}>
+          {(k) => (
+            <button class="btn primary" onClick={() => void keep()}>
+              {unified ? "Keep as shown" : k().label}
+            </button>
+          )}
+        </Show>
       </div>
     </div>
   );

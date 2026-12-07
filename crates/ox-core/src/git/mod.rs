@@ -7,21 +7,32 @@
 //! libgit2 inside Ox where there is no `git` program, as on Android (`libgit.rs`), reaching
 //! remotes over HTTPS with a personal access token kept on the device (`http.rs`).
 //!
-//! Only the vault's own files are staged (the vault may be a folder in a bigger repository), and
-//! never the machine's own (`.ox/index.sqlite*`, `.ox/workspace.json`). Conflicts from a pull
-//! stop the rebase with conflict markers in the files; the editor resolves them one file at a
-//! time (`resolve`), and the rebase then carries on, and the push that was waiting goes.
+//! The plugin syncs one or more repositories, each a folder of the vault (`repos.rs`): the
+//! vault's root, a folder at the top of its own repository, or a folder inside a bigger one.
+//! Only that folder's files are staged, never another listed repository's folder or a folder
+//! with a `.git` of its own, and never the machine's own files (`.ox/index.sqlite*`,
+//! `.ox/workspace.json`, at any depth). Conflicts from a pull stop the rebase with conflict
+//! markers in the files; the editor resolves them one file at a time (`resolve`), and the rebase
+//! then carries on, and the push that was waiting goes.
+//!
+//! Every path the editor sees is a vault path; the backends work in paths relative to the
+//! repository's folder, which this module turns into vault paths and back.
 
 mod cli;
 mod http;
 mod libgit;
+pub mod repos;
+
+pub use repos::Repo;
 
 use crate::config::Config;
 use crate::vault::Vault;
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -43,6 +54,16 @@ pub struct Settings {
     pub author_email: String,
 }
 
+/// When a repository syncs on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+pub struct Auto {
+    /// Minutes between syncs while Ox is open; 0: never.
+    pub every: u32,
+    pub on_start: bool,
+    pub when_hidden: bool,
+}
+
+/// The plugin's own settings, `[plugins.git]`: every repository's, unless it sets its own.
 pub fn settings(cfg: &Config) -> Settings {
     let t = cfg.plugins.get("git");
     let s = |k: &str| {
@@ -124,6 +145,42 @@ pub struct RepoStatus {
     pub has_remote: bool,
 }
 
+/// A commit, for the panel's list and a note's history.
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+pub struct Commit {
+    pub id: String,
+    /// Seconds since 1970.
+    pub time: i64,
+    pub author: String,
+    pub email: String,
+    pub summary: String,
+    /// Those its `Co-authored-by:` trailers name, as `Name <email>`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub coauthors: Vec<String>,
+}
+
+/// Who wrote each line of a file as the last commit has it.
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+pub struct Blame {
+    pub commits: Vec<Commit>,
+    /// For each line, its commit: an index into `commits`.
+    pub lines: Vec<u32>,
+}
+
+/// The `Co-authored-by:` trailers in a commit message.
+pub(crate) fn coauthors_in(message: &str) -> Vec<String> {
+    message
+        .lines()
+        .filter_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case("co-authored-by")
+                .then(|| v.trim().to_string())
+        })
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
 /// What a backend can do with the vault's repository. Paths are the vault's.
 pub(crate) trait Backend {
     fn name(&self) -> &'static str;
@@ -148,6 +205,19 @@ pub(crate) trait Backend {
     fn continue_op(&self, author: &Author) -> Result<Vec<String>, Problem>;
     /// Give up the rebase or merge under way: back to before the pull.
     fn abort(&self) -> Result<(), Problem>;
+    /// The last commits that changed this path ("": anything in the folder), newest first.
+    fn log(&self, path: &str, limit: usize) -> Result<Vec<Commit>, Problem>;
+    /// A file as a commit has it, or as its (first) parent has it (None: not there).
+    fn show_at(&self, id: &str, parent: bool, path: &str) -> Result<Option<Vec<u8>>, Problem>;
+    /// Who wrote each line of the file as the last commit has it (empty: not committed).
+    fn blame(&self, path: &str) -> Result<Blame, Problem>;
+    /// Who commits here, by the repository's Git settings (its own, then this machine's).
+    fn identity(&self) -> Option<(String, String)>;
+}
+
+/// A commit id as the editor sends it back: hexadecimal, so never taken for an option.
+pub(crate) fn commit_id_ok(id: &str) -> bool {
+    (4..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Who commits, where the repository's own settings say nothing.
@@ -164,9 +234,16 @@ pub(crate) struct Creds {
     pub token: String,
 }
 
-/// Ox's own files that belong to this machine: never staged, not listed as changes.
+/// Ox's own files that belong to this machine (its index, its layout, its record of agents'
+/// changes): never staged, not listed as changes. At any depth: a repository in a folder of the
+/// vault may have been opened as a vault of its own.
 pub fn machine_file(path: &str) -> bool {
-    path == ".ox/workspace.json" || path.starts_with(".ox/index.sqlite")
+    let at = |p: &str| {
+        p == ".ox/workspace.json"
+            || p == crate::agent_changes::FILE
+            || p.starts_with(".ox/index.sqlite")
+    };
+    at(path) || path.match_indices('/').any(|(i, _)| at(&path[i + 1..]))
 }
 
 /// The branch a rebase under way is for (HEAD is detached meanwhile).
@@ -216,9 +293,9 @@ pub struct Report {
     pub message: String,
 }
 
+/// One repository's state: one operation at a time, the last one's report, a waiting push.
 #[derive(Default)]
-pub struct State {
-    /// One operation at a time.
+struct RepoState {
     op: Mutex<()>,
     running: Mutex<Option<&'static str>>,
     last: Mutex<Option<Report>>,
@@ -226,10 +303,26 @@ pub struct State {
     pending_push: AtomicBool,
 }
 
-/// Holds the vault's Git lock while an operation runs.
+/// The plugin's state in a vault: each repository's, by folder.
+#[derive(Default)]
+pub struct State {
+    repos: Mutex<HashMap<String, Arc<RepoState>>>,
+}
+
+impl State {
+    fn of(&self, folder: &str) -> Arc<RepoState> {
+        self.repos
+            .lock()
+            .entry(folder.to_string())
+            .or_default()
+            .clone()
+    }
+}
+
+/// Holds a repository's lock while an operation runs.
 struct Running<'a> {
     _g: parking_lot::MutexGuard<'a, ()>,
-    state: &'a State,
+    state: &'a RepoState,
 }
 
 impl Drop for Running<'_> {
@@ -238,7 +331,7 @@ impl Drop for Running<'_> {
     }
 }
 
-impl State {
+impl RepoState {
     fn start(&self, action: &'static str) -> Result<Running<'_>, Problem> {
         let g = self.op.try_lock().ok_or_else(|| {
             Problem::new(
@@ -327,7 +420,138 @@ fn creds(s: &Settings) -> Creds {
     }
 }
 
-/// The changes the plugin commits: the vault's, without the machine's own files.
+// ---------------------------------------------------------------------------------------------
+// Which repository
+
+/// The repositories the plugin syncs in this vault.
+pub fn repos(v: &Vault) -> Vec<Repo> {
+    repos::list(&v.config(), &v.name())
+}
+
+fn no_repos() -> Problem {
+    Problem::new(
+        "no_repos",
+        "The Git plugin syncs no repository in this vault: add a folder in the Git panel",
+    )
+}
+
+fn folder_label(folder: &str) -> String {
+    if folder.is_empty() {
+        "The vault's root".to_string()
+    } else {
+        folder.to_string()
+    }
+}
+
+/// The repository an operation is for: the one named by its folder, or the only one.
+pub fn pick(v: &Vault, folder: Option<&str>) -> Result<Repo, Problem> {
+    let all = repos(v);
+    match folder {
+        Some(f) => {
+            let f = repos::norm_folder(f).ok_or_else(|| {
+                Problem::new("not_listed", format!("{f:?} is not a folder of the vault"))
+            })?;
+            all.into_iter().find(|r| r.folder == f).ok_or_else(|| {
+                Problem::new(
+                    "not_listed",
+                    format!(
+                        "{} is not one of the repositories the Git plugin syncs",
+                        folder_label(&f)
+                    ),
+                )
+            })
+        }
+        None => match all.len() {
+            0 => Err(no_repos()),
+            1 => Ok(all.into_iter().next().expect("one")),
+            _ => Err(Problem::new(
+                "which",
+                "The Git plugin syncs several repositories: say which",
+            )),
+        },
+    }
+}
+
+/// The repository a vault path is in: the listed one with the longest folder that holds it.
+pub fn owner(v: &Vault, path: &str) -> Result<Repo, Problem> {
+    repos(v)
+        .into_iter()
+        .filter(|r| r.holds(path))
+        .max_by_key(|r| r.folder.len())
+        .ok_or_else(|| {
+            Problem::new(
+                "not_listed",
+                format!("{path} is in none of the repositories the Git plugin syncs"),
+            )
+        })
+}
+
+/// What an operation works with: the repository, its folder on disk, and the folders in it
+/// that are other repositories' to commit.
+struct Scope {
+    repo: Repo,
+    dir: PathBuf,
+    /// Other listed repositories' folders inside this one, relative to it, with a slash.
+    inner: Vec<String>,
+}
+
+impl Scope {
+    fn new(v: &Vault, repo: Repo, all: &[Repo]) -> Scope {
+        let inner = all
+            .iter()
+            .filter(|o| o.folder != repo.folder)
+            .filter_map(|o| repo.rel_path(&o.folder))
+            .filter(|r| !r.is_empty())
+            .map(|r| format!("{r}/"))
+            .collect();
+        Scope {
+            dir: v.root().join(&repo.folder),
+            repo,
+            inner,
+        }
+    }
+
+    fn of(v: &Vault, repo: Repo) -> Scope {
+        let all = repos(v);
+        Scope::new(v, repo, &all)
+    }
+
+    fn open(&self) -> Result<Box<dyn Backend>, Problem> {
+        if !self.dir.is_dir() {
+            return Err(Problem::new(
+                "no_folder",
+                format!(
+                    "{} is not a folder of the vault: take it off the Git plugin's list, or make it",
+                    self.repo.folder
+                ),
+            ));
+        }
+        open(&self.dir, &self.repo.settings)
+    }
+
+    /// Whether a change (a path in the folder) is this repository's to list and commit: not
+    /// the machine's own, not another listed repository's, and not a folder (a repository of
+    /// its own, which Git would commit as a pointer).
+    fn keeps(&self, c: &FileChange) -> bool {
+        !machine_file(&c.path)
+            && !c.path.ends_with('/')
+            && !self.inner.iter().any(|p| c.path.starts_with(p.as_str()))
+            && !(c.kind != "deleted" && self.dir.join(&c.path).is_dir())
+    }
+
+    /// The repository's status, with only its own changes.
+    fn status(&self, b: &dyn Backend) -> Result<RepoStatus, Problem> {
+        let mut st = b.status()?;
+        st.changes.retain(|c| self.keeps(c));
+        Ok(st)
+    }
+
+    fn vault_paths(&self, paths: &[String]) -> Vec<String> {
+        paths.iter().map(|p| self.repo.vault_path(p)).collect()
+    }
+}
+
+/// The changes the plugin commits.
 fn committable(st: &RepoStatus) -> Vec<String> {
     let mut paths: Vec<String> = st
         .changes
@@ -355,29 +579,54 @@ fn conflicts_problem(st: &RepoStatus) -> Problem {
     )
 }
 
-/// Whether Syncthing also syncs this vault without leaving `.git` out of it (the two fight):
-/// its plugin is on, or a Syncthing folder holds the vault, and no `.stignore` names `.git`.
-fn syncthing_too(v: &Vault, top: &Path) -> bool {
+/// Whether Syncthing also syncs this repository's `.git` (the two fight): its plugin is on, or
+/// a Syncthing folder holds the repository's folder, and no `.stignore` names `.git`.
+fn syncthing_too(v: &Vault, dir: &Path) -> bool {
     let synced = crate::syncthing::settings(&v.config()).enabled
-        || v.root()
-            .ancestors()
-            .take_while(|d| d.starts_with(top))
-            .any(|d| d.join(".stfolder").exists());
-    synced && crate::syncthing::syncs_git(v.root())
+        || dir.ancestors().any(|d| d.join(".stfolder").exists());
+    synced && crate::syncthing::syncs_git(dir)
 }
 
-/// How the vault's repository is, for the status bar. Problems are part of the answer.
+// ---------------------------------------------------------------------------------------------
+// Status
+
+/// How every repository is, for the status bar and the panel. Problems are part of the answer.
 pub fn status(v: &Vault) -> Value {
-    let cfg = v.config();
-    let s = settings(&cfg);
+    let s = settings(&v.config());
+    let all = repos(v);
+    let scopes: Vec<Scope> = all.iter().map(|r| Scope::new(v, r.clone(), &all)).collect();
+    // Each repository's `git status` at once: they are separate processes or repositories.
+    let list: Vec<Value> = std::thread::scope(|t| {
+        let handles: Vec<_> = scopes
+            .iter()
+            .map(|sc| t.spawn(move || repo_status(v, sc)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or(Value::Null))
+            .collect()
+    });
+    json!({ "enabled": s.enabled, "repos": list })
+}
+
+/// One repository's status.
+pub fn status_of(v: &Vault, repo: Repo) -> Value {
+    repo_status(v, &Scope::of(v, repo))
+}
+
+fn repo_status(v: &Vault, sc: &Scope) -> Value {
+    let rs = v.git.of(&sc.repo.folder);
     let mut out = json!({
-        "enabled": s.enabled,
-        "running": *v.git.running.lock(),
-        "last": *v.git.last.lock(),
-        "pending_push": v.git.pending_push.load(Ordering::SeqCst),
+        "folder": sc.repo.folder,
+        "name": sc.repo.name,
+        "listed": sc.repo.listed,
+        "auto": sc.repo.auto,
+        "running": *rs.running.lock(),
+        "last": *rs.last.lock(),
+        "pending_push": rs.pending_push.load(Ordering::SeqCst),
         "problem": null,
     });
-    let b = match open(v.root(), &s) {
+    let b = match sc.open() {
         Ok(b) => b,
         Err(p) => {
             out["problem"] = json!(p);
@@ -388,50 +637,77 @@ pub fn status(v: &Vault) -> Value {
     out["backend"] = json!(b.name());
     out["top"] = json!(top);
     out["prefix"] = json!(prefix);
-    out["syncthing"] = json!(syncthing_too(v, top));
+    out["syncthing"] = json!(syncthing_too(v, &sc.dir));
     // While an operation runs, the repository is in between: say so, and what it was.
-    if v.git.running.lock().is_some() {
+    if rs.running.lock().is_some() {
         return out;
     }
-    match b.status() {
+    match sc.status(&*b) {
         Ok(mut st) => {
-            st.changes.retain(|c| !machine_file(&c.path));
-            for (k, val) in json!(st).as_object().unwrap() {
+            for c in &mut st.changes {
+                c.path = sc.repo.vault_path(&c.path);
+                c.from = c.from.as_deref().map(|f| sc.repo.vault_path(f));
+            }
+            st.conflicts = sc.vault_paths(&st.conflicts);
+            for (k, val) in json!(st).as_object().expect("a struct") {
                 out[k] = val.clone();
             }
+            // The changed notes an agent wrote, and which agents: the next commit names them.
+            let changed: Vec<String> = st.changes.iter().map(|c| c.path.clone()).collect();
+            let mut agents: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+            for c in crate::agent_changes::for_paths(v, &changed) {
+                let a = agents.entry(c.path).or_default();
+                if !a.contains(&c.agent) {
+                    a.push(c.agent);
+                }
+            }
+            out["agents"] = json!(agents);
         }
         Err(p) => out["problem"] = json!(p),
     }
     out
 }
 
-/// Run an operation under the lock, report it, and read the vault again where files changed.
+// ---------------------------------------------------------------------------------------------
+// Operations
+
+/// Run an operation on a repository under its lock, report it, and read the vault again where
+/// files changed.
 fn run(
     v: &Vault,
+    repo: Repo,
     action: &'static str,
-    f: impl FnOnce(&dyn Backend, &Settings) -> Result<Value, Problem>,
+    f: impl FnOnce(&dyn Backend, &Scope, &RepoState) -> Result<Value, Problem>,
 ) -> Result<Value, Problem> {
-    let s = settings(&v.config());
-    let _r = v.git.start(action)?;
-    let r = open(v.root(), &s).and_then(|b| f(&*b, &s));
-    if action != "commit" && action != "push" {
-        // A pull or a resolution changed files: the editors hear of them now (Android's
-        // watcher may not).
-        v.rescan();
-    }
-    v.git.report(action, &r);
-    r
+    let sc = Scope::of(v, repo);
+    let rs = v.git.of(&sc.repo.folder);
+    let r = {
+        let _r = rs.start(action)?;
+        let r = sc.open().and_then(|b| f(&*b, &sc, &rs));
+        if action != "commit" && action != "push" {
+            // A pull or a resolution changed files: the editors hear of them now (Android's
+            // watcher may not).
+            v.rescan();
+        }
+        r
+    };
+    rs.report(action, &r);
+    r.map(|mut val| {
+        val["repo"] = json!(sc.repo.folder);
+        val["name"] = json!(sc.repo.name);
+        val
+    })
 }
 
-/// Commit every change in the vault, with the message (else the template's).
-pub fn commit(v: &Vault, msg: Option<&str>) -> Result<Value, Problem> {
+/// Commit every change in the repository's folder, with the message (else the template's).
+pub fn commit(v: &Vault, repo: Repo, msg: Option<&str>) -> Result<Value, Problem> {
     let cfg = v.config();
-    run(v, "commit", |b, s| {
-        let st = b.status()?;
+    run(v, repo, "commit", |b, sc, _| {
+        let st = sc.status(b)?;
         if !st.conflicts.is_empty() {
             return Err(conflicts_problem(&st));
         }
-        let n = commit_changes(&cfg, b, s, &st, msg)?;
+        let n = commit_changes(v, &cfg, b, sc, &st, msg)?;
         Ok(
             json!({ "committed": n, "summary": if n == 0 { "Nothing to commit".to_string() } else { format!("Committed {}", files(n)) } }),
         )
@@ -446,47 +722,57 @@ fn commits(n: usize) -> String {
     format!("{n} commit{}", if n == 1 { "" } else { "s" })
 }
 
+/// Commit every change. Notes an agent changed (`agent_changes`) get its name in a trailer and
+/// are listed in the message, and the record of them is cleared.
 fn commit_changes(
+    v: &Vault,
     cfg: &Config,
     b: &dyn Backend,
-    s: &Settings,
+    sc: &Scope,
     st: &RepoStatus,
     msg: Option<&str>,
 ) -> Result<usize, Problem> {
+    let s = &sc.repo.settings;
     let paths = committable(st);
     if paths.is_empty() {
         return Ok(0);
     }
-    let n = st.changes.iter().filter(|c| !machine_file(&c.path)).count();
+    let n = st.changes.len();
     let text = match msg.map(str::trim).filter(|m| !m.is_empty()) {
         Some(m) => m.to_string(),
         None => message(cfg, &s.message, n),
     };
+    let notes: Vec<String> = paths.iter().map(|p| sc.repo.vault_path(p)).collect();
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let agents = crate::agent_changes::for_paths(v, &notes);
+    let text = crate::agent_changes::with_agents(&text, &agents);
     b.commit(&paths, &text, &author(s))?;
+    if !agents.is_empty() {
+        crate::agent_changes::forget(v, &notes, started);
+    }
     Ok(n)
 }
 
 /// Fetch and bring the branch up to its upstream. Local changes must be committed first.
-pub fn pull(v: &Vault) -> Result<Value, Problem> {
-    run(v, "pull", |b, s| {
-        let st = b.status()?;
+pub fn pull(v: &Vault, repo: Repo) -> Result<Value, Problem> {
+    run(v, repo, "pull", |b, sc, _| {
+        let st = sc.status(b)?;
         if !st.conflicts.is_empty() {
             return Err(conflicts_problem(&st));
         }
-        if st
-            .changes
-            .iter()
-            .any(|c| c.kind != "untracked" && !machine_file(&c.path))
-        {
+        if st.changes.iter().any(|c| c.kind != "untracked") {
             return Err(Problem::new(
                 "dirty",
                 "Your changes are not committed: commit them first (git:commit), or sync (git:sync), which commits, pulls and pushes",
             ));
         }
-        let (pulled, conflicts) = fetch_and_rebase(b, s, &st)?;
+        let (pulled, conflicts) = fetch_and_rebase(b, &sc.repo.settings, &st)?;
         Ok(json!({
             "pulled": pulled,
-            "conflicts": conflicts,
+            "conflicts": sc.vault_paths(&conflicts),
             "summary": if !conflicts.is_empty() { format!("{} in conflict", files(conflicts.len())) } else if pulled == 0 { "Already up to date".into() } else { format!("Pulled {}", commits(pulled)) },
         }))
     })
@@ -517,27 +803,28 @@ fn no_remote() -> Problem {
 }
 
 /// Push the branch.
-pub fn push(v: &Vault) -> Result<Value, Problem> {
-    run(v, "push", |b, s| {
+pub fn push(v: &Vault, repo: Repo) -> Result<Value, Problem> {
+    run(v, repo, "push", |b, sc, rs| {
         let st = b.status()?;
         if !st.has_remote {
             return Err(no_remote());
         }
-        b.push(&creds(s))?;
-        v.git.pending_push.store(false, Ordering::SeqCst);
+        b.push(&creds(&sc.repo.settings))?;
+        rs.pending_push.store(false, Ordering::SeqCst);
         Ok(json!({ "pushed": st.ahead, "summary": format!("Pushed {}", commits(st.ahead)) }))
     })
 }
 
 /// Commit every change, pull (rebasing), push. Stops at conflicts; resolving them pushes.
-pub fn sync(v: &Vault) -> Result<Value, Problem> {
+pub fn sync(v: &Vault, repo: Repo) -> Result<Value, Problem> {
     let cfg = v.config();
-    run(v, "sync", |b, s| {
-        let st = b.status()?;
+    run(v, repo, "sync", |b, sc, rs| {
+        let s = &sc.repo.settings;
+        let st = sc.status(b)?;
         if !st.conflicts.is_empty() {
             return Err(conflicts_problem(&st));
         }
-        let committed = commit_changes(&cfg, b, s, &st, None)?;
+        let committed = commit_changes(v, &cfg, b, sc, &st, None)?;
         if !st.has_remote {
             return Ok(
                 json!({ "committed": committed, "pulled": 0, "pushed": false, "conflicts": [],
@@ -546,9 +833,9 @@ pub fn sync(v: &Vault) -> Result<Value, Problem> {
         }
         let (pulled, conflicts) = fetch_and_rebase(b, s, &st)?;
         if !conflicts.is_empty() {
-            v.git.pending_push.store(true, Ordering::SeqCst);
+            rs.pending_push.store(true, Ordering::SeqCst);
             return Ok(
-                json!({ "committed": committed, "pulled": pulled, "pushed": false, "conflicts": conflicts,
+                json!({ "committed": committed, "pulled": pulled, "pushed": false, "conflicts": sc.vault_paths(&conflicts),
                 "summary": format!("{} in conflict: resolve them to finish the sync", files(conflicts.len())) }),
             );
         }
@@ -579,24 +866,27 @@ pub fn sync(v: &Vault) -> Result<Value, Problem> {
     })
 }
 
-/// A file as the last commit has it, for comparing.
+/// A file (a vault path) as the last commit of its repository has it, for comparing.
 pub fn show(v: &Vault, path: &str) -> Result<Value, Problem> {
-    let s = settings(&v.config());
-    let b = open(v.root(), &s)?;
-    Ok(match b.show_head(path)? {
+    let repo = owner(v, path)?;
+    let rel = repo.rel_path(path).unwrap_or(path).to_string();
+    let b = Scope::of(v, repo).open()?;
+    Ok(match b.show_head(&rel)? {
         None => json!({ "text": null, "binary": false }),
         Some(bytes) if bytes.contains(&0) => json!({ "text": null, "binary": true }),
         Some(bytes) => json!({ "text": String::from_utf8_lossy(&bytes), "binary": false }),
     })
 }
 
-/// Settle one conflicted file: its text as resolved, or deleted. When none is left, the rebase
-/// carries on, and a sync that stopped for the conflicts pushes.
+/// Settle one conflicted file (a vault path): its text as resolved, or deleted. When none is
+/// left, the rebase carries on, and a sync that stopped for the conflicts pushes.
 pub fn resolve(v: &Vault, path: &str, content: Option<&str>) -> Result<Value, Problem> {
     let abs = conflicted_path(v, path)?;
-    run(v, "resolve", |b, s| {
+    let repo = owner(v, path)?;
+    let rel = repo.rel_path(path).unwrap_or(path).to_string();
+    run(v, repo, "resolve", |b, sc, rs| {
         let st = b.status()?;
-        if !st.conflicts.iter().any(|c| c == path) {
+        if !st.conflicts.contains(&rel) {
             return Err(Problem::new("git", format!("{path} is not in conflict")));
         }
         let io = |e: std::io::Error| Problem::new("git", format!("{path}: {e}"));
@@ -607,24 +897,24 @@ pub fn resolve(v: &Vault, path: &str, content: Option<&str>) -> Result<Value, Pr
                 _ => {}
             },
         }
-        b.mark_resolved(path)?;
+        b.mark_resolved(&rel)?;
         let left = b.status()?.conflicts;
         if !left.is_empty() {
             return Ok(
-                json!({ "remaining": left, "finished": false, "pushed": false,
+                json!({ "remaining": sc.vault_paths(&left), "finished": false, "pushed": false,
                 "summary": format!("{} still in conflict", files(left.len())) }),
             );
         }
-        let again = b.continue_op(&author(s))?;
+        let again = b.continue_op(&author(&sc.repo.settings))?;
         if !again.is_empty() {
             return Ok(
-                json!({ "remaining": again, "finished": false, "pushed": false,
+                json!({ "remaining": sc.vault_paths(&again), "finished": false, "pushed": false,
                 "summary": format!("The next commit has {} in conflict", files(again.len())) }),
             );
         }
-        let pushed = v.git.pending_push.swap(false, Ordering::SeqCst);
+        let pushed = rs.pending_push.swap(false, Ordering::SeqCst);
         if pushed {
-            b.push(&creds(s))?;
+            b.push(&creds(&sc.repo.settings))?;
         }
         Ok(json!({ "remaining": [], "finished": true, "pushed": pushed,
             "summary": if pushed { "Conflicts resolved, and pushed" } else { "Conflicts resolved" } }))
@@ -646,12 +936,14 @@ fn conflicted_path(v: &Vault, path: &str) -> Result<std::path::PathBuf, Problem>
     Ok(v.root().join(path))
 }
 
-/// A conflicted file as it is on disk, with Git's conflict markers (None: deleted here).
+/// A conflicted file (a vault path) as it is on disk, with Git's conflict markers (None:
+/// deleted here).
 pub fn conflict_text(v: &Vault, path: &str) -> Result<Value, Problem> {
     let abs = conflicted_path(v, path)?;
-    let s = settings(&v.config());
-    let b = open(v.root(), &s)?;
-    if !b.status()?.conflicts.iter().any(|c| c == path) {
+    let repo = owner(v, path)?;
+    let rel = repo.rel_path(path).unwrap_or(path).to_string();
+    let b = Scope::of(v, repo).open()?;
+    if !b.status()?.conflicts.contains(&rel) {
         return Err(Problem::new("git", format!("{path} is not in conflict")));
     }
     Ok(match std::fs::read(&abs) {
@@ -664,23 +956,211 @@ pub fn conflict_text(v: &Vault, path: &str) -> Result<Value, Problem> {
 }
 
 /// Give up the rebase or merge under way: the branch goes back to before the pull.
-pub fn abort(v: &Vault) -> Result<Value, Problem> {
-    run(v, "abort", |b, _| {
+pub fn abort(v: &Vault, repo: Repo) -> Result<Value, Problem> {
+    run(v, repo, "abort", |b, _, rs| {
         b.abort()?;
-        v.git.pending_push.store(false, Ordering::SeqCst);
+        rs.pending_push.store(false, Ordering::SeqCst);
         Ok(json!({ "summary": "Gave up the pull: back to before it" }))
     })
 }
 
 /// The commit message the template gives now.
-pub fn default_message(v: &Vault) -> Value {
+pub fn default_message(v: &Vault, repo: Repo) -> Value {
     let cfg = v.config();
-    let s = settings(&cfg);
-    let n = open(v.root(), &s)
-        .and_then(|b| b.status())
-        .map(|st| st.changes.iter().filter(|c| !machine_file(&c.path)).count())
+    let sc = Scope::of(v, repo);
+    let n = sc
+        .open()
+        .and_then(|b| sc.status(&*b))
+        .map(|st| st.changes.len())
         .unwrap_or(0);
-    json!({ "message": message(&cfg, &s.message, n) })
+    json!({ "message": message(&cfg, &sc.repo.settings.message, n) })
+}
+
+/// The last commits of a repository, or of one file or folder in it (a vault path).
+pub fn log(v: &Vault, repo: Repo, path: Option<&str>, limit: usize) -> Result<Value, Problem> {
+    let rel = match path {
+        Some(p) => repo
+            .rel_path(p)
+            .ok_or_else(|| Problem::new("git", format!("{p} is not in {}", repo.name)))?
+            .to_string(),
+        None => String::new(),
+    };
+    let sc = Scope::of(v, repo);
+    let b = sc.open()?;
+    let mut list = b.log(&rel, limit.clamp(1, 500))?;
+    crate::people::mailmap(v, Some(b.top().0)).apply(&mut list);
+    Ok(json!({ "repo": sc.repo.folder, "commits": list }))
+}
+
+/// Text from a backend: None for a file that is not there, or not text.
+fn text_of(bytes: Option<Vec<u8>>) -> (Option<String>, bool) {
+    match bytes {
+        None => (None, false),
+        Some(b) if b.contains(&0) => (None, true),
+        Some(b) => (Some(String::from_utf8_lossy(&b).into_owned()), false),
+    }
+}
+
+/// A note as a commit left it, and as it was before (its first parent's), for its history.
+pub fn version(v: &Vault, path: &str, id: &str) -> Result<Value, Problem> {
+    let repo = owner(v, path)?;
+    let rel = repo.rel_path(path).unwrap_or(path).to_string();
+    let b = Scope::of(v, repo).open()?;
+    let (after, a_bin) = text_of(b.show_at(id, false, &rel)?);
+    let (before, b_bin) = text_of(b.show_at(id, true, &rel)?);
+    Ok(json!({ "before": before, "after": after, "binary": a_bin || b_bin }))
+}
+
+/// Who wrote each line of a note as its last commit has it, with that text (to match the lines
+/// to the note now) and who you are (for the lines not committed yet).
+pub fn blame(v: &Vault, path: &str) -> Result<Value, Problem> {
+    let repo = owner(v, path)?;
+    let rel = repo.rel_path(path).unwrap_or(path).to_string();
+    let b = Scope::of(v, repo).open()?;
+    let mut bl = b.blame(&rel)?;
+    let (text, binary) = text_of(b.show_head(&rel)?);
+    crate::people::mailmap(v, Some(b.top().0)).apply(&mut bl.commits);
+    Ok(json!({
+        "commits": bl.commits,
+        "lines": bl.lines,
+        "text": text,
+        "binary": binary,
+        "me": crate::people::me(v, Some(path)),
+    }))
+}
+
+/// Who commits, for `people::me`.
+pub struct Identity {
+    /// The repository's Git settings (its own, then this machine's), else this machine's.
+    pub git: Option<(String, String)>,
+    /// The repository's top folder, where Git reads its `.mailmap`.
+    pub top: Option<PathBuf>,
+    /// The Git plugin's author settings: the repository's own, else the plugin's.
+    pub author: (String, String),
+}
+
+/// Who commits in the repository that holds `path` (else the vault root's, else the first on
+/// the list); where there is none, by this machine's Git settings.
+pub fn identity(v: &Vault, path: Option<&str>) -> Identity {
+    let all = repos(v);
+    let repo = path
+        .and_then(|p| {
+            all.iter()
+                .filter(|r| r.holds(p))
+                .max_by_key(|r| r.folder.len())
+        })
+        .or_else(|| all.iter().find(|r| r.folder.is_empty()))
+        .or_else(|| all.first())
+        .cloned();
+    let s = repo
+        .as_ref()
+        .map(|r| r.settings.clone())
+        .unwrap_or_else(|| settings(&v.config()));
+    let mut out = Identity {
+        git: None,
+        top: None,
+        author: (s.author_name.clone(), s.author_email.clone()),
+    };
+    if let Some(r) = repo
+        && let Ok(b) = Scope::of(v, r).open()
+    {
+        out.top = Some(b.top().0.to_path_buf());
+        out.git = b.identity();
+    }
+    if out.git.is_none() {
+        out.git = machine_identity();
+    }
+    out
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests that must not see the machine's own `~/.gitconfig`.
+    pub(crate) static NO_MACHINE_IDENTITY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// This machine's Git settings (`~/.gitconfig` and the like), read without a repository.
+fn machine_identity() -> Option<(String, String)> {
+    #[cfg(test)]
+    if NO_MACHINE_IDENTITY.with(|c| c.get()) {
+        return None;
+    }
+    let cfg = git2::Config::open_default().ok()?;
+    let name = cfg
+        .get_string("user.name")
+        .ok()
+        .filter(|n| !n.trim().is_empty())?;
+    Some((name, cfg.get_string("user.email").unwrap_or_default()))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The list
+
+/// The list, each repository's own settings, and the folders with a `.git` not on it yet.
+pub fn list_repos(v: &Vault) -> Value {
+    let cfg = v.config();
+    let all = repos(v);
+    let listed: Vec<Value> = all
+        .iter()
+        .map(|r| {
+            let mut x = json!(r);
+            x["own"] = repos::own_settings(&cfg, &r.folder);
+            x
+        })
+        .collect();
+    let candidates: Vec<String> = repos::candidates(v.root())
+        .into_iter()
+        .filter(|c| !all.iter().any(|r| r.listed && r.folder == *c))
+        .collect();
+    let has_list = all.iter().any(|r| r.listed) || all.is_empty();
+    json!({ "repos": listed, "candidates": candidates, "has_list": has_list })
+}
+
+/// Add a repository to the list, change its settings, or take it off. `values` go to the vault
+/// (`repos::REPO_KEYS`); `device` to this device's own settings (`repos::DEVICE_REPO_KEYS`).
+pub fn set_repo(
+    v: &Vault,
+    folder: &str,
+    values: &serde_json::Map<String, Value>,
+    device: &serde_json::Map<String, Value>,
+    remove: bool,
+) -> Result<Value, Problem> {
+    let bad = |m: String| Problem::new("invalid", m);
+    let folder = repos::norm_folder(folder)
+        .ok_or_else(|| bad(format!("{folder:?} is not a folder of the vault")))?;
+    if !remove && !v.root().join(&folder).is_dir() {
+        return Err(bad(format!(
+            "{} is not a folder of the vault",
+            folder_label(&folder)
+        )));
+    }
+    if remove || !values.is_empty() || !repos(v).iter().any(|r| r.listed && r.folder == folder) {
+        let path = ".ox/config.toml";
+        let current = std::fs::read_to_string(v.root().join(path)).ok();
+        let root_in_repo = v.root().ancestors().any(|d| d.join(".git").exists());
+        let text = repos::with_repo(current.as_deref(), &folder, values, remove, root_in_repo)
+            .map_err(bad)?;
+        v.write(path, &text, None, true)
+            .map_err(|e| Problem::new("git", e.to_string()))?;
+    }
+    if !device.is_empty() {
+        let file = v.local().file().ok_or_else(|| {
+            bad("this device has no folder for its own settings (set HOME)".into())
+        })?;
+        let current = std::fs::read_to_string(&file).ok().or_else(|| {
+            v.local()
+                .device_dir
+                .is_none()
+                .then(|| crate::config::COMPUTER_FILE_HEADER.to_string())
+        });
+        let text = repos::with_device(current.as_deref(), &folder, device).map_err(bad)?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Problem::new("git", e.to_string()))?;
+        }
+        std::fs::write(&file, text).map_err(|e| Problem::new("git", e.to_string()))?;
+    }
+    v.reload_config();
+    Ok(list_repos(v))
 }
 
 /// Run a `git` command for tests and setup (not through the plugin).

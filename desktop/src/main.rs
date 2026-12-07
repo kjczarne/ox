@@ -3,6 +3,9 @@
 //! Android runs too.
 //!
 //! `ox-desktop mcp [--vault VAULT]` is the MCP server on stdio, as `ox mcp` is.
+//!
+//! `ox-desktop --capture [VAULT]` opens a small window that captures into the vault's inbox and
+//! closes: for a keyboard shortcut of the desktop's own (GNOME's custom shortcuts).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -25,9 +28,12 @@ fn main() {
         }
         return;
     }
+    let capture = args.iter().skip(1).any(|a| a == "--capture");
     let vault = args
-        .get(1)
+        .iter()
+        .skip(1)
+        .find(|a| *a != "--capture")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("OX_VAULT").map(PathBuf::from));
-    ox_app::run_with(vault);
+    ox_app::run_with(vault, capture);
 }

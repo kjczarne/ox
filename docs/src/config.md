@@ -154,6 +154,28 @@ Each plugin has a table with `enabled` and its options.
 | `dim_blocked` | `true` | Fade tasks waiting for others |
 | `default_zoom` | `"week"` | The Deadlines tab's starting zoom: `"day"`, `"week"` or `"month"` |
 
+**`[plugins.inbox]`** ([Capture and review](inbox.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `folder` | `"Inbox"` | Where captures go, a note each |
+| `sources` | `""` | More folders the review goes through, separated by commas (`"Clippings, Readwise"`) |
+| `daily_tasks_after` | `7` | Open tasks in daily notes older than this many days are reviewed too; `0`: none |
+| `work_log` | `"Work Log"` | The daily note's heading that done items go under |
+| `review_day` | `"monday"` | The day a review is due each week, `"monday"` … `"sunday"`, or `"never"` |
+| `review_time` | `"09:00"` | When on that day |
+| `system` | `true` | Also a notification from the system when a review is due |
+
+A folder outside the vault, a day that is not a weekday or a time that is not `HH:MM` is refused when saved. When the inbox was last reviewed is in `.ox/review.toml`.
+
+**`[plugins.comments]`** ([Comments](comments.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `agents_resolve` | `false` | Agents (through MCP) may resolve comments, not only add them and reply |
+
 **`[plugins.reminders]`** ([Reminders](reminders.md))
 
 | Key | Default | Meaning |
@@ -268,6 +290,41 @@ Each plugin has a table with `enabled` and its options.
 | `backend` | `"auto"` | `"git"` (the program), `"library"` (Ox's own Git) or `"auto"` (the program where there is one) |
 | `username`, `token` | `""` | This device only: HTTPS credentials for Ox's own Git |
 | `author_name`, `author_email` | `""` | This device only: the author of commits where the repository names none |
+| `repos` | none | The repositories to sync, as below; with none, the vault's root. An empty list (`repos = []`) syncs nothing |
+
+**`[[plugins.git.repos]]`**: one table for each repository to sync, in the panel's order. Each may set its own values of the keys above; what it does not set comes from `[plugins.git]`. Ox writes these when you add a repository or change its options in the Git panel.
+
+| Key | Meaning |
+| --- | --- |
+| `folder` | Its folder in the vault: `""` for the root, else a path such as `"Group/Shared"` |
+| `name` | Its name in the panel (default: the folder's name, or the vault's for the root) |
+| `commit_message`, `auto_sync`, `sync_on_start`, `sync_when_hidden`, `backend` | Its own, as in `[plugins.git]` |
+
+```toml
+[[plugins.git.repos]]
+folder = ""
+
+[[plugins.git.repos]]
+folder = "Group/Shared"
+name = "Team"
+commit_message = "team notes from {{hostname}}"
+auto_sync = 15
+```
+
+**`[plugins.git.device."<folder>"]`**, on this device only (never in the vault): one repository's own `username`, `token`, `author_name` and `author_email`, over the plugin's. Set them in the repository's options.
+
+## people
+
+People by the name Git gives them (after the vault's `.mailmap`), one table each. See [Who wrote what](authorship.md).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `color` | `""` | Their colour, for their lines and comments, as `#rrggbb`; empty: one of eight, picked from their name. A colour that is not a hex colour is dropped, with a warning |
+
+```toml
+[people."Jane Doe"]
+color = "#2a9d8f"
+```
 
 ## Other files in `.ox/`
 

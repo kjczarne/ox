@@ -1,6 +1,7 @@
-// The Git plugin's model: what the core says about the vault's repository
-// (crates/ox-core/src/git/), put as the status bar shows it, and conflicted files split into the
-// two sides of their conflict markers. No DOM, so it is tested in node (test/unit/git.test.ts).
+// The Git plugin's model: what the core says about the repositories it syncs
+// (crates/ox-core/src/git/), put as the status bar and the panel show it, which repository holds
+// a note, and conflicted files split into the two sides of their conflict markers. No DOM, so it
+// is tested in node (test/unit/git.test.ts).
 
 export interface FileChange {
   path: string;
@@ -9,9 +10,22 @@ export interface FileChange {
   from?: string;
 }
 
-/** `git.status`. Problems reaching the repository are in `problem`, not errors. */
+/** When a repository syncs on its own: its own settings, else the plugin's. */
+export interface Auto {
+  /** Minutes; 0: never. */
+  every: number;
+  on_start: boolean;
+  when_hidden: boolean;
+}
+
+/** One repository in `git.status`. Problems reaching it are in `problem`, not errors. */
 export interface GitStatus {
-  enabled: boolean;
+  /** Its folder in the vault ("" for the root), which names it to the core. */
+  folder: string;
+  name: string;
+  /** In the vault's list (false: the vault's root, with no list). */
+  listed: boolean;
+  auto: Auto;
   /** The operation running now (sync, commit, pull, push, resolve, abort). */
   running: string | null;
   last: { at: number; action: string; ok: boolean; message: string } | null;
@@ -33,6 +47,62 @@ export interface GitStatus {
   conflicts?: string[];
   operation?: "rebase" | "merge" | null;
   has_remote?: boolean;
+  /** Changed notes an agent wrote, and which agents: the next commit names them. */
+  agents?: Record<string, string[]>;
+}
+
+/** `git.status`: every repository the plugin syncs. */
+export interface GitOverview {
+  enabled: boolean;
+  repos: GitStatus[];
+}
+
+/** A repository on the list (`git.repos`), with what it sets for itself. */
+export interface GitRepo {
+  folder: string;
+  name: string;
+  listed: boolean;
+  auto: Auto;
+  /** Its own settings: in the vault (commit_message, name, backend, auto_sync…) and on this
+   * device (username, author_name, author_email; the token only as whether it is set). */
+  own: { vault: Record<string, unknown>; device: Record<string, string | boolean> };
+}
+
+/** `git.repos`. `has_list`: the vault lists its repositories (else the root is the one). */
+export interface GitRepoList {
+  repos: GitRepo[];
+  candidates: string[];
+  has_list: boolean;
+}
+
+/** A commit in `git.log`. */
+export interface Commit {
+  id: string;
+  /** Seconds since 1970. */
+  time: number;
+  author: string;
+  email: string;
+  summary: string;
+  /** Its `Co-authored-by:` trailers, as `Name <email>`. */
+  coauthors?: string[];
+}
+
+/** Who wrote each line of a note as its last commit has it (`git.blame`). */
+export interface BlameData {
+  commits: Commit[];
+  /** For each line of `text`, an index into `commits`. */
+  lines: number[];
+  /** The note as the last commit has it (null: not committed, or not text). */
+  text: string | null;
+  binary: boolean;
+  me: Person;
+}
+
+/** Someone as Ox shows them; `from` says where your own name came from ("" unknown). */
+export interface Person {
+  name: string;
+  email: string;
+  from: "git" | "ox" | "";
 }
 
 export type Level = "ok" | "busy" | "warn" | "error";
@@ -98,7 +168,7 @@ export function describe(s: GitStatus | null, failed?: string | null, running?: 
     if (s.ahead) title.push(`${plural(s.ahead, "commit")} to push`);
     if (s.behind) title.push(`${plural(s.behind, "commit")} to pull (as of the last fetch)`);
     if (s.pending_push && conflicts) title.push("The sync that stopped here pushes once the conflicts are resolved");
-    if (s.prefix) title.push(`The repository is ${s.top}; the vault is ${s.prefix.replace(/\/$/, "")} in it`);
+    if (s.prefix) title.push(`The repository is ${s.top}; ${s.folder ? "this folder" : "the vault"} is ${s.prefix.replace(/\/$/, "")} in it`);
     if (s.backend === "library") title.push("Through Ox's own Git (libgit2): HTTPS remotes, with the token in the plugin's options");
   }
   if (s.syncthing) {
@@ -111,16 +181,92 @@ export function describe(s: GitStatus | null, failed?: string | null, running?: 
   } else if (s.last) {
     title.push(`Last ${s.last.action}: ${new Date(s.last.at).toLocaleTimeString()}${s.last.message ? ` (${s.last.message})` : ""}`);
   }
-  title.push(s.conflicts?.length ? "Click to resolve the conflicts" : s.problem ? "Click for the plugin's options" : "Click for the changed files");
+  return { text: `Git: ${text}`, title: title.join("\n"), level };
+}
+
+const CLICK = "Click for the Git panel";
+
+/** The status item for every repository: one reads as before; several are summed up, the worst
+ * first, each on its own line on hover. `running`: operations this window started, by folder. */
+export function describeAll(o: GitOverview | null, failed?: string | null, running: Record<string, string> = {}): StatusView {
+  if (failed) return describe(null, failed);
+  if (!o) return describe(null);
+  const repos = o.repos;
+  if (!repos.length) return { text: "Git: no repositories", title: `The Git plugin syncs no repository in this vault.\n${CLICK}, to add one`, level: "ok" };
+  if (repos.length === 1) {
+    const v = describe(repos[0], null, running[repos[0].folder]);
+    return { ...v, title: `${v.title}\n${CLICK}` };
+  }
+  const views = repos.map((r) => ({ r, v: describe(r, null, running[r.folder]) }));
+  const level = views.reduce<Level>((l, x) => worse(l, x.v.level), "ok");
+  const busy = views.find((x) => x.v.level === "busy");
+  const sum = (f: (r: GitStatus) => number) => repos.reduce((n, r) => n + (r.problem ? 0 : f(r)), 0);
+  const conflicts = sum((r) => r.conflicts?.length ?? 0);
+  const changed = sum((r) => r.changes?.length ?? 0);
+  const ahead = sum((r) => (r.operation ? 0 : (r.ahead ?? 0)));
+  const behind = sum((r) => (r.operation ? 0 : (r.behind ?? 0)));
+  const problems = repos.filter((r) => r.problem).length;
+  let text: string;
+  if (busy) text = `${busy.v.text.replace(/^Git: /, "")} (${busy.r.name})`;
+  else {
+    const parts = [`${repos.length} repos`];
+    if (conflicts) parts.push(plural(conflicts, "conflict"));
+    if (problems) parts.push(plural(problems, "problem"));
+    if (changed) parts.push(`${changed} changed`);
+    const arrows = [ahead ? `↑${ahead}` : "", behind ? `↓${behind}` : ""].filter(Boolean).join(" ");
+    if (arrows) parts.push(arrows);
+    if (parts.length === 1 && level === "ok") parts[0] += " ✓";
+    text = parts.join(" · ");
+  }
+  const title = views.map(({ r, v }) => `${r.name}: ${v.text.replace(/^Git: /, "")}`);
+  title.push(CLICK);
   return { text: `Git: ${text}`, title: title.join("\n"), level };
 }
 
 /** How long until asking again. */
-export function pollDelay(s: GitStatus | null): number {
-  if (!s) return 5000;
-  if (s.running) return 1500;
-  if (s.problem?.code === "no_repo") return 30000;
+export function pollDelay(o: GitOverview | null): number {
+  if (!o) return 5000;
+  if (o.repos.some((r) => r.running)) return 1500;
+  if (!o.repos.length || o.repos.every((r) => r.problem?.code === "no_repo" || r.problem?.code === "no_folder")) return 30000;
   return 10000;
+}
+
+/** The repository a vault path is in: the one with the longest folder that holds it. */
+export function repoFor<T extends { folder: string }>(path: string | null | undefined, repos: T[]): T | null {
+  if (path == null) return null;
+  let best: T | null = null;
+  for (const r of repos) {
+    const holds = r.folder === "" || path === r.folder || path.startsWith(`${r.folder}/`);
+    if (holds && (!best || r.folder.length > best.folder.length)) best = r;
+  }
+  return best;
+}
+
+/** A change's kind as a letter, as `git status --short` shows it. */
+export function changeLetter(kind: string): string {
+  return ({ modified: "M", added: "A", untracked: "?", deleted: "D", renamed: "R", typechange: "T" } as Record<string, string>)[kind] ?? "M";
+}
+
+/** When something happened, from now: "just now", "5 min ago", "3 h ago", "yesterday", a date. */
+export function ago(seconds: number, nowMs = Date.now()): string {
+  const d = Math.max(0, nowMs / 1000 - seconds);
+  if (d < 60) return "just now";
+  if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+  if (d < 2 * 86400) return "yesterday";
+  if (d < 7 * 86400) return `${Math.floor(d / 86400)} days ago`;
+  const t = new Date(seconds * 1000);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+}
+
+/** What syncing every repository came to, in one line. */
+export function syncAllSummary(results: { name: string; ok: boolean; summary: string }[]): { text: string; ok: boolean } {
+  if (!results.length) return { text: "no repository to sync", ok: true };
+  if (results.length === 1) return { text: results[0].summary, ok: results[0].ok };
+  const quiet = (s: string) => /^(Up to date|Nothing to commit|Already up to date)$/.test(s);
+  const loud = results.filter((r) => !r.ok || !quiet(r.summary));
+  if (!loud.length) return { text: "Up to date", ok: true };
+  return { text: loud.map((r) => `${r.name}: ${r.summary}`).join("; "), ok: results.every((r) => r.ok) };
 }
 
 /** A conflicted file's two versions: everything outside the conflict blocks, with each block's

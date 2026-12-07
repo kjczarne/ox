@@ -2,7 +2,10 @@
 //! credential helpers and SSH keys apply. Commands never wait for a password: prompts are off,
 //! they run without a terminal (their own session), and each has a time limit.
 
-use super::{Author, Backend, Creds, FileChange, Problem, RepoStatus, to_vault};
+use super::{
+    Author, Backend, Blame, Commit, Creds, FileChange, Problem, RepoStatus, commit_id_ok, to_vault,
+};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -540,6 +543,173 @@ impl Backend for Cli {
             None => Ok(()),
         }
     }
+
+    fn log(&self, path: &str, limit: usize) -> Result<Vec<Commit>, Problem> {
+        let n = format!("-n{limit}");
+        let spec = if path.is_empty() { "." } else { path };
+        let out = self.git(&[
+            "log",
+            "--no-color",
+            &n,
+            "--format=%H%x1f%at%x1f%an%x1f%ae%x1f%s%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1d)%x1e",
+            "--",
+            spec,
+        ])?;
+        if !out.ok {
+            // A repository with no commits yet has no history.
+            if !self
+                .git(&["rev-parse", "--verify", "-q", "HEAD"])
+                .is_ok_and(|o| o.ok)
+            {
+                return Ok(vec![]);
+            }
+            return Err(Problem::new(
+                "git",
+                format!("git log failed: {}", out.stderr),
+            ));
+        }
+        Ok(parse_log(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    fn show_at(&self, id: &str, parent: bool, path: &str) -> Result<Option<Vec<u8>>, Problem> {
+        if !commit_id_ok(id) {
+            return Err(Problem::new("git", format!("{id} is not a commit")));
+        }
+        let rev = if parent {
+            format!("{id}^")
+        } else {
+            id.to_string()
+        };
+        let out = self.git(&["show", &format!("{rev}:{}", self.repo_path(path))])?;
+        Ok(out.ok.then_some(out.stdout))
+    }
+
+    fn blame(&self, path: &str) -> Result<Blame, Problem> {
+        let out = self.git(&["blame", "--porcelain", "HEAD", "--", path])?;
+        if !out.ok {
+            // Not committed yet (or no commits at all): every line is new.
+            if self.show_head(path)?.is_none() {
+                return Ok(Blame::default());
+            }
+            return Err(Problem::new(
+                "git",
+                format!("git blame failed: {}", out.stderr),
+            ));
+        }
+        let mut b = parse_blame(&String::from_utf8_lossy(&out.stdout));
+        // The porcelain has no trailers: the co-authors from the commits themselves.
+        for chunk in b.commits.chunks_mut(200) {
+            let mut args = vec![
+                "log",
+                "--no-walk",
+                "--format=%H%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1d)%x1e",
+            ];
+            let ids: Vec<String> = chunk.iter().map(|c| c.id.clone()).collect();
+            args.extend(ids.iter().map(String::as_str));
+            let out = self.git(&args)?;
+            if !out.ok {
+                continue;
+            }
+            for rec in String::from_utf8_lossy(&out.stdout).split('\x1e') {
+                let Some((id, co)) = rec.trim_start_matches('\n').split_once('\x1f') else {
+                    continue;
+                };
+                if let Some(c) = chunk.iter_mut().find(|c| c.id == id) {
+                    c.coauthors = co
+                        .split('\x1d')
+                        .map(str::trim)
+                        .filter(|x| !x.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+            }
+        }
+        Ok(b)
+    }
+
+    fn identity(&self) -> Option<(String, String)> {
+        let name = self.config("user.name")?;
+        Some((name, self.config("user.email").unwrap_or_default()))
+    }
+}
+
+/// Parse `git log` with the format above: fields split by 0x1f, commits by 0x1e, and the
+/// co-authors by 0x1d.
+fn parse_log(text: &str) -> Vec<Commit> {
+    text.split('\x1e')
+        .filter_map(|rec| {
+            let mut f = rec.trim_start_matches('\n').split('\x1f');
+            let id = f.next().filter(|s| !s.is_empty())?.to_string();
+            Some(Commit {
+                id,
+                time: f.next()?.parse().unwrap_or(0),
+                author: f.next()?.to_string(),
+                email: f.next()?.to_string(),
+                summary: f.next().unwrap_or("").to_string(),
+                coauthors: f
+                    .next()
+                    .unwrap_or("")
+                    .split('\x1d')
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// Parse `git blame --porcelain`: a header (the commit, its line, the line now) before each
+/// line, the commit's details the first time it comes, then the line itself after a tab.
+fn parse_blame(text: &str) -> Blame {
+    let mut b = Blame::default();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut cur: Option<(usize, usize)> = None;
+    for line in text.lines() {
+        if line.starts_with('\t') {
+            if let Some((c, n)) = cur {
+                if b.lines.len() < n {
+                    b.lines.resize(n, 0);
+                }
+                b.lines[n - 1] = c as u32;
+            }
+            continue;
+        }
+        let mut words = line.splitn(2, ' ');
+        let (key, rest) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+        if key.len() >= 40 && key.bytes().all(|x| x.is_ascii_hexdigit()) {
+            let n: usize = rest
+                .split(' ')
+                .nth(1)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            let c = *index.entry(key.to_string()).or_insert_with(|| {
+                b.commits.push(Commit {
+                    id: key.to_string(),
+                    ..Commit::default()
+                });
+                b.commits.len() - 1
+            });
+            cur = (n > 0).then_some((c, n));
+            continue;
+        }
+        let Some(c) = cur.map(|(c, _)| &mut b.commits[c]) else {
+            continue;
+        };
+        match key {
+            "author" => c.author = rest.to_string(),
+            "author-mail" => {
+                c.email = rest
+                    .trim_start_matches('<')
+                    .trim_end_matches('>')
+                    .to_string()
+            }
+            "author-time" => c.time = rest.parse().unwrap_or(0),
+            "summary" => c.summary = rest.to_string(),
+            _ => {}
+        }
+    }
+    b
 }
 
 #[cfg(test)]

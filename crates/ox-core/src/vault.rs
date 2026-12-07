@@ -1468,7 +1468,13 @@ impl Vault {
         self.attach_as(note, &stem, ext, bytes)
     }
 
-    fn attach_as(&self, note: &str, stem: &str, ext: &str, bytes: &[u8]) -> Result<AttachResult> {
+    pub(crate) fn attach_as(
+        &self,
+        note: &str,
+        stem: &str,
+        ext: &str,
+        bytes: &[u8],
+    ) -> Result<AttachResult> {
         let ext = ext.trim_start_matches('.').to_ascii_lowercase();
         if ext.is_empty() || ext.len() > 8 || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(Error::Invalid(format!("invalid file extension {ext:?}")));

@@ -14,10 +14,13 @@ Everything Ox keeps is in a `.ox/` folder in the vault, hidden from the file tre
 | `.ox/templates/` | Extra templates | Yes |
 | `.ox/workspace.json` | Your layout, open tabs, sidebars, theme, recent notes, named workspaces | Yes: the default layout returns |
 | `.ox/index.sqlite` | The full-text search index, a cache | Yes: Ox rebuilds it. Leave it out of sync and backups |
+| `.ox/agents.json` | The notes agents changed on this device, until a commit names them ([Who wrote what](authorship.md#agents)) | Yes: the next commit names no agent |
+| `.ox/review.toml` | When the inbox was last reviewed, for every device ([Capture and review](inbox.md)) | Yes: a review is due on the next review day |
 
 Ox also uses:
 
 - `.trash/` in the vault: where deleted notes go. Empty it yourself when you are sure.
+- `Inbox/` in the vault (or the folder set in the Inbox plugin): captures, a note each; see [Capture and review](inbox.md).
 - `.obsidian/`: read for daily notes, templates, hotkeys, the vimrc and the Tasks plugin's settings; never written.
 
 If the vault is a Git repository, a `.gitignore` with these lines keeps the machine-specific files out:
@@ -25,7 +28,10 @@ If the vault is a Git repository, a `.gitignore` with these lines keeps the mach
 ```text
 .ox/index.sqlite*
 .ox/workspace.json
+.ox/agents.json
 ```
+
+`.mailmap` at the vault's root (Git's own file) joins one person's several names and addresses; see [Who wrote what](authorship.md#one-person-several-names).
 
 ## Outside the vault
 
