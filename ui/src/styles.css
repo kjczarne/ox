@@ -1718,6 +1718,18 @@ h5.ox-group {
 .notice.has-action .notice-text {
   flex: 1;
 }
+.notice.has-action .btn + .btn {
+  margin-left: -6px;
+}
+
+/* A reminder (the Reminders plugin): stays until dealt with, so it stands out. */
+.notice.reminder {
+  border-left-color: var(--warn);
+  font-weight: 500;
+}
+.ox-task-field.ox-remind {
+  color: var(--muted);
+}
 
 /* Settings */
 
@@ -2490,6 +2502,154 @@ h5.ox-group {
 }
 .lg.later {
   background: var(--tl-later);
+}
+
+/* A layer's count, and a layer with nothing in the range */
+.dl-n {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--muted);
+}
+.dl-layer.empty {
+  opacity: 0.55;
+}
+
+/* The Deadlines view as a calendar: zoom, lanes and the timeline's keys go */
+.dl-calendar .dl-zoom,
+.dl-calendar .dl-lanes-field,
+.dl-calendar .dl-keys-tl,
+.ox-deadlines:not(.dl-calendar) .dl-keys-cal {
+  display: none;
+}
+.dl-body .ox-dcal {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
+}
+.dl-body .ox-dcal:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.ox-dcal[hidden],
+.ox-tl-frame[hidden] {
+  display: none;
+}
+.dc-row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  flex: 1 0 auto;
+}
+.dc-row + .dc-row {
+  border-top: 1px solid var(--border);
+}
+.dc-heads {
+  flex: 0 0 auto;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+}
+.dc-head {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  text-align: right;
+}
+.dc-day {
+  min-height: 92px;
+  padding: 4px 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  cursor: default;
+}
+.dc-day + .dc-day {
+  border-left: 1px solid var(--border);
+}
+.dc-day.weekend {
+  background: var(--bg-alt);
+}
+.dc-day.out .dc-num,
+.dc-day.out .dc-item {
+  opacity: 0.5;
+}
+.dc-day.sel {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.dc-num {
+  align-self: flex-end;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 22px;
+  height: 20px;
+  line-height: 20px;
+  text-align: center;
+  border-radius: 10px;
+}
+.dc-day.today .dc-num {
+  background: var(--tl-today);
+  color: var(--bg);
+  font-weight: 600;
+}
+.dc-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dc-item {
+  display: block;
+  align-self: flex-start;
+  max-width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  padding: 1px 6px;
+  border: none;
+  border-left: 3px solid var(--c, var(--tl-later));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--c, var(--tl-later)) 14%, transparent);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.dc-item:hover {
+  background: color-mix(in srgb, var(--c, var(--tl-later)) 26%, transparent);
+}
+.dc-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.dc-item.k-done {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.dc-item.k-repeat,
+.dc-item.k-scheduled {
+  border-left-style: dashed;
+  background: transparent;
+}
+.dim-blocked .dc-item.blocked {
+  opacity: 0.5;
+}
+@media (max-width: 640px) {
+  .dc-day {
+    min-height: 64px;
+    padding: 2px;
+  }
+  .dc-item {
+    font-size: 11px;
+    padding: 1px 3px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .switch,

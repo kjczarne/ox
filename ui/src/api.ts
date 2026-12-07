@@ -8,7 +8,7 @@ import type { GitStatus } from "./plugins/git/model";
 export interface GitResult {
   summary: string;
 }
-import type { BaseResult, CellSpan, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, NotebookPayload, OxEvent, QueryResult, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { BaseResult, CellSpan, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 export class RpcError extends Error {
   constructor(
@@ -317,6 +317,7 @@ export const api = {
   tasksDeleteLine: (path: string, line: number, raw: string): Promise<WriteResult> => call("tasks.update", { path, line, raw, delete: true }),
   tasksSetFields: (path: string, line: number, raw: string, fields: TaskFields): Promise<WriteResult & { line: number; lines: string[] }> =>
     call("tasks.set_fields", { path, line, raw, fields }),
+  reminders: (): Promise<{ reminders: Reminder[] }> => call("reminders.list", {}),
   tasksPreviewFields: (raw: string, fields: TaskFields): Promise<{ lines: string[] }> => call("tasks.preview_fields", { raw, fields }),
   timeline: (source: string, path: string | null, range?: { from: string; to: string }): Promise<TimelineResult> =>
     call("timeline.query", { source, path, ...(range ?? {}) }),

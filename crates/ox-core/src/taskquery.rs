@@ -294,6 +294,8 @@ enum Filter {
     Tags(TextMatch),
     PriorityIs(Ordering, Priority, bool),
     Recurring(bool),
+    /// `has reminder` / `no reminder`: a `[remind:: …]` field (Ox's own).
+    Reminder(bool),
     Blocked(bool),
     Blocking(bool),
     StatusType(StatusType, bool),
@@ -365,7 +367,7 @@ struct Query {
     exclude_sub_items: bool,
 }
 
-const HIDEABLE: [&str; 20] = [
+const HIDEABLE: [&str; 21] = [
     "due date",
     "scheduled date",
     "start date",
@@ -374,6 +376,7 @@ const HIDEABLE: [&str; 20] = [
     "cancelled date",
     "priority",
     "recurrence rule",
+    "reminder",
     "backlink",
     "backlinks",
     "edit button",
@@ -564,6 +567,8 @@ fn parse_filter(line: &str, ctx: &Ctx) -> Result<Filter, String> {
         "not done" => return Ok(Filter::Done(false)),
         "is recurring" => return Ok(Filter::Recurring(true)),
         "is not recurring" => return Ok(Filter::Recurring(false)),
+        "has reminder" => return Ok(Filter::Reminder(true)),
+        "no reminder" => return Ok(Filter::Reminder(false)),
         "is blocked" => return Ok(Filter::Blocked(true)),
         "is not blocked" => return Ok(Filter::Blocked(false)),
         "is blocking" => return Ok(Filter::Blocking(true)),
@@ -918,6 +923,7 @@ fn matches(f: &Filter, t: &TaskRef, ctx: &Ctx, facts: &Facts) -> bool {
             if *neg { !r } else { r }
         }
         Filter::Recurring(want) => t.task.recurrence.is_some() == *want,
+        Filter::Reminder(want) => t.task.remind.is_some() == *want,
         Filter::Blocked(want) => {
             t.task
                 .depends_on
@@ -1374,6 +1380,27 @@ mod tests {
         assert_eq!(o.errors.len(), 3);
         let o = run_q(&idx, "not done\nlimit 2\nsort by due", None);
         assert_eq!(o.total, 2);
+    }
+
+    #[test]
+    fn reminder_filters_and_hiding() {
+        let idx = index(&[(
+            "R.md",
+            "- [ ] Call [remind:: 2026-12-09 08:30]\n- [ ] Write\n- [ ] Draft [remind:: {{date}}]\n",
+        )]);
+        let o = run_q(&idx, "has reminder", None);
+        assert_eq!(descs(&o), vec![vec!["Call"]]);
+        assert_eq!(
+            o.groups[0].tasks[0].task.remind.as_deref(),
+            Some("2026-12-09 08:30")
+        );
+        let o = run_q(&idx, "no reminder", None);
+        assert_eq!(o.total, 2);
+        let o = run_q(&idx, "has reminder\nhide reminder", None);
+        assert_eq!(
+            (o.errors.len(), o.hide.clone()),
+            (0, vec!["reminder".to_string()])
+        );
     }
 
     #[test]

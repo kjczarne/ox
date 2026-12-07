@@ -32,6 +32,8 @@ export interface EditableTask {
   scheduled: string | null;
   due: string | null;
   recurrence: string | null;
+  /** `[remind:: …]`, where the caller knows it. */
+  remind?: string | null;
 }
 
 export const host: Host = {

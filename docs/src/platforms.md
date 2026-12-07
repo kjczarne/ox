@@ -32,7 +32,8 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Backlinks, graph, tags, outline | Yes | Yes | Yes, in the drawers |
 | Search and replace | Yes | Yes | Yes |
 | Daily notes and templates (with Jinja) | Yes | Yes | Yes |
-| Tasks, queries, deadline timeline | Yes | Yes | Yes |
+| Tasks, queries, deadline timeline and its month calendar ([Deadline timeline](timeline.md#the-calendar)) | Yes | Yes | Yes; at phone width the calendar's tasks are cut short, and a tap shows the whole task |
+| Reminders on tasks, `[remind:: …]` ([Reminders](reminders.md)) | Yes, while Ox is open: a notice in Ox, and from the system once the browser allows it | Yes, while Ox is open: a notice in Ox and from the system | A notice in Ox while it is open; not from the system yet, as Android's webview has no web notifications |
 | Kanban boards, databases (Bases) | Yes | Yes | Yes |
 | Depth (3DMD) | Yes | Yes | Yes |
 | Citations from a `.bib` or CSL JSON file | Yes | Yes | Yes |

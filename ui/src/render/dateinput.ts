@@ -1,4 +1,5 @@
-// Date input for rescheduling tasks: "tomorrow", "+3d", "-1d", "2w", "fri", "2026-12-01", "today".
+// Date input for rescheduling tasks: "tomorrow", "+3d", "-1d", "2w", "fri", "2026-12-01", "today";
+// and times for reminders: "10m", "14:30", "tomorrow 9am".
 
 export function todayPlus(n: number, base?: string | null, now = new Date()): string {
   const d = base ? new Date(`${base}T00:00:00`) : new Date(now);
@@ -30,4 +31,65 @@ export function parseDateInput(s: string, base: string | null, now = new Date())
     return todayPlus(ahead, null, now);
   }
   return null;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** A day in local time as YYYY-MM-DD. */
+export function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** A time of day: "9", "9:05", "09:05", "9.05", "9am", "9:30 pm", "21:30". */
+export function parseTime(s: string): [number, number] | null {
+  const m = /^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?$/i.exec(s.trim());
+  if (!m) return null;
+  let h = +m[1];
+  const min = m[2] ? +m[2] : 0;
+  const ap = m[3]?.toLowerCase();
+  if (ap) {
+    if (h < 1 || h > 12) return null;
+    h = (h % 12) + (ap === "pm" ? 12 : 0);
+  }
+  return h > 23 || min > 59 ? null : [h, min];
+}
+
+/**
+ * A time typed to set or snooze a reminder, as a `[remind:: …]` value; null if it is not one.
+ * - Some time from now: "10m", "+10 min", "2h", "1d", "1w" (to the minute; `m` is minutes).
+ * - A time: "14:30", "9am" (today, or tomorrow once it has passed).
+ * - A day, with a time or without: "tomorrow", "fri 10:00", "+3d at 9am", "2026-12-10 9:00".
+ *   A day alone stays a date alone, which reminds at the time set for dates.
+ */
+export function parseWhen(input: string, now: Date): string | null {
+  const s = input
+    .trim()
+    .toLowerCase()
+    .replace(/^(\d{4}-\d{2}-\d{2})t/, "$1 ")
+    .replace(/\s+/g, " ");
+  if (!s) return null;
+  const rel = /^\+?(\d+) ?(m|mins?|minutes?|h|hrs?|hours?|d|days?|w|weeks?)$/.exec(s);
+  if (rel) {
+    const n = +rel[1];
+    const unit = rel[2][0];
+    const d = new Date(now);
+    d.setSeconds(0, 0);
+    if (unit === "m") d.setMinutes(d.getMinutes() + n);
+    else if (unit === "h") d.setHours(d.getHours() + n);
+    else d.setDate(d.getDate() + n * (unit === "w" ? 7 : 1));
+    return `${isoDay(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  const timed = /^(.*?) ?(?:at )?(\d{1,2}(?:[:.]\d{2})? ?(?:am|pm)|\d{1,2}:\d{2})$/.exec(s);
+  const time = timed ? parseTime(timed[2]) : null;
+  if (timed && !time) return null;
+  const dayPart = timed ? timed[1].trim() : s;
+  if (!dayPart && time) {
+    const d = new Date(now);
+    d.setHours(time[0], time[1], 0, 0);
+    if (d.getTime() <= now.getTime()) d.setDate(d.getDate() + 1);
+    return `${isoDay(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  const day = parseDateInput(dayPart, null, now);
+  if (!day) return null;
+  return time ? `${day} ${pad(time[0])}:${pad(time[1])}` : day;
 }

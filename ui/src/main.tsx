@@ -15,6 +15,7 @@ import { citationsPlugin } from "./plugins/citations";
 import { syncthingPlugin } from "./plugins/syncthing";
 import { gitPlugin } from "./plugins/git";
 import { bannersPlugin } from "./plugins/banners";
+import { remindersPlugin } from "./plugins/reminders";
 import { exportPlugin } from "./plugins/export";
 import { templatesPlugin } from "./plugins/templates";
 import { terminalPlugin } from "./plugins/terminal";
@@ -43,6 +44,7 @@ async function boot() {
   registerPlugin(syncthingPlugin);
   registerPlugin(gitPlugin);
   registerPlugin(bannersPlugin);
+  registerPlugin(remindersPlugin);
   installKeymap();
   installDragCleanup();
   onEvent((e) => void handleEvent(e));

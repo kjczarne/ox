@@ -96,6 +96,10 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `daily:prev`, `daily:next` | Previous, next daily note | |
 | `timeline:open` | Open the Deadlines tab | |
 | `timeline:insert-block` | Insert a deadline timeline block | |
+| `reminders:list` | Show reminders (open tasks with `[remind:: …]`, soonest first) | |
+| `reminders:set` | Set a reminder on this task | |
+| `reminders:open-last`, `reminders:complete-last`, `reminders:snooze-last` | Open, complete or snooze the task of the reminder shown last | |
+| `reminders:test` | Show a test reminder, in Ox and from the system | |
 | `calendar:show` | Show the calendar | |
 | `kanban:new` | New Kanban board | |
 | `kanban:timeline` | Show this board on the timeline | |
@@ -219,4 +223,4 @@ These need the Git plugin; see [Syncing with Git](git.md).
 | `keymap:show-conflicts` | Show hotkey conflicts | |
 | `theme:toggle`, `theme:light`, `theme:dark` | Theme | |
 
-Commands from plugins (calendar, templates, export, agent chat, deadline timeline, Kanban, database and terminal) exist while their plugins are on.
+Commands from plugins (calendar, templates, export, agent chat, deadline timeline, reminders, Kanban, database and terminal) exist while their plugins are on.

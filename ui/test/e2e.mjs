@@ -1116,6 +1116,136 @@ await check("the Deadlines view opens in a tab with lanes, zoom and a filter", a
   assert(saved.includes('"path":"ox:timeline"') && saved.includes('"filter":"#proj/a"'), `view state saved: ${saved.slice(0, 300)}`);
 });
 
+const dlTexts = () => page.$$eval(".pane.active .ox-deadlines .tl-task .tl-text", (els) => els.map((e) => e.textContent).sort().join("|"));
+const setDlFilter = async (text) => {
+  await page.$eval(".pane.active .dl-filter", (i) => {
+    i.focus();
+    i.select();
+  });
+  await type(text);
+};
+const toggleLayer = (k) => page.evaluate((k) => document.querySelector(`.pane.active [data-layer="${k}"]`).closest("label").click(), k);
+
+await check("the Deadlines view: Finished hides finished tasks, and each layer says how many it has", async () => {
+  put(
+    "Deadlines/Layers.md",
+    `# Layers\n- [x] shipped draft #layers  [due:: ${plus(1)}]  [completion:: ${TODAY}]\n- [ ] weekly sync #layers  [due:: ${plus(2)}]  [repeat:: every week]\n- [ ] someday plan #layers  [scheduled:: ${plus(3)}]\n- [ ] open item #layers  [due:: ${plus(4)}]\n`,
+  );
+  await setDlFilter("#layers");
+  // Finished and recurrences are shown at first; scheduled-only tasks are not.
+  await waitFor(async () => (await dlTexts()) === "open item|shipped draft|weekly sync", "the #layers tasks", 8000);
+  const counts = () => page.$$eval(".pane.active [data-layer-count]", (els) => els.map((e) => `${e.dataset.layerCount}=${e.textContent}`).join(" "));
+  await waitFor(async () => (await counts()) === "done=1 rec=1 sched=1 deps=0", `layer counts (${await counts()})`);
+  assert(await page.$eval('.pane.active [data-layer="deps"]', (b) => b.closest(".dl-layer").classList.contains("empty")), "an empty layer is dimmed");
+  await toggleLayer("done");
+  await waitFor(async () => (await dlTexts()) === "open item|weekly sync", "Finished off hides the finished task");
+  await toggleLayer("sched");
+  await waitFor(async () => (await dlTexts()) === "open item|someday plan|weekly sync", "Scheduled only on shows it");
+  assert((await counts()) === "done=1 rec=1 sched=1 deps=0", `counts stay whether shown or not: ${await counts()}`);
+  await toggleLayer("done");
+  await toggleLayer("sched");
+  await waitFor(async () => (await dlTexts()) === "open item|shipped draft|weekly sync", "back as it was");
+});
+
+await check("the Deadlines view's calendar: tasks on their days, ] and [ by month, a click edits, c back to the timeline", async () => {
+  await page.click('.pane.active .ox-deadlines [data-layout="calendar"]');
+  await page.waitForSelector(".pane.active .ox-dcal .dc-day");
+  assert(await page.$eval(".pane.active .ox-deadlines", (v) => v.classList.contains("dl-calendar")), "calendar layout");
+  const month = await page.$eval(".pane.active .dl-range", (e) => e.textContent);
+  await page.focus(".pane.active .ox-dcal");
+  // Show the month of the task due in four days.
+  if (plus(4).slice(0, 7) !== TODAY.slice(0, 7)) await press("]");
+  const on = (d) => page.$$eval(`.pane.active .dc-day[data-date="${d}"] .dc-item`, (els) => els.map((e) => e.textContent));
+  await waitFor(async () => (await on(plus(4))).includes("open item"), "due on its day");
+  await waitFor(async () => (await on(plus(9))).some((t) => t.includes("↻") && t.includes("weekly sync")) || plus(9).slice(0, 7) !== plus(4).slice(0, 7), "the next date of a recurring task");
+  await press("t");
+  await waitFor(async () => (await page.$eval(".pane.active .dl-range", (e) => e.textContent)) === month, "t: this month");
+  await press("]");
+  await waitFor(async () => (await page.$eval(".pane.active .dl-range", (e) => e.textContent)) !== month, "]: the next month");
+  await press("[");
+  await waitFor(async () => (await page.$eval(".pane.active .dl-range", (e) => e.textContent)) === month, "[: back");
+  // A click on a task edits it.
+  if (plus(4).slice(0, 7) !== TODAY.slice(0, 7)) await press("]");
+  await waitFor(async () => (await on(plus(4))).includes("open item"), "the task again");
+  await page.click(`.pane.active .dc-day[data-date="${plus(4)}"] .dc-item`);
+  await page.waitForSelector(".task-editor input.remind");
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".task-editor")), "editor closed");
+  await page.focus(".pane.active .ox-dcal");
+  await press("t");
+  await press("c");
+  await waitFor(() => page.$eval(".pane.active .ox-deadlines", (v) => !v.classList.contains("dl-calendar")), "c: the timeline again");
+  await page.waitForSelector(".pane.active .ox-deadlines .tl-task");
+  // Leave the view as the checks after this one expect it.
+  await setDlFilter("#proj/a");
+  await waitFor(async () => (await dlTexts()) === "alpha milestone|beta follow-up", "filtered to #proj/a again");
+});
+
+const pad2 = (n) => String(n).padStart(2, "0");
+const remindStamp = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
+const reminderNotices = () => page.$$eval(".notice.reminder", (ns) => ns.map((n) => n.querySelector(".notice-text").textContent));
+const reminderButton = (task, label) =>
+  page.evaluate(
+    (task, label) => [...[...document.querySelectorAll(".notice.reminder")].find((n) => n.textContent.includes(task)).querySelectorAll("button")].find((b) => b.textContent === label).click(),
+    task,
+    label,
+  );
+
+await check("a task's reminder comes as a notice with Open, Done and Snooze, and Show reminders lists it", async () => {
+  put(
+    "Reminders.md",
+    `# Reminders\n- [ ] water the plants [remind:: ${remindStamp(Date.now() - 60e3)}]\n- [ ] feed the cat 📅 ${plus(1)} [remind:: ${remindStamp(Date.now() - 2 * 60e3)}]\n- [ ] call the plumber\n`,
+  );
+  await waitFor(async () => (await reminderNotices()).length === 2, "two reminders shown", 8000);
+  const texts = await reminderNotices();
+  assert(texts.some((t) => t === "⏰ feed the cat — Due tomorrow · Reminders"), `the notice says when it is due: ${texts}`);
+  const buttons = await page.$eval(".notice.reminder", (n) => [...n.querySelectorAll("button")].map((b) => b.textContent).join(","));
+  assert(buttons === "Open,Done,Snooze", `buttons: ${buttons}`);
+  await palette("show reminders");
+  await waitFor(async () => (await pickerRows()).join("|") === "feed the cat|water the plants", "Show reminders lists both, soonest first");
+  await press("Escape");
+  // Done completes the task; Snooze moves its reminder on (15 minutes by default).
+  await reminderButton("feed the cat", "Done");
+  await waitFor(() => disk("Reminders.md").includes("- [x] feed the cat"), "the task completed", 5000);
+  await reminderButton("water the plants", "Snooze");
+  await waitFor(() => {
+    const m = /water the plants \[remind:: ([^\]]+)\]/.exec(disk("Reminders.md"));
+    const ahead = m ? Date.parse(m[1].replace(" ", "T")) - Date.now() : 0;
+    return ahead > 13 * 60e3 && ahead < 16 * 60e3;
+  }, "snoozed for 15 minutes", 5000);
+  await waitFor(async () => (await reminderNotices()).length === 0, "the notices gone");
+});
+
+await check("Set a reminder on this task writes [remind:: …] on the line at the cursor", async () => {
+  await openNote("reminders", "Reminders");
+  await waitFor(async () => (await editorText()).includes("call the plumber"), "the note shown");
+  await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".pane.active .cm-line")].find((l) => l.textContent.includes("call the plumber"));
+    const b = line.getBoundingClientRect();
+    window.__at = { x: b.right - 4, y: b.top + b.height / 2 };
+  });
+  const at = await page.evaluate(() => window.__at);
+  await page.mouse.click(at.x, at.y);
+  await palette("set a reminder on this task");
+  await page.waitForSelector(".prompt input");
+  assert((await page.$eval(".prompt input", (i) => i.value)) === "tomorrow 9am", "a reminder tomorrow at 9 is offered");
+  await press("Enter");
+  await waitFor(async () => (await editorText()).includes(`call the plumber [remind:: ${plus(1)} 09:00]`), "the field written");
+  await chord(["Control"], "s");
+  await waitFor(() => disk("Reminders.md").includes(`- [ ] call the plumber [remind:: ${plus(1)} 09:00]`), "saved");
+  // The snoozed reminder would come later in the run: finish its task.
+  put("Reminders.md", disk("Reminders.md").replace("- [ ] water the plants", "- [x] water the plants"));
+  await waitFor(async () => {
+    await palette("show reminders");
+    const rows = await waitFor(async () => (await pickerRows()).length && (await pickerRows()), "rows");
+    await press("Escape");
+    return rows.join("|") === "call the plumber";
+  }, "only the plumber's reminder is left", 6000);
+});
+
 
 // ---------------------------------------------------------------------------------------------
 // M4: schemas, tags, MCP, terminal

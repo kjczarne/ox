@@ -170,22 +170,22 @@ export function App() {
       <div class="notices">
         <For each={notices()}>
           {(n) => (
-            <div class={`notice ${n.kind}`} classList={{ "has-action": !!n.action }} onClick={() => dismissNotice(n.id)}>
+            <div class={`notice ${n.kind} ${n.cls ?? ""}`} classList={{ "has-action": n.actions.length > 0 }} onClick={() => dismissNotice(n.id)}>
               <span class="notice-text">{n.text}</span>
-              <Show when={n.action}>
+              <For each={n.actions}>
                 {(a) => (
                   <button
                     class="btn small"
                     onClick={(e) => {
                       e.stopPropagation();
                       dismissNotice(n.id);
-                      a().run();
+                      a.run();
                     }}
                   >
-                    {a().label}
+                    {a.label}
                   </button>
                 )}
-              </Show>
+              </For>
             </div>
           )}
         </For>

@@ -26,7 +26,8 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Daily notes, templates | Today, previous and next (including notes filed in subfolders); a month calendar in the sidebar; a Templates plugin: insert, new note from a template, folder templates, `{{title}}`, `{{date}}` and `{{time}}` with formats and date arithmetic, `{{prompt:…}}`, `{{cursor}}`, `{{selection}}` and more. Templates with `ox-template: jinja` use Jinja: conditions, loops, includes and macros, questions and choices, and the vault's notes, tasks and queries | OX-22, OX-23, OX-52–55 |
 | Tasks | Every task is indexed in the Tasks emoji format or the Dataview format your vault uses; `tasks` blocks accept the Tasks query language; complete, reschedule and edit from results; recurring tasks get their next occurrence | OX-24 to OX-27 |
 | Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML | OX-24, OX-28 |
-| Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo | OX-29 |
+| Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo. The tab also shows the same tasks as a month calendar, and each layer says how many tasks it has | OX-29, OX-87–88 |
+| Reminders | `[remind:: 2026-12-10 09:00]` on a task: when the time comes (Ox open), a notice with Open, Done and Snooze, and a notification from the system in the desktop app and browsers (not yet on Android); set from the task editor or `reminders:set` with times such as `2h` or `tomorrow 9am`; a recurring task's reminder moves with its date ([docs/src/reminders.md](docs/src/reminders.md)) | OX-89–91 |
 | Settings, plugins | A Settings dialog (`Mod+,`) for editor options, appearance (fonts, text and heading sizes, and each theme's colours down to the heading levels) and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
 | Databases | Obsidian Bases: `.base` files, `base` blocks and embeds open as tables and cards, with filters, formulas, sorting and grouping evaluated by the core in Bases' expression language; sorting, grouping and frozen columns (which stay in view as a wide table scrolls sideways) are saved into the base from the view, and property cells are edited in place, written to each note's frontmatter | beyond the design doc |
 | Kanban | Boards in the Obsidian Kanban plugin's format (read and written unchanged): drag cards and lists, complete lists, due dates; cards are tasks on the deadline timeline, and a board opens the timeline with one lane per list | beyond the design doc |
@@ -127,14 +128,14 @@ Markdown notes open in **live preview**: markup is hidden and the result shows, 
 
 ## Tasks
 
-A task is any list item with a checkbox: `- [ ] text`, `1. [/] text`, also inside callouts. Fields are read in both formats: Dataview (`[due:: 2026-12-01]`, `[scheduled:: …]`, `[start:: …]`, `[completion:: …]`, `[cancelled:: …]`, `[priority:: high]`, `[repeat:: every week]`) and emoji (`📅 ⏳ 🛫 ➕ ✅ ❌ 🔁 🔺⏫🔼🔽⏬`). Edits keep the format a line already uses; new fields use the format set in the Tasks plugin (yours is Dataview).
+A task is any list item with a checkbox: `- [ ] text`, `1. [/] text`, also inside callouts. Fields are read in both formats: Dataview (`[due:: 2026-12-01]`, `[scheduled:: …]`, `[start:: …]`, `[completion:: …]`, `[cancelled:: …]`, `[priority:: high]`, `[repeat:: every week]`) and emoji (`📅 ⏳ 🛫 ➕ ✅ ❌ 🔁 🔺⏫🔼🔽⏬`). Edits keep the format a line already uses; new fields use the format set in the Tasks plugin (yours is Dataview). Ox also reads its own `[remind:: 2026-12-10 09:00]`, for [reminders](docs/src/reminders.md).
 
 A `tasks` block takes the Tasks plugin's query language. A block in a template, where `{{date}}` is still a placeholder, does not parse until the template is filled in (the Tasks plugin rejects it too). Supported:
 
 | Kind | Statements |
 | --- | --- |
 | Status | `done`, `not done`, `status.type is …`, `is recurring`, `is blocked`, `is blocking`, `exclude sub-items` |
-| Dates | `due`/`scheduled`/`starts`/`done`/`created`/`cancelled`/`happens` with `on`, `before`, `after`, `on or before`, `on or after`, `in`; `has … date`, `no … date`. Dates: `2026-11-27`, ranges, `today`, `tomorrow`, `in 2 weeks`, `3 days ago`, `next week`, `this month`, `next monday`, and `this.date` (the note's own date) |
+| Dates | `due`/`scheduled`/`starts`/`done`/`created`/`cancelled`/`happens` with `on`, `before`, `after`, `on or before`, `on or after`, `in`; `has … date`, `no … date`; `has reminder`, `no reminder`. Dates: `2026-11-27`, ranges, `today`, `tomorrow`, `in 2 weeks`, `3 days ago`, `next week`, `this month`, `next monday`, and `this.date` (the note's own date) |
 | Text | `path`, `filename`, `folder`, `root`, `description`, `heading`, `status.name`, `recurrence` with `includes`, `does not include`, `regex matches`; `tags include …` (parent tags include their children); `priority is above medium` |
 | Logic | `(a) AND (b)`, `OR`, `XOR`, `NOT`, nested |
 | Output | `sort by …` and `group by …` (with `reverse`), `limit`, `limit groups`, `show tree`, `hide …`/`show …`, `short mode`, `explain`, `preset name`, `{{query.file.path}}` and the other placeholders |
@@ -143,7 +144,7 @@ A `tasks` block takes the Tasks plugin's query language. A block in a template, 
 
 In results, click a checkbox to complete a task (with its done date; a recurring task gets its next occurrence above it), ✎ to edit it, and ⏩ to move its due or scheduled date (`tomorrow`, `+3d`, `+1w`, or a date). Changes are written to the task's own note, and every task list updates.
 
-The task editor (✎, or a click on a timeline row) has fields for the description, status, priority, recurrence and the start, scheduled and due dates, and shows the exact line it will write. Dates accept `2026-12-01`, `today`, `tomorrow`, `+3d`, `-1d`, `2w` and weekday names (`fri`). Enter saves, Esc cancels.
+The task editor (✎, or a click on a timeline row) has fields for the description, status, priority, recurrence, the start, scheduled and due dates, and a reminder, and shows the exact line it will write. Dates accept `2026-12-01`, `today`, `tomorrow`, `+3d`, `-1d`, `2w` and weekday names (`fri`); the reminder also takes times (`tomorrow 9am`, `2h`). Enter saves, Esc cancels.
 
 ## Queries
 
@@ -192,7 +193,7 @@ On a timeline, click a task to edit it, Ctrl/Cmd-click to open its note at the l
 
 Tasks that wait for an unfinished task (`dependsOn`) are dimmed with ⛔, and an arrow joins each task to the tasks waiting for it; the arrow is red when the waiting task starts before the other is due.
 
-`timeline:open` opens the **Deadlines** tab for looking further ahead: zoom by days, weeks or months, move with `[` and `]` (`t` for today, `+`/`-` to zoom), group into lanes by tag, note, folder or priority, add finished tasks, recurrences and scheduled-only tasks, and filter with text, a `#tag` or a Tasks line (`/` focuses the filter). The tab keeps its settings in the workspace.
+`timeline:open` opens the **Deadlines** tab for looking further ahead: zoom by days, weeks or months, move with `[` and `]` (`t` for today, `+`/`-` to zoom), group into lanes by tag, note, folder or priority, show or hide finished tasks, recurrences, scheduled-only tasks and dependency arrows (each with how many it has in the dates shown), and filter with text, a `#tag` or a Tasks line (`/` focuses the filter). **Calendar** (or `c`) shows the same tasks as a month: each on the day it is due, finished ones on the day they were done, recurring ones on their next dates too; `[` and `]` move by month, the arrows or `hjkl` by day, Enter goes into a day's tasks. The tab keeps its settings in the workspace.
 
 ## Settings and plugins
 
@@ -213,7 +214,7 @@ dim_blocked = true
 default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
-Built-in plugins: 3DMD (depth), Agent chat, Banners, Calendar, Citations, Database, Deadline timeline, Export, Git and Syncthing (both off until switched on), Kanban, Notebooks, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
+Built-in plugins: 3DMD (depth), Agent chat, Banners, Calendar, Citations, Database, Deadline timeline, Export, Git and Syncthing (both off until switched on), Kanban, Notebooks, Reminders, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
 
 ## Tags and schemas
 
@@ -379,6 +380,7 @@ nmap <leader>t :today<CR>
 | `theme:toggle` / `theme:light` / `theme:dark` | Theme | |
 | `settings:open` / `settings:plugins` | Settings | `Mod+,` |
 | `timeline:open` / `timeline:insert-block` | Deadlines tab; insert a `timeline` block (deadline timeline plugin) | |
+| `reminders:list` / `set` / `open-last` / `complete-last` / `snooze-last` / `test` | Open tasks with reminders; set one on the task at the cursor; the task of the reminder shown last; a test reminder (Reminders plugin) | |
 | `frontmatter:insert-required` | Add the schema's missing required keys | |
 | `problems:note` / `problems:vault` | Problems in this note / in every note | |
 | `tags:init-registry` | Write `.ox/tags.yaml` from the tags in use | |
@@ -434,8 +436,8 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (173 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
-                       # queries, the timeline, queries, search, graph, daily notes, templates,
+cargo test             # core (177 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+                       # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
                        # export, the Ollama agent (against a pretend Ollama), Bases expressions
@@ -456,8 +458,9 @@ cargo test             # core (173 tests, and one with a real kernel: see kernel
                        # a vault in a folder of a repository, libgit2's HTTPS with a token against
                        # git http-backend), the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (92 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
-                       # inline rendering, tables, date input, timeline dates and labels, merging,
+cd ui && npm test      # UI (98 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # inline rendering, tables, date input, timeline dates and labels, the Deadlines
+                       # calendar, reminders (when they come, what they say, times typed), merging,
                        # sidebar panels, moving tabs and drop zones, pane zoom, the calendar, templates (and a
                        # Jinja template's rounds of questions),
                        # appearance, help coverage, Kanban boards (read and written unchanged),
@@ -470,7 +473,7 @@ cd ui && npm test      # UI (92 tests): chords, fuzzy matching, links, outline, 
                        # time, the crop dragged), pasted images (which are saved, the embeds), pipe
                        # tables (lined up as Obsidian writes them, wide characters, escaped pipes,
                        # cells under the cursor, rows and columns, only changed lines rewritten)
-cd ui && npm run e2e   # 117 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 121 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

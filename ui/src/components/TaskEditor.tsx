@@ -1,9 +1,9 @@
-// The task editor: a task's description, status, priority, dates and recurrence as fields,
+// The task editor: a task's description, status, priority, dates, recurrence and reminder as fields,
 // with a preview of the exact line Ox will write (in the line's own format).
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api } from "../api";
-import { parseDateInput } from "../render/dateinput";
+import { parseDateInput, parseWhen } from "../render/dateinput";
 import type { EditableTask } from "../render/host";
 import { closeModal, config, openModal } from "../state";
 import { setTaskFields } from "../taskedit";
@@ -20,7 +20,7 @@ const DATES: [DateKey, string][] = [
 /** The changed fields, or an error for a date that does not parse. */
 export function fieldChanges(
   t: EditableTask,
-  v: { description: string; status: string; priority: string; recurrence: string; start: string; scheduled: string; due: string },
+  v: { description: string; status: string; priority: string; recurrence: string; start: string; scheduled: string; due: string; remind?: string },
   now = new Date(),
 ): { fields: TaskFields; error: string | null } {
   const fields: TaskFields = {};
@@ -35,6 +35,12 @@ export function fieldChanges(
     if (text && !date) error ??= `${label}: not a date (try 2026-12-01, tomorrow, +3d, fri)`;
     else if (date !== (t[k] ?? null)) fields[k] = date;
   }
+  if (v.remind !== undefined) {
+    const text = v.remind.trim();
+    const value = text ? parseWhen(text, now) : null;
+    if (text && !value) error ??= "Remind: not a time (try 2026-12-10 09:00, tomorrow 9am, fri, 2h)";
+    else if (value !== (t.remind ?? null)) fields.remind = value;
+  }
   return { fields, error };
 }
 
@@ -45,6 +51,7 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
   const [priority, setPriority] = createSignal(t.priority || "none");
   const [recurrence, setRecurrence] = createSignal(t.recurrence ?? "");
   const [dates, setDates] = createSignal<Record<DateKey, string>>({ start: t.start ?? "", scheduled: t.scheduled ?? "", due: t.due ?? "" });
+  const [remind, setRemind] = createSignal(t.remind ?? "");
   const [preview, setPreview] = createSignal(t.raw.trim());
   const [error, setError] = createSignal<string | null>(null);
   const [saving, setSaving] = createSignal(false);
@@ -55,7 +62,7 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
     const list = config()?.tasks.statuses ?? [];
     return list.some((s) => s.symbol === t.status) ? list : [{ symbol: t.status, name: `[${t.status}]`, next: " ", type: "TODO" }, ...list];
   };
-  const changes = () => fieldChanges(t, { description: desc(), status: status(), priority: priority(), recurrence: recurrence(), ...dates() });
+  const changes = () => fieldChanges(t, { description: desc(), status: status(), priority: priority(), recurrence: recurrence(), ...dates(), remind: remind() });
 
   let timer: number | undefined;
   let seq = 0;
@@ -115,6 +122,13 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
     if (!text || /^\d{4}-\d{2}-\d{2}$/.test(text)) return "";
     const d = parseDateInput(text, t[k] ?? null);
     return d ? `→ ${d}` : "?";
+  };
+
+  const remindHint = () => {
+    const text = remind().trim();
+    if (!text || text === t.remind) return "";
+    const v = parseWhen(text, new Date());
+    return v ? `→ ${v}` : "?";
   };
 
   return (
@@ -180,6 +194,12 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
             </label>
           )}
         </For>
+        <label class="field">
+          <span>
+            Remind <em class="field-hint">{remindHint()}</em>
+          </span>
+          <input class="remind" value={remind()} placeholder="tomorrow 9am, 2h, fri" spellcheck={false} onFocus={(e) => e.currentTarget.select()} onInput={(e) => setRemind(e.currentTarget.value)} />
+        </label>
       </div>
       <div class="field wide task-editor-preview">
         <span>Line written to {t.path}</span>

@@ -992,6 +992,11 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             j["ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
             Ok(j)
         }
+        "reminders.list" => {
+            let cfg = v.config();
+            let idx = v.index();
+            Ok(json!({ "reminders": crate::reminders::list(&idx, &cfg.tasks) }))
+        }
         "tasks.toggle" => {
             let t: TaskLineP = params(p)?;
             let cfg = v.config();

@@ -211,6 +211,8 @@ pub struct Row {
     pub due: Option<NaiveDate>,
     pub done: Option<NaiveDate>,
     pub recurrence: Option<String>,
+    /// `[remind:: …]`, for the task editor.
+    pub remind: Option<String>,
     /// The bar: from its start (or scheduled) date to its due date. A scheduled-only task is a
     /// point on its scheduled date.
     pub from: NaiveDate,
@@ -263,6 +265,18 @@ pub struct Output {
     pub total: usize,
     pub errors: Vec<String>,
     pub options: Options,
+    /// What each layer has in the window, shown or not, so a view can say when one is empty.
+    pub layers: Layers,
+}
+
+/// Counts for the layers a timeline can show: finished and scheduled-only tasks, tasks with
+/// next dates in the window, and dependency arrows between the tasks shown.
+#[derive(Serialize, Debug, Default, PartialEq, Eq)]
+pub struct Layers {
+    pub done: usize,
+    pub scheduled: usize,
+    pub recurrences: usize,
+    pub dependencies: usize,
 }
 
 pub struct Ctx<'a> {
@@ -343,6 +357,7 @@ fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
         due: task.due,
         done: task.done,
         recurrence: task.recurrence.clone(),
+        remind: task.remind.clone(),
         from,
         to,
         scheduled_only,
@@ -410,6 +425,7 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
         total: 0,
         errors,
         options: opts.clone(),
+        layers: Layers::default(),
     };
     if !out.errors.is_empty() {
         return out;
@@ -451,6 +467,10 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
     }
 
     let in_window = |a: NaiveDate, b: NaiveDate| b >= from && a <= to;
+    let all_layers = Options {
+        show_scheduled: true,
+        ..opts.clone()
+    };
     let mut later: Vec<Row> = Vec::new();
     let mut seen_later: std::collections::HashSet<String> = Default::default();
     for g in &tq.groups {
@@ -459,18 +479,21 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
             if matches!(t.status_type, StatusType::Cancelled | StatusType::NonTask) {
                 continue;
             }
-            let Some(mut r) = row(t, &opts, reference) else {
+            // Every row a layer could add is made, to be counted; those whose layer is off go below.
+            let Some(mut r) = row(t, &all_layers, reference) else {
                 continue;
             };
             let done = r.status_type == StatusType::Done;
-            if opts.show_recurrences
-                && !done
-                && let Some(rule) = r.recurrence.as_deref()
-            {
-                r.occurrences = occurrences(rule, r.to, to)
+            let next_dates: Vec<NaiveDate> = match r.recurrence.as_deref() {
+                Some(rule) if !done => occurrences(rule, r.to, to)
                     .into_iter()
                     .filter(|d| *d >= from)
-                    .collect();
+                    .collect(),
+                _ => vec![],
+            };
+            let recurs = !next_dates.is_empty();
+            if opts.show_recurrences {
+                r.occurrences = next_dates;
             }
             r.blocked_by = r
                 .depends_on
@@ -499,11 +522,29 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
                 } else {
                     r.to
                 };
-                in_window(r.from, late_to) || !r.occurrences.is_empty()
+                in_window(r.from, late_to)
             };
-            if keep {
-                rows.push(r);
+            // The view also shows a task whose next dates fall in the range.
+            let by_next_dates = !keep && recurs && ctx.range.is_some();
+            if !keep && !by_next_dates {
+                continue;
             }
+            if done {
+                out.layers.done += 1;
+            }
+            if r.scheduled_only {
+                out.layers.scheduled += 1;
+            }
+            if recurs {
+                out.layers.recurrences += 1;
+            }
+            if (done && !opts.show_done)
+                || (r.scheduled_only && !opts.show_scheduled)
+                || (by_next_dates && !opts.show_recurrences)
+            {
+                continue;
+            }
+            rows.push(r);
         }
         if rows.is_empty() {
             continue;
@@ -556,6 +597,7 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
             }
         }
     }
+    out.layers.dependencies = edges.len();
     out.edges = edges;
     let mut keys: Vec<&str> = out
         .lanes
@@ -791,6 +833,52 @@ mod tests {
         // A range entirely in the future drops old overdue work.
         let o = run_at(&idx, "", None, Some(("2026-12-20", "2027-01-31")), &c);
         assert_eq!(names(&o), ["Submit"]);
+    }
+
+    #[test]
+    fn layers_are_hidden_unless_shown_and_counted_either_way() {
+        let idx = vault();
+        let mut c = cfg();
+        c.plugins.insert(
+            "timeline".into(),
+            serde_json::json!({ "query": "path does not include Kanban", "enabled": true }),
+        );
+        let range = Some(("2026-11-16", "2027-02-28"));
+        let shown = run_at(
+            &idx,
+            "show done\nshow scheduled\nshow recurrences",
+            None,
+            range,
+            &c,
+        );
+        let hidden = run_at(&idx, "hide dependencies", None, range, &c);
+        // Finished (Audit), scheduled only (Call insurer), recurring (Rent), and the two arrows
+        // aims → budget → review.
+        let want = Layers {
+            done: 1,
+            scheduled: 1,
+            recurrences: 1,
+            dependencies: 2,
+        };
+        assert_eq!((&shown.layers, &hidden.layers), (&want, &want));
+        let (a, b) = (names(&shown), names(&hidden));
+        assert!(a.iter().any(|n| n == "Audit") && a.iter().any(|n| n == "Call insurer"));
+        assert!(
+            !b.iter().any(|n| n == "Audit" || n == "Call insurer"),
+            "finished and scheduled-only tasks need their layers: {b:?}"
+        );
+        let rent = |o: &Output| {
+            o.lanes
+                .iter()
+                .flat_map(|l| &l.rows)
+                .find(|r| r.description.starts_with("Rent"))
+                .map(|r| r.occurrences.len())
+        };
+        assert_eq!((rent(&shown), rent(&hidden)), (Some(2), Some(0)));
+        // A block shows finished tasks only when asked to, too.
+        let block = |src: &str| names(&run_at(&idx, src, Some("2026-11-21"), None, &c));
+        assert!(!block("").iter().any(|n| n == "Audit"));
+        assert!(block("show done").iter().any(|n| n == "Audit"));
     }
 
     #[test]

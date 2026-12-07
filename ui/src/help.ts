@@ -171,7 +171,13 @@ export const HELP: Record<string, string> = {
   "help:command": "Pick a command to read what it does, its keys and its ID. Enter runs it from the help window.",
 
   // Plugins: timeline
-  "timeline:open": "Opens the Deadlines view: open tasks as bars from their start or scheduled date to their due date. Drag a bar to reschedule (with Undo); dependencies show as arrows.",
+  "timeline:open": "Opens the Deadlines view: open tasks as bars from their start or scheduled date to their due date. Drag a bar to reschedule (with Undo); dependencies show as arrows. Press c (or the Calendar button) for a month calendar of the same tasks.",
+  "reminders:list": "Lists the open tasks with a reminder ([remind:: 2026-12-10 09:00]), soonest first, with when each comes. Enter opens the task's note at its line; Ctrl+Enter opens it in a new tab.",
+  "reminders:set": "Sets the reminder on the task at the cursor: type a time such as 10m, 2h, 14:30, tomorrow 9am, fri or 2026-12-10 09:00, and Ox writes [remind:: …] on the line. An empty answer removes the reminder.",
+  "reminders:open-last": "Opens the note of the reminder shown last (that is still open), at the task's line.",
+  "reminders:complete-last": "Completes the task of the reminder shown last, as clicking its checkbox would (a recurring task gets its next occurrence, with the reminder moved along).",
+  "reminders:snooze-last": "Snoozes the reminder shown last: asks until when (10m, 1h, tomorrow 9am…; the Snooze for setting is the default) and rewrites its [remind:: …].",
+  "reminders:test": "Shows a test reminder in Ox and as a notification from the system, asking the browser for leave to show notifications if it has not been given.",
   "timeline:insert-block": "Inserts a `timeline` block at the cursor: a deadline timeline around the note's date, as used in daily notes.",
 
   // Plugins: terminal and agents

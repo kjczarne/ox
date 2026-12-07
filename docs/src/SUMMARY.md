@@ -35,6 +35,7 @@
 
 - [Daily notes and templates](daily.md)
 - [Tasks](tasks.md)
+- [Reminders](reminders.md)
 - [Queries](queries.md)
   - [Example: a timeline from a query](examples/deadline-timeline-query.md)
 - [Deadline timeline](timeline.md)

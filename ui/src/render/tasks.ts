@@ -112,6 +112,7 @@ export function taskItem(t: TaskOut, hide: Set<string>, opts: { short?: boolean 
     const v = t[field] as string | null;
     if (v && !hide.has(name)) html += ` <span class="ox-task-field ox-date-${String(field)}" title="${name}">${icon} ${v}</span>`;
   }
+  if (t.remind && !hide.has("reminder")) html += ` <span class="ox-task-field ox-remind" title="reminder">⏰ ${escapeHtml(t.remind)}</span>`;
   body.innerHTML = html;
   li.append(body);
   if (!hide.has("backlink") && !opts.short) {

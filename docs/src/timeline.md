@@ -1,6 +1,6 @@
 # Deadline timeline
 
-The deadline timeline plugin (on by default) draws open tasks as bars, from their start or scheduled date to their due date, so you can see what is coming and what is late. It has two forms: a `timeline` block for notes, and the **Deadlines** tab.
+The deadline timeline plugin (on by default) draws open tasks as bars, from their start or scheduled date to their due date, so you can see what is coming and what is late. It has two forms: a `timeline` block for notes, and the **Deadlines** tab, which can also show the same tasks as a month calendar.
 
 ## The timeline block
 
@@ -32,7 +32,7 @@ Apart from the lines below, a timeline block takes the [Tasks query language](ta
 | --- | --- |
 | `window 3 days before, 3 weeks after` | The days around the centre date (`window 10 days after` changes only one side) |
 | `bar from earliest` / `start` / `scheduled` | Where bars start (default: the earlier of start and scheduled) |
-| `show done` | Finished tasks, with a ✓ on the day they were done and how late or early |
+| `show done` | Finished tasks, with a ✓ on the day they were done and how late or early (without it, a block leaves finished tasks out, even with `done` among its filters) |
 | `show scheduled` | Tasks with a scheduled date and no due date, as diamonds |
 | `show recurrences` | The next dates of recurring tasks, as dashed circles |
 | `hide dependencies` | No arrows between tasks |
@@ -44,11 +44,35 @@ Apart from the lines below, a timeline block takes the [Tasks query language](ta
 
 - **Days, Weeks, Months:** zoom (also `+` and `-`).
 - **‹ Today ›:** move through time (also `[`, `]` and `t`).
+- **Timeline, Calendar:** bars over time, or [a month calendar](#the-calendar) (also `c`).
 - **Lanes:** group by tag, note, folder, priority, or board list (a [Kanban board](kanban.md)'s lists; the same as `group by heading`).
-- **Finished, Recurrences, Scheduled only, Dependencies:** extra layers.
+- **Finished, Recurrences, Scheduled only, Dependencies:** layers to show or hide: finished tasks, the next dates of recurring tasks, tasks with a scheduled date and no due date, and the arrows between tasks. Each says how many tasks (or arrows) it has in the dates shown, and is dimmed when it has none, so you can tell an empty layer from one that is off.
 - **Filter:** text, a `#tag`, or a Tasks line such as `path includes Projects` (`/` focuses it).
 
 The tab remembers its settings, and the workspace keeps it open across restarts.
+
+## The calendar
+
+**Calendar** (or `c` with the timeline focused) shows the Deadlines tab's tasks as a month, a week to a row:
+
+- An open task is on the day it is due.
+- A task with a scheduled date and no due date is on that date, marked ⏳ (with Scheduled only on).
+- A finished task is on the day it was done, struck through and marked ✓ (with Finished on).
+- A recurring task is also on its next dates, marked ↻ (with Recurrences on).
+
+On each day, what is due comes first, then by priority. Weeks start on the day the [calendar plugin](daily.md#the-calendar) starts them. The filter and the layers apply as on the timeline; lanes and zoom do not.
+
+- **Click** a task to edit it; **Ctrl+click** opens its note at the task, and **middle-click** opens it there in a new tab.
+
+With the calendar focused:
+
+| Keys | Does |
+| --- | --- |
+| Arrows, or `h` `j` `k` `l` | Move the selected day (into the next or last month at the edges) |
+| `[` / `]` | The previous / next month |
+| `t` | This month, with today selected |
+| Enter | Go into the day's tasks; there `j` / `k` move, Enter edits, `x` completes, `o` opens, Esc goes back to the days |
+| `c` | Back to the timeline |
 
 ## Changing tasks on the timeline
 

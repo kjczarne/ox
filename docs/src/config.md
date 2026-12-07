@@ -154,6 +154,16 @@ Each plugin has a table with `enabled` and its options.
 | `dim_blocked` | `true` | Fade tasks waiting for others |
 | `default_zoom` | `"week"` | The Deadlines tab's starting zoom: `"day"`, `"week"` or `"month"` |
 
+**`[plugins.reminders]`** ([Reminders](reminders.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `time` | `"09:00"` | When a reminder with a date and no time comes |
+| `snooze` | `"15m"` | How long Snooze puts a reminder off: `10m`, `1h`, `1d`, or a time such as `"tomorrow 9am"` |
+| `missed_days` | `7` | Show a reminder missed while Ox was closed if it was due within this many days (`0`: only those that come while Ox is open) |
+| `system` | `true` | Also show reminders as notifications from the system |
+
 **`[plugins.terminal]`** ([Terminal](terminal.md))
 
 | Key | Default | Meaning |

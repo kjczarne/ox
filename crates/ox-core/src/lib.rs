@@ -23,6 +23,7 @@ pub mod mcp;
 pub mod notebook;
 pub mod parse;
 pub mod query;
+pub mod reminders;
 pub mod rpc;
 pub mod schema;
 pub mod search;

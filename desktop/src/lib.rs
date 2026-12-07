@@ -373,6 +373,15 @@ pub fn run_with(vault: Option<PathBuf>) {
     let builder = builder.plugin(storage_plugin());
     builder
         .manage(OxState::default())
+        // The Reminders plugin shows reminders with the web's Notification API, for which
+        // WebKitGTK asks the app: yes, as the page is Ox's own. (Android's webview has no web
+        // notifications; there reminders show inside Ox.)
+        .on_permission_request(|_, kind| match kind {
+            tauri::webview::PermissionKind::Notifications => {
+                tauri::webview::PermissionResponse::Allow
+            }
+            _ => tauri::webview::PermissionResponse::Default,
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             let state = app.state::<OxState>();

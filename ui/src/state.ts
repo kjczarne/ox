@@ -80,18 +80,26 @@ export function closeModal(restore = true) {
 }
 
 // Notices
+export interface NoticeAction {
+  label: string;
+  run: () => void;
+}
 export interface Notice {
   id: number;
   text: string;
   kind: "info" | "warn" | "error";
-  /** A button on the notice, e.g. Undo. */
-  action?: { label: string; run: () => void };
+  /** Buttons on the notice, e.g. Undo. */
+  actions: NoticeAction[];
+  /** A class for the notice's look (e.g. "reminder"). */
+  cls?: string;
 }
 let noticeId = 1;
 export const [notices, setNotices] = createSignal<Notice[]>([]);
-export function notify(text: string, kind: Notice["kind"] = "info", ms?: number, action?: Notice["action"]) {
+/** Show a notice for `ms` (0: until dismissed), with buttons. Returns its id. */
+export function notify(text: string, kind: Notice["kind"] = "info", ms?: number, action?: NoticeAction | NoticeAction[], cls?: string) {
   const id = noticeId++;
-  setNotices((n) => [...n, { id, text, kind, action }].slice(-6));
+  const actions = action ? (Array.isArray(action) ? action : [action]) : [];
+  setNotices((n) => [...n, { id, text, kind, actions, cls }].slice(-6));
   const timeout = ms ?? (kind === "info" ? 3500 : 9000);
   if (timeout > 0) setTimeout(() => dismissNotice(id), timeout);
   return id;

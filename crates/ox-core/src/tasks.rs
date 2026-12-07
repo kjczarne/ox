@@ -94,6 +94,9 @@ pub struct Task {
     pub cancelled: Option<NaiveDate>,
     pub priority: Priority,
     pub recurrence: Option<String>,
+    /// When to be reminded (`[remind:: 2026-12-10]` or `[remind:: 2026-12-10 14:30]`), as
+    /// `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
+    pub remind: Option<String>,
     pub tags: Vec<String>,
     pub id: Option<String>,
     pub depends_on: Vec<String>,
@@ -149,6 +152,30 @@ fn parse_date(s: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok()
 }
 
+/// A reminder's value: a date, or a date and a time (`2026-12-10 14:30`, `2026-12-10T9:05`,
+/// seconds ignored), as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
+pub fn parse_remind(s: &str) -> Option<String> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(\d{4}-\d{2}-\d{2})(?:[ T]+(\d{1,2}):(\d{2})(?::\d{2})?)?$").unwrap()
+    });
+    let cap = RE.captures(s.trim())?;
+    let date = parse_date(&cap[1])?.format("%Y-%m-%d");
+    match (cap.get(2), cap.get(3)) {
+        (Some(h), Some(m)) => {
+            let (h, m): (u32, u32) = (h.as_str().parse().ok()?, m.as_str().parse().ok()?);
+            (h < 24 && m < 60).then(|| format!("{date} {h:02}:{m:02}"))
+        }
+        _ => Some(date.to_string()),
+    }
+}
+
+/// A reminder moved by some days, keeping its time.
+fn shift_remind(remind: &str, by: Duration) -> Option<String> {
+    let (date, time) = remind.split_at(remind.find(' ').unwrap_or(remind.len()));
+    let d = parse_date(date)?.checked_add_signed(by)?;
+    Some(format!("{}{time}", d.format("%Y-%m-%d")))
+}
+
 /// Parse the text after `[c] ` into fields and a description.
 pub fn parse_fields(status: char, body: &str) -> Task {
     let mut t = Task {
@@ -158,6 +185,7 @@ pub fn parse_fields(status: char, body: &str) -> Task {
     let mut desc = body.to_string();
     // Dataview inline fields.
     let mut dv = false;
+    let mut any_field = false;
     let mut kept = String::new();
     let mut last = 0;
     for cap in DV_FIELD.captures_iter(body) {
@@ -189,17 +217,31 @@ pub fn parse_fields(status: char, body: &str) -> Task {
                 true
             }
             "oncompletion" => true,
+            // Ox's own field, which the Tasks plugin keeps as text: it does not make the line
+            // a Dataview-format task.
+            "remind" => {
+                t.remind = parse_remind(val);
+                if t.remind.is_some() {
+                    kept.push_str(&body[last..m.start()]);
+                    last = m.end();
+                    any_field = true;
+                }
+                continue;
+            }
             _ => false,
         };
         if known {
             dv = true;
+            any_field = true;
             kept.push_str(&body[last..m.start()]);
             last = m.end();
         }
     }
-    if dv {
+    if any_field {
         kept.push_str(&body[last..]);
         desc = kept;
+    }
+    if dv {
         t.format = TaskFormat::Dataview;
     }
     // Emoji fields.
@@ -791,6 +833,22 @@ pub fn set_status_line(
             new_line = set_date_field(&new_line, field, base.checked_add_signed(shift), cfg);
         }
     }
+    // A reminder keeps its distance from the task's date (due, else scheduled, else start), and
+    // moves as that date does. With no dates (`when done`), it moves itself to today plus the
+    // interval.
+    if let Some(r) = &task.remind {
+        let from = task
+            .due
+            .or(task.scheduled)
+            .or(task.start)
+            .or_else(|| parse_date(&r[..10]));
+        if let Some(a) = from
+            && let Some(b) = (if when_done { today } else { a }).checked_add_signed(shift)
+            && let Some(r) = shift_remind(r, b - a)
+        {
+            new_line = set_remind(&new_line, Some(&r), cfg);
+        }
+    }
     if cfg.set_created_date {
         new_line = set_date_field(&new_line, "created", Some(today), cfg);
     }
@@ -860,6 +918,32 @@ pub fn set_recurrence(line: &str, rule: Option<&str>, cfg: &TasksConfig) -> Stri
     }
 }
 
+static REMIND_FIELD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)([\[(]remind::\s*)[^\])]*?(\s*[\])])").unwrap());
+
+/// Set, replace or remove a task's reminder (`[remind:: …]`). A reminder it has is changed
+/// where it stands; a new one goes at the end, before a block ID.
+pub fn set_remind(line: &str, value: Option<&str>, cfg: &TasksConfig) -> String {
+    let Some(task) = parse_task_line(line) else {
+        return line.to_string();
+    };
+    static WITH_SPACE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s*[\[(]remind::\s*[^\])]*[\])]").unwrap());
+    match value {
+        Some(v) if REMIND_FIELD.is_match(line) => REMIND_FIELD
+            .replace(line, format!("${{1}}{v}${{2}}"))
+            .into_owned(),
+        Some(v) => match line_format(&task, cfg) {
+            TaskFormat::Emoji => append_field(line, &format!(" [remind:: {v}]")),
+            _ => append_field(line, &format!("  [remind:: {v}]")),
+        },
+        None if WITH_SPACE.is_match(line) => {
+            WITH_SPACE.replace_all(line, "").trim_end().to_string()
+        }
+        None => line.to_string(),
+    }
+}
+
 /// Replace a task's description (the text without its fields), leaving the fields alone.
 pub fn set_description(line: &str, desc: &str) -> String {
     let Some((prefix_end, status, body)) = split_task_line(line) else {
@@ -916,6 +1000,9 @@ pub struct FieldEdits {
     pub scheduled: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub due: Option<Option<String>>,
+    /// `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`; `null` or "" removes the reminder.
+    #[serde(default, deserialize_with = "present")]
+    pub remind: Option<Option<String>>,
 }
 
 /// Apply several field changes to a task line, keeping its format. A status change to done
@@ -962,6 +1049,18 @@ pub fn set_fields(
         };
         if date != current {
             l = set_date_field(&l, field, date, cfg);
+        }
+    }
+    if let Some(value) = &e.remind {
+        let r = match value.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(s) => Some(
+                parse_remind(s)
+                    .ok_or_else(|| format!("not a date, or a date and time, to remind: {s:?}"))?,
+            ),
+        };
+        if r != task.remind || r.is_none() {
+            l = set_remind(&l, r.as_deref(), cfg);
         }
     }
     if let Some(s) = &e.status {
@@ -1296,5 +1395,122 @@ mod tests {
         // Bad input is refused.
         assert!(set_fields(line, &edits(r#"{"due":"soon"}"#), today, &c).is_err());
         assert!(set_fields("plain text", &edits("{}"), today, &c).is_err());
+    }
+
+    #[test]
+    fn reminders_are_read_set_and_move_with_recurring_tasks() {
+        let cfg = TasksConfig {
+            set_done_date: true,
+            set_created_date: false,
+            recurrence_on_next_line: false,
+            ..Default::default()
+        };
+        // Read: a date, or a date and a time, in a fixed form; taken out of the description.
+        let t = parse_task_line("- [ ] Pay rent 📅 2026-12-10 [remind:: 2026-12-09 9:05] #home")
+            .unwrap();
+        assert_eq!(t.remind.as_deref(), Some("2026-12-09 09:05"));
+        assert_eq!(t.description, "Pay rent #home");
+        // Ox's own field leaves an emoji-format line in that format.
+        assert_eq!(t.format, TaskFormat::Emoji);
+        let t = parse_task_line("- [ ] Call (remind:: 2026-12-09T14:30:00)").unwrap();
+        assert_eq!(t.remind.as_deref(), Some("2026-12-09 14:30"));
+        assert_eq!(t.format, TaskFormat::None);
+        let t = parse_task_line("- [ ] Call [Remind:: 2026-12-09]  [due:: 2026-12-10]").unwrap();
+        assert_eq!(t.remind.as_deref(), Some("2026-12-09"));
+        assert_eq!(t.format, TaskFormat::Dataview);
+        // A template's placeholder not filled in is no reminder, and stays as text.
+        let t = parse_task_line("- [ ] Call [remind:: {{date}}]").unwrap();
+        assert_eq!(t.remind, None);
+        assert_eq!(t.description, "Call [remind:: {{date}}]");
+        assert_eq!(parse_remind("2026-12-09 24:00"), None);
+        assert_eq!(parse_remind("2026-02-30"), None);
+        assert_eq!(parse_remind(" 2026-12-09 "), Some("2026-12-09".into()));
+
+        // Set at the end (before a block ID), change where it stands, remove.
+        let line = "- [ ] Pay rent 📅 2026-12-10 ^rent";
+        let set = set_remind(line, Some("2026-12-09 09:00"), &cfg);
+        assert_eq!(
+            set,
+            "- [ ] Pay rent 📅 2026-12-10 [remind:: 2026-12-09 09:00] ^rent"
+        );
+        assert_eq!(
+            set_remind(&set, Some("2026-12-09 18:00"), &cfg),
+            "- [ ] Pay rent 📅 2026-12-10 [remind:: 2026-12-09 18:00] ^rent"
+        );
+        assert_eq!(set_remind(&set, None, &cfg), line);
+        assert_eq!(set_remind(line, None, &cfg), line);
+        assert_eq!(
+            set_remind("- [ ] Pay  [due:: 2026-12-10]", Some("2026-12-09"), &cfg),
+            "- [ ] Pay  [due:: 2026-12-10]  [remind:: 2026-12-09]"
+        );
+
+        // Through set_fields: checked, and a placeholder is replaced where it stands.
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let edits = |v: Option<&str>| FieldEdits {
+            remind: Some(v.map(str::to_string)),
+            ..Default::default()
+        };
+        assert_eq!(
+            set_fields(
+                "- [ ] Call [remind:: {{date}}] #work",
+                &edits(Some("2026-12-08 9:30")),
+                today,
+                &cfg
+            )
+            .unwrap(),
+            vec!["- [ ] Call [remind:: 2026-12-08 09:30] #work"]
+        );
+        assert!(set_fields("- [ ] Call", &edits(Some("soon")), today, &cfg).is_err());
+        assert_eq!(
+            set_fields(
+                "- [ ] Call [remind:: 2026-12-08]",
+                &edits(None),
+                today,
+                &cfg
+            )
+            .unwrap(),
+            vec!["- [ ] Call"]
+        );
+        assert_eq!(
+            set_fields("- [ ] Call", &edits(None), today, &cfg).unwrap(),
+            vec!["- [ ] Call"]
+        );
+
+        // A recurring task's next occurrence: the reminder keeps its distance from the date.
+        let lines = set_status_line(
+            "- [ ] Pay rent 🔁 every month 📅 2026-12-10 [remind:: 2026-12-09 09:00]",
+            'x',
+            today,
+            &cfg,
+        );
+        assert_eq!(
+            lines,
+            vec![
+                "- [ ] Pay rent 🔁 every month 📅 2027-01-10 [remind:: 2027-01-09 09:00]",
+                "- [x] Pay rent 🔁 every month 📅 2026-12-10 [remind:: 2026-12-09 09:00] ✅ 2026-12-07",
+            ]
+        );
+        // `when done`: from today.
+        let lines = set_status_line(
+            "- [ ] Water 🔁 every week when done 📅 2026-12-01 [remind:: 2026-11-30]",
+            'x',
+            today,
+            &cfg,
+        );
+        assert_eq!(
+            lines[0],
+            "- [ ] Water 🔁 every week when done 📅 2026-12-14 [remind:: 2026-12-13]"
+        );
+        // No dates but the reminder: it is the date that moves.
+        let lines = set_status_line(
+            "- [ ] Stretch 🔁 every day when done [remind:: 2026-12-01 18:00]",
+            'x',
+            today,
+            &cfg,
+        );
+        assert_eq!(
+            lines[0],
+            "- [ ] Stretch 🔁 every day when done [remind:: 2026-12-08 18:00]"
+        );
     }
 }

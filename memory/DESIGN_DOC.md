@@ -6,7 +6,7 @@ tags:
   - hydrox
   - requirements
 created: 2026-11-26
-updated: 2026-12-04
+updated: 2026-12-07
 status: draft
 ---
 
@@ -240,6 +240,21 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-85 | `pane:toggle-zoom` (Alt+Z by default), or a button in a pane's tab bar, zooms the active pane: it fills the space the panes share, and the other panes are hidden, keeping their tabs, editors, sizes and places; zooming again shows them as they were. The sidebars are left as they are. With one pane there is nothing to hide: the command says so, and the button is not shown. Not on a phone, where the one pane fills the screen already. | S |
 | OX-86 | A zoom ends, as in tmux, when another pane becomes the active one (moving by direction or to the next pane, or a note opened in another pane, as from a pinned pane), when a pane is split or a tab dropped onto a pane's edge, and when the zoomed pane closes; moving by direction where there is no pane leaves the zoom on. The zoom is saved with the workspace and restored with it. | S |
 
+**Deadline calendar** — added 2026-12-07, asked for directly rather than proposed. The Deadlines tab's layer toggles seemed to do nothing. Finished really did nothing: the core never applied `show done`. The others worked, but on the user's vault they had nothing to show in the dates in view (its one open recurring task and its one open task with `dependsOn` have no due date, and no open task is scheduled only), so they looked broken too. A month calendar of the same tasks was asked for at the same time (`ui/src/plugins/timeline/calendar.ts`, `calendar-model.ts`).
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-87 | The Deadlines tab shows its tasks as a month calendar as well as a timeline (Calendar, or `c`): an open task on the day it is due, a task with a scheduled date and no due date on that date, a finished task on the day it was done, and a recurring task on its next dates too, each placed once however many lanes it is in, what is due first on each day. The filter and layers apply; weeks start where the calendar plugin starts them. Arrows or `hjkl` move by day (into the next month at the edges), `[` and `]` by month, `t` to today; Enter goes into a day's tasks, where Enter edits, `x` completes and `o` opens. A click edits a task, Ctrl+click opens its note at the task, a middle click opens it in a new tab. | S |
+| OX-88 | A timeline (block or tab) leaves finished tasks out unless `show done` is given (the tab's Finished). Each of the tab's layers (Finished, Recurrences, Scheduled only, Dependencies) shows how many tasks or arrows it has in the dates shown, whether it is on or not, and is dimmed when it has none. | S |
+
+**Reminders** — added 2026-12-07, asked for directly rather than proposed: a Reminders plugin that notifies of a task when it has `[remind:: {{date}}]`. `remind` is Ox's own field, so it does not decide a line's task format, and other apps keep it as text (`crates/ox-core/src/reminders.rs`, `ui/src/plugins/reminders/`).
+
+| ID | Requirement | Pri |
+| --- | --- | --- |
+| OX-89 | A task's `[remind:: 2026-12-10]` or `[remind:: 2026-12-10 14:30]` (or `(remind:: …)`, `T` between date and time) is read with its other fields: taken out of the description, shown as ⏰ in task lists (`hide reminder` hides it), and filtered with `has reminder` and `no reminder`. A placeholder never filled in (`{{date}}`) stays text. The task editor and `reminders:set` set, change or remove it in place, from times such as `10m`, `2h`, `14:30`, `tomorrow 9am`, `fri` or a date. When a recurring task is completed, its next occurrence's reminder keeps its distance from the task's date. | S |
+| OX-90 | While Ox is open, an open task's reminder comes at its time (a date alone: at the time set for dates, 09:00 by default) as a notice that stays until dealt with, saying when the task is due, with Open, Done (as a click on its checkbox) and Snooze (rewriting the field, 15 minutes on by default). It also comes as a notification from the system: in the desktop app (WebKitGTK, which the app lets show them) and in browsers that allow it; not on Android, whose webview has none. Each reminder comes once on a device; one missed while Ox was closed comes when Ox opens, if it was due within the last 7 days (a setting). More than three at once share one notice. | S |
+| OX-91 | `reminders:list` lists the open tasks with reminders, soonest first, opening the chosen one; `reminders:open-last`, `complete-last` and `snooze-last` act on the reminder shown last; `reminders:test` shows a test reminder (and asks a browser for leave to notify). The status bar shows the time of the next reminder due within a day. | S |
+
 ## Architecture
 
 ```mermaid
@@ -327,6 +342,8 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - **Banners:** OX-79–81, built 2026-12-03 (asked for directly); checked on a copy of a vault note with a banner in headless Chrome, at phone width, and in WebKitGTK (dragged there with GTK mouse events); not yet on the Android emulator.
 - **Tables:** OX-82–84, built 2026-12-03 (asked for directly). Checked on copies of vault notes with wide tables (up to 16 columns) in headless Chrome; at phone width with CodeMirror on Chrome's EditContext, as on Android; in WebKitGTK with GTK clicks and keys, Shift+Tab included; and on the Android 16 emulator, with taps, key events, a long press for the menu and a sideways swipe. Not yet on the user's phone.
 - **Pane zoom:** OX-85–86, built 2026-12-03 (asked for directly). Checked in headless Chrome (Alt+Z, the button, the palette, moving to other panes, a split, a reload) and in WebKitGTK with GTK keys and clicks; the phone shows no button.
+- **Deadline calendar:** OX-87–88, built 2026-12-07 (asked for directly). Checked in headless Chrome at desktop and phone width, and the layer toggles in WebKitGTK with GTK clicks.
+- **Reminders:** OX-89–91, built 2026-12-07 (asked for directly). Checked in headless Chrome (notices, buttons, the list, `reminders:set`, a reminder coming on the minute, system notifications) and in WebKitGTK, off screen, on a private session bus: there notification permission is asked only from a click or a key, the app grants it, and the notification goes to `org.freedesktop.Notifications`. Not yet in the desktop app itself, nor on Android, where reminders come only inside Ox.
 
 **Acceptance tests (end-to-end):**
 

@@ -247,6 +247,8 @@ export interface TaskOut {
   cancelled: string | null;
   priority: string;
   recurrence: string | null;
+  /** `[remind:: …]`: YYYY-MM-DD or YYYY-MM-DD HH:MM. */
+  remind?: string | null;
   tags: string[];
   heading: string | null;
   urgency: number;
@@ -314,11 +316,28 @@ export interface TagCount {
 }
 
 /** Field changes for `tasks.set_fields`: absent fields stay; null or "" removes a date. */
+/** An open task with a reminder (`reminders.list`). */
+export interface Reminder {
+  path: string;
+  line: number;
+  raw: string;
+  description: string;
+  status: string;
+  /** YYYY-MM-DD, or YYYY-MM-DD HH:MM. */
+  remind: string;
+  due: string | null;
+  scheduled: string | null;
+  priority: string;
+  recurrence: string | null;
+}
+
 export interface TaskFields {
   description?: string;
   status?: string;
   priority?: string;
   recurrence?: string;
+  /** YYYY-MM-DD or YYYY-MM-DD HH:MM; null or "" removes the reminder. */
+  remind?: string | null;
   start?: string | null;
   scheduled?: string | null;
   due?: string | null;
@@ -342,6 +361,7 @@ export interface TimelineRow {
   due: string | null;
   done: string | null;
   recurrence: string | null;
+  remind?: string | null;
   from: string;
   to: string;
   scheduled_only: boolean;
@@ -377,5 +397,7 @@ export interface TimelineResult {
     soon_days: number;
     week_days: number;
   };
+  /** What each layer has in the range, shown or not. */
+  layers: { done: number; scheduled: number; recurrences: number; dependencies: number };
   ms: number;
 }

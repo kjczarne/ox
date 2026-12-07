@@ -1,12 +1,16 @@
 // The Deadlines view (`ox:timeline`): the timeline in a tab of its own, for looking further
 // ahead. Zoom by days, weeks or months, move through time, group into lanes, and add finished
-// tasks, recurrences and scheduled-only tasks. Its settings are saved with the tab.
+// tasks, recurrences and scheduled-only tasks; or see a month as a calendar. Its settings are
+// saved with the tab.
 
 import { api } from "../../api";
 import { onIndexChange } from "../../bus";
-import type { PluginContext, ViewContext } from "../../plugins";
+import { type PluginContext, pluginSettings, type ViewContext } from "../../plugins";
 import { errorBox } from "../../render/tasks";
-import { addDays, filterLine, rangeLabel, todayIso } from "./dates";
+import { monthStart, shiftMonth } from "../calendar/grid";
+import { DeadlineCalendar } from "./calendar";
+import { calendarCount, calendarRange } from "./calendar-model";
+import { addDays, filterLine, monthLong, rangeLabel, todayIso } from "./dates";
 import { Timeline, type Scale } from "./timeline";
 
 const SCALES: Record<Scale, { colW: number; days: number; back: number; step: number; label: string }> = {
@@ -22,16 +26,22 @@ const LANES: [string, string, string][] = [
   ["column", "Board list", "group by heading"],
   ["none", "None", ""],
 ];
-const LAYERS: [string, string, string][] = [
-  ["done", "Finished", "Finished tasks, with a ✓ on the day they were done"],
-  ["rec", "Recurrences", "Next dates of recurring tasks"],
-  ["sched", "Scheduled only", "Tasks with a scheduled date and no due date"],
-  ["deps", "Dependencies", "Arrows from each task to the tasks waiting for it"],
+/** The layers: the state's key, the label, what it shows, and its count in the core's result. */
+const LAYERS: [string, string, string, "done" | "recurrences" | "scheduled" | "dependencies"][] = [
+  ["done", "Finished", "Finished tasks, with a ✓ on the day they were done", "done"],
+  ["rec", "Recurrences", "Next dates of recurring tasks", "recurrences"],
+  ["sched", "Scheduled only", "Tasks with a scheduled date and no due date", "scheduled"],
+  ["deps", "Dependencies", "Arrows from each task to the tasks waiting for it", "dependencies"],
 ];
 
+type Layout = "timeline" | "calendar";
+
 interface State {
+  layout: Layout;
   zoom: Scale;
   from: string | null;
+  /** The calendar's month ("2026-12-01"); null: this month. */
+  month: string | null;
   lanes: string;
   done: boolean;
   rec: boolean;
@@ -54,6 +64,8 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   const saved = vctx.state as Partial<State>;
   const defaults = plugin.settings();
   const st: State = {
+    layout: saved.layout === "calendar" ? "calendar" : "timeline",
+    month: typeof saved.month === "string" ? saved.month : null,
     zoom: saved.zoom && saved.zoom in SCALES ? saved.zoom : ((defaults.default_zoom as Scale) ?? "week"),
     from: typeof saved.from === "string" ? saved.from : null,
     lanes: typeof saved.lanes === "string" ? saved.lanes : "tag",
@@ -67,18 +79,20 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   el.classList.add("ox-deadlines");
   el.innerHTML = `
     <div class="dl-toolbar">
+      <span class="seg dl-layout" role="group" aria-label="Layout"><button type="button" data-layout="timeline" title="Tasks as bars in lanes (c)">Timeline</button><button type="button" data-layout="calendar" title="A month, with the tasks due each day (c)">Calendar</button></span>
       <span class="seg dl-zoom" role="group" aria-label="Zoom">${(Object.keys(SCALES) as Scale[]).map((z) => `<button type="button" data-zoom="${z}">${SCALES[z].label}</button>`).join("")}</span>
       <span class="seg" role="group" aria-label="Move through time">
         <button type="button" class="dl-prev" title="Earlier ([)">‹</button><button type="button" class="dl-today" title="Today (t)">Today</button><button type="button" class="dl-next" title="Later (])">›</button>
       </span>
       <span class="dl-range"></span>
-      <label class="dl-field">Lanes <select class="dl-lanes">${LANES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
-      ${LAYERS.map(([k, l, t]) => `<label class="dl-field" title="${t}"><input type="checkbox" data-layer="${k}"> ${l}</label>`).join("")}
+      <label class="dl-field dl-lanes-field">Lanes <select class="dl-lanes">${LANES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
+      ${LAYERS.map(([k, l, t]) => `<label class="dl-field dl-layer" data-tip="${t}"><input type="checkbox" data-layer="${k}"> ${l} <span class="dl-n" data-layer-count="${k}"></span></label>`).join("")}
       <input type="search" class="dl-filter" placeholder="Filter: text, #tag or a Tasks line (/)" spellcheck="false" aria-label="Filter">
       <span class="dl-count"></span>
     </div>
     <div class="dl-body"></div>
-    <div class="dl-keys"><span><kbd>j</kbd><kbd>k</kbd> select</span><span><kbd>h</kbd><kbd>l</kbd> due ∓1 day</span><span><kbd>H</kbd><kbd>L</kbd> start ∓1</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>o</kbd> open</span><span><kbd>[</kbd><kbd>]</kbd> earlier, later</span><span><kbd>t</kbd> today</span><span><kbd>+</kbd><kbd>-</kbd> zoom</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>`;
+    <div class="dl-keys dl-keys-cal"><span><kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd> day</span><span><kbd>Enter</kbd> its tasks</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>o</kbd> open</span><span><kbd>Esc</kbd> back to the days</span><span><kbd>[</kbd><kbd>]</kbd> month</span><span><kbd>t</kbd> today</span><span><kbd>c</kbd> timeline</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>
+    <div class="dl-keys dl-keys-tl"><span><kbd>j</kbd><kbd>k</kbd> select</span><span><kbd>h</kbd><kbd>l</kbd> due ∓1 day</span><span><kbd>H</kbd><kbd>L</kbd> start ∓1</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>o</kbd> open</span><span><kbd>[</kbd><kbd>]</kbd> earlier, later</span><span><kbd>t</kbd> today</span><span><kbd>+</kbd><kbd>-</kbd> zoom</span><span><kbd>c</kbd> calendar</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>`;
   const $ = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
   const body = $<HTMLDivElement>(".dl-body");
   const filter = $<HTMLInputElement>(".dl-filter");
@@ -97,6 +111,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       if (e.key === "[") shift(-1);
       else if (e.key === "]") shift(1);
       else if (e.key === "t") today();
+      else if (e.key === "c") setLayout("calendar");
       else if (e.key === "+" || e.key === "=") zoom(-1);
       else if (e.key === "-") zoom(1);
       else if (e.key === "/") {
@@ -106,9 +121,35 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       return true;
     },
   });
-  tl.frame.dataset.autofocus = "";
+  const weekStart = (): 0 | 1 => (pluginSettings("calendar").week_start === "sunday" ? 0 : 1);
+  const monthFirst = () => st.month ?? monthStart(todayIso());
+  const cal = new DeadlineCalendar(body, {
+    openMode: "tab",
+    onKey: (e) => {
+      if (e.key === "[") shift(-1);
+      else if (e.key === "]") shift(1);
+      else if (e.key === "t") today();
+      else if (e.key === "c") setLayout("timeline");
+      else if (e.key === "/") {
+        filter.focus();
+        filter.select();
+      } else return false;
+      return true;
+    },
+    onLeave: (date) => update({ month: monthStart(date) }),
+  });
+  cal.frame.classList.toggle("dim-blocked", !!s.dim_blocked);
+  const showLayout = () => {
+    const calendar = st.layout === "calendar";
+    el.classList.toggle("dl-calendar", calendar);
+    tl.frame.hidden = calendar;
+    cal.frame.hidden = !calendar;
+    for (const f of [tl.frame, cal.frame]) delete f.dataset.autofocus;
+    (calendar ? cal.frame : tl.frame).dataset.autofocus = "";
+  };
 
   const range = () => {
+    if (st.layout === "calendar") return calendarRange(monthFirst(), weekStart());
     const sc = SCALES[st.zoom];
     const from = st.from ?? addDays(todayIso(), -sc.back);
     return { from, to: addDays(from, sc.days - 1) };
@@ -119,23 +160,43 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   let lastJson = "";
   const run = async () => {
     const my = ++seq;
+    const calendar = st.layout === "calendar";
     const rg = range();
-    $(".dl-range").textContent = rangeLabel(rg.from, rg.to, false);
+    const first = monthFirst();
+    $(".dl-range").textContent = calendar ? `${monthLong(first)} ${first.slice(0, 4)}` : rangeLabel(rg.from, rg.to, false);
     try {
-      const r = await api.timeline(viewSource(st), null, rg);
+      // A calendar has no lanes: each task once.
+      const r = await api.timeline(viewSource(calendar ? { ...st, lanes: "none" } : st), null, rg);
       if (disposed || my !== seq) return;
       const { ms: _ms, ...rest } = r;
-      const j = JSON.stringify(rest);
+      const j = `${st.layout} ${first} ${JSON.stringify(rest)}`;
       if (j === lastJson && !tl.localEdits) return;
       lastJson = j;
-      tl.set(r);
-      $(".dl-count").textContent = r.errors.length ? "" : `${r.total} task${r.total === 1 ? "" : "s"}`;
+      let n = r.total;
+      if (calendar) {
+        cal.set(first, weekStart(), r);
+        n = calendarCount(cal.shown);
+      } else tl.set(r);
+      $(".dl-count").textContent = r.errors.length ? "" : `${n} task${n === 1 ? "" : "s"}`;
+      showLayers(r.layers);
     } catch (e) {
-      if (!disposed) tl.frame.replaceChildren(errorBox([(e as Error).message], "Timeline error"));
+      if (!disposed) (calendar ? cal.frame : tl.frame).replaceChildren(errorBox([(e as Error).message], "Timeline error"));
     }
   };
 
+  /** Each layer's count beside its box; a layer with nothing in the range is dimmed and says so. */
+  const showLayers = (counts: Record<(typeof LAYERS)[number][3], number> | undefined) => {
+    for (const [k, , tip, key] of LAYERS) {
+      const n = counts?.[key] ?? 0;
+      const label = el.querySelector<HTMLElement>(`[data-layer-count="${k}"]`)!;
+      label.textContent = counts ? String(n) : "";
+      const field = label.closest<HTMLElement>(".dl-layer")!;
+      field.classList.toggle("empty", !!counts && n === 0);
+      field.title = counts && n === 0 ? `${tip}: none in this range` : `${tip}: ${n} in this range`;
+    }
+  };
   const syncControls = () => {
+    for (const b of el.querySelectorAll<HTMLButtonElement>("[data-layout]")) b.setAttribute("aria-pressed", String(b.dataset.layout === st.layout));
     for (const b of el.querySelectorAll<HTMLButtonElement>("[data-zoom]")) b.setAttribute("aria-pressed", String(b.dataset.zoom === st.zoom));
     for (const c of el.querySelectorAll<HTMLInputElement>("[data-layer]")) c.checked = !!st[c.dataset.layer as "done"];
     lanesSel.value = st.lanes;
@@ -148,10 +209,24 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     void run();
   };
   const shift = (dir: number) => {
+    if (st.layout === "calendar") return update({ month: shiftMonth(monthFirst(), dir) });
     const rg = range();
     update({ from: addDays(rg.from, dir * SCALES[st.zoom].step) });
   };
-  const today = () => update({ from: null });
+  const today = () => {
+    if (st.layout === "calendar") {
+      cal.select(todayIso());
+      return update({ month: null });
+    }
+    update({ from: null });
+  };
+  const setLayout = (layout: Layout) => {
+    if (layout === st.layout) return;
+    st.layout = layout;
+    showLayout();
+    (layout === "calendar" ? cal.frame : tl.frame).focus();
+    update({});
+  };
   const zoom = (dir: number) => {
     const order: Scale[] = ["day", "week", "month"];
     const z = order[Math.max(0, Math.min(2, order.indexOf(st.zoom) + dir))];
@@ -165,7 +240,9 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   el.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     const z = t.closest<HTMLElement>("[data-zoom]");
-    if (z) {
+    const lay = t.closest<HTMLElement>("[data-layout]");
+    if (lay) setLayout(lay.dataset.layout as Layout);
+    else if (z) {
       const order: Scale[] = ["day", "week", "month"];
       zoom(order.indexOf(z.dataset.zoom as Scale) - order.indexOf(st.zoom));
     } else if (t.closest(".dl-prev")) shift(-1);
@@ -189,16 +266,18 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       clearTimeout(filterTimer);
       if (e.key === "Escape" && filter.value) filter.value = "";
       update({ filter: filter.value });
-      tl.frame.focus();
+      (st.layout === "calendar" ? cal.frame : tl.frame).focus();
     }
   });
 
+  showLayout();
   syncControls();
   void run();
   const offIndex = onIndexChange(run);
   const offSettings = plugin.onSettingsChange(() => {
     const s = plugin.settings();
     Object.assign(tl.opts, { drag: s.drag, arrows: s.arrows, dimBlocked: s.dim_blocked });
+    cal.frame.classList.toggle("dim-blocked", !!s.dim_blocked);
     lastJson = "";
     void run();
   });
@@ -208,5 +287,6 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     offIndex();
     offSettings();
     tl.destroy();
+    cal.destroy();
   };
 }
