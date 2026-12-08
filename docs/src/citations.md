@@ -40,6 +40,8 @@ A locator after the key is read as Pandoc reads it: `p.`, `pp.`, `chap.`, `sec.`
 
 A Pandoc citation whose key is not in the library is underlined.
 
+A key with one of Quarto's label prefixes, such as `[@fig-growth]` or `[@tbl-totals]`, is a [cross-reference](quarto.md#cross-references) to a figure or table in the note, not a citation.
+
 ### In the editor
 
 - **Live preview and reading view** show each citation as the style writes it. The lines you are editing show what you typed.

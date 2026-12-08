@@ -1664,7 +1664,7 @@ mod tests {
         let v = Vault::open(&root).unwrap();
         let call = |m: &str, p: Value| crate::rpc::dispatch(&v, m, p);
         let side = || {
-            Notebook::parse(&std::fs::read_to_string(root.join("Report.ipynb")).unwrap()).unwrap()
+            Notebook::parse(&std::fs::read_to_string(root.join("_Report.ipynb")).unwrap()).unwrap()
         };
         let wait = |what: &str, f: &dyn Fn() -> bool| {
             let end = Instant::now() + Duration::from_secs(30);
@@ -1675,7 +1675,7 @@ mod tests {
         };
         // Before the first run: the blocks, no sidecar.
         let r = call("note.read", json!({ "path": "Report.md" })).unwrap();
-        assert_eq!(r["notebook"]["paired"], "Report.ipynb");
+        assert_eq!(r["notebook"]["paired"], "_Report.ipynb");
         assert_eq!(r["notebook"]["sidecar"], "none");
         assert_eq!(r["notebook"]["kernel"]["display_name"], "Fake kernel");
         assert_eq!(r["notebook"]["cells"].as_array().unwrap().len(), 2);
@@ -1687,7 +1687,7 @@ mod tests {
         .unwrap();
         assert_eq!(out["notebook"]["sidecar"], "ours");
         wait("outputs in the sidecar", &|| {
-            root.join("Report.ipynb").exists()
+            root.join("_Report.ipynb").exists()
                 && side().code_keys().iter().all(|k| {
                     side().cells().iter().any(|c| {
                         c.get("id").and_then(J::as_str) == Some(k)
@@ -1705,21 +1705,21 @@ mod tests {
         // The sidecar is the note's: not in the switcher or search, not a second backlink.
         {
             let idx = v.index();
-            assert!(idx.get("Report.ipynb").unwrap().is_sidecar());
+            assert!(idx.get("_Report.ipynb").unwrap().is_sidecar());
         }
         let files = call("vault.files", json!({})).unwrap();
         let entry = files["files"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|f| f["path"] == "Report.ipynb")
+            .find(|f| f["path"] == "_Report.ipynb")
             .unwrap()
             .clone();
         assert_eq!(entry["paired_with"], "Report.md");
         let sw = call("switcher.query", json!({ "q": "report" }))
             .unwrap()
             .to_string();
-        assert!(!sw.contains("Report.ipynb"), "{sw}");
+        assert!(!sw.contains("_Report.ipynb"), "{sw}");
         let bl = crate::graph::backlinks(v.root(), &v.index(), &v.link_graph(), "Data.md");
         assert_eq!(
             bl.iter().map(|m| m.path.as_str()).collect::<Vec<_>>(),
@@ -1750,9 +1750,9 @@ mod tests {
         );
         // The sidecar moves with its note.
         v.rename("Report.md", "Final.md").unwrap();
-        assert!(!root.join("Report.ipynb").exists() && root.join("Final.ipynb").exists());
+        assert!(!root.join("_Report.ipynb").exists() && root.join("_Final.ipynb").exists());
         let fin =
-            Notebook::parse(&std::fs::read_to_string(root.join("Final.ipynb")).unwrap()).unwrap();
+            Notebook::parse(&std::fs::read_to_string(root.join("_Final.ipynb")).unwrap()).unwrap();
         assert_eq!(fin.paired_to().as_deref(), Some("Final.md"));
         assert_eq!(
             call("note.read", json!({ "path": "Final.md" })).unwrap()["notebook"]["sidecar"],
@@ -1762,7 +1762,7 @@ mod tests {
         let mut outside = fin.clone();
         let k = outside.code_keys()[1].clone();
         outside.set_outputs(&k, vec![], None);
-        std::fs::write(root.join("Final.ipynb"), outside.to_json()).unwrap();
+        std::fs::write(root.join("_Final.ipynb"), outside.to_json()).unwrap();
         let e = call("kernel.run", json!({ "path": "Final.md", "blocks": [0] })).unwrap_err();
         assert_eq!(e.code, "sidecar_changed");
         call(
@@ -1781,11 +1781,11 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
-            root.join("Other.ipynb"),
+            root.join("_Other.ipynb"),
             Notebook::from_markdown("# Mine", "python").to_json(),
         )
         .unwrap();
-        v.handle_fs_events([root.join("Other.md"), root.join("Other.ipynb")]);
+        v.handle_fs_events([root.join("Other.md"), root.join("_Other.ipynb")]);
         assert_eq!(
             call("note.read", json!({ "path": "Other.md" })).unwrap()["notebook"]["sidecar"],
             "other"
@@ -1801,16 +1801,178 @@ mod tests {
             json!({ "path": "Other.md", "blocks": [0], "on_existing": "replace" }),
         )
         .unwrap();
-        assert!(root.join(".trash/Other.ipynb").exists());
+        assert!(root.join(".trash/_Other.ipynb").exists());
         // Unpairing; trashing a note takes its sidecar.
-        call("notebook.unpair", json!({ "path": "Other.ipynb" })).unwrap();
-        assert!(!v.index().get("Other.ipynb").unwrap().is_sidecar());
+        call("notebook.unpair", json!({ "path": "_Other.ipynb" })).unwrap();
+        assert!(!v.index().get("_Other.ipynb").unwrap().is_sidecar());
         wait("Final's run", &|| {
             v.kernels.status("Final.md")["state"] == "idle"
         });
         v.trash("Final.md").unwrap();
-        assert!(!root.join("Final.ipynb").exists() && root.join(".trash/Final.ipynb").exists());
+        assert!(!root.join("_Final.ipynb").exists() && root.join(".trash/_Final.ipynb").exists());
         v.kernels.shutdown_all_and_wait(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn old_sidecars_are_renamed_and_qmd_notes_run_without_jupyter() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("vault");
+        std::fs::create_dir_all(root.join("Talks")).unwrap();
+        let jupyter = d.path().join("jupyter");
+        fake_kernelspec(&jupyter);
+        std::fs::create_dir_all(root.join(".ox")).unwrap();
+        std::fs::write(
+            root.join(".ox/config.toml"),
+            format!(
+                "[plugins.notebook]\nkernel_dirs = [{:?}]\n",
+                jupyter.to_string_lossy()
+            ),
+        )
+        .unwrap();
+        // A sidecar named as before: `Report.ipynb` beside `Report.md`, saying it is its.
+        std::fs::write(
+            root.join("Report.md"),
+            "---\njupyter: fake\n---\n```python\nhi\n```\n",
+        )
+        .unwrap();
+        let mut old = Notebook::from_markdown("```python\nhi\n```\n", "python");
+        old.set_paired("Report.md");
+        std::fs::write(root.join("Report.ipynb"), old.to_json()).unwrap();
+        // A notebook of its own keeps its name.
+        std::fs::write(
+            root.join("Mine.ipynb"),
+            Notebook::from_markdown("# Mine", "python").to_json(),
+        )
+        .unwrap();
+        // A `.qmd` note with Python cells and no `jupyter:`; one with an engine Ox does not run.
+        std::fs::write(
+            root.join("Talks/Talk.qmd"),
+            "---\ntitle: Talk\n---\n```{mermaid}\ngraph LR\n```\n\n```{python}\n#| label: fig-a\nhi\n```\n\n```{python}\n#| eval: false\nnever\n```\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("Talks/Knit.qmd"),
+            "---\nengine: knitr\n---\n```{python}\nhi\n```\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("Talks/Plain.md"), "```{python}\nhi\n```\n").unwrap();
+        let v = Vault::open(&root).unwrap();
+        assert!(!root.join("Report.ipynb").exists() && root.join("_Report.ipynb").exists());
+        assert!(root.join("Mine.ipynb").exists() && !root.join("_Mine.ipynb").exists());
+        assert!(v.index().get("_Report.ipynb").unwrap().is_sidecar());
+        let call = |m: &str, p: Value| crate::rpc::dispatch(&v, m, p);
+        let r = call("note.read", json!({ "path": "Report.md" })).unwrap();
+        assert_eq!(r["notebook"]["sidecar"], "ours");
+        let r = call("note.read", json!({ "path": "Talks/Talk.qmd" })).unwrap();
+        assert_eq!(r["notebook"]["kernel"]["name"], "fake", "{r}");
+        assert_eq!(r["notebook"]["paired"], "Talks/_Talk.ipynb");
+        assert_eq!(r["notebook"]["cells"].as_array().unwrap().len(), 2);
+        for p in ["Talks/Knit.qmd", "Talks/Plain.md"] {
+            let r = call("note.read", json!({ "path": p })).unwrap();
+            assert!(r["notebook"].is_null(), "{p} does not run: {r}");
+        }
+        // `#| eval: false` is not run.
+        let out = call(
+            "kernel.run",
+            json!({ "path": "Talks/Talk.qmd", "blocks": [0, 1] }),
+        )
+        .unwrap();
+        assert_eq!(out["skipped"], 1);
+        assert_eq!(out["queued"].as_array().unwrap().len(), 1);
+        let end = Instant::now() + Duration::from_secs(30);
+        while v.kernels.status("Talks/Talk.qmd")["state"] != "idle" {
+            assert!(Instant::now() < end, "timed out");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(root.join("Talks/_Talk.ipynb").exists());
+        v.kernels.shutdown_all_and_wait(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn notebooks_and_notes_convert_with_their_outputs() {
+        let d = tempfile::tempdir().unwrap();
+        let mut nb = Notebook::from_markdown(
+            "---\ntitle: Analysis\n---\n\n# Analysis\n\n```python\n#| label: fig-a\nprint(1)\n```\n",
+            "python",
+        );
+        let key = nb.code_keys()[0].clone();
+        nb.set_outputs(
+            &key,
+            vec![J::from_value(
+                &json!({ "output_type": "stream", "name": "stdout", "text": "1\n" }),
+            )],
+            Some(1),
+        );
+        std::fs::write(d.path().join("Analysis.ipynb"), nb.to_json()).unwrap();
+        std::fs::write(
+            d.path().join("Uses.md"),
+            "See [[Analysis.ipynb]].\n\n![[Analysis.ipynb#^fig-a]]\n",
+        )
+        .unwrap();
+        let v = Vault::open(d.path()).unwrap();
+        let call = |m: &str, p: Value| crate::rpc::dispatch(&v, m, p);
+        let read = |p: &str| std::fs::read_to_string(d.path().join(p)).unwrap();
+
+        // Notebook → note, its outputs in the sidecar; links follow.
+        let r = call("notebook.to_note", json!({ "path": "Analysis.ipynb" })).unwrap();
+        assert_eq!(r["path"], "Analysis.md");
+        assert!(!d.path().join("Analysis.ipynb").exists());
+        let note = read("Analysis.md");
+        assert!(
+            note.starts_with("---\ntitle: Analysis\njupyter: python3\n---\n")
+                && note.contains("# Analysis")
+                && note.contains("```python\n#| label: fig-a\nprint(1)\n```"),
+            "{note}"
+        );
+        let side = Notebook::parse(&read("_Analysis.ipynb")).unwrap();
+        assert_eq!(side.paired_to().as_deref(), Some("Analysis.md"));
+        assert!(v.index().get("_Analysis.ipynb").unwrap().is_sidecar());
+        let uses = read("Uses.md");
+        assert!(!uses.contains(".ipynb"), "{uses}");
+        let cell = call(
+            "notebook.cell",
+            json!({ "path": "Analysis.md", "label": "fig-a" }),
+        )
+        .unwrap();
+        assert_eq!(cell["outputs"][0]["text"], "1\n", "{cell}");
+        assert_eq!(cell["notebook"], "_Analysis.ipynb");
+        assert!(
+            call(
+                "notebook.cell",
+                json!({ "path": "Analysis.md", "label": "nope" })
+            )
+            .unwrap()
+            .is_null()
+        );
+        // Not twice.
+        assert!(call("notebook.to_note", json!({ "path": "_Analysis.ipynb" })).is_err());
+
+        // Note → notebook, outputs and all; the sidecar goes to the trash.
+        let r = call("notebook.to_notebook", json!({ "path": "Analysis.md" })).unwrap();
+        assert_eq!(r["path"], "Analysis.ipynb");
+        assert!(!d.path().join("Analysis.md").exists());
+        assert!(!d.path().join("_Analysis.ipynb").exists());
+        let back = Notebook::parse(&read("Analysis.ipynb")).unwrap();
+        assert!(back.paired_to().is_none());
+        assert!(
+            back.view().text.contains("# Analysis"),
+            "{}",
+            back.view().text
+        );
+        let cell = back.labelled_cell("fig-a").unwrap();
+        assert_eq!(
+            cell.get("outputs").map(J::to_value).unwrap()[0]["name"],
+            "stdout"
+        );
+        // `[[Analysis]]` needs no rewriting: it finds the notebook.
+        assert_eq!(
+            v.index().resolve("Analysis", "Uses.md").as_deref(),
+            Some("Analysis.ipynb")
+        );
+        // A note that does not run is not a notebook.
+        std::fs::write(d.path().join("Plain.md"), "# Plain\n").unwrap();
+        v.rescan();
+        assert!(call("notebook.to_notebook", json!({ "path": "Plain.md" })).is_err());
     }
 
     /// With a real Jupyter kernel: `OX_TEST_KERNEL_DIR` (a Jupyter data folder) and

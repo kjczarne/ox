@@ -1,10 +1,12 @@
 // Completion after `[[`: note names and aliases from the core, then `#heading` and `#^block`
-// inside the chosen note.
+// inside the chosen note. And after `@fig-` (and Quarto's other prefixes): the note's labels.
 
 import type { Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
+import { syntaxTree } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
 import { api } from "../api";
 import { headingsOf } from "./outline";
+import { CROSSREF_PREFIXES, labelsOf, referenceText } from "./pandoc";
 
 /** Supplies the path of the note an editor view shows. */
 export type PathOf = (view: EditorView) => string | null;
@@ -64,5 +66,29 @@ export function wikilinkSource(pathOf: PathOf) {
         : (meta.headings ?? []).map((h) => ({ label: h.text, detail: "#".repeat(h.level), apply: insertLink(`${note}#${h.text}`) }));
     }
     return { from: m.from + prefixLen + hash + 1, options, validFor: /^[^\]|#\n]*$/ };
+  };
+}
+
+/** `@fig-` → the note's figure labels; `@` + a prefix's first letters offers every label of the
+ * kinds that start so (`@t` → tables). Not in code. */
+export function crossrefSource(ctx: CompletionContext): CompletionResult | null {
+  const m = ctx.matchBefore(/-?@[A-Za-z]+-?[\w:.-]*$/);
+  if (!m) return null;
+  if (m.from > 0 && /[\w@.\\]/.test(ctx.state.sliceDoc(m.from - 1, m.from))) return null;
+  const at = m.from + m.text.indexOf("@") + 1;
+  const typed = ctx.state.sliceDoc(at, ctx.pos);
+  const prefix = typed.split("-")[0];
+  if (!CROSSREF_PREFIXES.some((p) => p.startsWith(prefix))) return null;
+  if (/Code|Math|Comment/.test(syntaxTree(ctx.state).resolveInner(ctx.pos, -1).name)) return null;
+  const labels = labelsOf(ctx.state.doc.toString()).filter((l) => l.id.startsWith(typed.includes("-") ? `${prefix}-` : prefix));
+  if (!labels.length) return null;
+  return {
+    from: at,
+    options: labels.map((l) => ({
+      label: l.id,
+      detail: referenceText(l) + (l.caption && l.kind !== "sec" ? `: ${l.caption}` : ""),
+      type: "crossref",
+    })),
+    validFor: /^[\w:.-]*$/,
   };
 }

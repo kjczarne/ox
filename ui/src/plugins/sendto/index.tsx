@@ -5,6 +5,7 @@
 // command line this device has not run (also when an agent asks to run one), and shows how the
 // run went. Registered only where programs can run (`features().send_to`: not on Android).
 
+import { isMarkdownPath } from "../../notekind";
 import { api, RpcError } from "../../api";
 import { currentPath } from "../../actions";
 import { pickFrom } from "../../components/modals";
@@ -16,7 +17,7 @@ import { nothingToSend, outcomeNotice, outputText, pickLabel, type Entry, type O
 
 const message = (e: unknown) => String((e as Error)?.message ?? e);
 
-function showOutput(o: Outcome) {
+export function showOutput(o: Outcome) {
   openModal(() => (
     <div class="agent-approve sendto-output" role="dialog" aria-label={`${o.program} output`}>
       <h2>{o.program}</h2>
@@ -32,7 +33,7 @@ function showOutput(o: Outcome) {
 
 async function send() {
   const path = currentPath();
-  if (!path || !/\.(md|markdown)$/i.test(path)) return notify("Open a Markdown note to send it to a program", "warn");
+  if (!path || !isMarkdownPath(path)) return notify("Open a Markdown note to send it to a program", "warn");
   // The program reads the note from disk: pending edits first (unless saving is the person's
   // to do, with autosave off).
   if ((config()?.editor.autosave_ms ?? 1000) > 0) await flushAll();

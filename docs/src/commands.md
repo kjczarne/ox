@@ -197,6 +197,8 @@ These need the Git plugin; see [Syncing with Git](git.md).
 | `notebook:clear-outputs` | Clear all outputs | |
 | `notebook:choose-kernel` | Choose the kernel | |
 | `notebook:unpair` | Make a note's outputs notebook a notebook of its own | |
+| `notebook:to-note` | Make the notebook a note, its outputs beside it | |
+| `notebook:to-notebook` | Make the note a notebook of its own | |
 | `notebook:split-cell` | Split the cell at the cursor | |
 | `notebook:merge-cell` | Merge the cell with the one above | |
 | `notebook:insert-code-below`, `notebook:insert-markdown-below` | Insert a code or Markdown cell below | |
@@ -213,6 +215,14 @@ These need the Git plugin; see [Syncing with Git](git.md).
 | `export:html` | Export note as HTML |
 | `export:pdf` | Export note as PDF |
 | `sendto:run` | Send note to a program… (with the options in its frontmatter; see [Sending a note to a program](send-to.md)) |
+
+## Quarto
+
+| ID | Command |
+| --- | --- |
+| `quarto:render` | Render the note with Quarto (see [Quarto documents](quarto.md#rendering-and-previewing)) |
+| `quarto:render-project` | Render the note's Quarto project |
+| `quarto:preview` | Preview the note with Quarto in a terminal |
 
 ## Tags, schemas and problems
 

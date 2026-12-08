@@ -9,9 +9,9 @@ updated: 2026-12-08
 status: proposed
 ---
 
-# Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android, Syncthing, Git, Capture, Authorship, Comments, Git Repositories, Send To
+# Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android, Syncthing, Git, Capture, Authorship, Comments, Git Repositories, Send To, Quarto
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 7 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 and 7 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Proposals 8 to 10 were added on 2026-12-06, and their main decisions taken the same day; a few are still open, and 9 is built before 10. Proposal 11 was added, agreed and built on 2026-12-07, and proposals 9, 8 and 10 were built the same day (10 without comments on notebook code cells). Proposal 12 was added, agreed and built on 2026-12-08. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 7 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 and 7 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Proposals 8 to 10 were added on 2026-12-06, and their main decisions taken the same day; a few are still open, and 9 is built before 10. Proposal 11 was added, agreed and built on 2026-12-07, and proposals 9, 8 and 10 were built the same day (10 without comments on notebook code cells). Proposals 12 and 13 were added, agreed and built on 2026-12-08. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
@@ -27,8 +27,9 @@ Features proposed after M4 and the first round of UI changes, kept here to pick 
 | 10 | Comments | built 2026-12-07, except comments on notebook code cells | — (now OX-104–108 in the design doc); code cells' comments (step 7) not built yet |
 | 11 | Git: chosen folders, several repositories, and a panel | built 2026-12-07 | — (now OX-92–95 in the design doc) |
 | 12 | Send a note to a program (Pandoc options in the frontmatter) | built 2026-12-08 | — (now OX-110–114 in the design doc) |
+| 13 | Quarto: `.qmd` notes, Quarto syntax in Markdown, rendering and running; its own plan, [QUARTO.md](QUARTO.md) | 7–11 days; built 2026-12-08 | OX-122–127 (and the notebooks plan's step 5, OX-119–121) |
 
-Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here.
+Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here; its step 5 was built on 2026-12-08 as part of proposal 13, finishing the plan (OX-115–121).
 
 ## 1. A stronger template engine
 
@@ -287,7 +288,7 @@ Steps 1–2 take about 2 days, steps 3–4 about 2 days, plus half a day for tes
 
 Shelved on 2026-11-28 from step 4 of [the notebooks plan](NOTEBOOKS.md), after steps 1–3 (notebooks as notes, kernels, paired notes) were built.
 
-**Status: implemented** on 2026-12-01, and added to [the design document](DESIGN_DOC.md) as OX-61–63. Widgets in exports wait for exports of notebook outputs (step 5 of [the notebooks plan](NOTEBOOKS.md)), which are not built yet.
+**Status: implemented** on 2026-12-01, and added to [the design document](DESIGN_DOC.md) as OX-61–63. Exports of notebook outputs (step 5 of [the notebooks plan](NOTEBOOKS.md), OX-119) came on 2026-12-08; widgets in them are their text.
 
 - **The spike** (2026-12-01):
   - **Size.** ipywidgets 8's base, manager and controls build to a chunk of 670 KB minified (197 KB gzipped) and 43 KB of CSS, loaded the first time a notebook shows a widget. Ox's main bundle does not grow.

@@ -3,6 +3,7 @@
 // system. The core lists the open tasks with reminders (`reminders.list`); model.ts decides
 // which are due and reads the times people type.
 
+import { isMarkdownPath } from "../../notekind";
 import { createSignal } from "solid-js";
 import { currentPath, currentView } from "../../actions";
 import { api, inApp } from "../../api";
@@ -218,7 +219,7 @@ function activate(ctx: PluginContext) {
   const setOnCursor = async () => {
     const view = currentView();
     const path = currentPath();
-    if (!view || !path?.endsWith(".md")) {
+    if (!view || !path || !isMarkdownPath(path)) {
       notify("Put the cursor on a task in a note first", "warn");
       return;
     }

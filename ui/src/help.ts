@@ -134,6 +134,10 @@ export const HELP: Record<string, string> = {
   "git:repo-options": "Opens one repository's own options: its name, commit message, automatic sync and which Git to use (kept in the vault), and its HTTPS user name, token and author (kept on this device). Empty fields take the plugin's.",
   "depth:repair": "Renders the note at the tab's depth into a new note beside it, and puts a request in the agent chat to smooth the transitions that dropping the deeper detail left abrupt. The note itself is not changed.",
   "notebook:unpair": "Makes a paired note's outputs notebook (the .ipynb beside it) a notebook of its own: it stops following the note, shows in the switcher and search, and can be edited. Run from the note or from the notebook.",
+  "notebook:to-note":
+    "Makes the open notebook a note: Analysis.ipynb becomes Analysis.md, with its text and jupyter: naming its kernel, and _Analysis.ipynb beside it, which keeps its outputs. Links to the notebook go to the note. The note runs as the notebook did.",
+  "notebook:to-notebook":
+    "Makes the open note that runs (with jupyter: in its frontmatter, or a .qmd with code cells) a notebook of its own: Report.md becomes Report.ipynb, with the note's text as cells and the outputs; the outputs notebook beside it goes to the trash. Links to the note go to the notebook.",
   "notebook:split-cell": "In a notebook, starts a new cell at the cursor's line, of the same kind as the cell it was in. Inside a code cell, the code above and below the cursor become two code cells.",
   "notebook:merge-cell": "In a notebook, joins the cell the cursor is in onto the cell above. Two code cells become one block of code; otherwise the blank line between them goes.",
   "notebook:insert-code-below": "In a notebook, adds an empty code cell below the cell the cursor is in, and puts the cursor in it.",
@@ -229,4 +233,10 @@ export const HELP: Record<string, string> = {
   "sendto:run":
     "Runs a program on the open note with the options kept under the program's name in its frontmatter, such as `pandoc:` with `to: revealjs` and `output: \"${this.stem}.html\"`. It runs in the note's folder, with the note's file last, after the note is saved.\n\nA command line this device has not run, or one whose options changed, is shown first: Enter runs it. Only the programs in the Send to plugin's options may run (Pandoc, unless you change them). With options for several programs, you choose one. A notice says how it went, with Open for the file it wrote and Output for what it printed.",
   "export:pdf": "Exports the open note as a PDF, printed by Chrome or Chromium. Without either, the print dialog opens so you can choose Save as PDF.",
+  "quarto:render":
+    "Renders the open note with Quarto (`quarto render Talk.qmd`, in the note's folder), after it is saved. Quarto reads the formats and options from the note's frontmatter; options under a `quarto:` key are passed too, as Send to passes them (`quarto: {to: pdf}`).\n\nIt goes through Send to: a command line this device has not run is shown first, and Enter runs it. A notice says how it went, with Open for the file Quarto wrote and Output for what it printed. Needs Quarto installed (or its path in the Quarto plugin's options).",
+  "quarto:render-project":
+    "Renders the Quarto project the open note is in: `quarto render` in the folder holding `_quarto.yml` (the nearest one above the note). Shown first the first time, as Send to does.",
+  "quarto:preview":
+    "Runs `quarto preview` on the open note in a terminal beside it. Quarto opens your browser and renders the note again each time it is saved. Close the terminal (or press Ctrl+C in it) to stop. Needs the Terminal plugin.",
 };

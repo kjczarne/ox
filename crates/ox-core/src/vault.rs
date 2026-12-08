@@ -469,6 +469,8 @@ impl Vault {
         });
         vault.kernels.set_vault(Arc::downgrade(&vault));
         crate::kernel::Kernels::cleanup_stale(&vault.root);
+        // Sidecars named as before proposal 13 (`Report.ipynb`) become `_Report.ipynb`.
+        vault.migrate_sidecars();
         let weak = Arc::downgrade(&vault);
         vault.terminals.set_emitter(Arc::new(move |e| {
             if let Some(v) = weak.upgrade() {
@@ -1118,11 +1120,11 @@ impl Vault {
                 notebook: Some(nb.payload()),
             });
         }
-        // A note with `jupyter:` in its frontmatter runs as a notebook: its outputs are in its
-        // sidecar.
+        // A note with `jupyter:` in its frontmatter runs as a notebook (and so may a `.qmd`
+        // note: `notebook::note_kernel`): its outputs are in its sidecar.
         let notebook = (kind == FileKind::Markdown
-            && content.starts_with("---")
-            && content.contains("jupyter:"))
+            && (content.starts_with("---") && content.contains("jupyter:")
+                || rel.to_ascii_lowercase().ends_with(".qmd")))
         .then(|| self.paired_payload(rel, &content))
         .flatten();
         Ok(ReadResult {
@@ -1138,10 +1140,9 @@ impl Vault {
     pub fn paired_payload(&self, rel: &str, md: &str) -> Option<Value> {
         let fm = crate::parse::find_frontmatter(md)
             .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&md[ys..ye]).ok());
-        let name = crate::notebook::paired_kernel(fm.as_ref())?;
-        let kernel = (!name.is_empty())
-            .then(|| crate::kernel::find_kernel(self, &name))
-            .flatten();
+        let nk = crate::notebook::note_kernel(rel, fm.as_ref(), Some(md))?;
+        let kernel = self.kernel_for(&nk);
+        let name = kernel.as_ref().map(|k| k.name.clone()).unwrap_or(nk.name);
         let side = crate::notebook::sidecar_path(rel);
         let sidecar = fs::read_to_string(self.root.join(&side))
             .ok()
@@ -1152,6 +1153,7 @@ impl Vault {
         let language = kernel
             .as_ref()
             .map(|k| k.language.clone())
+            .or(nk.language)
             .or_else(|| sidecar.as_ref().map(Notebook::language))
             .unwrap_or_else(|| "python".into());
         let cells = Notebook::paired_payload(md, sidecar.as_ref().filter(|_| ours), &language);
@@ -1171,6 +1173,167 @@ impl Vault {
             "widgets": widgets,
             "sidecar": match (&sidecar, ours) { (None, _) => "none", (Some(_), true) => "ours", (Some(_), false) => "other" },
         }))
+    }
+
+    /// The notebook that holds a file's outputs: a notebook itself, or a note's sidecar when
+    /// the sidecar is that note's.
+    pub fn outputs_notebook(&self, rel: &str) -> Option<(String, Notebook)> {
+        let side = match FileKind::from_path(rel) {
+            FileKind::Notebook => rel.to_string(),
+            FileKind::Markdown => crate::notebook::sidecar_path(rel),
+            _ => return None,
+        };
+        let nb = Notebook::parse(&fs::read_to_string(self.root.join(&side)).ok()?).ok()?;
+        if side != rel && nb.paired_to().as_deref() != Some(link_name_md(rel)) {
+            return None;
+        }
+        Some((side, nb))
+    }
+
+    /// For a note that runs (a notebook, or a paired note with `text` its text): the language
+    /// its code is in, and each code block's code with its saved outputs (none for a block
+    /// without). None for a note that does not run.
+    pub fn code_outputs(
+        &self,
+        rel: &str,
+        text: &str,
+    ) -> Option<(String, Vec<(String, serde_json::Value)>)> {
+        if FileKind::from_path(rel) == FileKind::Notebook {
+            let (_, nb) = self.outputs_notebook(rel)?;
+            return Some((nb.language(), nb.code_outputs()));
+        }
+        let fm = crate::parse::find_frontmatter(text)
+            .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&text[ys..ye]).ok());
+        let nk = crate::notebook::note_kernel(rel, fm.as_ref(), Some(text))?;
+        let sidecar = self.outputs_notebook(rel).map(|(_, nb)| nb);
+        let language = self
+            .kernel_for(&nk)
+            .map(|k| k.language)
+            .or(nk.language)
+            .or_else(|| sidecar.as_ref().map(Notebook::language))
+            .unwrap_or_else(|| "python".into());
+        let cells = match &sidecar {
+            Some(nb) => Notebook::matched_outputs(text, nb, &language),
+            None => vec![],
+        };
+        Some((language, cells))
+    }
+
+    /// A notebook made a note with its outputs beside it: `Analysis.ipynb` becomes
+    /// `Analysis.md` (its text, with `jupyter:` naming its kernel) and `_Analysis.ipynb` (the
+    /// notebook, as the note's sidecar, outputs and all). Links to the notebook go to the note.
+    /// Returns the note.
+    pub fn notebook_to_note(&self, rel: &str) -> Result<String> {
+        if FileKind::from_path(rel) != FileKind::Notebook {
+            return Err(Error::Invalid(format!("{rel} is not a notebook")));
+        }
+        let raw = fs::read_to_string(self.root.join(rel))
+            .map_err(|_| Error::NotFound(rel.to_string()))?;
+        let mut nb = Notebook::parse(&raw).map_err(|e| Error::Invalid(format!("{rel}: {e}")))?;
+        if let Some(note) = nb.paired_to() {
+            return Err(Error::Invalid(format!(
+                "{rel} holds the outputs of {note}: open the note instead"
+            )));
+        }
+        let stem = &rel[..rel.len() - ".ipynb".len()];
+        let note = format!("{stem}.md");
+        let side = crate::notebook::sidecar_path(&note);
+        for p in [&note, &side] {
+            if self.root.join(p).exists() {
+                return Err(Error::Exists(p.clone()));
+            }
+        }
+        let kernel = nb.kernel_name().unwrap_or_else(|| "python3".into());
+        let text = crate::notebook::with_jupyter(&nb.view().text, &kernel);
+        nb.set_paired(link_name_md(&note));
+        self.put_notebook(&side, &nb)?;
+        // The notebook becomes the note, so links follow it.
+        self.move_file(rel, &note, Some(&text))?;
+        let k = crate::kernel::find_kernel(self, &kernel);
+        self.sync_sidecar(&note, &text, k.as_ref(), None, Some("overwrite"))?;
+        Ok(note)
+    }
+
+    /// A note that runs made a notebook of its own: `Report.md` and its `_Report.ipynb` become
+    /// `Report.ipynb`, with the note's text as cells and the outputs; the sidecar goes to the
+    /// trash. Links to the note go to the notebook. Returns the notebook.
+    pub fn note_to_notebook(&self, rel: &str) -> Result<String> {
+        if FileKind::from_path(rel) != FileKind::Markdown {
+            return Err(Error::Invalid(format!("{rel} is not a note")));
+        }
+        let text = fs::read_to_string(self.root.join(rel))
+            .map_err(|_| Error::NotFound(rel.to_string()))?
+            .replace("\r\n", "\n");
+        let fm = crate::parse::find_frontmatter(&text)
+            .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&text[ys..ye]).ok());
+        let nk = crate::notebook::note_kernel(rel, fm.as_ref(), Some(&text)).ok_or_else(|| {
+            Error::Invalid(format!(
+                "{rel} does not run: add jupyter: to its frontmatter, naming a kernel"
+            ))
+        })?;
+        let target = format!("{}.ipynb", crate::index::strip_markdown_ext(rel));
+        if self.root.join(&target).exists() {
+            return Err(Error::Exists(target));
+        }
+        // The sidecar up to date with the note (made if there is none).
+        let k = self.kernel_for(&nk);
+        let (mut nb, _) = self.sync_sidecar(rel, &text, k.as_ref(), None, None)?;
+        nb.unpair();
+        let side = crate::notebook::sidecar_path(rel);
+        self.move_file(rel, &target, Some(&nb.to_json()))?;
+        self.trash_one(&side)?;
+        Ok(target)
+    }
+
+    /// The kernel a note runs in: the one it names, or one for its language (`python3` first
+    /// for Python), as installed here.
+    pub fn kernel_for(
+        &self,
+        nk: &crate::notebook::NoteKernel,
+    ) -> Option<crate::kernel::KernelInfo> {
+        if !nk.name.is_empty() {
+            return crate::kernel::find_kernel(self, &nk.name);
+        }
+        let lang = nk.language.as_deref()?;
+        let extra = crate::kernel::extra_dirs(&self.config(), &self.root);
+        let all = crate::kernel::list_kernels(&extra);
+        let of_lang: Vec<_> = all
+            .into_iter()
+            .filter(|k| k.language.eq_ignore_ascii_case(lang))
+            .collect();
+        of_lang
+            .iter()
+            .find(|k| k.name == "python3")
+            .or(of_lang.first())
+            .cloned()
+    }
+
+    /// Sidecars named as before proposal 13 (`Report.ipynb` beside `Report.md`) renamed to
+    /// `_Report.ipynb`, when the notebook says it is that note's and the new name is free.
+    /// Returns the renamed sidecars' new paths.
+    pub fn migrate_sidecars(&self) -> Vec<String> {
+        let old: Vec<(String, String)> = {
+            let idx = self.index.read();
+            idx.files
+                .values()
+                .filter(|e| e.kind == FileKind::Notebook)
+                .filter_map(|e| {
+                    let name = e.note.as_ref()?.paired.as_ref()?;
+                    let dir = crate::index::parent(&e.path);
+                    let note = if dir.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{dir}/{name}")
+                    };
+                    (crate::notebook::old_sidecar_path(&note) == e.path && idx.get(&note).is_some())
+                        .then(|| (e.path.clone(), crate::notebook::sidecar_path(&note)))
+                })
+                .collect()
+        };
+        old.into_iter()
+            .filter(|(_, new)| !self.root.join(new).exists())
+            .filter_map(|(from, to)| self.rename_one(&from, &to).ok().map(|_| to))
+            .collect()
     }
 
     /// Write a notebook's JSON, creating the file if needed.
@@ -1225,7 +1388,8 @@ impl Vault {
                 Some("copy") => {
                     let mut copy = nb.clone();
                     copy.unpair();
-                    let stem = side.strip_suffix(".ipynb").unwrap_or(&side);
+                    // Beside the note, named after it: a notebook of its own has no underscore.
+                    let stem = crate::index::strip_markdown_ext(note);
                     let mut n = 1;
                     let mut dest = format!("{stem} (edited).ipynb");
                     while self.root.join(&dest).exists() {
@@ -1542,6 +1706,13 @@ impl Vault {
     }
 
     fn rename_one(&self, from: &str, to: &str) -> Result<RenameResult> {
+        self.move_file(from, to, None)
+    }
+
+    /// Move `from` to `to`, rewriting links to it; with `content`, the file arrives with that
+    /// content instead of its own (a notebook converted to a note), so nothing ever reads the
+    /// old content under the new name.
+    fn move_file(&self, from: &str, to: &str, content: Option<&str>) -> Result<RenameResult> {
         let from_abs = self.check(from, false)?;
         let to_abs = self.check(to, false)?;
         if from == to {
@@ -1583,7 +1754,13 @@ impl Vault {
         if let Some(p) = to_abs.parent() {
             fs::create_dir_all(p)?;
         }
-        fs::rename(&from_abs, &to_abs)?;
+        match content {
+            Some(c) if !is_dir => {
+                atomic_write(&to_abs, c.as_bytes())?;
+                fs::remove_file(&from_abs)?;
+            }
+            _ => fs::rename(&from_abs, &to_abs)?,
+        }
         self.move_conflicts(from, to);
 
         // Phase 2: re-key the index.
@@ -1614,6 +1791,11 @@ impl Vault {
             }
             idx.add_folder(parent(to));
         }
+        let replaced = content.filter(|_| !is_dir).map(|c| {
+            let hash = hash_bytes(c.as_bytes());
+            self.reindex_text(to, &to_abs, c, hash.clone());
+            hash
+        });
 
         // Phase 3: rewrite links (new index).
         let edits = links::finish(&self.index.read(), &moves, &pending);
@@ -1623,6 +1805,10 @@ impl Vault {
         };
         result.moves.sort();
         for (path, edits) in edits {
+            // Links inside a file that arrived with new content were found in its old content.
+            if replaced.is_some() && (path == to || path == from) {
+                continue;
+            }
             let abs = self.root.join(&path);
             let Ok(bytes) = fs::read(&abs) else { continue };
             let indexed = self.index.read().get(&path).and_then(|e| e.hash.clone());
@@ -1660,6 +1846,15 @@ impl Vault {
         self.emit(Event::Renamed {
             moves: result.moves.clone(),
         });
+        if let Some(hash) = replaced {
+            // Editors that followed the move read the new content.
+            self.emit(Event::File {
+                path: to.to_string(),
+                change: Change::Modified,
+                hash: Some(hash),
+                origin: Origin::Ox,
+            });
+        }
         for p in &result.updated {
             let hash = self.index.read().get(p).and_then(|e| e.hash.clone());
             self.emit(Event::File {

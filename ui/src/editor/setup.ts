@@ -1,5 +1,6 @@
 // CodeMirror extensions for a document, by file type.
 
+import { isMarkdownPath } from "../notekind";
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { html } from "@codemirror/lang-html";
@@ -16,7 +17,7 @@ import { codeBlocks } from "./codeblocks";
 import { notebookExtension } from "./notebook";
 import { pluginExtensions, pluginSlot } from "./pluginext";
 import { livePreview } from "./livepreview";
-import { wikilinkSource } from "./complete";
+import { crossrefSource, wikilinkSource } from "./complete";
 import { linkAt } from "./links";
 import { markdownSupport } from "./lang";
 import { noteChecks, noteCompletionSource } from "./notecheck";
@@ -44,7 +45,7 @@ export function markdownLike(kind: DocKind): boolean {
 
 export function docKind(path: string): DocKind {
   const ext = path.toLowerCase().split(".").pop() ?? "";
-  if (ext === "md" || ext === "markdown" || ext === "3dmd") return "markdown";
+  if (isMarkdownPath(path)) return "markdown";
   if (ext === "html" || ext === "htm") return "html";
   if (ext === "ipynb") return "notebook";
   return "text";
@@ -136,7 +137,7 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
     if (doc?.notebook) ext.push(notebookExtension(doc.notebook, doc.cells() ?? doc.notebook.spans, kind === "notebook" ? fileMap().get(path)?.paired_with : null, doc.widgetSource));
     ext.push(
       languageSlot.of(markdownSupport()),
-      autocompletion({ override: [wikilinkSource(env.pathOf), noteCompletionSource(env.pathOf), pluginCompletions], icons: false, activateOnTyping: true }),
+      autocompletion({ override: [wikilinkSource(env.pathOf), crossrefSource, noteCompletionSource(env.pathOf), pluginCompletions], icons: false, activateOnTyping: true }),
       noteChecks(env.pathOf),
       pasteImages(env.pathOf),
       codeBlocks,

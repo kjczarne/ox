@@ -2,7 +2,8 @@
 //!
 //! Only citations in brackets count. A bare `@key` (Pandoc's in-text form) is too easily an
 //! e-mail address or a mention, and the vault does not use it. Code, maths and comments are
-//! skipped, as the other scanners skip them.
+//! skipped, as the other scanners skip them. Keys with Quarto's cross-reference prefixes
+//! (`@fig-growth`, `@tbl-…`, `@sec-…`) are cross-references, not citations.
 
 use regex::Regex;
 use serde::Serialize;
@@ -234,6 +235,11 @@ pub fn group_at(text: &str, at: usize) -> Option<Group> {
         part_start += part.len() + 1;
         items.push(item(part, base)?);
     }
+    // `[@fig-growth]` is a Quarto cross-reference, not a citation (pandoc.rs).
+    items.retain(|it| crate::pandoc::crossref_kind(&it.key).is_none());
+    if items.is_empty() {
+        return None;
+    }
     Some(Group {
         start: at,
         end: close + 1,
@@ -429,6 +435,17 @@ mod tests {
 
     fn loc(k: &str, v: &str) -> Option<(String, String)> {
         Some((k.into(), v.into()))
+    }
+
+    #[test]
+    fn cross_references_are_not_citations() {
+        assert_eq!(
+            keys("As [@fig-growth] shows, and [@tbl-a; @smith2020], see [@sec-intro]."),
+            ["smith2020"]
+        );
+        assert!(scan("[@fig-a; @fig-b]").is_empty());
+        // Not a cross-reference prefix: still a citation.
+        assert_eq!(keys("[@figueroa2020]"), ["figueroa2020"]);
     }
 
     #[test]

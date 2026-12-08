@@ -1,7 +1,7 @@
 //! Keeping links correct when files move: given the index before and after a set of moves,
 //! compute the text edits that make every link point where it pointed before.
 
-use crate::index::{Index, link_name, parent};
+use crate::index::{BARE_LINK_EXTS, Index, link_name, parent};
 use crate::parse::{Link, LinkKind, ParsedNote, percent_encode_path};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -17,6 +17,40 @@ pub fn resolve_link(index: &Index, link: &Link, from: &str) -> Option<String> {
     match link.kind {
         LinkKind::Wiki => index.resolve(&link.target, from),
         LinkKind::Markdown => resolve_markdown(index, &link.target, from),
+        LinkKind::Include => resolve_include(index, &link.target, from),
+    }
+}
+
+/// The Quarto project a note is in: the nearest folder above it holding `_quarto.yml`.
+pub fn project_root<'a>(index: &Index, from: &'a str) -> Option<&'a str> {
+    let mut dir = parent(from);
+    loop {
+        let yml = if dir.is_empty() {
+            "_quarto.yml".to_string()
+        } else {
+            format!("{dir}/_quarto.yml")
+        };
+        if index.files.contains_key(&yml) {
+            return Some(dir);
+        }
+        if dir.is_empty() {
+            return None;
+        }
+        dir = parent(dir);
+    }
+}
+
+/// A shortcode's path, `{{< include _intro.qmd >}}`: relative to the note, or with a leading
+/// `/` to the Quarto project (the vault when there is none). No lookup by name, as in Quarto.
+pub fn resolve_include(index: &Index, target: &str, from: &str) -> Option<String> {
+    let p = include_path(index, target, from)?;
+    index.files.contains_key(&p).then_some(p)
+}
+
+fn include_path(index: &Index, target: &str, from: &str) -> Option<String> {
+    match target.strip_prefix('/') {
+        Some(rest) => crate::index::join_normalize(project_root(index, from).unwrap_or(""), rest),
+        None => crate::index::join_normalize(parent(from), target),
     }
 }
 
@@ -68,8 +102,21 @@ fn new_link_text(new: &Index, link: &Link, src_new: &str, target_new: &str) -> S
             };
             let path_form = with_ext(target_new.strip_suffix(".md").unwrap_or(target_new));
             let mut cands = Vec::new();
+            // A bare `[[Report]]` that found `Report.qmd` (or `.html`, `.ipynb`) stays bare.
+            let old_base = link.target.rsplit('/').next().unwrap_or(&link.target);
+            let bare = (!old_base.contains('.'))
+                .then(|| target_new.rsplit_once('.'))
+                .flatten()
+                .filter(|(_, ext)| BARE_LINK_EXTS.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+                .map(|(stem, _)| stem);
             if !link.target.contains('/') {
+                if let Some(stem) = bare {
+                    cands.push(link_name(stem).to_string());
+                }
                 cands.push(with_ext(link_name(target_new)));
+            }
+            if let Some(stem) = bare {
+                cands.push(stem.to_string());
             }
             cands.push(path_form.clone());
             cands
@@ -87,6 +134,24 @@ fn new_link_text(new: &Index, link: &Link, src_new: &str, target_new: &str) -> S
                 rel
             } else {
                 percent_encode_path(&rel)
+            }
+        }
+        LinkKind::Include => {
+            let rel = if link.target.starts_with('/') {
+                let root = project_root(new, src_new).unwrap_or("");
+                match target_new.strip_prefix(root) {
+                    Some(r) if root.is_empty() => format!("/{r}"),
+                    Some(r) if r.starts_with('/') => r.to_string(),
+                    _ => relative_path(parent(src_new), target_new),
+                }
+            } else {
+                relative_path(parent(src_new), target_new)
+            };
+            let text = format!("{rel}{}", link.subpath.as_deref().unwrap_or(""));
+            if !link.angle && text.contains(char::is_whitespace) {
+                format!("\"{text}\"")
+            } else {
+                text
             }
         }
     }
@@ -110,7 +175,11 @@ fn could_target(link: &Link, names: &HashSet<String>) -> bool {
     let lower = link.target.to_lowercase();
     let base = lower.rsplit('/').next().unwrap_or(&lower);
     let base = base.strip_suffix(".md").unwrap_or(base);
-    names.contains(base) || names.contains(&format!("{base}.html"))
+    names.contains(base)
+        || (!base.contains('.')
+            && BARE_LINK_EXTS
+                .iter()
+                .any(|ext| names.contains(&format!("{base}.{ext}"))))
 }
 
 fn collect_note_with(
@@ -172,6 +241,7 @@ pub fn finish(
         let still = match p.link.kind {
             LinkKind::Wiki => resolve_link(new, &p.link, &p.src_new),
             LinkKind::Markdown => resolve_markdown_strict(new, &p.link.target, &p.src_new),
+            LinkKind::Include => resolve_include(new, &p.link.target, &p.src_new),
         };
         if still.as_deref() == Some(target_new.as_str()) {
             continue;
@@ -264,12 +334,74 @@ mod tests {
         );
         let mut out = HashMap::new();
         for (p, t) in files {
-            let note = parse_file(p, t).unwrap();
+            let Some(note) = parse_file(p, t) else {
+                continue;
+            };
             let edits = plan_note(&old, &new, &moves, p, &note);
             let np = moves.get(*p).cloned().unwrap_or_else(|| p.to_string());
             out.insert(np, apply_edits(t, &edits));
         }
         out
+    }
+
+    #[test]
+    fn rename_updates_bare_links_to_other_kinds() {
+        // Bare links to `.qmd`, `.3dmd`, `.html` and `.ipynb` files were missed on rename.
+        let files = [
+            (
+                "A.md",
+                "[[Talk]] [[Talk.qmd]] [[Talk|slides]] ![[Survey]] [[page]] [[Growth]]",
+            ),
+            ("Talk.qmd", "# Talk"),
+            ("Survey.3dmd", "# Survey"),
+            ("page.html", "<p>x</p>"),
+            ("Growth.ipynb", ""),
+        ];
+        let out = run(
+            &files,
+            &[
+                ("Talk.qmd", "Talks/Keynote.qmd"),
+                ("Survey.3dmd", "Survey 2.3dmd"),
+                ("page.html", "web/home.html"),
+                ("Growth.ipynb", "Growth report.ipynb"),
+            ],
+        );
+        assert_eq!(
+            out["A.md"],
+            "[[Keynote]] [[Keynote.qmd]] [[Keynote|slides]] ![[Survey 2]] [[home]] [[Growth report]]"
+        );
+    }
+
+    #[test]
+    fn rename_updates_include_shortcodes() {
+        let files = [
+            ("_quarto.yml", "project:\n  type: website\n"),
+            (
+                "Talks/Talk.qmd",
+                "{{< include _intro.qmd >}}\n{{< include /shared/_refs.md >}}\n{{< embed \"nb.ipynb#fig-a\" >}}\n",
+            ),
+            ("Talks/_intro.qmd", "Hello"),
+            ("shared/_refs.md", "Refs"),
+            ("Talks/nb.ipynb", ""),
+        ];
+        let out = run(
+            &files,
+            &[
+                ("Talks/_intro.qmd", "Talks/parts/_opening.qmd"),
+                ("shared/_refs.md", "common/_refs.md"),
+                ("Talks/nb.ipynb", "Talks/growth nb.ipynb"),
+            ],
+        );
+        assert_eq!(
+            out["Talks/Talk.qmd"],
+            "{{< include parts/_opening.qmd >}}\n{{< include /common/_refs.md >}}\n{{< embed \"growth nb.ipynb#fig-a\" >}}\n"
+        );
+        // Moving the note keeps its includes pointing at the same files.
+        let out = run(&files, &[("Talks/Talk.qmd", "Old/Talks/Talk.qmd")]);
+        assert_eq!(
+            out["Old/Talks/Talk.qmd"],
+            "{{< include ../../Talks/_intro.qmd >}}\n{{< include /shared/_refs.md >}}\n{{< embed \"../../Talks/nb.ipynb#fig-a\" >}}\n"
+        );
     }
 
     #[test]

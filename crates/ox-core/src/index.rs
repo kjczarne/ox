@@ -19,6 +19,38 @@ pub enum FileKind {
     Other,
 }
 
+/// The extensions of Markdown notes: `.3dmd` is Markdown with depth tags (depth.rs), and `.qmd`
+/// is Quarto's Markdown. The UI keeps the same list (`ui/src/notekind.ts`).
+pub const MARKDOWN_EXTS: [&str; 4] = ["md", "markdown", "3dmd", "qmd"];
+
+/// What a bare `[[name]]` may also name when there is no `name.md`, in this order. Links to these
+/// files are written with their extension (`[[Report.qmd]]`), and the bare name finds them too.
+pub const BARE_LINK_EXTS: [&str; 4] = ["3dmd", "qmd", "html", "ipynb"];
+
+/// Whether a path is a Markdown note, by its extension.
+pub fn is_markdown_path(path: &str) -> bool {
+    FileKind::from_path(path) == FileKind::Markdown
+}
+
+/// `name` without a Markdown extension (`Talk.qmd` → `Talk`); other names are kept whole.
+pub fn strip_markdown_ext(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, ext))
+            if !stem.is_empty()
+                && !stem.ends_with('/')
+                && MARKDOWN_EXTS.iter().any(|e| ext.eq_ignore_ascii_case(e)) =>
+        {
+            stem
+        }
+        _ => name,
+    }
+}
+
+/// A note's file name without its Markdown extension: `Talks/Report.qmd` → `Report`.
+pub fn note_stem(path: &str) -> &str {
+    strip_markdown_ext(path.rsplit('/').next().unwrap_or(path))
+}
+
 impl FileKind {
     pub fn from_path(path: &str) -> Self {
         let ext = path
@@ -26,8 +58,7 @@ impl FileKind {
             .map(|(_, e)| e.to_ascii_lowercase())
             .unwrap_or_default();
         match ext.as_str() {
-            // 3DMD's `.3dmd` is Markdown with depth tags (depth.rs).
-            "md" | "markdown" | "3dmd" => FileKind::Markdown,
+            e if MARKDOWN_EXTS.contains(&e) => FileKind::Markdown,
             "html" | "htm" => FileKind::Html,
             "ipynb" => FileKind::Notebook,
             "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "avif" | "ico" => {
@@ -361,12 +392,21 @@ impl Index {
         if let Some(p) = self.choose(found, from) {
             return Some(p);
         }
-        // `[[report]]` may name `report.html` (or the notebook `report.ipynb`) when there is no
-        // `report.md`.
+        // `[[report]]` may name `report.qmd`, `report.html` or the notebook `report.ipynb` when
+        // there is no `report.md`; `[[sub/report]]` the same in a folder `sub`.
         if !base.contains('.') {
-            for ext in ["3dmd", "html", "ipynb"] {
+            for ext in BARE_LINK_EXTS {
+                let dot_ext = format!(".{ext}");
+                let in_folder = |p: &&String| -> bool {
+                    if !has_dir {
+                        return true;
+                    }
+                    let pl = p.to_lowercase();
+                    let pl_no = pl.strip_suffix(&dot_ext).unwrap_or(&pl);
+                    pl_no == lower || pl_no.ends_with(&format!("/{lower}"))
+                };
                 if let Some(v) = self.names.get(&format!("{base}.{ext}"))
-                    && let Some(p) = self.choose(v.iter().filter(|p| suffix_ok(p)), from)
+                    && let Some(p) = self.choose(v.iter().filter(in_folder), from)
                 {
                     return Some(p);
                 }
@@ -484,5 +524,66 @@ mod tests {
         assert_eq!(idx.files.len(), 1);
         assert!(idx.folders.is_empty());
         assert_eq!(idx.resolve("c", "e.md"), None);
+    }
+
+    #[test]
+    fn quarto_notes_are_markdown() {
+        for p in ["Talk.qmd", "a/Talk.QMD", "x.md", "y.markdown", "z.3dmd"] {
+            assert_eq!(FileKind::from_path(p), FileKind::Markdown, "{p}");
+            assert!(is_markdown_path(p));
+        }
+        assert_eq!(FileKind::from_path("Talk.qmd.ipynb"), FileKind::Notebook);
+        assert_eq!(note_stem("Talks/Report.qmd"), "Report");
+        assert_eq!(note_stem("Report.md"), "Report");
+        assert_eq!(note_stem("pic.png"), "pic.png");
+        assert_eq!(note_stem(".qmd"), ".qmd");
+        assert_eq!(strip_markdown_ext("Talks/Report.qmd"), "Talks/Report");
+        assert_eq!(strip_markdown_ext("Talks/report.html"), "Talks/report.html");
+        // A `.qmd` keeps its extension in its link name, as `.html` does.
+        assert_eq!(link_name("Talks/Report.qmd"), "Report.qmd");
+    }
+
+    #[test]
+    fn bare_links_find_quarto_and_other_notes() {
+        let idx = test_index(&[
+            "Talks/Report.qmd",
+            "Both.md",
+            "Both.qmd",
+            "sub/page.html",
+            "Survey.3dmd",
+            "Survey.qmd",
+        ]);
+        assert_eq!(
+            idx.resolve("Report", "x.md").as_deref(),
+            Some("Talks/Report.qmd")
+        );
+        assert_eq!(
+            idx.resolve("Report.qmd", "x.md").as_deref(),
+            Some("Talks/Report.qmd")
+        );
+        assert_eq!(
+            idx.resolve("Talks/Report", "x.md").as_deref(),
+            Some("Talks/Report.qmd")
+        );
+        assert_eq!(
+            idx.resolve("Talks/Report.qmd", "x.md").as_deref(),
+            Some("Talks/Report.qmd")
+        );
+        // A Markdown `.md` note wins the bare name; the `.qmd` is reached with its extension.
+        assert_eq!(idx.resolve("Both", "x.md").as_deref(), Some("Both.md"));
+        assert_eq!(idx.resolve("Both.qmd", "x.md").as_deref(), Some("Both.qmd"));
+        // In a folder, too (this missed `sub/page.html` before).
+        assert_eq!(
+            idx.resolve("sub/page", "x.md").as_deref(),
+            Some("sub/page.html")
+        );
+        assert_eq!(idx.resolve("other/page", "x.md"), None);
+        // `.3dmd` comes before `.qmd`, as listed in BARE_LINK_EXTS.
+        assert_eq!(
+            idx.resolve("Survey", "x.md").as_deref(),
+            Some("Survey.3dmd")
+        );
+        // Completion writes the extension.
+        assert_eq!(idx.link_text("Talks/Report.qmd", "x.md"), "Report.qmd");
     }
 }

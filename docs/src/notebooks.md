@@ -98,7 +98,9 @@ def square(x=4):
 
 ## Notes that run
 
-A Markdown note with `jupyter:` in its frontmatter runs as a notebook, and stays an ordinary Markdown file that any editor, Obsidian and Git read as before. Its outputs go in a notebook beside it, kept by Ox: `Report.md` gets `Report.ipynb`.
+A Markdown note with `jupyter:` in its frontmatter runs as a notebook, and stays an ordinary Markdown file that any editor, Obsidian and Git read as before. Its outputs go in a notebook beside it, kept by Ox: `Report.md` gets `_Report.ipynb`. The underscore is Quarto's mark for a file that is not a page of its own, so `quarto render` leaves it alone.
+
+A [Quarto document](quarto.md) (`.qmd`) runs as Quarto would run it with Jupyter, without `jupyter:`: when it has a cell in braces (```` ```{python} ````) and names no other engine (`engine: knitr`), it runs in an installed kernel for its first cell's language (`python3` first, for Python). A `.md` note never runs without `jupyter:`, so code blocks in ordinary notes stay text.
 
 ````markdown
 ---
@@ -115,6 +117,7 @@ df
 
 - **Cells** are the note's code blocks in the kernel's language: ` ```python `, ` ```py ` or Quarto's ` ```{python} `. Blocks in other languages (`bash`, `json`…) and everything else stay text. Each block gets the bar a notebook's code cell has (▶, its run number, how long it took), and its outputs under it; Ctrl+Enter, Shift+Enter, **Run all** and the other commands work as in a notebook.
 - **The kernel** is the one `jupyter:` names (`jupyter: python3`, as in Quarto; Jupytext's `jupyter:` with a `kernelspec` works too). Choosing another in the bar writes it there.
+- **Cell options**, Quarto's `#|` lines at the top of a block: `#| eval: false` is never run (Ox says so when you run it); `#| label: fig-growth` names the cell, for [embeds](#embedding-outputs) and cross-references; `#| echo: false`, `#| output: false` and `#| include: false` hide the code, the output or both in [exports](export.md).
 - **Outputs** are in the notebook beside the note, never in the note. When you edit a block's code, its outputs stay and show *code changed*, dimmed, until the block runs again.
 - **The outputs notebook** (the sidecar) is the whole note as a notebook: the frontmatter as a raw cell, the text as Markdown cells, the blocks with their outputs. Jupyter, VS Code and GitHub open it, and `quarto render Report.ipynb` makes a report from it without running anything. Ox brings it up to date with the note when cells run and when the note's last tab closes.
 
@@ -124,7 +127,38 @@ The sidecar is the note's, so Ox keeps it out of the way:
 - It is not in the switcher, search, backlinks, tags or task queries: its text is the note's. Search finds text in its outputs and shows the hit at the note's block, marked **output**.
 - It moves when the note is renamed or moved, and goes to the trash with it.
 
-Ox does not overwrite what it did not write: if `Report.ipynb` is already a notebook of its own, Ox asks before moving it to the trash to make room; if the sidecar was edited outside Ox, Ox offers to keep that version as `Report (edited).ipynb` first. Taking `jupyter:` out of the note asks whether to keep the sidecar as a notebook of its own or move it to the trash; `notebook:unpair` does the first at any time.
+Ox does not overwrite what it did not write: if `_Report.ipynb` is already a notebook of its own, Ox asks before moving it to the trash to make room; if the sidecar was edited outside Ox, Ox offers to keep that version as `Report (edited).ipynb` first.
+
+Ox 1.4 and earlier named the sidecar `Report.ipynb`. Opening a vault renames each such sidecar to `_Report.ipynb`, when the notebook says it is that note's outputs and the new name is free. A `Report.ipynb` that is a notebook of its own keeps its name. Taking `jupyter:` out of the note asks whether to keep the sidecar as a notebook of its own or move it to the trash; `notebook:unpair` does the first at any time.
+
+## Embedding outputs
+
+A cell with a label (`#| label: fig-load` at the top of its code) can show its outputs in any note:
+
+```markdown
+![[Analysis.ipynb#^fig-load]]
+
+{{< embed Analysis.ipynb#fig-load >}}
+```
+
+The first is Obsidian's block embed; the second is Quarto's `embed` shortcode, which with `echo=true` shows the code above the outputs. Both work on a notebook, and on a note that runs (`![[Report#^fig-load]]`), whose outputs come from its sidecar. The embed shows the outputs as they were last saved, and follows when the cell runs again. A cell without outputs yet says so.
+
+## Exporting with outputs
+
+[Exporting](export.md) a notebook, or a note that runs, puts each cell's saved outputs after its code:
+
+- **HTML and PDF:** printed text and errors, images, tables and other HTML (without their scripts), Markdown and LaTeX, as Ox shows them. Plotly charts are drawn as in the notebook, as pictures; exported with `ox export`, outside the app, a chart is its saved picture if the notebook has one, and a line saying it is a chart if not.
+- **Markdown:** text in code blocks, images in a folder beside the export (`Report_files/output-1.png`), HTML as it is.
+- **Cell options** apply: `#| echo: false` leaves the code out and keeps the outputs, `#| output: false` the other way round, and `#| include: false` leaves both out. `#| eval: false` cells have no outputs. In HTML and PDF the `#|` lines themselves are not shown; in Markdown, the code is as written.
+
+Embeds by label are exported too, as the outputs (and the code, with `echo=true`). Widgets export as their text.
+
+## Converting
+
+- **`notebook:to-note`** makes the open notebook a note that runs: `Analysis.ipynb` becomes `Analysis.md`, with the notebook's text and `jupyter:` naming its kernel, and `_Analysis.ipynb` beside it, with the outputs. Links to the notebook go to the note.
+- **`notebook:to-notebook`** goes the other way: a note that runs becomes `Report.ipynb`, its text as cells and its outputs kept, and the sidecar goes to the trash.
+
+Both ask first.
 
 ## Links and search
 

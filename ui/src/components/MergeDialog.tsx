@@ -3,6 +3,7 @@
 // buttons that take a change from the right into it. At phone width, one column instead, each
 // change with buttons to keep it or take the other side's.
 
+import { isMarkdownPath } from "../notekind";
 import { getChunks, MergeView, unifiedMergeView } from "@codemirror/merge";
 import { syntaxHighlighting } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
@@ -44,7 +45,7 @@ function ComparePanel(props: { spec: CompareSpec }) {
   const unified = narrow();
   const text = () => (one ? one.state.doc.toString() : mv!.a.state.doc.toString());
   onMount(() => {
-    const ext = [lineNumbers(), EditorView.lineWrapping, syntaxHighlighting(oxHighlight), oxTheme, ...(s.path.endsWith(".md") ? [markdownSupport()] : [])];
+    const ext = [lineNumbers(), EditorView.lineWrapping, syntaxHighlighting(oxHighlight), oxTheme, ...(isMarkdownPath(s.path) ? [markdownSupport()] : [])];
     const right = s.right.text.replace(/\r\n/g, "\n");
     const fixed = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
     if (s.readOnly) {

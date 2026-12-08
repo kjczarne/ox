@@ -12,6 +12,8 @@
 // This reads; the core writes (`comments.edit`, crates/ox-core/src/comments.rs), and both read
 // crates/ox-core/testdata/comments/cases.json in their tests. No DOM here.
 
+import { isMarkdownPath } from "./notekind";
+
 export interface Remark {
   author: string;
   /** `YYYY-MM-DD HH:MM`, as written. */
@@ -69,7 +71,7 @@ export interface ParsedComments {
 export function commentKind(path: string | null | undefined): CommentKind | null {
   if (!path) return null;
   const p = path.toLowerCase();
-  if (p.endsWith(".md") || p.endsWith(".markdown") || p.endsWith(".ipynb")) return "md";
+  if (isMarkdownPath(p) || p.endsWith(".ipynb")) return "md";
   if (p.endsWith(".html") || p.endsWith(".htm")) return "html";
   return null;
 }

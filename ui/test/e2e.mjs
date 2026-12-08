@@ -5,7 +5,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +64,40 @@ put("Depth/Ledger.md", "# Ledger\n\nSummary.{d1}\n\n| Item | Qty |\n| --- | --: 
 put("Quick close.md", "# Quick close\n\nFirst line.\n");
 put("Reopen me.md", "# Reopen me\n\nOne.\nTwo.\nThree.\n");
 put("Depth/Brief.md", "# Brief\n\nThe gist. {sd2}Some colour.{e}\n\n{d3}\nDeep detail.\n\nThe end.\n");
+put("Quarto/Talk.qmd", "---\ntitle: Talk\n---\n# Talk\n\nSome **bold** words and $x^2$.\n");
+put("Quarto/Quarto index.md", "# Quarto index\n\nSlides: [[Talk]] and [[Talk.qmd|the qmd]].\n");
+put(
+  "Quarto/Syntax.md",
+  '# Syntax {#sec-syntax}\n\n::: {.callout-tip title="Read this"}\nInside the tip.\n:::\n\n![Growth by year](../Images/tall.svg){#fig-growth width=40}\n\n' +
+    "As @fig-growth and [@fig-growth] show, in @sec-syntax. Press {{< kbd Ctrl-K >}}.\n\n```{mermaid}\n%%| fig-cap: Flow\ngraph LR; A-->B\n```\n\n{{< include _part.md >}}\n\nEnd.\n",
+);
+put("Quarto/_part.md", "Included words.\n");
+put("Quarto/Site/_quarto.yml", "project:\n  type: website\n");
+put("Quarto/Site/_variables.yml", "site:\n  name: Ox notes\n");
+put("Quarto/Site/Post.qmd", "---\ntitle: Post\n---\n# Post\n\nWelcome to {{< var site.name >}}.\n\n::: {.panel-tabset}\n## R\n\nR words.\n\n## Python\n\nPython words.\n:::\n");
+// Running Quarto: a `.qmd` with cells (outputs in `_Run.ipynb`), embeds of a cell by its label,
+// and a notebook with saved outputs to export and convert.
+put("Quarto/Run.qmd", "---\njupyter: oxtest\n---\n# Run\n\n```{python}\n#| label: fig-hello\nhello\n```\n\n```{python}\n#| eval: false\nnever\n```\n");
+put("Quarto/Embeds.md", "# Embeds\n\n![[Run.qmd#^fig-hello]]\n\n{{< embed Run.qmd#fig-hello echo=true >}}\n");
+const PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+put(
+  "Quarto/Convert.ipynb",
+  JSON.stringify(
+    {
+      cells: [
+        { cell_type: "markdown", id: "m1", metadata: {}, source: ["# Convert"] },
+        { cell_type: "code", id: "c1", execution_count: 1, metadata: {}, source: ["#| label: fig-dot\n", "plot()"], outputs: [{ output_type: "display_data", metadata: {}, data: { "image/png": PNG_1PX, "text/plain": ["<Figure>"] } }] },
+        { cell_type: "code", id: "c2", execution_count: 2, metadata: {}, source: ["#| echo: false\n", "hidden_code()"], outputs: [{ output_type: "stream", name: "stdout", text: ["shown output\n"] }] },
+        { cell_type: "code", id: "c3", execution_count: 3, metadata: {}, source: ["fig"], outputs: [{ output_type: "display_data", metadata: {}, data: { "application/vnd.plotly.v1+json": { data: [{ type: "bar", y: [1, 3] }], layout: { height: 300 } }, "text/plain": ["Figure()"] } }] },
+      ],
+      metadata: { kernelspec: { name: "oxtest", display_name: "Test kernel", language: "python" } },
+      nbformat: 4,
+      nbformat_minor: 5,
+    },
+    null,
+    1,
+  ) + "\n",
+);
 put("Depth/Survey.3dmd", "# Survey\n\nThree candidates passed.{d1} Two were close calls.{d3}\n\n{d2}\nBatch details.\n\n{sd3}\nDeep one.\n\nDeep two.\n{e}\n\nThe end.\n");
 // Notebooks: one written as Jupyter writes them (crates/ox-core/testdata), and a Plotly chart.
 put("Reports/Growth report.ipynb", readFileSync(join(here, "../../crates/ox-core/testdata/notebooks/jupyter.ipynb"), "utf8"));
@@ -235,9 +269,17 @@ put("Stacked.md", `# Stacked\n\n## Due\n\n${"```"}tasks\nnot done\npath includes
 put("GitNote.md", "# Git note\n\nThe meeting is at noon.\n\nAgenda follows.\n");
 put(".stignore", ".git\n");
 const exportDir = mkdtempSync(join(tmpdir(), "ox-e2e-export-"));
+// Quarto: a stand-in that writes down its arguments and says what it made, as Quarto does.
+const quartoDir = mkdtempSync(join(tmpdir(), "ox-e2e-quarto-"));
+const fakeQuarto = join(quartoDir, "quarto");
+writeFileSync(
+  fakeQuarto,
+  '#!/bin/sh\nprintf \'%s\\n\' "$*" > quarto-args.txt\nlast=""\nfor a in "$@"; do last="$a"; done\nif [ "$last" = render ]; then mkdir -p _site; echo x > _site/index.html; echo "Output created: _site/index.html" >&2\nelse out="${last%.*}.html"; echo x > "$out"; echo "Output created: $out" >&2; fi\n',
+);
+chmodSync(fakeQuarto, 0o755);
 put(
   ".ox/config.toml",
-  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[plugins.sendto]\nallowed = "pandoc\\nfake"\n\n[plugins.sendto.programs.fake]\ncommand = "sh"\nargs = ["-c", "printf '%s\\\\n' \\"$@\\" > sent-args.txt; echo made > made.txt; echo sent", "sh"]\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n`,
+  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[plugins.sendto]\nallowed = "pandoc\\nfake"\n\n[plugins.sendto.programs.fake]\ncommand = "sh"\nargs = ["-c", "printf '%s\\\\n' \\"$@\\" > sent-args.txt; echo made > made.txt; echo sent", "sh"]\n\n[plugins.quarto]\ncommand = "${fakeQuarto}"\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n`,
 );
 // Send to: options for a fake program (sh, which writes down its arguments).
 put("Send/Send Me.md", '---\nfake:\n  to: revealjs\n  V: {theme: white}\n  title: "${this.stem}"\n  o: made.txt\n---\n# Slides to send\n');
@@ -506,6 +548,8 @@ await check("split right duplicates the note into a new pane", async () => {
 });
 
 await check("imported Obsidian hotkey focuses the pane to the left", async () => {
+  // The new pane's editor takes the focus once its note is loaded; a key before that is undone.
+  await editorFocused();
   const s0 = await state();
   const i0 = s0.panes.findIndex((p) => p.active);
   await chord(["Alt"], "h");
@@ -2883,7 +2927,7 @@ await check("widgets keep their state when the kernel stops, and show from the n
   await waitFor(() => page.$$eval(".pane.active .nb-widget-note", (n) => n.some((x) => x.textContent.includes("not saved"))), "the anywidget says its code is not saved");
 });
 
-const PAIRED_NB = "Reports/Paired.ipynb";
+const PAIRED_NB = "Reports/_Paired.ipynb";
 const pairedNb = () => JSON.parse(disk(PAIRED_NB));
 const editInView = (from, to) =>
   page.evaluate(
@@ -2900,7 +2944,7 @@ const editInView = (from, to) =>
 await check("a note with jupyter: runs, its outputs in a notebook beside it, kept out of the way", async () => {
   await openNote("paired", "Paired");
   await waitFor(() => cursorTo(/^hello$/), "cursor in the first block");
-  assert((await page.$eval(".pane.active .nb-toolbar", (t) => t.textContent)).includes("outputs in Paired.ipynb"), "the bar names the outputs notebook");
+  assert((await page.$eval(".pane.active .nb-toolbar", (t) => t.textContent)).includes("outputs in _Paired.ipynb"), "the bar names the outputs notebook");
   assert((await page.$$eval(".pane.active .nb-divider", (d) => d.length)) === 2, "the two Python blocks are cells; the bash block is text");
   await chord(["Control"], "Enter");
   await waitFor(() => page.$$eval(".pane.active .nb-outputs", (o) => o.some((x) => x.textContent.includes("hello"))), "the output under the block", 15000);
@@ -2913,7 +2957,7 @@ await check("a note with jupyter: runs, its outputs in a notebook beside it, kep
   await chord(["Control"], "o");
   await type("paired");
   await waitFor(async () => (await pickerRows()).length > 0, "switcher rows");
-  assert(!(await pickerRows()).some((r) => r.includes("Paired.ipynb")), `sidecar hidden: ${await pickerRows()}`);
+  assert(!(await pickerRows()).some((r) => r.includes("_Paired.ipynb")), `sidecar hidden: ${await pickerRows()}`);
   await press("Escape");
 });
 
@@ -2932,8 +2976,8 @@ await check("a paired block's code changed since it ran shows so, until it runs 
 await check("taking jupyter: out of a note asks about its outputs, and keeps them as a notebook", async () => {
   await waitFor(() => cursorTo(/^hey$/), "the paired note");
   await editInView("jupyter: oxtest\n", "");
-  await waitFor(() => page.$(".prompt"), "asked what to do with Paired.ipynb", 8000);
-  assert((await page.$eval(".prompt", (p) => p.textContent)).includes("Paired.ipynb"), "the prompt names it");
+  await waitFor(() => page.$(".prompt"), "asked what to do with _Paired.ipynb", 8000);
+  assert((await page.$eval(".prompt", (p) => p.textContent)).includes("_Paired.ipynb"), "the prompt names it");
   await press("y");
   await waitFor(() => !("ox" in (pairedNb().metadata ?? {})), "a notebook of its own", 5000);
   await waitFor(async () => !(await page.$(".pane.active .nb-toolbar")), "the note is a plain note again");
@@ -3804,6 +3848,121 @@ await check("Send to from an agent: asked in Ox, naming the agent, then run", as
   }
 });
 
+await check("a .qmd file is a Markdown note: live preview, bare links, backlinks and renames", async () => {
+  await openNote("talk.qmd", "Talk.qmd");
+  await page.waitForSelector(".pane.active .katex");
+  assert(!(await editorText()).includes("**bold**"), "bold markers hidden");
+  await rightTab("Backlinks");
+  await waitFor(() => page.$$eval(".backlinks-pane .pane-file-name", (fs) => fs.some((f) => f.textContent.includes("Quarto index"))), "Quarto index links to Talk.qmd");
+  await rightTab("Outline");
+  await openNote("quarto index", "Quarto index");
+  await waitFor(() => page.$$eval(".pane.active .cm-ox-link", (ls) => ls.length === 2), "two links");
+  assert(!(await page.$(".pane.active .cm-ox-unresolved")), "the bare [[Talk]] finds Talk.qmd");
+  await openNote("talk.qmd", "Talk.qmd");
+  await palette("rename note");
+  await page.waitForSelector(".prompt .picker-input");
+  const v = await page.$eval(".prompt .picker-input", (el) => [el.value, el.value.slice(el.selectionStart, el.selectionEnd)]);
+  assert(v[0] === "Quarto/Talk.qmd" && v[1] === "Talk", `the name is selected without .qmd (${v})`);
+  await type("Keynote");
+  await press("Enter");
+  await waitTab("Keynote.qmd");
+  await waitFor(() => existsSync(join(vault, "Quarto/Keynote.qmd")), "renamed file");
+  await waitFor(() => disk("Quarto/Quarto index.md") === "# Quarto index\n\nSlides: [[Keynote]] and [[Keynote.qmd|the qmd]].\n", "links rewritten, the bare one bare");
+});
+
+await check("Quarto's syntax in a .md note: callout divs, figures, cross-references, shortcodes, {mermaid}, includes", async () => {
+  await openNote("syntax", "Syntax");
+  await waitFor(() => page.$eval(".pane.active .cm-line.cm-ox-callout-tip.cm-ox-callout-title", (l) => l.textContent.includes("Read this")), "the callout div's title");
+  await waitFor(() => page.$$eval(".pane.active .cm-line.cm-ox-callout-tip", (ls) => ls.some((l) => l.textContent.includes("Inside the tip."))), "its body inside the callout");
+  await waitFor(
+    () => page.$$eval(".pane.active .cm-ox-crossref", (cs) => cs.map((c) => c.textContent).join("|") === "Figure 1|Figure 1|Syntax"),
+    "cross-references as Figure 1 and the section's heading",
+  );
+  await waitFor(() => page.$eval(".pane.active .cm-ox-figcaption", (c) => c.textContent === "Figure 1: Growth by year"), "the figure's caption");
+  assert(!(await editorText()).includes("{#fig-growth"), "attributes are not shown as text in a figure");
+  await waitFor(() => page.$eval(".pane.active .cm-ox-kbd", (k) => k.textContent === "Ctrl-K"), "the kbd shortcode");
+  await page.waitForSelector(".pane.active .cm-ox-render-mermaid svg", { timeout: 15000 });
+  await waitFor(() => page.$$eval(".pane.active .cm-ox-embed", (es) => es.some((e) => e.textContent.includes("Included words."))), "the include, embedded");
+  // A cross-reference completes from the note's labels.
+  await editorFocused();
+  await press("Escape", "G", "o");
+  await type("See @fig-");
+  await waitFor(async () => (await completions()).includes("fig-growth"), "fig-growth offered");
+  await sleep(150); // completions ignore Enter for 75 ms after they appear
+  await press("Enter", "Escape");
+  await waitFor(() => /\nSee @fig-growth\n?$/.test(disk("Quarto/Syntax.md")), "the reference inserted", 5000);
+});
+
+await check("Quarto plugin: var and tabsets draw; render and project render run quarto through Send to", async () => {
+  await openNote("post.qmd", "Post.qmd");
+  await waitFor(() => page.$eval(".pane.active .ox-var", (v) => v.textContent === "Ox notes"), "the var shortcode, from _variables.yml");
+  await waitFor(() => page.$$eval(".pane.active .ox-tabset-tab", (ts) => ts.map((t) => t.textContent).join("|") === "R|Python"), "a tab per heading");
+  await waitFor(() => page.$eval(".pane.active .ox-tabset-body", (b) => b.textContent.includes("R words.")), "the first tab");
+  await page.click(".pane.active .ox-tabset-tab:nth-child(2)");
+  await waitFor(() => page.$eval(".pane.active .ox-tabset-body", (b) => b.textContent.includes("Python words.") && !b.textContent.includes("R words.")), "the second tab");
+  await palette("render the note with quarto");
+  await page.waitForSelector(".sendto-approve");
+  const shown = await page.$eval(".sendto-approve", (e) => e.textContent);
+  assert(shown.includes(`${fakeQuarto} render Post.qmd`) && shown.includes(join(realpathSync(vault), "Quarto/Site")), shown);
+  await press("Enter");
+  await waitFor(async () => (await notices()).includes("Quarto wrote Quarto/Site/Post.html"), "the notice names the file");
+  assert(await page.$$eval(".notice button", (bs) => bs.some((b) => b.textContent === "Open")), "Open offered");
+  assert(readFileSync(join(vault, "Quarto/Site/quarto-args.txt"), "utf8") === "render Post.qmd\n", "the arguments");
+  await palette("render the note's quarto project");
+  await page.waitForSelector(".sendto-approve");
+  assert((await page.$eval(".sendto-approve", (e) => e.textContent)).includes("Quarto/Site/_quarto.yml"), "asked about the project");
+  await press("Enter");
+  await waitFor(async () => (await notices()).includes("Quarto wrote Quarto/Site/_site/index.html"), "the project's notice");
+  assert(readFileSync(join(vault, "Quarto/Site/quarto-args.txt"), "utf8") === "render\n", "rendered in the project's folder");
+});
+
+await check("Quarto notebooks: a .qmd runs, its outputs in _Run.ipynb; eval: false stays unrun; a cell's output embeds by its label", async () => {
+  await openNote("run.qmd", "Run.qmd");
+  await waitFor(() => cursorTo(/^hello$/), "cursor in the first cell");
+  await palette("notebook: run all cells");
+  await waitFor(async () => (await notices()).includes("A cell with #| eval: false was not run"), "the unrun cell is reported", 8000);
+  await waitFor(() => page.$$eval(".pane.active .nb-outputs", (o) => o.some((x) => x.textContent.includes("hello"))), "the output under the cell", 15000);
+  const sidecar = () => JSON.parse(disk("Quarto/_Run.ipynb"));
+  await waitFor(() => existsSync(join(vault, "Quarto/_Run.ipynb")) && sidecar().cells.some((c) => c.cell_type === "code" && (c.outputs?.[0]?.text ?? []).join("").includes("hello")), "the outputs in _Run.ipynb", 5000);
+  assert(sidecar().metadata.ox.paired === "Run.qmd", "the sidecar is the note's");
+  const never = sidecar().cells.find((c) => c.cell_type === "code" && c.source.join("").includes("never"));
+  assert(never && never.outputs.length === 0, "the eval: false cell has no outputs");
+  await openNote("embeds", "Embeds");
+  await waitFor(() => page.$$eval(".pane.active .cm-ox-embed-outputs", (o) => o.length === 2 && o.every((x) => x.textContent.includes("hello"))), "both embeds show the cell's output", 8000);
+  await waitFor(() => page.$$eval(".pane.active .cm-ox-embed-code", (c) => c.length === 1 && c[0].textContent === "hello"), "echo=true shows the code, without its options");
+});
+
+await check("a notebook exports with its outputs, and converts to a note with its outputs beside it, and back", async () => {
+  await openNote("convert.ipynb", "Convert.ipynb");
+  await palette("export note as html");
+  await waitFor(() => existsSync(join(exportDir, "Convert.html")), "HTML written", 8000);
+  const html = readFileSync(join(exportDir, "Convert.html"), "utf8");
+  assert(html.includes('<img class="nb-image" src="data:image/png;base64,') && html.includes("shown output"), "outputs in the HTML");
+  assert(!html.includes("hidden_code") && !html.includes("#| label"), "echo: false and the options lines left out");
+  assert(html.includes("main-svg") && !html.includes("data-draw="), "the Plotly chart drawn as in the notebook");
+  await palette("export note as github");
+  await waitFor(() => existsSync(join(exportDir, "Convert.md")), "Markdown written", 8000);
+  const md = readFileSync(join(exportDir, "Convert.md"), "utf8");
+  assert(md.includes("![](Convert_files/output-1.png)") && existsSync(join(exportDir, "Convert_files/output-1.png")), `the image beside the export: ${md}`);
+  assert(md.includes("```\nshown output\n```") && !md.includes("hidden_code"), md);
+  // To a note…
+  await palette("make the notebook a note, its outputs beside it");
+  await page.waitForSelector(".prompt");
+  await press("y");
+  await waitFor(() => existsSync(join(vault, "Quarto/Convert.md")) && existsSync(join(vault, "Quarto/_Convert.ipynb")) && !existsSync(join(vault, "Quarto/Convert.ipynb")), "Convert.md, and _Convert.ipynb beside it", 8000);
+  assert(disk("Quarto/Convert.md").startsWith("---\njupyter: oxtest\n---\n"), disk("Quarto/Convert.md"));
+  await waitTab("Convert");
+  await waitFor(() => page.$$eval(".pane.active .nb-outputs", (o) => o.some((x) => x.textContent.includes("shown output"))), "the note shows the outputs", 8000);
+  // …and back.
+  await palette("make the note a notebook of its own");
+  await page.waitForSelector(".prompt");
+  await press("y");
+  await waitFor(() => existsSync(join(vault, "Quarto/Convert.ipynb")) && !existsSync(join(vault, "Quarto/Convert.md")) && !existsSync(join(vault, "Quarto/_Convert.ipynb")), "Convert.ipynb again", 8000);
+  const nb = JSON.parse(disk("Quarto/Convert.ipynb"));
+  assert(!nb.metadata.ox && nb.cells.some((c) => c.outputs?.some((o) => o.data?.["image/png"])), "a notebook of its own, its outputs kept");
+  await waitTab("Convert.ipynb");
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));
@@ -3817,6 +3976,7 @@ server.kill();
 ollama.close();
 syncthing.close();
 rmSync(exportDir, { recursive: true, force: true });
+rmSync(quartoDir, { recursive: true, force: true });
 rmSync(xdgDir, { recursive: true, force: true });
 rmSync(gitDir, { recursive: true, force: true });
 rmSync(jupyterDir, { recursive: true, force: true });

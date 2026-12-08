@@ -2,12 +2,16 @@
 // `query` and `timeline` block (with a plain list inside, for exports made without the
 // editor); here each one is drawn off-screen by its real renderer, as it looks in the note,
 // and copied into the export with the stylesheet rules it uses, in the light theme. Code blocks
-// in a language a plugin renders are drawn the same way. Copies are static: what is clickable in
-// Ox (checkboxes, dragging bars) is a picture of it in the file.
+// in a language a plugin renders are drawn the same way, and so are shortcodes a plugin draws
+// (`{{< var site.name >}}`, left by the core as `.ox-shortcode`), and code cells' outputs with
+// Plotly charts (`.ox-outputs[data-draw]`). Copies are static: what is clickable in Ox
+// (checkboxes, dragging bars) is a picture of it in the file.
 
 import { snapshotFrame } from "../../render/frames";
+import { renderOutputs } from "../../render/outputs";
 import { setFrameTheme } from "../../render/query";
-import { getRenderer } from "../../render/renderers";
+import { getRenderer, getShortcode } from "../../render/renderers";
+import type { NbOutput } from "../../types";
 
 /** The width of the exported page's text column (46rem less padding). */
 const STAGE_WIDTH = 688;
@@ -146,7 +150,30 @@ export async function drawBlocks(doc: Document): Promise<string> {
     if (OWN_WAY.has(lang) || !getRenderer(lang)) continue;
     jobs.push({ target: code.parentElement!, lang, source: code.textContent ?? "", path: "" });
   }
-  if (!jobs.length) return "";
+  // Shortcodes: drawn inline, by the plugin that registered the name.
+  const inline: { target: Element; name: string; args: { args: string[]; kv: [string, string][] }; path: string }[] = [];
+  for (const el of Array.from(doc.querySelectorAll<HTMLElement>("span.ox-shortcode"))) {
+    const name = el.dataset.name ?? "";
+    if (!getShortcode(name)) continue;
+    let args = { args: [] as string[], kv: [] as [string, string][] };
+    try {
+      args = JSON.parse(decode(el.dataset.args ?? ""));
+    } catch {
+      /* drawn without arguments */
+    }
+    inline.push({ target: el, name, args, path: el.dataset.path ?? "" });
+  }
+  // Code cells' outputs with Plotly charts (the core left a picture or a line): drawn as in
+  // the notebook.
+  const outputs: { target: Element; outputs: NbOutput[] }[] = [];
+  for (const el of Array.from(doc.querySelectorAll<HTMLElement>(".ox-outputs[data-draw]"))) {
+    try {
+      outputs.push({ target: el, outputs: JSON.parse(decode(el.dataset.draw ?? "")) as NbOutput[] });
+    } catch {
+      /* the core's copy stays */
+    }
+  }
+  if (!jobs.length && !inline.length && !outputs.length) return "";
 
   const stage = document.createElement("div");
   stage.className = "ox-export-stage";
@@ -166,6 +193,26 @@ export async function drawBlocks(doc: Document): Promise<string> {
       makeStatic(host);
       drawn.push({ target: job.target, host, dispose });
     }
+    for (const job of inline) {
+      const host = document.createElement("span");
+      host.className = `ox-shortcode ox-shortcode-${job.name}`;
+      stage.append(host);
+      const sc = { name: job.name, args: job.args.args ?? [], kv: job.args.kv ?? [], from: 0, to: 0, argFrom: 0, argTo: 0 };
+      const dispose = getShortcode(job.name)!(host, sc, { path: job.path });
+      await settled(host, 150, 400, 3000);
+      makeStatic(host);
+      drawn.push({ target: job.target, host, dispose });
+    }
+    for (const job of outputs) {
+      const host = document.createElement("div");
+      host.className = "nb-outputs";
+      stage.append(host);
+      const dispose = renderOutputs(host, job.outputs, { maxLines: Number.MAX_SAFE_INTEGER });
+      await settled(host);
+      await freezeFrames(host);
+      makeStatic(host);
+      drawn.push({ target: job.target, host, dispose });
+    }
     const css = cssFor(stage);
     for (const d of drawn) {
       const html = d.host.outerHTML;
@@ -177,6 +224,9 @@ export async function drawBlocks(doc: Document): Promise<string> {
       if (d.target.classList.contains("ox-block")) {
         d.target.innerHTML = html;
         d.target.removeAttribute("data-source");
+      } else if (d.target.classList.contains("ox-outputs")) {
+        d.target.innerHTML = html;
+        d.target.removeAttribute("data-draw");
       } else d.target.outerHTML = html;
     }
     return css;

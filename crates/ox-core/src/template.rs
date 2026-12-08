@@ -145,7 +145,7 @@ pub fn render(text: &str, ctx: &Ctx) -> String {
                 .unwrap_or("")
                 .to_string(),
             "path" => ctx.path.to_string(),
-            "filename" => file.strip_suffix(".md").unwrap_or(file).to_string(),
+            "filename" => crate::index::strip_markdown_ext(file).to_string(),
             _ => c[0].to_string(),
         }
     });

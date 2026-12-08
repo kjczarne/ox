@@ -1,12 +1,14 @@
 // Live preview (OX-3) and reading view. Markdown renders in place: markup is hidden, links,
 // tags, checkboxes, math, callouts, images, HTML blocks, tables, embeds and code-block
-// renderers show their result. In live mode the lines (and blocks) the selection touches show
+// renderers show their result; so do Pandoc's and Quarto's fenced divs, cross-references and
+// shortcodes (editor/pandoc.ts). In live mode the lines (and blocks) the selection touches show
 // their source, but only while the editor has focus; reading mode never shows source.
 //
 // Inline elements come from a view plugin over the visible ranges; whole-block widgets come
 // from a state field (CodeMirror requires that for block decorations). Widgets compare by
 // content, so unchanged blocks keep their DOM while you type elsewhere.
 
+import { isMarkdownPath } from "../notekind";
 import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { EditorState, Facet, type Extension, type Range, StateEffect, StateField, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
@@ -22,12 +24,15 @@ import { wireImage } from "../render/imagemenu";
 import { IMAGE_EXT, imageUrl } from "../render/images";
 import { escapeHtml } from "../render/inline";
 import { renderMath } from "../render/math";
-import { getRenderer } from "../render/renderers";
+import { renderOutputs } from "../render/outputs";
+import { getDivRenderer, getRenderer } from "../render/renderers";
 import { checkbox, wireLinks } from "../render/tasks";
-import { config } from "../state";
+import { config, fileMap } from "../state";
 import { codeBlocks } from "./codeblocks";
 import { markdownSupport } from "./lang";
 import { findSubpath } from "./outline";
+import { attrGet, calloutKind, fenceBraced, fenceLang, includePath, isCellOption, parseAttrs, projectRoot, referenceText, shortcodes, type Attrs } from "./pandoc";
+import { CrossRefWidget, crossrefGroup, divsOf, labelsFor, shortcodeWidget, type Div } from "./pandocpreview";
 import { setTableEditing, TableGrid, tableEditing, tableTabOpener } from "./tablegrid";
 import { oxHighlight, oxTheme } from "./theme";
 
@@ -294,6 +299,30 @@ class CalloutWidget extends WidgetType {
   }
 }
 
+/** A callout div's opening fence: the type's icon and the div's title. */
+class DivCalloutWidget extends WidgetType {
+  constructor(
+    readonly type: string,
+    readonly title: string,
+  ) {
+    super();
+  }
+  eq(o: DivCalloutWidget) {
+    return o.type === this.type && o.title === this.title;
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-ox-callout-icon";
+    s.textContent = `${CALLOUT_ICON[this.type] ?? "✎"} ${this.title}`;
+    return s;
+  }
+}
+
+/** What a div's opening fence shows: its classes and id. */
+function divLabel(a: Attrs): string {
+  return [...a.classes.map((c) => `.${c}`), ...(a.id ? [`#${a.id}`] : [])].join(" ") || "div";
+}
+
 class MathWidget extends WidgetType {
   constructor(
     readonly tex: string,
@@ -327,11 +356,14 @@ class ImageWidget extends WidgetType {
     readonly alt: string,
     readonly block: boolean,
     readonly markdown: boolean,
+    /** `{width=50%}` and the like, and a figure's caption ("Figure 1: Growth"). */
+    readonly attrs: Attrs | null = null,
+    readonly caption = "",
   ) {
     super();
   }
   eq(o: ImageWidget) {
-    return o.src === this.src && o.from === this.from && o.alt === this.alt && o.block === this.block;
+    return o.src === this.src && o.from === this.from && o.alt === this.alt && o.block === this.block && JSON.stringify(o.attrs) === JSON.stringify(this.attrs) && o.caption === this.caption;
   }
   toDOM() {
     const wrap = document.createElement(this.block ? "div" : "span");
@@ -341,7 +373,17 @@ class ImageWidget extends WidgetType {
     const size = parseSize(this.alt);
     if (size.w) img.width = size.w;
     if (size.h) img.height = size.h;
+    for (const k of ["width", "height"] as const) {
+      const v = this.attrs ? attrGet(this.attrs, k) : undefined;
+      if (v) img.style[k] = /^[\d.]+$/.test(v) ? `${v}px` : v;
+    }
     wrap.append(img);
+    if (this.caption) {
+      const cap = document.createElement("div");
+      cap.className = "cm-ox-figcaption";
+      cap.textContent = this.caption;
+      wrap.append(cap);
+    }
     if (/^(https?:|data:)/i.test(this.src)) img.src = this.src;
     else {
       const target = this.markdown ? decodeURIComponent(this.src) : this.src;
@@ -431,6 +473,22 @@ class RendererWidget extends BlockWidget {
   render(el: HTMLElement) {
     el.classList.add(`cm-ox-render-${this.lang}`);
     return getRenderer(this.lang)?.(el, this.code, { path: this.path });
+  }
+}
+
+/** A fenced div a plugin draws (`registerDivRenderer`), from the Markdown between its fences. */
+class DivRendererWidget extends BlockWidget {
+  constructor(
+    readonly cls: string,
+    readonly source: string,
+    readonly attrs: Attrs,
+    readonly path: string,
+  ) {
+    super(hash(`div:${cls}\n${path}\n${JSON.stringify(attrs)}\n${source}`));
+  }
+  render(el: HTMLElement) {
+    el.classList.add(`cm-ox-div-${this.cls}`);
+    return getDivRenderer(this.attrs)?.render(el, this.source, { path: this.path, attrs: this.attrs });
   }
 }
 
@@ -546,8 +604,10 @@ class EmbedWidget extends BlockWidget {
     readonly inner: string,
     readonly path: string,
     readonly depth: number,
+    /** For a cell embedded by label: show its code too (`{{< embed … echo=true >}}`). */
+    readonly echo = false,
   ) {
-    super(hash(`embed:${inner}:${path}`));
+    super(hash(`embed:${inner}:${path}:${echo}`));
   }
   render(el: HTMLElement) {
     el.classList.add("cm-ox-embed");
@@ -575,6 +635,34 @@ class EmbedWidget extends BlockWidget {
       head.className = "cm-ox-embed-head";
       head.innerHTML = `<a class="ox-link" data-open-path="${escapeHtml(path)}" data-line="0">${escapeHtml(path.replace(/\.md$/, ""))}${subpath ? escapeHtml(subpath) : ""}</a>`;
       wireLinks(head, () => this.path);
+      // `![[Analysis.ipynb#^fig-load]]`: the outputs of the cell with that label, in a notebook
+      // or in a note's outputs notebook.
+      const label = subpath?.startsWith("#^") ? subpath.slice(2) : null;
+      if (label && (/\.ipynb$/i.test(path) || isMarkdownPath(path))) {
+        const cell = await api.notebookCell(path, label).catch(() => null);
+        if (disposed) return;
+        if (cell) {
+          if (cell.notebook !== path) cleanup.push(onFileChange(cell.notebook, () => void draw()));
+          el.append(head);
+          if (this.echo) {
+            const pre = document.createElement("pre");
+            pre.className = "cm-ox-embed-code";
+            pre.textContent = cell.source.replace(/^(?:\s*(?:#|\/\/|--|%%)\|.*\n)+/, "");
+            el.append(pre);
+          }
+          const box = document.createElement("div");
+          box.className = "nb-outputs cm-ox-embed-outputs";
+          el.append(box);
+          if (cell.outputs.length) cleanup.push(renderOutputs(box, cell.outputs, { maxLines: 40 }));
+          else box.textContent = "No outputs yet: run the cell";
+          return;
+        }
+        if (/\.ipynb$/i.test(path)) {
+          el.append(head);
+          el.insertAdjacentHTML("beforeend", `<div class="cm-ox-missing">⚠ No cell is labelled ${escapeHtml(label)} (#| label: ${escapeHtml(label)})</div>`);
+          return;
+        }
+      }
       if (IMAGE_EXT.test(path)) {
         el.append(new ImageWidget(path, this.path, alias ?? "", false, false).toDOM());
         return;
@@ -594,7 +682,7 @@ class EmbedWidget extends BlockWidget {
         el.append(box);
         const d = getRenderer("base")!(box, text, { path: this.path, view: subpath?.replace(/^#/, "") || undefined, file: path });
         if (typeof d === "function") cleanup.push(d);
-      } else if (/\.(md|markdown|3dmd)$/i.test(path)) {
+      } else if (isMarkdownPath(path)) {
         if (this.depth >= 3 || path === this.path) {
           head.append(" (not embedded again)");
           return;
@@ -688,6 +776,24 @@ function buildInline(view: EditorView): { deco: DecorationSet; atomic: Decoratio
     return l.from === p.from && last.to === p.to && slice(p.from, p.to).trim() === slice(n.from, n.to);
   };
 
+  // Fenced divs: a callout div's lines look like a callout; other divs' fences are bars.
+  const divAt = new Map<number, Div>();
+  for (const div of divsOf(state)) {
+    divAt.set(div.open, div);
+    if (div.close !== null) divAt.set(div.close, div);
+    const kind = calloutKind(div.attrs);
+    const first = doc.lineAt(div.open).number;
+    const last = doc.lineAt(div.closeTo ?? doc.length).number;
+    for (const { from: vf, to: vt } of view.visibleRanges) {
+      const a = Math.max(first, doc.lineAt(vf).number);
+      const b = Math.min(last, doc.lineAt(vt).number);
+      for (let i = a; i <= b; i++) {
+        const l = doc.line(i);
+        if (kind) lineClass(l.from, `cm-ox-callout cm-ox-callout-${kind}${i === first ? " cm-ox-callout-title" : ""}`);
+        if (i === first || (i === last && div.close !== null)) lineClass(l.from, "cm-ox-div-fence");
+      }
+    }
+  }
   for (const { from: vf, to: vt } of view.visibleRanges) {
     syntaxTree(state).iterate({
       from: vf,
@@ -707,7 +813,7 @@ function buildInline(view: EditorView): { deco: DecorationSet; atomic: Decoratio
             if (state.facet(previewMode) === "reading") {
               for (const m of n.node.getChildren("CodeMark")) hide(m.from, m.to);
               const info = n.node.getChild("CodeInfo");
-              if (info) replace(info.from, info.to, new TextWidget(doc.sliceString(info.from, info.to), "cm-ox-code-lang"));
+              if (info) replace(info.from, info.to, new TextWidget(fenceLang(doc.sliceString(info.from, info.to)), "cm-ox-code-lang"));
             }
             return false;
           }
@@ -747,6 +853,9 @@ function buildInline(view: EditorView): { deco: DecorationSet; atomic: Decoratio
               hide(marks[1].from, n.to);
               const external = /^[a-z][a-z0-9+.-]*:/i.test(href);
               mark(marks[0].to, marks[1].from, external ? "cm-ox-link cm-ox-external" : "cm-ox-link", external ? { "data-href": href } : { "data-md-link": href });
+            } else if (!url && crossrefGroup(slice(n.from, n.to))) {
+              // `[@fig-a]`, `[-@fig-a; @tbl-b]`: cross-references.
+              replace(n.from, n.to, new CrossRefWidget(crossrefGroup(slice(n.from, n.to))!, labelsFor(doc)));
             } else if (!url) {
               // Footnotes: `[^1]`, a comment's `[^c1]`, and inline `^[text]`.
               const raw = slice(n.from, n.to);
@@ -862,6 +971,37 @@ function buildInline(view: EditorView): { deco: DecorationSet; atomic: Decoratio
             }
             return true;
           }
+          case "DivFence": {
+            const div = divAt.get(n.from);
+            if (!div || rev(n.from)) return false;
+            const kind = calloutKind(div.attrs);
+            if (div.open === n.from) {
+              const end = doc.lineAt(n.from).to;
+              if (kind) replace(n.from, end, new DivCalloutWidget(kind, attrGet(div.attrs, "title") ?? kind[0].toUpperCase() + kind.slice(1)));
+              else replace(n.from, end, new TextWidget(divLabel(div.attrs), "cm-ox-div-bar"));
+            } else replace(n.from, n.to, new TextWidget("", "cm-ox-div-end"));
+            return false;
+          }
+          case "AttrBlock":
+            if (!rev(n.from)) mark(n.from, n.to, "cm-ox-attrs");
+            return false;
+          case "CrossRef": {
+            if (rev(n.from)) return false;
+            const raw = slice(n.from, n.to);
+            replace(n.from, n.to, new CrossRefWidget([{ id: raw.replace(/^-?@/, ""), bare: raw.startsWith("-") }], labelsFor(doc)));
+            return false;
+          }
+          case "Shortcode": {
+            if (rev(n.from)) return false;
+            const raw = slice(n.from, n.to);
+            const sc = shortcodes(raw)[0];
+            // `include` and `embed` alone on a line are drawn as blocks.
+            if (!sc || ((sc.name === "include" || sc.name === "embed") && aloneOnLine(n))) return false;
+            const w = shortcodeWidget(sc, raw, from, doc);
+            if (w) replace(n.from, n.to, w);
+            else mark(n.from, n.to, "cm-ox-shortcode-src");
+            return false;
+          }
           case "HorizontalRule":
             if (!rev(n.from)) {
               lineClass(n.from, "cm-ox-hr-line");
@@ -932,8 +1072,22 @@ function buildBlocks(state: EditorState): DecorationSet {
   const editable = state.facet(EditorView.editable) && !state.readOnly && state.facet(previewMode) === "live";
   const decos: Range<Decoration>[] = [];
   const block = (a: number, b: number, w: WidgetType) => decos.push(Decoration.replace({ widget: w, block: true }).range(a, b));
+  // Divs a plugin draws (`registerDivRenderer`): the whole div, fences included.
+  const drawn: [number, number][] = [];
+  for (const div of divsOf(state)) {
+    const r = div.close !== null ? getDivRenderer(div.attrs) : undefined;
+    if (!r || drawn.some(([a, b]) => div.open >= a && div.open <= b)) continue;
+    const a = doc.lineAt(div.open);
+    const b = doc.lineAt(div.closeTo!);
+    if (touched(a.from, b.to)) continue;
+    const source = a.number + 1 <= b.number - 1 ? doc.sliceString(doc.line(a.number + 1).from, doc.line(b.number - 1).to) : "";
+    block(a.from, b.to, new DivRendererWidget(r.cls, source, div.attrs, path));
+    drawn.push([a.from, b.to]);
+  }
+  const inDrawn = (pos: number) => drawn.some(([a, b]) => pos >= a && pos <= b);
   syntaxTree(state).iterate({
     enter: (n) => {
+      if (drawn.length && n.name !== "Document" && inDrawn(n.from)) return false;
       switch (n.name) {
         case "Document":
         case "BulletList":
@@ -943,14 +1097,23 @@ function buildBlocks(state: EditorState): DecorationSet {
           return true;
         case "FencedCode": {
           const info = n.node.getChild("CodeInfo");
-          const lang = info ? doc.sliceString(info.from, info.to).trim().split(/\s/)[0].toLowerCase() : "";
+          const infoText = info ? doc.sliceString(info.from, info.to) : "";
+          // ```{mermaid} is Quarto's way of writing ```mermaid.
+          const lang = fenceLang(infoText).toLowerCase();
           if (!getRenderer(lang)) return false;
           const a = doc.lineAt(n.from);
           const b = doc.lineAt(n.to);
           if (a.number === b.number || touched(a.from, b.to)) return false;
           const close = /^\s*(`{3,}|~{3,})\s*$/.test(b.text);
           const codeTo = close ? b.from - 1 : b.to;
-          const code = codeTo > a.to ? doc.sliceString(a.to + 1, codeTo) : "";
+          let code = codeTo > a.to ? doc.sliceString(a.to + 1, codeTo) : "";
+          // A Quarto cell's `#| options` are not part of what it draws.
+          if (fenceBraced(infoText)) {
+            const lines = code.split("\n");
+            let k = 0;
+            while (k < lines.length && isCellOption(lines[k])) k++;
+            code = lines.slice(k).join("\n");
+          }
           block(a.from, b.to, new RendererWidget(lang, code, path));
           return false;
         }
@@ -986,8 +1149,29 @@ function buildBlocks(state: EditorState): DecorationSet {
               const alias = m[1].includes("|") ? m[1].slice(m[1].indexOf("|") + 1) : "";
               block(a.from, b.to, new BlockImageWidget(new ImageWidget(target, path, alias, true, false)));
             } else block(a.from, b.to, new EmbedWidget(m[1], path, depth));
-          } else if ((m = /^!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)$/.exec(text))) {
-            block(a.from, b.to, new BlockImageWidget(new ImageWidget(m[2], path, m[1], true, true)));
+          } else if ((m = /^!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)(?:\{([^}]*)\})?$/.exec(text))) {
+            // A figure: `![Growth](g.png){#fig-growth width=50%}` shows "Figure 1: Growth" under it.
+            const attrs = m[3] !== undefined ? parseAttrs(m[3]) : null;
+            if (m[3] !== undefined && !attrs) return false;
+            const label = attrs?.id ? labelsFor(doc).find((l) => l.id === attrs.id) : undefined;
+            const caption = label ? `${referenceText(label)}${m[1] ? `: ${m[1]}` : ""}` : "";
+            block(a.from, b.to, new BlockImageWidget(new ImageWidget(m[2], path, m[1], true, true, attrs, caption)));
+          } else if ((m = /^\{\{<\s*(include|embed)\s[^\n]*>\}\}$/.exec(text))) {
+            // `{{< include _intro.qmd >}}`: the file, embedded (relative to the note, or with
+            // `/` to the Quarto project).
+            const sc = shortcodes(text)[0];
+            const arg = sc?.args[0];
+            if (!sc || !arg) return false;
+            const hashAt = arg.indexOf("#");
+            const target = hashAt >= 0 ? arg.slice(0, hashAt) : arg;
+            const files = fileMap();
+            const root = target.startsWith("/") ? projectRoot(path, (p) => files.has(p)) : null;
+            const resolved = includePath(target, path, root) ?? target;
+            // `embed` names a cell by its label: `{{< embed Analysis.ipynb#fig-load >}}`.
+            const sub = hashAt >= 0 ? arg.slice(hashAt + 1) : "";
+            const inner = resolved + (sub ? (sc.name === "embed" ? `#^${sub.replace(/^\^/, "")}` : `#${sub}`) : "");
+            const echo = sc.name === "embed" && sc.kv.some(([k, v]) => k === "echo" && v.toLowerCase() === "true");
+            block(a.from, b.to, new EmbedWidget(inner, path, depth, echo));
           } else if (/^\$\$[\s\S]+\$\$$/.test(text) && text.includes("\n")) {
             block(a.from, b.to, new DisplayMathWidget(text.slice(2, -2).trim()));
           }
@@ -1048,6 +1232,15 @@ const clicks = EditorView.domEventHandlers({
   },
   mousedown(e, view) {
     if (e.button !== 0 && e.button !== 1) return false;
+    // A cross-reference goes to its label's line.
+    const ref = (e.target as HTMLElement).closest<HTMLElement>(".cm-ox-crossref");
+    if (ref?.dataset.line && e.button === 0) {
+      e.preventDefault();
+      const line = view.state.doc.line(Math.min(+ref.dataset.line + 1, view.state.doc.lines));
+      view.focus();
+      view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
+      return true;
+    }
     const el = (e.target as HTMLElement).closest<HTMLElement>(".cm-ox-link, .cm-ox-tag");
     if (!el) return false;
     const from = view.state.facet(notePath);

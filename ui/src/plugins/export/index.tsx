@@ -3,6 +3,7 @@
 // (crates/ox-core/src/export.rs); this side typesets maths with KaTeX and draws Mermaid
 // diagrams before HTML and PDF are saved, so the files need nothing from the network.
 
+import { isMarkdownPath, noteStem } from "../../notekind";
 import { activeDepth } from "../threedmd";
 import { depthChoices } from "../threedmd/scan";
 import katex from "katex";
@@ -149,7 +150,7 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !busy()) void go();
       }}
     >
-      <h2>Export {props.path.replace(/^.*\//, "").replace(/\.(md|markdown|3dmd)$/i, "")}</h2>
+      <h2>Export {noteStem(props.path)}</h2>
       <div class="export-formats" role="radiogroup" aria-label="Format">
         <For each={FORMATS.filter((f) => f.id !== "pdf" || features().pdf)}>
           {(f, i) => (
@@ -247,14 +248,16 @@ export const exportPlugin: PluginSpec = {
     { key: "citations", type: "toggle", name: "Format citations", desc: "HTML and PDF: citations in the citation style, with the references at the end. Markdown: Pandoc citations, with a CSL JSON file of the references beside the export.", default: true },
   ],
   activate(ctx) {
+    // Notes, and notebooks (with their outputs).
+    const exportable = (p: string) => isMarkdownPath(p) || /\.ipynb$/i.test(p);
     const open = (initial?: ExportFormat) => {
       const path = currentPath();
-      if (!path || !/\.(md|markdown|3dmd)$/i.test(path)) return notify("Open a Markdown note to export", "warn");
+      if (!path || !exportable(path)) return notify("Open a Markdown note or a notebook to export", "warn");
       openModal(() => <ExportDialog path={path} ctx={ctx} initial={initial ?? (ctx.settings().format as ExportFormat)} />);
     };
     const quick = (format: ExportFormat) => async () => {
       const path = currentPath();
-      if (!path || !/\.(md|markdown|3dmd)$/i.test(path)) return notify("Open a Markdown note to export", "warn");
+      if (!path || !exportable(path)) return notify("Open a Markdown note or a notebook to export", "warn");
       const s = ctx.settings();
       notify(`Exporting ${format === "pdf" ? "PDF" : format === "html" ? "HTML" : "Markdown"}…`);
       // As the tab shows it: a note with depth tags at the tab's depth.

@@ -2,6 +2,7 @@
 // templates, links, workspace persistence and core events. Every user-facing action is
 // registered as a command at the bottom of this file.
 
+import { isMarkdownPath, linkNameResolves } from "./notekind";
 import { foldAll, toggleFold, unfoldAll } from "@codemirror/language";
 import { startCompletion } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
@@ -109,7 +110,7 @@ export function fileKindOf(path: string): FileKind {
   const f = fileMap().get(path);
   if (f) return f.kind;
   const ext = path.toLowerCase().split(".").pop() ?? "";
-  if (ext === "md" || ext === "3dmd") return "markdown";
+  if (isMarkdownPath(path)) return "markdown";
   if (ext === "html" || ext === "htm") return "html";
   if (ext === "ipynb") return "notebook";
   if (["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "avif", "ico"].includes(ext)) return "image";
@@ -274,7 +275,7 @@ export function setNewNoteContent(fn: NewNoteContent | null) {
 export async function createAndOpen(path: string, opts: OpenOpts = {}, content = "") {
   let cursor: number | null = null;
   if (!fileMap().has(path)) {
-    if (!content && newNoteContent && /\.md$/i.test(path)) {
+    if (!content && newNoteContent && isMarkdownPath(path)) {
       const r = await newNoteContent(path).catch((e) => {
         notify(`Folder template not applied: ${(e as Error)?.message ?? e}`, "warn");
         return null;
@@ -401,7 +402,9 @@ export async function renameInteractive(path = currentPath()) {
   const ext = isFolder ? "" : (/\.[^./]+$/.exec(path)?.[0] ?? "");
   const shown = ext === ".md" ? path.slice(0, -3) : path;
   const nameStart = shown.lastIndexOf("/") + 1;
-  const value = await promptModal({ title: isFolder ? "Rename folder" : "Rename", value: shown, select: [nameStart, shown.length] });
+  // The name is selected without its extension (`Talk` of `Talk.qmd`), so typing keeps it.
+  const nameEnd = ext && ext !== ".md" && shown.length - ext.length > nameStart ? shown.length - ext.length : shown.length;
+  const value = await promptModal({ title: isFolder ? "Rename folder" : "Rename", value: shown, select: [nameStart, nameEnd] });
   if (!value || value === shown) return;
   let to = value.trim().replace(/^\/+/, "");
   if (ext === ".md" && !/\.md$/i.test(to)) to += ".md";
@@ -774,7 +777,7 @@ host.reveal = (path) => revealInTree(path);
 host.prompt = (title, value) => promptModal({ title, value });
 host.notify = (text, kind) => void notify(text, kind);
 host.command = (id, arg) => void runCommand(id, arg);
-host.exists = (name) => linkNames().has(name);
+host.exists = (name) => linkNameResolves(name, linkNames());
 host.editTask = (t, focus) => openTaskEditor(t, { focus });
 
 /** Follow a link given as text (from rendered previews, task lists, query results). */

@@ -650,3 +650,12 @@ fn walkdir(d: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+#[test]
+fn comments_work_in_every_markdown_note() {
+    for p in ["a.md", "a.markdown", "Survey.3dmd", "Talk.qmd", "UP.QMD"] {
+        assert_eq!(Kind::of(p), Some(Kind::Markdown), "{p}");
+    }
+    assert_eq!(Kind::of("page.html"), Some(Kind::Html));
+    assert_eq!(Kind::of("pic.png"), None);
+}

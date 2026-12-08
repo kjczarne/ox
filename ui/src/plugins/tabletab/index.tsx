@@ -3,6 +3,7 @@
 // live preview draws at the tab's depth), and for a long or wide one. Rendered tables get a
 // button for it beside "Edit source"; `table:tab` opens the table the cursor is in.
 
+import { isMarkdownPath } from "../../notekind";
 import type { EditorView } from "@codemirror/view";
 import { currentEditor, focusActive, openViewWith, stem } from "../../actions";
 import { setTableTabCommand, setTableTabOpener } from "../../editor/tablegrid";
@@ -33,7 +34,7 @@ function openTable(path: string, text: string, line: number) {
 /** The table the cursor (or the cell being edited in place) is in, in the note shown. */
 function openAtCursor() {
   const ed = currentEditor();
-  if (!ed?.path || !/\.(md|markdown|3dmd)$/i.test(ed.path)) return notify("Open a note with a table first", "warn");
+  if (!ed?.path || !isMarkdownPath(ed.path)) return notify("Open a note with a table first", "warn");
   const v: EditorView = ed.view;
   const block = (document.activeElement as HTMLElement | null)?.closest?.(".cm-ox-block");
   let pos = v.state.selection.main.head;

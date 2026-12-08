@@ -620,7 +620,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                         let dir = crate::index::parent(&e.path);
                         let note = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
                         let fm = idx.get(&note)?.note.as_ref()?.frontmatter.clone();
-                        crate::notebook::paired_kernel(fm.as_ref()).map(|_| note)
+                        crate::notebook::note_kernel(&note, fm.as_ref(), None).map(|_| note)
                     });
                     json!({ "path": e.path, "kind": e.kind, "size": e.size, "mtime": e.mtime_ms, "title": title, "view": view, "paired_with": paired_with })
                 })
@@ -1371,9 +1371,9 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 {
                     let fm = crate::parse::find_frontmatter(&md)
                         .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&md[ys..ye]).ok());
-                    match crate::notebook::paired_kernel(fm.as_ref()) {
-                        Some(name) => {
-                            let k = crate::kernel::find_kernel(v, &name);
+                    match crate::notebook::note_kernel(&path, fm.as_ref(), Some(&md)) {
+                        Some(nk) => {
+                            let k = v.kernel_for(&nk);
                             v.sync_sidecar(&path, &md, k.as_ref(), None, None)?;
                             true
                         }
@@ -1387,6 +1387,37 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
         "notebook.unpair" => {
             let PathP { path } = params(p)?;
             ok(v.update_notebook(&path, |nb| nb.unpair())?)
+        }
+        "notebook.cell" => {
+            // The cell labelled `label` in a notebook, or in a note's sidecar: what an embed
+            // by label shows (`![[Analysis.ipynb#^fig-load]]`). Null when there is none.
+            #[derive(Deserialize)]
+            struct CellP {
+                path: String,
+                label: String,
+            }
+            let CellP { path, label } = params(p)?;
+            let Some((notebook, nb)) = v.outputs_notebook(&path) else {
+                return ok(Value::Null);
+            };
+            let Some(cell) = nb.labelled_cell(label.trim_start_matches('^')) else {
+                return ok(Value::Null);
+            };
+            ok(json!({
+                "notebook": notebook,
+                "language": nb.language(),
+                "source": crate::notebook::text_of(cell.get("source")),
+                "outputs": cell.get("outputs").map(crate::notebook::J::to_value).unwrap_or(json!([])),
+                "widgets": nb.widget_state(),
+            }))
+        }
+        "notebook.to_note" => {
+            let PathP { path } = params(p)?;
+            ok(json!({ "path": v.notebook_to_note(&path)? }))
+        }
+        "notebook.to_notebook" => {
+            let PathP { path } = params(p)?;
+            ok(json!({ "path": v.note_to_notebook(&path)? }))
         }
         "kernel.run" => {
             let KernelRunP { path, keys, .. } = params(p)?;
@@ -1414,7 +1445,10 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 .iter()
                 .filter_map(|key| nb.code_of(key).map(|code| (key.clone(), code)))
                 .collect();
-            ok(v.kernels.run(&path, None, &k, cells))
+            let (cells, skipped) = without_unevaluated(cells);
+            let mut out = v.kernels.run(&path, None, &k, cells);
+            out["skipped"] = json!(skipped);
+            ok(out)
         }
         "kernel.status" => {
             let PathP { path } = params(p)?;
@@ -1787,15 +1821,23 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
         "sendto.run" => {
             // Run one. A command line this device has not approved is refused unless `approve`
             // says the person has just seen it.
+            // With `project`, the whole Quarto project the note is in (`quarto render` there).
             #[derive(Deserialize)]
             struct RunP {
                 path: String,
                 program: String,
                 #[serde(default)]
                 approve: bool,
+                #[serde(default)]
+                project: bool,
             }
             let r: RunP = params(p)?;
-            let inv = crate::sendto::plan(v, &r.path, &r.program, &[]).map_err(sendto_error)?;
+            let inv = if r.project {
+                crate::sendto::plan_project(v, &r.path, &r.program)
+            } else {
+                crate::sendto::plan(v, &r.path, &r.program, &[])
+            }
+            .map_err(sendto_error)?;
             if !crate::sendto::is_approved(v, &inv) {
                 if !r.approve {
                     return Err(RpcError {
@@ -1957,8 +1999,26 @@ fn run_paired(v: &Vault, r: KernelRunP) -> Result<Value, RpcError> {
     let md = v.read(&r.path)?.content;
     let fm = crate::parse::find_frontmatter(&md)
         .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&md[ys..ye]).ok());
-    let name = crate::notebook::paired_kernel(fm.as_ref())
+    let nk = crate::notebook::note_kernel(&r.path, fm.as_ref(), Some(&md))
         .ok_or_else(|| invalid("add jupyter: to the note's frontmatter to run it"))?;
+    // A `.qmd` note names no kernel: one for its cells' language, if one is installed.
+    if nk.name.is_empty()
+        && let Some(lang) = &nk.language
+    {
+        return v.kernel_for(&nk).map_or_else(
+            || {
+                Err(RpcError {
+                    code: "no_kernel".into(),
+                    message: format!(
+                        "No Jupyter kernel for {lang} is installed here: install one, or choose a kernel for this note (jupyter: in its frontmatter)"
+                    ),
+                    data: None,
+                })
+            },
+            |k| run_paired_in(v, r, &md, k),
+        );
+    }
+    let name = nk.name;
     if name.is_empty() {
         return Err(RpcError {
             code: "no_kernel".into(),
@@ -1974,6 +2034,16 @@ fn run_paired(v: &Vault, r: KernelRunP) -> Result<Value, RpcError> {
         ),
         data: Some(json!({ "name": name })),
     })?;
+    run_paired_in(v, r, &md, k)
+}
+
+fn run_paired_in(
+    v: &Vault,
+    r: KernelRunP,
+    md: &str,
+    k: crate::kernel::KernelInfo,
+) -> Result<Value, RpcError> {
+    let md = md.to_string();
     let (_, keys) = v.sync_sidecar(
         &r.path,
         &md,
@@ -1992,7 +2062,21 @@ fn run_paired(v: &Vault, r: KernelRunP) -> Result<Value, RpcError> {
         .filter_map(|&i| Some((keys.get(i)?.clone(), code.get(i)?.clone())))
         .collect();
     let side = crate::notebook::sidecar_path(&r.path);
+    let (cells, skipped) = without_unevaluated(cells);
     let mut out = v.kernels.run(&r.path, Some(&side), &k, cells);
     out["notebook"] = v.paired_payload(&r.path, &md).unwrap_or(Value::Null);
+    out["skipped"] = json!(skipped);
     Ok(out)
+}
+
+/// Cells to run, less those whose options say `#| eval: false` (Quarto never runs them), and
+/// how many those were.
+fn without_unevaluated(cells: Vec<(String, String)>) -> (Vec<(String, String)>, usize) {
+    let n = cells.len();
+    let keep: Vec<_> = cells
+        .into_iter()
+        .filter(|(_, code)| crate::notebook::cell_flag(code, "eval") != Some(false))
+        .collect();
+    let skipped = n - keep.len();
+    (keep, skipped)
 }

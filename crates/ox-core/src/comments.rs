@@ -78,7 +78,7 @@ pub enum Kind {
 impl Kind {
     pub fn of(path: &str) -> Option<Kind> {
         let lower = path.to_ascii_lowercase();
-        if lower.ends_with(".md") || lower.ends_with(".markdown") {
+        if crate::index::is_markdown_path(&lower) {
             Some(Kind::Markdown)
         } else if lower.ends_with(".html") || lower.ends_with(".htm") {
             Some(Kind::Html)

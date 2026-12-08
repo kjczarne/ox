@@ -3,6 +3,7 @@
 // (Ctrl+Enter: the note in a new tab), r replies, e edits your last remark, x resolves, / finds
 // in the vault's; in a reply box Enter sends, Shift+Enter starts a new line, Esc cancels.
 
+import { noteStem } from "../../notekind";
 import { createEffect, createMemo, createResource, createSignal, For, Index, on, onCleanup, onMount, Show } from "solid-js";
 import { api } from "../../api";
 import { currentPath, focusActive } from "../../actions";
@@ -36,7 +37,7 @@ export function pointAt(id: string | null) {
   setCurrent(id);
 }
 
-const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.(md|markdown)$/i, "");
+const nameOf = (p: string) => noteStem(p);
 const inNewTab = (e: MouseEvent | KeyboardEvent) => ("button" in e && e.button === 1) || e.ctrlKey || e.metaKey;
 
 export function focusCommentsPanel() {

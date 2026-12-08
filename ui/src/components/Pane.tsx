@@ -1,3 +1,4 @@
+import { isMarkdownPath } from "../notekind";
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { api } from "../api";
 import { acquireDoc, getDoc, releaseDoc, type Doc } from "../docs";
@@ -22,7 +23,7 @@ function navKey(id: string): string {
 function tabTitle(path: string | null, view?: Record<string, unknown>) {
   if (!path) return "New tab";
   if (isViewPath(path)) return typeof view?.title === "string" && view.title ? view.title : viewTitle(path);
-  return /\.md$/i.test(path) ? stem(path) : basename(path);
+  return isMarkdownPath(path) ? stem(path) : basename(path);
 }
 
 function docOf(path: string | null): Doc | undefined {

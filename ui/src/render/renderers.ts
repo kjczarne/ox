@@ -1,6 +1,7 @@
 // Code-block renderers: a fenced block whose language has a renderer shows the renderer's
 // output instead of code (OX-6). Built in: tasks, query, mermaid, math.
 
+import type { Attrs, Shortcode } from "../editor/pandoc";
 import { renderMath } from "./math";
 import { renderMermaid } from "./mermaid";
 import { renderQueryBlock } from "./query";
@@ -43,4 +44,44 @@ export function registerRenderer(lang: string, r: Renderer) {
 
 export function unregisterRenderer(lang: string, r?: Renderer) {
   if (!r || renderers.get(lang.toLowerCase()) === r) renderers.delete(lang.toLowerCase());
+}
+
+// Fenced divs and shortcodes (Pandoc's and Quarto's syntax, editor/pandoc.ts) that plugins draw:
+// `::: {.panel-tabset}` … `:::` by the div's class, `{{< var name >}}` by the shortcode's name.
+
+/** Draw a div from its contents (the Markdown between the fences). */
+export type DivRenderer = (el: HTMLElement, source: string, ctx: RenderContext & { attrs: Attrs }) => void | (() => void);
+/** Draw a shortcode, inline. */
+export type ShortcodeRenderer = (el: HTMLElement, sc: Shortcode, ctx: RenderContext) => void | (() => void);
+
+const divRenderers = new Map<string, DivRenderer>();
+const shortcodeRenderers = new Map<string, ShortcodeRenderer>();
+
+/** The renderer for a div: its first class that has one. */
+export function getDivRenderer(attrs: Attrs): { cls: string; render: DivRenderer } | undefined {
+  for (const cls of attrs.classes) {
+    const r = divRenderers.get(cls);
+    if (r) return { cls, render: r };
+  }
+  return undefined;
+}
+
+export function registerDivRenderer(cls: string, r: DivRenderer) {
+  divRenderers.set(cls, r);
+}
+
+export function unregisterDivRenderer(cls: string, r?: DivRenderer) {
+  if (!r || divRenderers.get(cls) === r) divRenderers.delete(cls);
+}
+
+export function getShortcode(name: string): ShortcodeRenderer | undefined {
+  return shortcodeRenderers.get(name);
+}
+
+export function registerShortcode(name: string, r: ShortcodeRenderer) {
+  shortcodeRenderers.set(name, r);
+}
+
+export function unregisterShortcode(name: string, r?: ShortcodeRenderer) {
+  if (!r || shortcodeRenderers.get(name) === r) shortcodeRenderers.delete(name);
 }

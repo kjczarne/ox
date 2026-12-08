@@ -20,6 +20,7 @@
 - [Views and HTML](views.md)
 - [Tables](tables.md)
 - [Notebooks](notebooks.md)
+- [Quarto documents](quarto.md)
 - [Depth (3DMD)](depth.md)
 - [Citations](citations.md)
 - [Banners](banners.md)

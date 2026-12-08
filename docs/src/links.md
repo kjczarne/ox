@@ -15,6 +15,7 @@ Ox understands the links Obsidian writes:
 | `[[report.html]]` | An HTML note |
 | `[[analysis.ipynb]]` | A [notebook](notebooks.md) (`[[analysis]]` also finds it when there is no `analysis.md`) |
 | `[[survey]]` | `survey.3dmd`, a [depth-tagged note](depth.md), when there is no `survey.md` |
+| `[[talk.qmd]]` | A [Quarto document](quarto.md) (`[[talk]]` also finds it when there is no `talk.md`) |
 
 In live preview, click a link to follow it, middle-click or Ctrl+click to open it in a new tab, and Alt+click to open it in a split. In source mode, Ctrl+click follows a link and middle-click opens it in a new tab. In the editor, Alt+Enter or `gf` follows the link under the cursor (`editor:follow-link-tab` and `editor:follow-link-split` for a new tab or split). `nav:back` and `nav:forward` (Ctrl+Alt+← and →) move through the tab's history.
 
@@ -41,6 +42,7 @@ Other kinds of link, `file:` among them, are not opened from a note, so clicking
 | `![[Alpha#^block-1]]` | One block |
 | `![[diagram.png]]`, `![[diagram.png\|300]]` | An image, optionally at a width |
 | `![[report.html]]` | An HTML note, in a sandboxed frame |
+| `{{< include _intro.qmd >}}` | A file, by its path relative to the note (Quarto's [include](quarto.md#shortcodes)) |
 
 Embedded notes can embed others, up to three levels deep.
 
@@ -48,7 +50,7 @@ An embedded image opens in a tab of its own with a middle-click or Ctrl+click, o
 
 ## Renaming and moving
 
-Rename a note with `file:rename` (F2) or `r` in the file tree; move it with `file:move`, `m` in the file tree, or by dragging it onto a folder. Ox rewrites every wikilink and Markdown link to it across the vault, so each still points where it did, keeping any heading, block or alias part. A note that changes on disk during the rename is left alone and reported.
+Rename a note with `file:rename` (F2) or `r` in the file tree; move it with `file:move`, `m` in the file tree, or by dragging it onto a folder. Ox rewrites every wikilink and Markdown link to it across the vault, so each still points where it did, keeping any heading, block or alias part. A bare `[[talk]]` that found `talk.qmd`, `talk.html` or a notebook stays bare. Quarto's `{{< include … >}}` paths are rewritten too. A note that changes on disk during the rename is left alone and reported. In the rename box only the name is selected, without its extension (other than `.md`), so typing a new name keeps it.
 
 Renaming a folder moves everything in it and updates links the same way.
 

@@ -68,17 +68,18 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 
 ## Principles so far
 
-- **Obsidian's formats, read and written.**
-  - The formats: Tasks and Dataview task fields, Kanban boards, Bases, daily notes, templates, hotkeys and the vimrc.
-  - A vault keeps working in both apps.
-  - Where Obsidian has a convention (link syntax, Quarto's cell options, Jupyter's file layout), follow it rather than inventing one.
+- **Markdown first, and a superset of it.**
+  - Obsidian's formats are read and written: Tasks and Dataview task fields, Kanban boards, Bases, daily notes, templates, hotkeys and the vimrc.
+  - Ox adds syntax that Obsidian does not show, such as Pandoc's and Quarto's (fenced divs, attributes, cross-references, shortcodes). A vault opened in Obsidian keeps its files, but not every feature: full compatibility with Obsidian is not a goal.
+  - What Markdown cannot hold is a file of its own, embedded: HTML, notebooks, bases.
+  - Where a convention exists (Obsidian's link syntax, Pandoc's and Quarto's syntax, Jupyter's file layout), follow it rather than inventing one.
 - **Touch only what changed.** An edit rewrites only the lines or keys it changes. Real files must round-trip byte for byte, and tests check this on copies of real bases, boards and frontmatter.
 - **No silent overwrites.** Saves carry the hash of the version they were based on, so a file changed on disk is never overwritten silently.
 - **Keyboard first.**
   - Every action is a command with an ID, a palette entry and help text, and may have a default hotkey.
   - Wherever a click opens a note, middle-click (and Ctrl+click) opens it in a new tab.
 - **Untrusted content is sandboxed.** HTML, query views and code outputs render in frames without same-origin access, so they cannot reach the vault or the API token.
-- **Built-in plugins use the public plugin API** (`registerRenderer`, `registerCommand`, `registerView`, `registerPanel`, `registerFileView`, `registerEditorExtension`, `registerCompletionSource`, `registerLinkHandler`, `registerStatusItem`, settings), the same one outside plugins will use.
+- **Built-in plugins use the public plugin API** (`registerRenderer`, `registerDivRenderer`, `registerShortcode`, `registerCommand`, `registerView`, `registerPanel`, `registerFileView`, `registerEditorExtension`, `registerCompletionSource`, `registerLinkHandler`, `registerStatusItem`, settings), the same one outside plugins will use.
 
 ## The user's vault and machine
 

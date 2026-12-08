@@ -3,6 +3,7 @@
 // workspace), from the depths the note uses; exports and agents read notes at a depth through
 // the core (crates/ox-core/src/depth.rs).
 
+import { isMarkdownPath, noteStem, stripNoteExt } from "../../notekind";
 import type { EditorView } from "@codemirror/view";
 import { createAndOpen, currentView } from "../../actions";
 import { api } from "../../api";
@@ -15,7 +16,7 @@ import { draftAgentMessage } from "../agent";
 import { depthChoices, depthLevels } from "./scan";
 import { depthExtension, depthField, infoField, setDepth } from "./view";
 
-const isNote = (p: string) => /\.(md|markdown|3dmd)$/i.test(p);
+const isNote = isMarkdownPath;
 
 /** The depth a tab shows `path` at (null: all of it). */
 function tabDepth(tabId: string | null, path: string): number | null {
@@ -105,12 +106,12 @@ async function repair() {
   if (!n) return;
   if (n.cur === null) return notify("Choose a depth first (depth:set): the repair works on the note as it reads at that depth", "warn");
   const r = await api.depthRender({ path: n.a.path, depth: n.cur });
-  const stem = n.a.path.replace(/\.(md|markdown|3dmd)$/i, "");
+  const stem = stripNoteExt(n.a.path);
   let target = `${stem} (depth ${n.cur}).md`;
   for (let k = 2; fileMap().has(target); k++) target = `${stem} (depth ${n.cur}, ${k}).md`;
   await createAndOpen(target, { mode: "split-right" }, `${r.text ?? ""}\n`);
   const name = target.split("/").pop()!.replace(/\.md$/i, "");
-  const source = n.a.path.split("/").pop()!.replace(/\.(md|markdown|3dmd)$/i, "");
+  const source = noteStem(n.a.path);
   const prompt =
     `[[${name}]] is [[${source}]] rendered at depth ${n.cur}: the deeper detail was dropped, so some transitions may now be abrupt. ` +
     "Smooth them by lightly rewriting or adding short bridging sentences. Do not add information, keep it as terse and technical as it is, and keep its Markdown. Write the result back to that note.";

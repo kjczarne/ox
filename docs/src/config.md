@@ -249,7 +249,7 @@ A folder outside the vault, a day that is not a weekday or a time that is not `H
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | |
-| `folder` | `""` | Where exports go (`""`: your Downloads folder; `~` works) |
+| `folder` | `""` | Where exports go (`""`: your Downloads folder, on Android the phone's Download folder; `~` works) |
 | `format` | `"pdf"` | The format the export dialog starts with: `"gfm"`, `"commonmark"`, `"html"` or `"pdf"` |
 | `embeds` | `true` | Copy embedded notes in |
 | `queries` | `true` | Replace `tasks`, `query` and `timeline` blocks with their results |
@@ -271,6 +271,16 @@ A folder outside the vault, a day that is not a weekday or a time that is not `H
 | `command` | the name | What to run: a name on `PATH` or a full path (`~` works) |
 | `args` | `[]` | Arguments before the options, such as `["render"]` for Quarto |
 | `timeout` | `300` | Seconds a run from the app or an agent may take |
+
+**`[plugins.quarto]`** ([Quarto documents](quarto.md#rendering-and-previewing))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | While on, Send to allows `quarto` and runs it as `quarto render` |
+| `command` | `"quarto"` | The quarto program: a name on `PATH` or a full path |
+| `timeout` | `300` | Seconds a render may take |
+
+A `[plugins.sendto.programs.quarto]` table, if there is one, is used instead of these.
 
 **`[plugins.agent]`** ([Agent chat](agent-chat.md))
 

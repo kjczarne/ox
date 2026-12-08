@@ -12,9 +12,13 @@ use std::sync::LazyLock;
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Heading {
     pub level: u8,
+    /// The heading's text, without a trailing attribute block (`{#sec-results}`).
     pub text: String,
     /// Zero-based line number.
     pub line: u32,
+    /// The id from its attribute block, `## Results {#sec-results}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +28,9 @@ pub enum LinkKind {
     Wiki,
     /// `[alias](target#subpath)`
     Markdown,
+    /// Quarto's `{{< include part.qmd >}}` and `{{< embed nb.ipynb#label >}}`: a path relative to
+    /// the note, or to the Quarto project's folder when it starts with `/` (pandoc.rs).
+    Include,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -83,6 +90,9 @@ pub struct ParsedNote {
     /// Pandoc citations (`[@key]`): each cited key, with where its `@key` is.
     #[serde(skip)]
     pub cites: Vec<CiteSpan>,
+    /// Quarto's cross-reference labels: `{#fig-growth}`, `#| label: tbl-x`, `{#sec-intro}`…
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<crate::pandoc::Label>,
 }
 
 /// One key cited in a note: `@key` at bytes `start..end`, on a zero-based line.
@@ -489,6 +499,52 @@ fn scan_inline(note: &mut ParsedNote, line: &str, base: usize, line_no: u32, st:
                 }
                 continue;
             }
+            b'{' => {
+                // A shortcode: `include` and `embed` are links; the others are skipped.
+                if line[i..].starts_with("{{<") && !(i > 0 && b[i - 1] == b'{') {
+                    if let Some(sc) = crate::pandoc::shortcodes(&line[i..])
+                        .into_iter()
+                        .next()
+                        .filter(|sc| sc.start == 0)
+                    {
+                        if matches!(sc.name.as_str(), "include" | "embed")
+                            && sc.arg_end > sc.arg_start
+                        {
+                            let raw = &line[i + sc.arg_start..i + sc.arg_end];
+                            let (target, subpath) = match raw.find('#') {
+                                Some(h) => (&raw[..h], Some(raw[h..].to_string())),
+                                None => (raw, None),
+                            };
+                            note.links.push(Link {
+                                kind: LinkKind::Include,
+                                embed: true,
+                                target: target.to_string(),
+                                subpath,
+                                alias: None,
+                                line: line_no,
+                                start: base + i,
+                                end: base + i + sc.end,
+                                // The span covers the whole argument, `#subpath` included;
+                                // `angle` says it was quoted.
+                                target_start: base + i + sc.arg_start,
+                                target_end: base + i + sc.arg_end,
+                                angle: sc.arg_start > 0
+                                    && matches!(b.get(i + sc.arg_start - 1), Some(b'"' | b'\'')),
+                            });
+                        }
+                        i += sc.end;
+                        continue;
+                    }
+                } else if let Some(close) = line[i..].find('}')
+                    && crate::pandoc::parse_attrs(&line[i + 1..i + close]).is_some()
+                {
+                    // An attribute block, `{.class #id}`: its `#id` is not a tag.
+                    i += close + 1;
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
             b'%' if b.get(i + 1) == Some(&b'%') => match line[i + 2..].find("%%") {
                 Some(p) => {
                     i = i + 2 + p + 2;
@@ -697,6 +753,43 @@ fn scan_mdlink(
 }
 
 /// Parse a Markdown note.
+/// Record a cross-reference label, if `id` is one (`fig-…`, `tbl-…`, `sec-…`; pandoc.rs).
+fn label(note: &mut ParsedNote, id: &str, caption: Option<String>, line: u32) -> Option<usize> {
+    let kind = crate::pandoc::crossref_kind(id)?;
+    note.labels.push(crate::pandoc::Label {
+        id: id.to_string(),
+        kind: kind.to_string(),
+        number: 0,
+        caption: caption.filter(|c| !c.is_empty()),
+        line,
+    });
+    Some(note.labels.len() - 1)
+}
+
+/// What follows a code fence's backticks or tildes: ```` ```{python} ```` → `{python}`.
+fn fence_info(line: &str, c: u8, len: usize) -> &str {
+    let run = String::from_utf8(vec![c; len]).unwrap_or_default();
+    line.find(&run).map_or("", |p| line[p + len..].trim())
+}
+
+/// A Quarto cell option, `#| key: value`, inside a braced code cell.
+fn cell_option(line: &str) -> Option<(&str, &str)> {
+    let rest = line.trim_start().strip_prefix("#|")?;
+    let (k, v) = rest.split_once(':')?;
+    Some((k.trim(), v.trim().trim_matches(['"', '\''])))
+}
+
+static IMAGE_ATTRS: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"!\[([^\]]*)\]\([^)]*\)\{([^}]*)\}").unwrap());
+
+/// A code cell being read: where it opened, and its `#| label` and caption.
+struct Cell {
+    line: u32,
+    braced: bool,
+    label: Option<String>,
+    caption: Option<String>,
+}
+
 pub fn parse_markdown(text: &str) -> ParsedNote {
     let mut note = ParsedNote::default();
     let mut skip_lines = 0u32;
@@ -706,6 +799,9 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
         skip_lines = consumed;
     }
     let mut fence: Option<(u8, usize)> = None;
+    let mut cell: Option<Cell> = None;
+    // Open fenced divs: the label each holds, and whether its caption came from its attributes.
+    let mut divs: Vec<Option<(usize, bool)>> = Vec::new();
     let mut in_math = false;
     let mut st = InlineState { in_comment: false };
     let mut prev_paragraph: Option<(u32, usize, String)> = None;
@@ -717,13 +813,36 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
         if let Some((c, len)) = fence {
             if fence_close(line, c, len) {
                 fence = None;
+                if let Some(Cell {
+                    line,
+                    label: Some(id),
+                    caption,
+                    ..
+                }) = cell.take()
+                {
+                    label(&mut note, &id, caption, line);
+                }
+            } else if let Some(cl) = cell.as_mut().filter(|c| c.braced)
+                && let Some((k, v)) = cell_option(line)
+            {
+                match k {
+                    "label" => cl.label = Some(v.to_string()),
+                    "fig-cap" | "tbl-cap" | "lst-cap" => cl.caption = Some(v.to_string()),
+                    _ => {}
+                }
             }
             prev_paragraph = None;
             continue;
         }
         if in_math {
-            if line.contains("$$") {
+            if let Some(p) = line.find("$$") {
                 in_math = false;
+                // `$$ {#eq-energy}` names the equation.
+                if let Some((0, a)) = crate::pandoc::trailing_attrs(line[p + 2..].trim_start())
+                    && let Some(id) = a.id
+                {
+                    label(&mut note, &id, None, n);
+                }
             }
             continue;
         }
@@ -737,23 +856,63 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
         } else {
             if let Some(f) = fence_open(line) {
                 fence = Some(f);
+                let info = fence_info(line, f.0, f.1);
+                cell = Some(Cell {
+                    line: n,
+                    braced: crate::pandoc::fence_braced(info),
+                    label: None,
+                    caption: None,
+                });
                 prev_paragraph = None;
                 continue;
             }
             let t = strip_container_prefix(line);
             if let Some(rest) = t.strip_prefix("$$") {
-                if !rest.contains("$$") {
-                    in_math = true;
+                match rest.find("$$") {
+                    None => in_math = true,
+                    Some(p) => {
+                        if let Some((0, a)) =
+                            crate::pandoc::trailing_attrs(rest[p + 2..].trim_start())
+                            && let Some(id) = a.id
+                        {
+                            label(&mut note, &id, None, n);
+                        }
+                    }
+                }
+                prev_paragraph = None;
+                continue;
+            }
+            // Fenced divs: `::: {#fig-growth}` … `:::`.
+            if let Some(d) = crate::pandoc::div_fence(line) {
+                match d.attrs {
+                    Some(a) => {
+                        let cap = a.get("fig-cap").or(a.get("tbl-cap")).map(str::to_string);
+                        let fixed = cap.is_some();
+                        let at = a.id.as_deref().and_then(|id| label(&mut note, id, cap, n));
+                        divs.push(at.map(|i| (i, fixed)));
+                    }
+                    None => {
+                        divs.pop();
+                    }
                 }
                 prev_paragraph = None;
                 continue;
             }
             if let Some((level, htext)) = atx_heading(line) {
                 lists.heading(htext);
+                // `## Results {#sec-results .unnumbered}`: the attributes are not the text.
+                let (text, id) = match crate::pandoc::trailing_attrs(htext) {
+                    Some((at, a)) => (&htext[..at], a.id),
+                    None => (htext, None),
+                };
+                if let Some(id) = &id {
+                    label(&mut note, id, Some(text.to_string()), n);
+                }
                 note.headings.push(Heading {
                     level,
-                    text: htext.to_string(),
+                    text: text.to_string(),
                     line: n,
+                    id,
                 });
                 scan_inline(&mut note, line, off, n, &mut st);
                 prev_paragraph = None;
@@ -771,6 +930,7 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
                     level,
                     text: ptext.trim().to_string(),
                     line: *pn,
+                    id: None,
                 });
                 prev_paragraph = None;
                 continue;
@@ -798,14 +958,40 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
                 }
             }
         }
+        if !st.in_comment {
+            // A figure's caption is its image's text: `![Growth](g.png){#fig-growth}`.
+            if line.contains("](") && line.contains('{') {
+                for c in IMAGE_ATTRS.captures_iter(line) {
+                    if let Some(id) = crate::pandoc::parse_attrs(&c[2]).and_then(|a| a.id) {
+                        label(&mut note, &id, Some(c[1].to_string()), n);
+                    }
+                }
+            }
+            // A table's caption line: `: Results {#tbl-results}`.
+            let tt = line.trim_start();
+            if let Some(cap) = tt.strip_prefix("Table:").or_else(|| tt.strip_prefix(':'))
+                && cap.starts_with(' ')
+                && let Some((at, a)) = crate::pandoc::trailing_attrs(cap)
+                && let Some(id) = a.id
+            {
+                label(&mut note, &id, Some(cap[..at].trim().to_string()), n);
+            }
+        }
         scan_inline(&mut note, line, off, n, &mut st);
         prev_paragraph = if is_paragraph_line(line) {
+            // The last paragraph of a figure's div is its caption.
+            if let Some(Some((i, false))) = divs.last()
+                && !line.trim_start().starts_with("![")
+            {
+                note.labels[*i].caption = Some(line.trim().to_string());
+            }
             Some((n, off, line.to_string()))
         } else {
             None
         };
     }
     note.items = lists.items;
+    crate::pandoc::number_labels(&mut note.labels);
     if text.contains("@") {
         note.cites = cite_spans(text);
     }
@@ -922,6 +1108,7 @@ pub fn parse_html(text: &str) -> ParsedNote {
                 level,
                 text: htext,
                 line: line_of(text, whole.start()),
+                id: None,
             });
         }
     }
@@ -961,7 +1148,8 @@ mod tests {
             vec![Heading {
                 level: 1,
                 text: "Title".into(),
-                line: 7
+                line: 7,
+                id: None,
             }]
         );
         assert_eq!(n.frontmatter.unwrap()["date"], "2026-11-26");
@@ -1068,6 +1256,74 @@ mod tests {
             }]
         );
         assert_eq!(n.tags, vec!["nospace"]);
+    }
+
+    #[test]
+    fn pandoc_heading_attributes_and_labels() {
+        let t = "# Results {#sec-results .unnumbered}\n\n![Growth by year](g.png){#fig-growth width=50%}\n\n\
+::: {#fig-panel}\n![](a.png)\n\nBoth panels\n:::\n\n\
+| a |\n|---|\n| 1 |\n\n: Totals {#tbl-totals}\n\n\
+$$ E = mc^2 $$ {#eq-energy}\n\n$$\nx\n$$ {#eq-two}\n\n\
+```{python}\n#| label: fig-plot\n#| fig-cap: \"A plot\"\nplot()\n```\n\n\
+## Plain {.unlisted}\n";
+        let n = parse_markdown(t);
+        assert_eq!(n.headings[0].text, "Results");
+        assert_eq!(n.headings[0].id.as_deref(), Some("sec-results"));
+        assert_eq!(n.headings[1].text, "Plain");
+        assert_eq!(n.headings[1].id, None);
+        let got: Vec<(&str, u32, Option<&str>)> = n
+            .labels
+            .iter()
+            .map(|l| (l.id.as_str(), l.number, l.caption.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("sec-results", 1, Some("Results")),
+                ("fig-growth", 1, Some("Growth by year")),
+                ("fig-panel", 2, Some("Both panels")),
+                ("tbl-totals", 1, Some("Totals")),
+                ("eq-energy", 1, None),
+                ("eq-two", 2, None),
+                ("fig-plot", 3, Some("A plot")),
+            ]
+        );
+        // A `#id` in an attribute block is not a tag; a depth tag `{d2}` is left alone.
+        assert!(n.tags.is_empty(), "{:?}", n.tags);
+        let n = parse_markdown("Text {d2} and #real {.note #not-a-tag}\n");
+        assert_eq!(n.tags, ["real"]);
+    }
+
+    #[test]
+    fn include_shortcodes_are_links() {
+        let t = "See {{< include _intro.qmd >}} and {{< embed \"my nb.ipynb#fig-a\" >}}.\n\
+{{< video https://example.com/v.mp4 >}} {{{< include not.qmd >}}}\n`{{< include code.qmd >}}`\n";
+        let n = parse_markdown(t);
+        let got: Vec<(LinkKind, &str, Option<&str>, &str)> = n
+            .links
+            .iter()
+            .map(|l| {
+                (
+                    l.kind,
+                    l.target.as_str(),
+                    l.subpath.as_deref(),
+                    &t[l.target_start..l.target_end],
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (LinkKind::Include, "_intro.qmd", None, "_intro.qmd"),
+                (
+                    LinkKind::Include,
+                    "my nb.ipynb",
+                    Some("#fig-a"),
+                    "my nb.ipynb#fig-a"
+                ),
+            ]
+        );
+        assert!(!n.links[0].angle && n.links[1].angle);
     }
 
     #[test]

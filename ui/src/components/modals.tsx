@@ -1,6 +1,7 @@
 // Modal pickers and prompts: command palette, quick switcher, heading jump, folder and template
 // pickers, text prompts and confirmations. All keyboard driven.
 
+import { noteStem } from "../notekind";
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { api, type AgentChange } from "../api";
 import { allCommands, getCommand, recentCommandIds, runCommand } from "../commands";
@@ -399,8 +400,8 @@ export function pickTemplate(placeholder = "Insert template"): Promise<string | 
       () => (
         <Picker
           placeholder={placeholder}
-          source={async (q) => rank(await api.templates(), q, (p) => p.replace(/^.*\//, "").replace(/\.md$/, "")).map((r) => ({ p: r.item, idx: r.indices }))}
-          row={({ p, idx }) => ({ label: p.replace(/^.*\//, "").replace(/\.md$/, ""), labelIdx: idx, detail: p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "" })}
+          source={async (q) => rank(await api.templates(), q, (p) => noteStem(p)).map((r) => ({ p: r.item, idx: r.indices }))}
+          row={({ p, idx }) => ({ label: noteStem(p), labelIdx: idx, detail: p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "" })}
           empty={() => "No templates (set templates.folder in .ox/config.toml, or add .ox/templates/)"}
           onPick={(item) => {
             resolve(item ? item.p : null);

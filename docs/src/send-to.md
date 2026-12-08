@@ -83,7 +83,7 @@ args = ["render"]                    # before the options
 timeout = 600                        # seconds, from the app and agents; default 300
 ```
 
-With this table, `quarto: {to: revealjs}` runs `/opt/quarto/bin/quarto render --to revealjs Note.md`. If the app says a program is not installed but your terminal finds it, the app has a different `PATH`: set `command` to the program's full path.
+With this table, `quarto: {to: revealjs}` runs `/opt/quarto/bin/quarto render --to revealjs Note.md`. While the [Quarto plugin](quarto.md#rendering-and-previewing) is on, Quarto needs no table: it is allowed, runs as `quarto render`, and needs no `quarto:` key, since Quarto reads the frontmatter itself. If the app says a program is not installed but your terminal finds it, the app has a different `PATH`: set `command` to the program's full path.
 
 ## Asking first
 

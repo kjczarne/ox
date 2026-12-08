@@ -157,8 +157,7 @@ fn dur_text(months: i64, ms: i64) -> String {
 }
 
 fn basename(path: &str) -> &str {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.strip_suffix(".md").unwrap_or(name)
+    crate::index::note_stem(path)
 }
 
 fn link_display(text: &str, path: &str) -> String {

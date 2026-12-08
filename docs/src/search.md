@@ -12,7 +12,7 @@ Words match anywhere in a word (`ggle` finds "toggle"), and all words must appea
 | `tag:#todo` | Tagged `#todo` or a tag under it (`#todo/later`) |
 | `path:Projects` | Under a folder (or with the text in their path) |
 | `file:alpha` | Whose file name contains "alpha" |
-| `kind:html` | Of a kind: `markdown`, `html`, `notebook` |
+| `kind:html` | Of a kind: `markdown` (all Markdown notes, `.qmd` included), `qmd` (Quarto documents only), `html`, `notebook` |
 | `status=active` | Whose frontmatter or `key:: value` field `status` is `active` |
 
 Filters combine with words: `tag:#project kind:html budget`.

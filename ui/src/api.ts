@@ -19,7 +19,7 @@ export interface AgentChange {
 export interface GitResult {
   summary: string;
 }
-import type { BaseResult, CellSpan, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { BaseResult, CellSpan, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 /** What `comments.edit` does (crates/ox-core/src/comments.rs `Op`). */
 export type CommentOp =
@@ -273,11 +273,21 @@ export const api = {
     path: string,
     keys: string[],
     opts: { blocks?: number[]; on_existing?: "replace"; on_changed?: "copy" | "overwrite" } = {},
-  ): Promise<{ queued: string[]; kernel: string; notebook?: NotebookPayload }> => call("kernel.run", { path, keys, ...opts }),
+  ): Promise<{ queued: string[]; kernel: string; notebook?: NotebookPayload; skipped?: number }> => call("kernel.run", { path, keys, ...opts }),
   /** Bring a paired note's sidecar up to date (when Ox wrote it). */
   notebookSync: (path: string): Promise<{ synced: boolean }> => call("notebook.sync", { path }),
   /** Make a sidecar a notebook of its own. */
   notebookUnpair: (path: string): Promise<WriteResult> => call("notebook.unpair", { path }),
+  /** The cell labelled `label` in a notebook, or in a note's sidecar (null if there is none). */
+  notebookCell: (
+    path: string,
+    label: string,
+  ): Promise<{ notebook: string; language: string; source: string; outputs: NbOutput[]; widgets: unknown } | null> =>
+    call("notebook.cell", { path, label }),
+  /** A notebook made a note, its outputs in a notebook beside it; returns the note. */
+  notebookToNote: (path: string): Promise<{ path: string }> => call("notebook.to_note", { path }),
+  /** A note that runs made a notebook of its own; returns the notebook. */
+  notebookToNotebook: (path: string): Promise<{ path: string }> => call("notebook.to_notebook", { path }),
   kernelStatus: (path: string): Promise<{ state: string; kernel?: string; queued?: string[]; running?: string | null }> => call("kernel.status", { path }),
   kernelInterrupt: (path: string): Promise<{ ok: boolean }> => call("kernel.interrupt", { path }),
   kernelRestart: (path: string): Promise<{ ok: boolean }> => call("kernel.restart", { path }),
@@ -372,7 +382,7 @@ export const api = {
   exportSave: (path: string, format: string, folder: string, content: string): Promise<{ path: string }> => call("export.save", { path, format, folder, content }),
   exportOpen: (path: string, folder = false): Promise<void> => call("export.open", { path, folder }),
   sendtoPrograms: (path: string): Promise<SendToListing> => call("sendto.programs", { path }),
-  sendtoRun: (path: string, program: string, approve = false): Promise<SendToOutcome> => call("sendto.run", { path, program, approve }),
+  sendtoRun: (path: string, program: string, approve = false, project = false): Promise<SendToOutcome> => call("sendto.run", { path, program, approve, project }),
   baseQuery: (q: { path?: string; source?: string; this?: string; view?: string }): Promise<BaseResult> => call("base.query", q),
   baseUpdate: (q: { path?: string; source?: string; view?: string; set: Record<string, unknown> }): Promise<{ source: string }> => call("base.update", q),
   setProperty: (path: string, key: string, value: unknown): Promise<{ written: boolean }> => call("note.set_property", { path, key, value }),

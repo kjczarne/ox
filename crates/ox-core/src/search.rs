@@ -299,6 +299,7 @@ pub fn passes_filters(e: &FileEntry, p: &Parsed) -> bool {
     }
     if !p.kinds.iter().all(|k| match k.as_str() {
         "md" | "markdown" | "note" => e.kind == FileKind::Markdown,
+        "qmd" | "quarto" => e.path.to_ascii_lowercase().ends_with(".qmd"),
         "html" => e.kind == FileKind::Html,
         "ipynb" | "notebook" => e.kind == FileKind::Notebook,
         _ => true,
@@ -478,12 +479,12 @@ pub fn collect_hits(
             }
             // A paired note: its outputs are in its sidecar.
             if FileKind::from_path(path) == FileKind::Markdown
-                && raw.starts_with("---")
-                && raw.contains("jupyter:")
+                && (raw.starts_with("---") && raw.contains("jupyter:")
+                    || path.to_ascii_lowercase().ends_with(".qmd"))
                 && let Ok(side) =
                     std::fs::read_to_string(root.join(crate::notebook::sidecar_path(path)))
                 && let Some((text, view_lines, anchors)) =
-                    crate::notebook::paired_search_text(&raw, &side, notebook_outputs)
+                    crate::notebook::paired_search_text(path, &raw, &side, notebook_outputs)
             {
                 let (mut matches, total) = match_text(&text, p, max_lines)?;
                 for m in &mut matches {

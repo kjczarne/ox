@@ -21,7 +21,17 @@ import { createSignal } from "solid-js";
 import { register, unregister, type Command } from "./commands";
 import { refreshBlocks } from "./editor/livepreview";
 import { allEditors } from "./editor/tabeditor";
-import { registerRenderer, unregisterRenderer, type Renderer } from "./render/renderers";
+import {
+  registerDivRenderer,
+  registerRenderer,
+  registerShortcode,
+  unregisterDivRenderer,
+  unregisterRenderer,
+  unregisterShortcode,
+  type DivRenderer,
+  type Renderer,
+  type ShortcodeRenderer,
+} from "./render/renderers";
 import { registerPanel, unregisterPanel, type PanelSpec } from "./sidebars";
 import { config } from "./state";
 
@@ -80,6 +90,11 @@ export interface PluginContext {
   /** Called after the plugin's settings change (not on enable). Returns an unsubscribe. */
   onSettingsChange(fn: () => void): () => void;
   registerRenderer(lang: string, r: Renderer): void;
+  /** Draw fenced divs of a class (`::: {.panel-tabset}`) from their Markdown, in place of the
+   * div, as `registerRenderer` draws code blocks. */
+  registerDivRenderer(cls: string, r: DivRenderer): void;
+  /** Draw a shortcode (`{{< var site.name >}}`) inline, in notes and in HTML exports. */
+  registerShortcode(name: string, r: ShortcodeRenderer): void;
   registerCommand(...cmds: Command[]): void;
   registerView(view: ViewSpec): void;
   /** A sidebar panel (a tab in a sidebar section); `home` is where it first appears. */
@@ -185,6 +200,14 @@ function activate(spec: PluginSpec) {
     registerRenderer: (lang, r) => {
       registerRenderer(lang, r);
       a.disposers.push(() => unregisterRenderer(lang, r));
+    },
+    registerDivRenderer: (cls, r) => {
+      registerDivRenderer(cls, r);
+      a.disposers.push(() => unregisterDivRenderer(cls, r));
+    },
+    registerShortcode: (name, r) => {
+      registerShortcode(name, r);
+      a.disposers.push(() => unregisterShortcode(name, r));
     },
     registerCommand: (...cmds) => {
       register(...cmds);

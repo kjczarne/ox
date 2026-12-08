@@ -6,25 +6,25 @@ tags:
   - proposals
   - notebooks
 created: 2026-11-28
-updated: 2026-12-01
-status: in progress
+updated: 2026-12-08
+status: implemented
 ---
 
 # Ox Notebooks: Runnable Reports and Jupyter Notebooks
 
 Reports with Python in them, run inside Ox, with their outputs kept. Two forms share one model:
 
-- **A paired note:** `Report.md` stays plain Markdown with ordinary code blocks, and its outputs live in `Report.ipynb` beside it.
+- **A paired note:** `Report.md` stays plain Markdown with ordinary code blocks, and its outputs live in `_Report.ipynb` beside it.
 - **A standalone notebook:** an `.ipynb` file (made in Jupyter, VS Code or Ox) is a note in its own right, with wikilinks, tags, tasks and search.
 
-The design below was agreed on 2026-11-28. Steps 1 (notebooks without running), 2 (kernels) and 3 (paired notes) are built; step 4 (ipywidgets) was built on 2026-12-01 as proposal 4 in [PROPOSALS.md](PROPOSALS.md); step 5 (export, embeds, options, converting) is still to do. See [Progress](#7-progress). Requirement IDs would follow OX-46 in [the design document](DESIGN_DOC.md).
+The design below was agreed on 2026-11-28. Steps 1 (notebooks without running), 2 (kernels) and 3 (paired notes) are built; step 4 (ipywidgets) was built on 2026-12-01 as proposal 4 in [PROPOSALS.md](PROPOSALS.md); step 5 (export, embeds, options, converting) was built on 2026-12-08 as part of [proposal 13, Quarto](QUARTO.md). See [Progress](#7-progress). The plan is implemented: OX-115–121 in [the design document](DESIGN_DOC.md), with the widgets as OX-61–63.
 
 ## 1. Decisions
 
 | Question | Decision |
 | --- | --- |
 | Which notes run | Opt-in per note, with `jupyter: <kernel>` in the frontmatter (as in Quarto). Plain notes never run: no run buttons, and Ctrl+Enter does nothing there. |
-| Where outputs go | `Report.ipynb`, next to `Report.md`. |
+| Where outputs go | `_Report.ipynb`, next to `Report.md` (changed on 2026-12-08 by [proposal 13](QUARTO.md), so that Quarto's project renders skip it; it was `Report.ipynb`). |
 | The sidecar in Ox | Listed in the file tree, greyed out, under its note. Read-only in Ox. |
 | Standalone `.ipynb` | A first-class note, editable in Ox. |
 | Editing a notebook | One document with cell dividers, in the normal editor (not one editor per cell). May be revisited. |
@@ -196,7 +196,7 @@ Built on 2026-12-01 as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in
    - The greyed-out read-only sidecar, moving with its note, Unpair, and the edge cases in 3.2.
    - 3–4 days.
 4. **ipywidgets.** Shelved on 2026-11-28 as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks); built 2026-12-01 (OX-61–63). Exporting widgets (from their saved state) goes with step 5.
-5. **Export, embeds and options.** Export with outputs, embedding outputs by label, `#|` options, and the converting commands. 3–4 days.
+5. **Export, embeds and options.** Export with outputs, embedding outputs by label, `#|` options, and the converting commands. 3–4 days. Built 2026-12-08 with proposal 13.
 
 ## 5. Small details to settle while building
 
@@ -307,3 +307,24 @@ What turned out differently from the design, or was settled while building:
 - **The converting commands** (notebook to note plus sidecar, and back) are still to come, in step 5.
 
 **Step 4, ipywidgets: done** (2026-12-01, branch `notebooks`), as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks), where the details are. Widgets in exports come with step 5.
+
+**Step 5, export, embeds, options and converting: done** (2026-12-08, branch `quarto`), with [proposal 13](QUARTO.md). OX-119–121.
+
+- **Core:**
+  - `export/outputs.rs`: a cell's outputs as one raw HTML block or as Markdown, and `save_images`, which writes a Markdown export's images beside it;
+  - in `export.rs`, `Conv::code_cell` (outputs after each cell of a note that runs, options applied) and `Conv::cell_embed` (embeds by label, in `![[…#^label]]` and `{{< embed >}}`);
+  - in the vault, `outputs_notebook`, `code_outputs`, `notebook_to_note` and `note_to_notebook`; in `notebook.rs`, `labelled_cell`, `code_outputs`, `matched_outputs` and `with_jupyter`;
+  - RPC: `notebook.cell`, `notebook.to_note`, `notebook.to_notebook`.
+- **UI:** label embeds in live preview (`EmbedWidget` asks `notebook.cell` and draws with `renderOutputs`); the export snapshot draws Plotly outputs; notebooks can be exported; `notebook:to-note` and `notebook:to-notebook`.
+- **Tests:** core `outputs_and_cell_options_in_exports`, `notebooks_and_notes_convert_with_their_outputs`, `a_converted_notebook_names_its_kernel`; e2e "Quarto notebooks: a .qmd runs…" and "a notebook exports with its outputs, and converts…".
+
+What turned out differently from the design, or was settled while building:
+
+- **Embeds show the outputs only** (section 5's question), as Quarto's `embed` does; `{{< embed … echo=true >}}` adds the code.
+- **Plotly in exports is a picture, not a live chart.** The editor draws the chart off screen and the export keeps the drawing, as it does for other drawn blocks, so no plotly.js (3.5 MB) goes into the file. An export made outside the app (`ox export`) uses the notebook's saved picture of the chart if it has one, else a line saying it is a chart.
+- **HTML outputs keep no scripts**, in HTML or Markdown exports, so what needs them (Altair, Bokeh) shows only what it draws without them. Widgets export as their text.
+- **Outputs are matched to blocks as the editor matches them** (label, text, place), from the note and its sidecar on disk, so a block edited since it ran keeps its outputs in the export.
+- **Options apply only to notes that run** (notebooks and notes with a kernel). In other notes a braced cell's `#|` lines are hidden in HTML exports and nothing else changes.
+- **Converting is a move with new content** (`Vault::move_file`): the file arrives under its new name already converted, so links to it follow through the rename machinery (`[[Analysis.ipynb]]` becomes `[[Analysis]]`) and nothing ever reads notebook JSON in a `.md` file. Links inside the converted file itself are left as written. The converted note is `.md` (the paired-note format), with `jupyter:` naming the notebook's kernel.
+- **Fixed on the way:** an open note that becomes a notebook (or stops being one, or a notebook that becomes a note that runs) through a change on disk now gets its notebook model and views rebuilt (`Doc.applyDisk`). Before, a note given `jupyter:` on another device showed no cells until it was reopened. The Android emulator's slower timing showed it after a conversion.
+

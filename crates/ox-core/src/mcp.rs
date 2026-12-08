@@ -138,8 +138,8 @@ pub fn tools() -> Vec<Value> {
         tool(
             "write_note",
             "Write a note",
-            "Create a note (mode create, the default; fails if it exists), replace one (mode overwrite, which needs base_hash from read_note), or add text to its end (mode append). Only .md and .html notes. Returns the new hash and any problems found in the note.",
-            json!({ "type": "object", "properties": { "path": { "type": "string", "description": "Vault-relative path ending in .md or .html" }, "content": { "type": "string" }, "mode": { "type": "string", "enum": ["create", "overwrite", "append"], "default": "create" }, "base_hash": { "type": "string" } }, "required": ["path", "content"] }),
+            "Create a note (mode create, the default; fails if it exists), replace one (mode overwrite, which needs base_hash from read_note), or add text to its end (mode append). Only Markdown notes (.md, .qmd and the like) and .html notes. Returns the new hash and any problems found in the note.",
+            json!({ "type": "object", "properties": { "path": { "type": "string", "description": "Vault-relative path ending in .md, .qmd or .html" }, "content": { "type": "string" }, "mode": { "type": "string", "enum": ["create", "overwrite", "append"], "default": "create" }, "base_hash": { "type": "string" } }, "required": ["path", "content"] }),
             false,
         ),
         tool(
@@ -841,7 +841,7 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
                 )
             {
                 return Err(ToolError(format!(
-                    "{path}: only .md and .html notes outside hidden folders can be written"
+                    "{path}: only Markdown (.md, .qmd…) and .html notes outside hidden folders can be written"
                 )));
             }
             let mode = str_arg(args, "mode").unwrap_or("create");
@@ -1913,8 +1913,14 @@ mod tests {
         assert!(e && t.contains("changed since you read it"), "{t}");
         for bad in [".ox/config.toml", "notes.txt", ".obsidian/x.md"] {
             let (t, e) = call(&v, "write_note", json!({ "path": bad, "content": "x" }));
-            assert!(e && t.contains("only .md and .html"), "{bad}: {t}");
+            assert!(e && t.contains("only Markdown"), "{bad}: {t}");
         }
+        let (t, e) = call(
+            &v,
+            "write_note",
+            json!({ "path": "Replies/Talk.qmd", "content": "# Talk\n" }),
+        );
+        assert!(!e && t.starts_with("Created Replies/Talk.qmd"), "{t}");
         let (t, _) = call(
             &v,
             "write_note",

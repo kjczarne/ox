@@ -19,6 +19,11 @@
 //! device's approval of each new or changed command line, kept in `.ox/sendto.json` (the
 //! device's folder where there is one) and never committed; the command line needs none, as
 //! the person typed it.
+//!
+//! While the Quarto plugin is on (proposal 13), `quarto` is allowed and runs `quarto render`
+//! (`[plugins.quarto] command` names another program), with or without a `quarto:` key: Quarto
+//! reads its options from the frontmatter itself. It may also render a whole Quarto project,
+//! `quarto render` in the folder holding `_quarto.yml` (`plan_project`).
 
 use crate::config::Config;
 use crate::index::{FileKind, hash_bytes};
@@ -103,6 +108,8 @@ pub struct Settings {
     /// The programs that may run (`allowed`, one per line); Pandoc unless set.
     pub allowed: Vec<String>,
     pub programs: BTreeMap<String, ProgramSettings>,
+    /// Programs that run without a frontmatter key (`quarto`, while its plugin is on).
+    pub optionless: Vec<String>,
 }
 
 fn split_names(s: &str) -> Vec<String> {
@@ -160,11 +167,41 @@ pub fn settings(cfg: &Config) -> Settings {
             );
         }
     }
+    let mut allowed = allowed;
+    let mut optionless = vec![];
+    // The Quarto plugin: `quarto render`, unless the vault gives quarto a table of its own.
+    let quarto = cfg.plugins.get("quarto");
+    if quarto
+        .and_then(|q| q.get("enabled"))
+        .and_then(J::as_bool)
+        .unwrap_or(true)
+    {
+        if !allowed.iter().any(|a| a == "quarto") {
+            allowed.push("quarto".into());
+        }
+        optionless.push("quarto".to_string());
+        programs
+            .entry("quarto".to_string())
+            .or_insert_with(|| ProgramSettings {
+                command: quarto
+                    .and_then(|q| q.get("command"))
+                    .and_then(J::as_str)
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .map(str::to_string),
+                args: vec!["render".into()],
+                timeout: quarto
+                    .and_then(|q| q.get("timeout"))
+                    .and_then(J::as_u64)
+                    .filter(|&s| s > 0),
+            });
+    }
     Settings {
         enabled: get("enabled").and_then(J::as_bool).unwrap_or(true),
         allow_all: get("allow_all").and_then(J::as_bool).unwrap_or(false),
         allowed,
         programs,
+        optionless,
     }
 }
 
@@ -549,13 +586,81 @@ pub fn plan(v: &Vault, path: &str, program: &str, extra: &[String]) -> Result<In
     let s = settings(&v.config());
     s.check(program)?;
     let fm = frontmatter(v, path)?;
-    let Some(opts) = fm.get(program) else {
-        return Err(Problem::new(
-            "no_options",
-            format!("{path} has no `{program}:` in its frontmatter"),
-        ));
+    let none = Y::Null;
+    let opts = match fm.get(program) {
+        Some(o) => o,
+        None if s.optionless.iter().any(|o| o == program) => &none,
+        None => {
+            return Err(Problem::new(
+                "no_options",
+                format!("{path} has no `{program}:` in its frontmatter"),
+            ));
+        }
     };
     build(v.root(), path, program, opts, &fm, &s, extra)
+}
+
+/// Run `program` (one that needs no options, such as `quarto`) on the whole Quarto project the
+/// note at `path` is in: its own arguments only (`quarto render`), in the folder holding
+/// `_quarto.yml`. Approvals are kept for that `_quarto.yml`.
+pub fn plan_project(v: &Vault, path: &str, program: &str) -> Result<Invocation, Problem> {
+    let s = settings(&v.config());
+    s.check(program)?;
+    if !s.optionless.iter().any(|o| o == program) {
+        return Err(invalid(format!("{program} does not render projects")));
+    }
+    let root = crate::links::project_root(&v.index(), path)
+        .map(str::to_string)
+        .ok_or_else(|| {
+            Problem::new(
+                "no_project",
+                format!("{path} is not in a Quarto project: no _quarto.yml in its folder or above"),
+            )
+        })?;
+    let own = s.programs.get(program).cloned().unwrap_or_default();
+    let fm = Mapping::new();
+    let yml = if root.is_empty() {
+        "_quarto.yml".to_string()
+    } else {
+        format!("{root}/_quarto.yml")
+    };
+    let vars = Vars {
+        path: &yml,
+        root: v.root(),
+        frontmatter: &fm,
+        today: Vault::today().format("%Y-%m-%d").to_string(),
+    };
+    let command = match &own.command {
+        Some(c) => interpolate(c, &vars, &format!("programs.{program}.command"))?,
+        None => program.to_string(),
+    };
+    let args = own
+        .args
+        .iter()
+        .map(|a| interpolate(a, &vars, &format!("programs.{program}.args")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let cwd = v.root().join(&root);
+    let line = std::iter::once(&command)
+        .chain(&args)
+        .map(|a| quote(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let hash = hash_bytes(
+        serde_json::to_string(&(program, &command, &cwd, &args))
+            .unwrap_or_default()
+            .as_bytes(),
+    );
+    Ok(Invocation {
+        note: yml,
+        program: program.to_string(),
+        command,
+        args,
+        cwd,
+        output: None,
+        line,
+        hash,
+        timeout: own.timeout.unwrap_or(DEFAULT_TIMEOUT),
+    })
 }
 
 /// A program a note has options for.
@@ -1020,13 +1125,16 @@ mod tests {
     #[test]
     fn which_programs_may_run() {
         let s = settings(&cfg(""));
-        assert!(s.enabled && !s.allow_all && s.allowed == ["pandoc"]);
+        // Quarto too, while the Quarto plugin is on.
+        assert!(s.enabled && !s.allow_all && s.allowed == ["pandoc", "quarto"]);
+        let s = settings(&cfg("[plugins.quarto]\nenabled = false\n"));
+        assert!(s.allowed == ["pandoc"] && s.optionless.is_empty());
         assert!(s.check("pandoc").is_ok());
         assert_eq!(s.check("marp").unwrap_err().code, "not_allowed");
         let s = settings(&cfg(
             "[plugins.sendto]\nallowed = \"pandoc\\nmarp, typst\\n\"\n[plugins.sendto.programs.quarto]\ncommand = \"/opt/quarto\"\nargs = [\"render\"]\ntimeout = 600\n",
         ));
-        assert_eq!(s.allowed, ["pandoc", "marp", "typst"]);
+        assert_eq!(s.allowed, ["pandoc", "marp", "typst", "quarto"]);
         assert!(s.check("quarto").is_ok() && s.check("typst").is_ok());
         assert_eq!(
             s.programs["quarto"],
@@ -1158,6 +1266,66 @@ mod tests {
             home().unwrap().join("bin/quarto").to_string_lossy()
         );
         assert_eq!(inv.args, ["render", "--to", "revealjs", "Q.md"]);
+    }
+
+    #[test]
+    fn quarto_renders_without_options_and_whole_projects() {
+        let cfg = "[plugins.quarto]\ncommand = \"/opt/quarto/bin/quarto\"\n";
+        let (d, v) = vault(
+            cfg,
+            &[
+                ("Site/_quarto.yml", "project:\n  type: website\n"),
+                ("Site/Posts/Talk.qmd", "---\ntitle: Talk\n---\n# Talk\n"),
+                (
+                    "Site/Posts/Paper.md",
+                    "---\nquarto: {to: pdf}\n---\n# Paper\n",
+                ),
+                ("Loose.qmd", "# Loose\n"),
+            ],
+        );
+        let inv = plan(&v, "Site/Posts/Talk.qmd", "quarto", &[]).unwrap();
+        assert_eq!(inv.line, "/opt/quarto/bin/quarto render Talk.qmd");
+        assert_eq!(inv.cwd, d.path().join("Site/Posts"));
+        let inv = plan(&v, "Site/Posts/Paper.md", "quarto", &[]).unwrap();
+        assert_eq!(inv.line, "/opt/quarto/bin/quarto render --to pdf Paper.md");
+        let inv = plan_project(&v, "Site/Posts/Talk.qmd", "quarto").unwrap();
+        assert_eq!(inv.line, "/opt/quarto/bin/quarto render");
+        assert_eq!(inv.cwd, d.path().join("Site"));
+        assert_eq!(inv.note, "Site/_quarto.yml");
+        assert_eq!(
+            plan_project(&v, "Loose.qmd", "quarto").unwrap_err().code,
+            "no_project"
+        );
+        assert_eq!(
+            plan_project(&v, "Loose.qmd", "pandoc").unwrap_err().code,
+            "invalid"
+        );
+        // Pandoc still needs its options.
+        assert_eq!(
+            plan(&v, "Loose.qmd", "pandoc", &[]).unwrap_err().code,
+            "no_options"
+        );
+        // Off with its plugin.
+        let (_d, v) = vault(
+            "[plugins.quarto]\nenabled = false\n",
+            &[("Loose.qmd", "# Loose\n")],
+        );
+        assert_eq!(
+            plan(&v, "Loose.qmd", "quarto", &[]).unwrap_err().code,
+            "not_allowed"
+        );
+    }
+
+    #[test]
+    fn quarto_notes_can_be_sent() {
+        let (_d, v) = vault(
+            FAKE,
+            &[("Talks/Talk.qmd", "---\nfake: {to: html}\n---\n# Talk\n")],
+        );
+        let l = programs(&v, "Talks/Talk.qmd").unwrap();
+        assert_eq!(l.programs.len(), 1);
+        let line = l.programs[0].line.as_deref().unwrap();
+        assert!(line.ends_with("--to html Talk.qmd"), "{line}");
     }
 
     #[test]

@@ -11,7 +11,7 @@ import { closeModal, files, notify, openModal } from "../../state";
 import { bannerKeys, readBanner, setKey } from "./model";
 import { bannerExtension, DEFAULT_SETTINGS, type BannerSettings } from "./view";
 
-const NOTE = /\.(md|markdown|3dmd)$/i;
+const NOTE = /\.(md|markdown|3dmd|qmd)$/i;
 
 function settingsOf(raw: Record<string, any>): BannerSettings {
   return {

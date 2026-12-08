@@ -2,6 +2,7 @@
 
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import { stripAttrs } from "./pandoc";
 
 export interface OutlineHeading {
   level: number;
@@ -33,7 +34,8 @@ export function headingsOf(state: EditorState, kind: "markdown" | "html" | strin
       if (!m) return;
       const line = state.doc.lineAt(node.from);
       let text = m[1] === "ATX" ? state.sliceDoc(node.from, node.to).replace(/^\s*#{1,6}\s*/, "").replace(/\s+#+\s*$/, "") : line.text;
-      text = text.trim();
+      // `# Results {#sec-results}` is the heading "Results" (Pandoc's attributes).
+      text = stripAttrs(text).trim();
       out.push({ level: +m[2], text, line: line.number - 1, from: node.from });
       return false;
     },

@@ -24,6 +24,7 @@ pub mod links;
 pub mod lint;
 pub mod mcp;
 pub mod notebook;
+pub mod pandoc;
 pub mod parse;
 pub mod people;
 pub mod query;

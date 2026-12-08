@@ -4,8 +4,9 @@
 // side asks their questions, fills in `{{selection}}` and `{{clipboard}}`, and puts the cursor
 // at `{{cursor}}`.
 
+import { noteStem } from "../../notekind";
 import { api } from "../../api";
-import { createAndOpen, currentView, currentPath, notePathFor, setNewNoteContent, stem } from "../../actions";
+import { createAndOpen, currentView, currentPath, notePathFor, setNewNoteContent } from "../../actions";
 import { flushAll } from "../../docs";
 import { pickFrom, pickTemplate, promptModal } from "../../components/modals";
 import { config, fileMap, notify } from "../../state";
@@ -17,7 +18,7 @@ async function render(template: string, path: string, selection?: string): Promi
   // edits. Not when autosave is off: then saving is the person's to do.
   if ((config()?.editor.autosave_ms ?? 1000) > 0) await flushAll();
   try {
-    return await answerTemplate((inputs) => api.renderTemplate(template, stem(path), path, true, inputs), {
+    return await answerTemplate((inputs) => api.renderTemplate(template, noteStem(path), path, true, inputs), {
       selection,
       ask: (q, def) => promptModal({ title: q || "Template question", value: def }),
       choose: (q, options, def) => pickFrom(q || "Choose one", [def, ...options.filter((o) => o !== def)]),

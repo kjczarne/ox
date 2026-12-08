@@ -4,13 +4,14 @@
 // the kernels (crates/ox-core/src/kernel.rs) and reads `search_outputs` itself.
 
 import type { EditorView } from "@codemirror/view";
-import { currentView } from "../../actions";
+import { currentPath, currentView, openPath } from "../../actions";
 import { api, RpcError } from "../../api";
 import { confirmModal, pickFrom } from "../../components/modals";
 import { host } from "../../render/host";
-import { getDoc, setUnpairedHook } from "../../docs";
+import { flushAll, getDoc, setUnpairedHook } from "../../docs";
 import { cellsAtLines, cellsField, currentCell, insertCell, mergeUp, refreshOutputs, setCells, setKind, setNotebookActions, splitCell, stepCell, type RunWhat } from "../../editor/notebook";
 import { TabEditor } from "../../editor/tabeditor";
+import { isMarkdownPath, noteStem } from "../../notekind";
 import { notify } from "../../state";
 import type { PluginSpec } from "../../plugins";
 import type { CellKind } from "../../types";
@@ -86,6 +87,7 @@ async function run(view: EditorView, what: RunWhat, cell?: number) {
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const r = await api.kernelRun(path, keys, opts);
+      if (r.skipped) notify(r.skipped === 1 ? "A cell with #| eval: false was not run" : `${r.skipped} cells with #| eval: false were not run`, "info", 6000);
       if (paired && r.notebook) {
         // The sidecar's cells now stand for the note's blocks.
         doc.notebook.update(r.notebook);
@@ -160,6 +162,30 @@ async function unpair(path: string) {
   }
 }
 
+/** A notebook made a note with its outputs beside it, or a note that runs made a notebook. */
+async function convert(to: "note" | "notebook") {
+  const path = currentPath();
+  const name = path?.split("/").pop() ?? "";
+  if (to === "note" && !path?.toLowerCase().endsWith(".ipynb")) return notify("Open a notebook (.ipynb) first", "warn");
+  if (to === "notebook" && (!path || !isMarkdownPath(path))) return notify("Open a note that runs (with jupyter: in its frontmatter) first", "warn");
+  const stem = noteStem(name.replace(/\.ipynb$/i, ""));
+  const ok = await confirmModal(
+    to === "note"
+      ? `Make ${name} a note? ${stem}.md gets its text, and _${stem}.ipynb beside it keeps its outputs. Links to the notebook go to the note.`
+      : `Make ${name} a notebook? ${stem}.ipynb gets its text and its outputs, and the outputs notebook beside it goes to the trash.`,
+    "Convert",
+  );
+  if (!ok) return;
+  await flushAll();
+  try {
+    const r = await (to === "note" ? api.notebookToNote(path!) : api.notebookToNotebook(path!));
+    await openPath(r.path, { mode: "current" });
+    notify(`${name} is ${r.path.split("/").pop()} now`);
+  } catch (e) {
+    notify(`${name} was not converted: ${(e as Error)?.message ?? e}`, "error", 12000);
+  }
+}
+
 /** A command that runs on the active notebook's editor. */
 const onNotebook = (fn: (v: EditorView) => unknown) => inNotebook((v) => fn(v));
 
@@ -230,6 +256,8 @@ export const notebookPlugin: PluginSpec = {
           void unpair(p);
         },
       },
+      { id: "notebook:to-note", title: "Notebook: make the notebook a note, its outputs beside it", run: () => convert("note") },
+      { id: "notebook:to-notebook", title: "Notebook: make the note a notebook of its own", run: () => convert("notebook") },
     );
     ctx.registerCommand(
       {

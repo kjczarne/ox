@@ -57,6 +57,7 @@ export const oxHighlight = HighlightStyle.define([
   { tag: oxTags.tag, class: "cm-hashtag" },
   { tag: oxTags.highlight, backgroundColor: "var(--highlight)" },
   { tag: oxTags.math, fontFamily: "var(--font-mono)", color: "var(--math)" },
+  { tag: oxTags.crossref, color: "var(--accent)" },
   { tag: [t.processingInstruction, oxTags.mark], color: "var(--faint)" },
   { tag: t.monospace, class: "cm-inline-code" },
   { tag: t.quote, color: "var(--muted)" },

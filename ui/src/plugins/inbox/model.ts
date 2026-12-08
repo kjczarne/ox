@@ -2,6 +2,7 @@
 // where an item may go, the last places used, the dates a task is given, and the status item.
 // review.tsx and index.tsx draw them; the unit tests check them.
 
+import { isMarkdownPath } from "../../notekind";
 import { parseDateInput } from "../../render/dateinput";
 
 /** One thing to review (`review.items`). */
@@ -122,7 +123,7 @@ export function rankFound(found: { word: string; hits: { path: string; total_mat
   const score = new Map<string, [number, number]>();
   for (const f of found) {
     for (const h of f.hits) {
-      if (skip(h.path) || !h.path.endsWith(".md")) continue;
+      if (skip(h.path) || !isMarkdownPath(h.path)) continue;
       const s = score.get(h.path) ?? [0, 0];
       score.set(h.path, [s[0] + 1, s[1] + h.total_matches]);
     }

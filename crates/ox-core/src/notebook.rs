@@ -313,6 +313,13 @@ pub struct Notebook {
     pub style: Style,
 }
 
+/// A code cell's outputs as JSON (`[]` without any).
+fn outputs_of(cell: &J) -> serde_json::Value {
+    cell.get("outputs")
+        .map(J::to_value)
+        .unwrap_or_else(|| serde_json::json!([]))
+}
+
 fn kind_of(cell: &J) -> CellKind {
     match cell.get("cell_type").and_then(J::as_str) {
         Some("code") => CellKind::Code,
@@ -417,13 +424,9 @@ pub struct MdCell {
 /// Whether a fence's info string (` ```python`, ` ```{python}`, ` ```py title="x"`) names the
 /// kernel's language.
 pub fn runs_in(info: &str, language: &str) -> bool {
-    let word = info
-        .trim()
-        .trim_start_matches('{')
-        .split(|c: char| c.is_whitespace() || c == '}' || c == ',')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    // `{r, echo=FALSE}` is R's cell; IRkernel calls its language "R".
+    let word = crate::pandoc::fence_lang(info).to_ascii_lowercase();
+    let language = language.to_ascii_lowercase();
     word == language
         || (language == "python" && matches!(word.as_str(), "py" | "python3" | "ipython"))
 }
@@ -986,31 +989,162 @@ pub fn paired_kernel(frontmatter: Option<&serde_json::Value>) -> Option<String> 
     })
 }
 
-/// A note's sidecar: `Report.md` → `Report.ipynb`, beside it.
-pub fn sidecar_path(note: &str) -> String {
-    let stem = note
-        .strip_suffix(".md")
-        .or_else(|| note.strip_suffix(".markdown"))
-        .unwrap_or(note);
-    format!("{stem}.ipynb")
+/// Whether and how a note runs as a notebook: the kernel it names (empty when it names none),
+/// and, when it names none, the language to find one by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteKernel {
+    pub name: String,
+    pub language: Option<String>,
 }
 
-/// `#| label: name` among the `#|` lines at the top of a code cell (Quarto's cell options).
-pub fn cell_label(src: &str) -> Option<String> {
+/// Code-fence languages Quarto draws rather than runs.
+const NOT_RUN: &[&str] = &["mermaid", "dot", "ojs", "graphviz", "tikz"];
+
+/// The language of a `.qmd` note's first cell in braces that runs (```` ```{python} ````).
+pub fn first_cell_language(text: &str) -> Option<String> {
+    let body = match crate::parse::find_frontmatter(text) {
+        Some((_, _, body, _)) => &text[body.min(text.len())..],
+        None => text,
+    };
+    for l in body.lines() {
+        let t = l.trim_start();
+        let Some(info) = t.strip_prefix("```").or_else(|| t.strip_prefix("~~~")) else {
+            continue;
+        };
+        let info = info.trim_start_matches(['`', '~']);
+        if !crate::pandoc::fence_braced(info) {
+            continue;
+        }
+        let lang = crate::pandoc::fence_lang(info).to_ascii_lowercase();
+        if !lang.is_empty() && !NOT_RUN.contains(&lang.as_str()) {
+            return Some(lang);
+        }
+    }
+    None
+}
+
+/// Whether a note runs as a notebook, and in what. A note with `jupyter:` names its kernel. A
+/// `.qmd` note runs as Quarto would run it with Jupyter: with `engine: jupyter`, or with no
+/// engine named and a cell in braces, in a kernel for the first cell's language (`text` is
+/// needed for that; without it, any such `.qmd` counts). Other notes do not run: a `.md`
+/// note's code blocks never do without `jupyter:`.
+pub fn note_kernel(
+    path: &str,
+    frontmatter: Option<&serde_json::Value>,
+    text: Option<&str>,
+) -> Option<NoteKernel> {
+    if let Some(name) = paired_kernel(frontmatter) {
+        return Some(NoteKernel {
+            name,
+            language: None,
+        });
+    }
+    if !path.to_ascii_lowercase().ends_with(".qmd") {
+        return None;
+    }
+    let engine = frontmatter
+        .and_then(|f| f.get("engine"))
+        .and_then(|e| e.as_str())
+        .map(|e| e.trim().to_ascii_lowercase());
+    match engine.as_deref() {
+        None | Some("jupyter") => {}
+        Some(_) => return None,
+    }
+    let language = match text {
+        Some(t) => Some(first_cell_language(t)?),
+        None => None,
+    };
+    Some(NoteKernel {
+        name: String::new(),
+        language,
+    })
+}
+
+/// A notebook's text view made a note's: `jupyter: kernel` in its frontmatter (added, or a
+/// frontmatter made for it), unless it names one already.
+pub fn with_jupyter(text: &str, kernel: &str) -> String {
+    let line = format!("jupyter: {kernel}\n");
+    if let Some(rest) = text.strip_prefix("---\n") {
+        let mut at = 0;
+        for l in rest.split_inclusive('\n') {
+            if l.trim_end() == "---" || l.trim_end() == "..." {
+                let yaml = &rest[..at];
+                if yaml.lines().any(|y| y.starts_with("jupyter:")) {
+                    return text.to_string();
+                }
+                return format!("---\n{yaml}{line}{}", &rest[at..]);
+            }
+            at += l.len();
+        }
+    }
+    format!("---\n{line}---\n\n{text}")
+}
+
+/// A note's sidecar: `Report.md` (or `Report.qmd`) → `_Report.ipynb`, beside it. The
+/// underscore keeps it out of Quarto's renders and listings, as Quarto does for its own files.
+pub fn sidecar_path(note: &str) -> String {
+    let stem = crate::index::strip_markdown_ext(note);
+    match stem.rsplit_once('/') {
+        Some((dir, name)) => format!("{dir}/_{name}.ipynb"),
+        None => format!("_{stem}.ipynb"),
+    }
+}
+
+/// Where a note's sidecar was before proposal 13: `Report.ipynb`.
+pub fn old_sidecar_path(note: &str) -> String {
+    format!("{}.ipynb", crate::index::strip_markdown_ext(note))
+}
+
+/// The Quarto options at the top of a code cell, in order: `#| label: fig-growth`,
+/// `#| echo: false` (also `//|` and `--|` for languages whose comments start so). Values lose
+/// their quotes.
+pub fn cell_options(src: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
     for l in src.lines() {
         let t = l.trim();
-        match t.strip_prefix("#|") {
+        let opt = ["#|", "//|", "--|", "%%|"]
+            .iter()
+            .find_map(|p| t.strip_prefix(p));
+        match opt {
             Some(opt) => {
-                if let Some(v) = opt.trim().strip_prefix("label:") {
-                    let v = v.trim().trim_matches(['"', '\'']);
-                    return (!v.is_empty()).then(|| v.to_string());
+                if let Some((k, v)) = opt.split_once(':') {
+                    out.push((
+                        k.trim().to_string(),
+                        v.trim().trim_matches(['"', '\'']).to_string(),
+                    ));
                 }
             }
             None if t.is_empty() => {}
             None => break,
         }
     }
-    None
+    out
+}
+
+/// A cell option's value read as true or false (`false`, `no`, `FALSE`…); None when unset or
+/// something else (`echo: fenced`).
+pub fn cell_flag(src: &str, key: &str) -> Option<bool> {
+    let opts = cell_options(src);
+    let v = opts
+        .iter()
+        .rev()
+        .find(|(k, _)| k == key)?
+        .1
+        .to_ascii_lowercase();
+    match v.as_str() {
+        "true" | "yes" => Some(true),
+        "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// `#| label: name` among the options at the top of a code cell.
+pub fn cell_label(src: &str) -> Option<String> {
+    cell_options(src)
+        .into_iter()
+        .find(|(k, _)| k == "label")
+        .map(|(_, v)| v)
+        .filter(|v| !v.is_empty())
 }
 
 /// A short hash of text (FNV-1a, 32 bits): the editor computes the same one.
@@ -1285,6 +1419,50 @@ impl Notebook {
         (nb, keys)
     }
 
+    /// The code cell labelled `label` (`#| label: fig-growth`).
+    pub fn labelled_cell(&self, label: &str) -> Option<&J> {
+        self.cells().iter().find(|c| {
+            kind_of(c) == CellKind::Code
+                && cell_label(&text_of(c.get("source"))).as_deref() == Some(label)
+        })
+    }
+
+    /// Each code cell's code and outputs, in order.
+    pub fn code_outputs(&self) -> Vec<(String, serde_json::Value)> {
+        self.cells()
+            .iter()
+            .filter(|c| kind_of(c) == CellKind::Code)
+            .map(|c| (text_of(c.get("source")), outputs_of(c)))
+            .collect()
+    }
+
+    /// A paired note's code blocks, each with the outputs of the sidecar cell it matches (as
+    /// the editor matches them: by label, text and place), or none.
+    pub fn matched_outputs(
+        md: &str,
+        sidecar: &Notebook,
+        language: &str,
+    ) -> Vec<(String, serde_json::Value)> {
+        let blocks: Vec<MdCell> = md_cells(md, language)
+            .into_iter()
+            .filter(|c| c.kind == CellKind::Code)
+            .collect();
+        let old = sidecar.code_outputs();
+        let old_ref: Vec<&str> = old.iter().map(|(s, _)| s.as_str()).collect();
+        let new_src: Vec<&str> = blocks.iter().map(|b| b.source.as_str()).collect();
+        let m = match_texts(&new_src, &old_ref, true);
+        blocks
+            .into_iter()
+            .zip(m)
+            .map(|(b, m)| {
+                let outputs = m
+                    .map(|k| old[k].1.clone())
+                    .unwrap_or_else(|| serde_json::json!([]));
+                (b.source, outputs)
+            })
+            .collect()
+    }
+
     /// What the editor needs for a paired note: each code block of `md` (by its first line)
     /// with the sidecar cell it matches, that cell's outputs, and whether its code changed since
     /// they were made.
@@ -1345,13 +1523,14 @@ impl Notebook {
 /// The outputs of a paired note's code cells as search text, at the blocks' last lines in the
 /// note: (the note's text, its line count, each added line's anchor). None if not paired.
 pub fn paired_search_text(
+    note_path: &str,
     note: &str,
     sidecar_raw: &str,
     vault_default: bool,
 ) -> Option<(String, usize, Vec<u32>)> {
     let fm = crate::parse::find_frontmatter(note)
         .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&note[ys..ye]).ok());
-    paired_kernel(fm.as_ref())?;
+    note_kernel(note_path, fm.as_ref(), Some(note))?;
     let nb = Notebook::parse(sidecar_raw).ok()?;
     let language = nb.language();
     let lines = note.split('\n').count();
@@ -1503,7 +1682,7 @@ pub fn strip_ansi(s: &str) -> String {
 }
 
 /// What a line shows after carriage returns (progress bars rewrite their line).
-pub(crate) fn after_returns(s: &str) -> String {
+pub fn after_returns(s: &str) -> String {
     s.split('\n')
         .map(|l| l.rsplit('\r').find(|p| !p.is_empty()).unwrap_or(""))
         .collect::<Vec<_>>()
@@ -1616,6 +1795,27 @@ mod tests {
 
     const JUPYTER: &str = include_str!("../testdata/notebooks/jupyter.ipynb");
     const COLAB: &str = include_str!("../testdata/notebooks/colab.ipynb");
+
+    #[test]
+    fn a_converted_notebook_names_its_kernel() {
+        assert_eq!(
+            with_jupyter("# A\n", "python3"),
+            "---\njupyter: python3\n---\n\n# A\n"
+        );
+        assert_eq!(
+            with_jupyter("---\ntitle: A\n---\n# A\n", "ir"),
+            "---\ntitle: A\njupyter: ir\n---\n# A\n"
+        );
+        let named = "---\njupyter: julia-1.10\n---\n# A\n";
+        assert_eq!(with_jupyter(named, "python3"), named);
+    }
+
+    #[test]
+    fn quarto_cells_run_in_their_language() {
+        assert!(runs_in("{python}", "python") && runs_in("{.python echo=false}", "python"));
+        assert!(runs_in("{r, echo=FALSE}", "R") && runs_in("r", "R"));
+        assert!(!runs_in("{rust}", "R") && !runs_in("bash", "python"));
+    }
 
     #[test]
     fn notebooks_are_written_back_byte_for_byte() {
@@ -2035,7 +2235,12 @@ mod tests {
             paired_kernel(Some(&serde_json::json!({ "tags": [] }))),
             None
         );
-        assert_eq!(sidecar_path("Reports/Growth.md"), "Reports/Growth.ipynb");
+        assert_eq!(sidecar_path("Reports/Growth.md"), "Reports/_Growth.ipynb");
+        assert_eq!(sidecar_path("Talk.qmd"), "_Talk.ipynb");
+        assert_eq!(
+            old_sidecar_path("Reports/Growth.md"),
+            "Reports/Growth.ipynb"
+        );
         assert_eq!(
             cell_label("#| echo: false\n#| label: 'fig-a'\nx"),
             Some("fig-a".into())
@@ -2155,13 +2360,14 @@ mod tests {
         assert_eq!(own.paired_to(), None);
         assert!(!own.to_json().contains("\"ox\""));
         // Its search text puts outputs at the block's last line.
-        let (text, lines, anchors) = paired_search_text(NOTE, &nb.to_json(), true).unwrap();
+        let (text, lines, anchors) =
+            paired_search_text("Growth.md", NOTE, &nb.to_json(), true).unwrap();
         assert_eq!(
             (lines, anchors.as_slice()),
             (NOTE.split('\n').count(), &[10u32, 10][..])
         );
         assert!(text.ends_with("\n1\n"));
-        assert!(paired_search_text("# No\n", &nb.to_json(), true).is_none());
+        assert!(paired_search_text("No.md", "# No\n", &nb.to_json(), true).is_none());
     }
 
     #[test]

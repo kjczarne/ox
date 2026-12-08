@@ -45,6 +45,12 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Export to Markdown and HTML | Yes | Yes | Yes |
 | Export to PDF | Yes, with Chrome or Chromium installed | Yes, with Chrome or Chromium installed | No: it prints with Chrome |
 | Send a note to a program with options from its frontmatter ([Sending a note to a program](send-to.md)) | Yes, with the program installed on the computer serving Ox | Yes, with the program installed | No: the phone runs no other programs |
+| `.qmd` files as notes | Yes | Yes | Yes |
+| Quarto and Pandoc syntax in notes: fenced divs, Quarto callouts, attributes, cross-references, shortcodes, tabsets | Yes | Yes | Yes |
+| Rendering with Quarto | Yes, with Quarto installed on the computer serving Ox | Yes, with Quarto installed | No: Quarto does not run on the phone |
+| Previewing with Quarto | Yes, with Quarto installed and the Terminal plugin on | Yes, with Quarto installed and the Terminal plugin on | No: no Quarto and no terminal on the phone |
+| Running `.qmd` cells; `#\| eval: false` | Yes, with Jupyter kernels installed | Yes, with Jupyter kernels installed | No: no Jupyter kernels on the phone; saved outputs show |
+| Notebook outputs in exports, embeds of a cell by its label, converting notebooks and notes | Yes | Yes | Yes (exports in Markdown and HTML, as above) |
 | Tags registry and frontmatter schemas | Yes | Yes | Yes |
 | Agent chat (Ollama) | Yes | Yes | Not checked yet: with Ollama on another computer, its address in the plugin's settings |
 | MCP server for Claude Code | Yes | Yes | No: Claude Code does not run on the phone |

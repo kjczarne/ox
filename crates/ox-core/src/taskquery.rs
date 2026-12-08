@@ -686,7 +686,7 @@ fn placeholders(line: &str, ctx: &Ctx) -> Result<String, String> {
     for (k, v) in [
         (
             "query.file.pathWithoutExtension",
-            path.strip_suffix(".md").unwrap_or(path).to_string(),
+            crate::index::strip_markdown_ext(path).to_string(),
         ),
         ("query.file.path", path.to_string()),
         (
@@ -1024,7 +1024,7 @@ fn group_names(key: &Key, t: &TaskRef) -> Vec<(String, String)> {
         ),
         Key::StatusName => one(t.status_name.clone(), t.status_name.clone()),
         Key::Path => {
-            let p = t.path.strip_suffix(".md").unwrap_or(t.path).to_string();
+            let p = crate::index::strip_markdown_ext(t.path).to_string();
             one(p.to_lowercase(), p)
         }
         Key::Filename => one(

@@ -117,6 +117,7 @@ test("a paired note's code blocks, as the core finds them", () => {
   assert.equal(fnv("foobar"), "bf9cf968");
   assert.equal(fnv("Kraków"), fnv("Kraków"));
   assert.ok(runsIn("python", "python") && runsIn("{python}", "python") && runsIn("py title=x", "python") && !runsIn("bash", "python"));
+  assert.ok(runsIn("{r, echo=FALSE}", "R") && runsIn("{.python}", "python") && !runsIn("{rust}", "R"));
   const lines = NOTE.split("\n");
   const blocks = codeBlocks(NOTE, "python").map((b) => ({ line: NOTE.slice(0, b.from).split("\n").length - 1, end: NOTE.slice(0, b.to).split("\n").length - 1, source: b.source }));
   assert.deepEqual(blocks, [

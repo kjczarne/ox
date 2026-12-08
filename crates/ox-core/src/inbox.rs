@@ -331,7 +331,7 @@ fn note_paths(idx: &Index, s: &Settings) -> Vec<(String, String)> {
     // By when each was captured; in one minute, `14.03` before `14.03 2`.
     let mut inbox: Vec<(String, String, u32, String)> = notes_in(idx, s.folder())
         .map(|p| {
-            let stem = p.strip_suffix(".md").unwrap_or(p);
+            let stem = crate::index::strip_markdown_ext(p);
             let (name, n) = match stem.rsplit_once(' ') {
                 Some((a, n)) if n.len() < 4 && n.parse::<u32>().is_ok() => {
                     (a, n.parse().unwrap_or(1))

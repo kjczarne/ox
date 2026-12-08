@@ -4,6 +4,8 @@
 // the key is in the library. Frontmatter, code, maths and comments are skipped. No DOM, so unit
 // tests can import it. Offsets are UTF-16, as CodeMirror's are.
 
+import { crossrefKind } from "../../editor/pandoc";
+
 export interface CiteKey {
   key: string;
   /** Where `@key` is (for a link, the link's target). */
@@ -100,9 +102,11 @@ export function groupAt(text: string, at: number): CiteGroup | null {
   for (const part of inner.split(";")) {
     const k = partKey(text, partStart, partStart + part.length);
     if (!k) return null;
-    keys.push(k);
     partStart += part.length + 1;
+    // `[@fig-growth]` is a cross-reference (editor/pandoc.ts), not a citation.
+    if (!crossrefKind(k.key)) keys.push(k);
   }
+  if (!keys.length) return null;
   return { kind: "pandoc", from: at, to: close + 1, keys, text: text.slice(at, close + 1) };
 }
 

@@ -2,7 +2,7 @@
 
 # Ox
 
-Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens an existing Obsidian vault in place, with no import step, and keeps working with the same files, so Obsidian and Ox can be used side by side while you switch.
+Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens an existing Obsidian vault in place, with no import step, and keeps working with the same files, so Obsidian and Ox can be used side by side while you switch. Ox also understands more than Obsidian does, such as Pandoc's and Quarto's syntax and `.qmd` files; Obsidian shows those notes as plain text.
 
 What it does:
 

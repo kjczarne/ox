@@ -750,7 +750,7 @@ pub fn render(
 
     let folder = parent(&here).to_string();
     let file = here.rsplit('/').next().unwrap_or("");
-    let filename = file.strip_suffix(".md").unwrap_or(file).to_string();
+    let filename = crate::index::strip_markdown_ext(file).to_string();
     let selection = inputs.selection.clone().unwrap_or_default();
     let clipboard = match (&inputs.clipboard, interactive) {
         (Some(c), _) => Value::from(c.as_str()),

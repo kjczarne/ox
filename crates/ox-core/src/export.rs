@@ -6,6 +6,9 @@
 //! `==highlights==` become `<mark>`, comments and block IDs go, and `tasks`, `query` and
 //! `timeline` blocks are replaced by their results as lists and tables, as of the export.
 //!
+//! Pandoc's and Quarto's syntax (fenced divs, attributes, cross-references, shortcodes) is
+//! drawn in HTML and kept as written in Markdown; see `quarto.rs`.
+//!
 //! HTML is rendered from the GitHub-flavored result with pulldown-cmark into one standalone
 //! file. Maths is left as `<span class="math …">` for the editor to typeset (it does so
 //! before saving); PDF is that HTML printed by a headless Chrome or Chromium.
@@ -17,11 +20,14 @@ use base64::Engine;
 use regex::{Captures, Regex};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+
+mod outputs;
+mod quarto;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -139,8 +145,12 @@ pub fn render(v: &Vault, path: &str, format: Format, opts: &Options) -> Result<R
         lib: lib.clone(),
         root_dir: parent(path).to_string(),
         depth: 0,
+        runs: HashMap::new(),
     };
     let mut md = conv.convert(body, path);
+    if flavor == Flavor::Gfm {
+        md = quarto::gfm_callouts(&md);
+    }
     if flavor != Flavor::Html {
         let mut text = String::new();
         // Pandoc finds the references in the file written beside the export.
@@ -173,13 +183,17 @@ pub fn render(v: &Vault, path: &str, format: Format, opts: &Options) -> Result<R
             needs_render: false,
         });
     }
+    let mut q = quarto::Html::new(&md, fm, path);
+    md = q.run(&md);
     if let Some(lib) = &lib {
         md = cite_html(v, lib, &md);
     }
     let body_html = markdown_to_html(&md);
     let needs_render = body_html.contains("class=\"math ")
         || body_html.contains("language-mermaid")
-        || body_html.contains("class=\"ox-block\"");
+        || body_html.contains("class=\"ox-block\"")
+        || body_html.contains("class=\"ox-outputs\" data-draw=")
+        || q.placeholders;
     let show_title = opts.title && !starts_with_heading(&body_html, &title);
     let cfg = v.config();
     Ok(Rendered {
@@ -250,6 +264,16 @@ struct Conv<'a> {
     /// Folder of the exported note: relative links start here.
     root_dir: String,
     depth: u32,
+    /// The saved outputs of each note converted that runs (a notebook, a paired note), by the
+    /// code of its blocks; None for a note that does not run.
+    runs: HashMap<String, Option<Ran>>,
+}
+
+/// A note that runs, as an export sees it: the language its cells are in, and the outputs of
+/// each block, by the block's code (blocks with the same code in order).
+struct Ran {
+    language: String,
+    outputs: HashMap<String, VecDeque<Value>>,
 }
 
 /// A link written `target#sub|alias`.
@@ -277,6 +301,116 @@ impl Conv<'_> {
         let p = idx.resolve(target, from)?;
         let kind = idx.files.get(&p).map(|e| e.kind)?;
         Some((p, kind))
+    }
+
+    /// The outputs of note `from` if it runs, read the first time they are asked for.
+    fn ran(&mut self, from: &str) -> Option<&mut Ran> {
+        if !self.runs.contains_key(from) {
+            let ran = self.load_ran(from);
+            self.runs.insert(from.to_string(), ran);
+        }
+        self.runs.get_mut(from)?.as_mut()
+    }
+
+    fn load_ran(&self, from: &str) -> Option<Ran> {
+        let text = String::from_utf8(self.v.read_bytes(from).ok()?).ok()?;
+        let (language, cells) = self.v.code_outputs(from, &text.replace("\r\n", "\n"))?;
+        let mut outputs: HashMap<String, VecDeque<Value>> = HashMap::new();
+        for (code, o) in cells {
+            outputs
+                .entry(code.trim_end_matches('\n').to_string())
+                .or_default()
+                .push_back(o);
+        }
+        Some(Ran { language, outputs })
+    }
+
+    /// A fenced block (`lines`, its fences included; `closed` when the last is its closing
+    /// fence) in a note that runs, when the block is one of its cells: its code unless
+    /// `#| echo: false`, then its saved outputs unless `#| output: false` or `#| eval: false`;
+    /// nothing with `#| include: false`. In HTML the `#|` lines are not shown. None for other
+    /// blocks and notes.
+    fn code_cell(
+        &mut self,
+        from: &str,
+        info: &str,
+        lines: &[&str],
+        closed: bool,
+    ) -> Option<Vec<String>> {
+        let html = self.flavor == Flavor::Html;
+        let ran = self.ran(from)?;
+        if !crate::notebook::runs_in(info, &ran.language) {
+            return None;
+        }
+        let inner = &lines[1..lines.len() - usize::from(closed && lines.len() > 1)];
+        let code = inner.join("\n");
+        let outputs = ran
+            .outputs
+            .get_mut(code.trim_end_matches('\n'))
+            .and_then(VecDeque::pop_front)
+            .unwrap_or_else(|| json!([]));
+        let flag = |k: &str| crate::notebook::cell_flag(&code, k);
+        let mut out = vec![];
+        if flag("include") == Some(false) {
+            return Some(out);
+        }
+        if flag("echo") != Some(false) {
+            out.push(lines[0].to_string());
+            let skip = if html {
+                inner
+                    .iter()
+                    .take_while(|l| quarto::is_cell_option(l) || l.trim().is_empty())
+                    .count()
+            } else {
+                0
+            };
+            out.extend(inner[skip..].iter().map(|l| l.to_string()));
+            if closed {
+                out.push(lines[lines.len() - 1].to_string());
+            }
+        }
+        if flag("output") != Some(false) && flag("eval") != Some(false) {
+            let asis = crate::notebook::cell_options(&code)
+                .iter()
+                .any(|(k, v)| k == "output" && v == "asis");
+            let o = outputs::render(&outputs, html, asis);
+            if !o.is_empty() {
+                out.push(String::new());
+                out.push(o);
+                out.push(String::new());
+            }
+        }
+        Some(out)
+    }
+
+    /// The outputs of the cell labelled `label` in notebook `path` (or in note `path`'s
+    /// sidecar), and its code with `echo`: `![[Analysis.ipynb#^fig-load]]`,
+    /// `{{< embed Analysis.ipynb#fig-load >}}`. None when there is no such cell.
+    fn cell_embed(&self, path: &str, label: &str, echo: bool) -> Option<String> {
+        let (_, nb) = self.v.outputs_notebook(path)?;
+        let cell = nb.labelled_cell(label)?;
+        let code = crate::notebook::text_of(cell.get("source"));
+        let html = self.flavor == Flavor::Html;
+        let mut parts = vec![];
+        if echo {
+            let shown: Vec<&str> = code
+                .lines()
+                .skip_while(|l| html && (quarto::is_cell_option(l) || l.trim().is_empty()))
+                .collect();
+            parts.push(format!("```{}\n{}\n```", nb.language(), shown.join("\n")));
+        }
+        let outputs = cell
+            .get("outputs")
+            .map(crate::notebook::J::to_value)
+            .unwrap_or_else(|| json!([]));
+        let asis = crate::notebook::cell_options(&code)
+            .iter()
+            .any(|(k, v)| k == "output" && v == "asis");
+        let o = outputs::render(&outputs, html, asis);
+        if !o.is_empty() {
+            parts.push(o);
+        }
+        Some(parts.join("\n\n"))
     }
 
     fn convert(&mut self, text: &str, from: &str) -> String {
@@ -321,6 +455,10 @@ impl Conv<'_> {
                     } else {
                         out.push(list.trim_matches('\n').to_string());
                     }
+                } else if let Some(cell) =
+                    self.code_cell(from, &c[3], &lines[i..=end], j < lines.len())
+                {
+                    out.extend(cell);
                 } else {
                     out.extend(lines[i..=end].iter().map(|l| l.to_string()));
                 }
@@ -329,7 +467,8 @@ impl Conv<'_> {
             }
             if !in_comment && line.trim() == "$$" {
                 let mut j = i + 1;
-                while j < lines.len() && lines[j].trim() != "$$" {
+                // The closing `$$` may carry a label: `$$ {#eq-energy}`.
+                while j < lines.len() && !lines[j].trim_start().starts_with("$$") {
                     j += 1;
                 }
                 let end = j.min(lines.len() - 1);
@@ -356,6 +495,15 @@ impl Conv<'_> {
                 let title = c[4].trim().to_string();
                 out.push(self.callout(&kind, &title, &body.join("\n"), from, &c[1]));
                 i = j;
+                continue;
+            }
+            if self.opts.embeds
+                && let Some(text) = self.include(&line, from)
+            {
+                out.push(String::new());
+                out.push(text);
+                out.push(String::new());
+                i += 1;
                 continue;
             }
             if self.opts.embeds
@@ -534,6 +682,13 @@ impl Conv<'_> {
     fn embed_note(&mut self, inner: &str, from: &str) -> Option<String> {
         let p = link_parts(inner);
         let (path, kind) = self.resolve(p.target, from)?;
+        // `![[Analysis.ipynb#^fig-load]]`: the output of the cell with that label.
+        if let Some(label) = p.sub.and_then(|s| s.strip_prefix('^'))
+            && matches!(kind, FileKind::Notebook | FileKind::Markdown)
+            && let Some(text) = self.cell_embed(&path, label, false)
+        {
+            return Some(text);
+        }
         if kind != FileKind::Markdown || self.depth >= 3 {
             return None;
         }
@@ -557,6 +712,44 @@ impl Conv<'_> {
         } else {
             converted
         })
+    }
+
+    /// `{{< include _intro.qmd >}}` alone on a line: the file's text, converted, in its place.
+    /// `{{< embed Analysis.ipynb#fig-load >}}`: the output of the cell with that label (and its
+    /// code with `echo=true`).
+    fn include(&mut self, line: &str, from: &str) -> Option<String> {
+        let t = line.trim();
+        if !t.starts_with("{{<") || self.depth >= 3 {
+            return None;
+        }
+        let sc = crate::pandoc::shortcodes(t)
+            .into_iter()
+            .next()
+            .filter(|s| {
+                s.start == 0 && s.end == t.len() && (s.name == "include" || s.name == "embed")
+            })?;
+        let arg = &t[sc.arg_start..sc.arg_end];
+        let (target, sub) = arg.split_once('#').unwrap_or((arg, ""));
+        let path = crate::links::resolve_include(&self.v.index(), target, from)?;
+        if sc.name == "embed" {
+            let echo = sc
+                .kv
+                .iter()
+                .any(|(k, v)| k == "echo" && v.eq_ignore_ascii_case("true"));
+            return self.cell_embed(&path, sub.trim_start_matches('^'), echo);
+        }
+        if FileKind::from_path(&path) != FileKind::Markdown {
+            return None;
+        }
+        let text = at_depth(
+            self.v.read(&path).ok()?.content.replace("\r\n", "\n"),
+            self.opts,
+        );
+        let (_, body) = split_frontmatter(&text);
+        self.depth += 1;
+        let converted = self.convert(body.trim_matches('\n'), &path);
+        self.depth -= 1;
+        Some(converted)
     }
 
     fn callout(&mut self, kind: &str, title: &str, body: &str, from: &str, indent: &str) -> String {
@@ -912,7 +1105,9 @@ fn section(body: &str, sub: &str) -> Option<String> {
         if let Some(c) = HEADING.captures(l) {
             let level = c[1].len();
             match start {
-                None if c[2].trim().to_lowercase() == want => start = Some((i, level)),
+                None if quarto::strip_attrs(c[2].trim()).to_lowercase() == want => {
+                    start = Some((i, level))
+                }
                 Some((s, lv)) if level <= lv => return Some(lines[s..i].join("\n")),
                 _ => {}
             }
@@ -1009,7 +1204,15 @@ pub fn markdown_to_safe_html(md: &str) -> String {
 
 fn to_html(md: &str, safe: bool) -> String {
     use pulldown_cmark::{CowStr, Event, Options as O, Parser, Tag, TagEnd, html};
-    let opts = O::ENABLE_TABLES
+    // `# Results {#sec-results}`: exports have their attributes rewritten to ids and classes
+    // (quarto.rs); a model's answer has its braces shown.
+    let attrs = if safe {
+        O::empty()
+    } else {
+        O::ENABLE_HEADING_ATTRIBUTES
+    };
+    let opts = attrs
+        | O::ENABLE_TABLES
         | O::ENABLE_FOOTNOTES
         | O::ENABLE_STRIKETHROUGH
         | O::ENABLE_TASKLISTS
@@ -1121,6 +1324,15 @@ ul:has(> li > input[type=checkbox]) { list-style: none; }
 .ox-block { margin: 0 0 1.2em; overflow-x: auto; }
 .ox-block .ox-render { font-size: 14px; }
 @media print { .ox-block { overflow: visible; } }
+figure { margin: 0 0 1em; } figcaption, .caption { color: var(--muted); font-size: 0.92em; margin: 0.4em 0 1em; }
+kbd { font-family: var(--font-mono); font-size: 0.85em; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 0.35em; }
+iframe.video, video { max-width: 100%; border: 0; }
+.ox-outputs { margin: -0.4em 0 1em; padding-left: 0.8em; border-left: 2px solid var(--border); overflow-x: auto; }
+.ox-outputs pre.nb-output { background: none; padding: 0.2em 0; margin: 0 0 0.4em; white-space: pre-wrap; }
+.ox-outputs pre.nb-error, .ox-outputs pre.nb-stderr { color: #b3261e; }
+.ox-outputs img { max-width: 100%; height: auto; display: block; margin: 0.4em 0; }
+.ox-outputs .nb-html table { font-size: 0.9em; }
+.ox-outputs .nb-chart { color: var(--muted); font-style: italic; }
 .math-display { display: block; text-align: center; margin: 1em 0; overflow-x: auto; }
 .footnote-definition { font-size: 0.9em; color: var(--muted); }
 @media print { main { max-width: none; padding: 0; } a { color: inherit; } pre, blockquote, .callout, table, img { break-inside: avoid; } }
@@ -1178,6 +1390,10 @@ pub fn html_document(
 
 /// The folder exports go to by default: Downloads, else the home folder.
 pub fn default_folder() -> PathBuf {
+    // Android's apps run without HOME; its Downloads are in shared storage.
+    if cfg!(target_os = "android") {
+        return PathBuf::from("/storage/emulated/0/Download");
+    }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -1419,6 +1635,7 @@ pub fn save_references(
     Ok(Some(path))
 }
 
+/// Write an export. A Markdown export's output images (data URIs) go in a folder beside it.
 pub fn save(out: &Path, format: Format, content: &str) -> std::result::Result<(), String> {
     match format {
         Format::Pdf => print_pdf(content, out),
@@ -1426,7 +1643,12 @@ pub fn save(out: &Path, format: Format, content: &str) -> std::result::Result<()
             if let Some(dir) = out.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
-            std::fs::write(out, content).map_err(|e| e.to_string())
+            let text = if format == Format::Html {
+                std::borrow::Cow::Borrowed(content)
+            } else {
+                std::borrow::Cow::Owned(outputs::save_images(out, content)?)
+            };
+            std::fs::write(out, text.as_bytes()).map_err(|e| e.to_string())
         }
     }
 }
@@ -1448,6 +1670,252 @@ mod tests {
 
     fn md(v: &Vault, path: &str, f: Format) -> String {
         render(v, path, f, &Options::default()).unwrap().text
+    }
+
+    const QUARTO_NOTE: &str = "---\ntitle: Report\nauthor: Ana\n---\n# Results {#sec-results}\n\n\
+::: {.callout-tip}\n## Read this first\nInside the **tip**.\n:::\n\n\
+::: {.columns #main}\nIn a div.\n:::\n\n\
+![Growth by year](g.png){#fig-growth width=50%}\n\n\
+As @fig-growth shows (see [@fig-growth] and [-@fig-growth]), in @sec-results; not @fig-missing \
+or user@fig-mail.com. By {{< meta author >}}, press {{< kbd Ctrl-C >}}, {{< var site.name >}}.\n\n\
+| a |\n|---|\n| 1 |\n: Totals {#tbl-totals}\n\n\
+$$\nE = mc^2\n$$ {#eq-energy}\n\n\
+```{python}\n#| code-fold: true\nprint(1)\n```\n\n\
+```{mermaid}\n%%| fig-cap: Flow\ngraph LR; A-->B\n```\n\n\
+`@fig-growth` stays, as does {{{< meta author >}}}.\n";
+
+    #[test]
+    fn quarto_syntax_in_html() {
+        let (_d, v) = vault(&[("Report.qmd", QUARTO_NOTE), ("g.png", "")]);
+        let r = render(&v, "Report.qmd", Format::Html, &Options::default()).unwrap();
+        let h = &r.text;
+        assert!(r.needs_render, "the var shortcode is left for the editor");
+        for want in [
+            "<h1 id=\"sec-results\">Results</h1>",
+            "<div class=\"callout callout-tip\">\n<div class=\"callout-title\">Read this first</div>",
+            "Inside the <strong>tip</strong>.",
+            "<div id=\"main\" class=\"columns\">",
+            "<figure id=\"fig-growth\">",
+            "<img src=\"g.png\" alt=\"Growth by year\" style=\"width: 50%\">",
+            "<figcaption>Figure 1: Growth by year</figcaption>",
+            "As <a class=\"crossref\" href=\"#fig-growth\">Figure 1</a> shows (see <a class=\"crossref\" href=\"#fig-growth\">Figure 1</a> and <a class=\"crossref\" href=\"#fig-growth\">1</a>), in <a class=\"crossref\" href=\"#sec-results\">Results</a>; not <strong>?@fig-missing</strong>",
+            "user@fig-mail.com",
+            "By Ana, press <kbd>Ctrl-C</kbd>,",
+            "<span class=\"ox-shortcode\" data-name=\"var\"",
+            "<p class=\"caption\" id=\"tbl-totals\">Table 1: Totals</p>",
+            "<a id=\"eq-energy\"></a>",
+            "\\tag{1}",
+            "<code class=\"language-python\">print(1)",
+            "<code class=\"language-mermaid\">graph LR",
+            "<code>@fig-growth</code> stays, as does {{&lt; meta author &gt;}}.",
+        ] {
+            assert!(h.contains(want), "missing {want:?} in\n{h}");
+        }
+        for not in ["{#", ":::", "#|", "%%|", "{python}"] {
+            assert!(!h.contains(not), "{not:?} left in\n{h}");
+        }
+    }
+
+    #[test]
+    fn quarto_syntax_kept_in_markdown() {
+        let (_d, v) = vault(&[("Report.qmd", QUARTO_NOTE), ("g.png", "")]);
+        let body = QUARTO_NOTE
+            .split_once("---\n\n")
+            .map(|(_, b)| b)
+            .unwrap_or("");
+        let cm = md(&v, "Report.qmd", Format::CommonMark);
+        assert!(cm.ends_with(body), "CommonMark keeps it all:\n{cm}");
+        let gfm = md(&v, "Report.qmd", Format::Gfm);
+        assert!(
+            gfm.contains("> [!TIP]\n> **Read this first**\n> Inside the **tip**.\n\n"),
+            "{gfm}"
+        );
+        assert!(
+            gfm.contains("::: {.columns #main}\nIn a div.\n:::"),
+            "{gfm}"
+        );
+        assert!(
+            gfm.contains("As @fig-growth shows") && gfm.contains("{{< meta author >}}"),
+            "{gfm}"
+        );
+    }
+
+    #[test]
+    fn quarto_includes_are_copied_in() {
+        let (_d, v) = vault(&[
+            ("_quarto.yml", "project:\n  type: book\n"),
+            (
+                "Book/Ch1.qmd",
+                "# One\n\n{{< include _part.qmd >}}\n\n{{< include /shared/_end.md >}}\n",
+            ),
+            (
+                "Book/_part.qmd",
+                "---\ntitle: x\n---\nThe **part** with [[Ch1]].\n",
+            ),
+            ("shared/_end.md", "The end."),
+        ]);
+        let out = md(&v, "Book/Ch1.qmd", Format::Gfm);
+        assert!(
+            out.contains("The **part** with [Ch1](Ch1.qmd).") && out.contains("The end."),
+            "{out}"
+        );
+        assert!(
+            !out.contains("include") && !out.contains("title: x"),
+            "{out}"
+        );
+    }
+
+    /// A notebook in nbformat 4: markdown cells and (code, outputs) cells.
+    fn notebook(cells: &[(&str, &str, &str)], paired: Option<&str>) -> String {
+        let cells: Vec<Value> = cells
+            .iter()
+            .map(|(kind, src, outputs)| {
+                if *kind == "markdown" {
+                    json!({ "cell_type": "markdown", "metadata": {}, "source": src })
+                } else {
+                    json!({ "cell_type": "code", "execution_count": 1, "metadata": {},
+                            "source": src, "outputs": serde_json::from_str::<Value>(outputs).unwrap() })
+                }
+            })
+            .collect();
+        let mut meta = json!({ "kernelspec": { "name": "python3", "display_name": "Python 3", "language": "python" } });
+        if let Some(note) = paired {
+            meta["ox"] = json!({ "paired": note });
+        }
+        json!({ "cells": cells, "metadata": meta, "nbformat": 4, "nbformat_minor": 5 }).to_string()
+    }
+
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn outputs_and_cell_options_in_exports() {
+        let stream =
+            |t: &str| format!(r#"[{{"output_type":"stream","name":"stdout","text":"{t}"}}]"#);
+        let image = format!(
+            r#"[{{"output_type":"display_data","metadata":{{}},"data":{{"image/png":"{PNG}","text/plain":"<Figure>"}}}}]"#
+        );
+        let result = r#"[{"output_type":"execute_result","execution_count":1,"metadata":{},"data":{"text/plain":"42"}}]"#;
+        let nb = notebook(
+            &[
+                ("markdown", "# Analysis", ""),
+                (
+                    "code",
+                    "#| label: fig-load\nprint('loaded')",
+                    &stream("loaded\\n"),
+                ),
+                ("code", "plot()", &image),
+                ("code", "#| echo: false\nanswer()", result),
+                ("code", "#| include: false\nsecret()", &stream("hidden\\n")),
+                ("code", "#| output: false\nquiet()", &stream("unseen\\n")),
+            ],
+            None,
+        );
+        let side = notebook(
+            &[
+                ("code", "print('paired')", &stream("from the sidecar\\n")),
+                ("code", "#| eval: false\nskipped()", &stream("stale\\n")),
+            ],
+            Some("Report.md"),
+        );
+        let (d, v) = vault(&[
+            ("Analysis.ipynb", &nb),
+            (
+                "Report.md",
+                "---\njupyter: python3\n---\nText.\n\n```python\nprint('paired')\n```\n\n```{python}\n#| eval: false\nskipped()\n```\n\n```bash\nls\n```\n",
+            ),
+            ("_Report.ipynb", &side),
+            (
+                "Uses.md",
+                "![[Analysis.ipynb#^fig-load]]\n\n{{< embed Analysis.ipynb#fig-load echo=true >}}\n\n![[Report#^nothing]]\n",
+            ),
+        ]);
+
+        // HTML: outputs after their code, `#|` lines hidden, options applied.
+        let html = md(&v, "Analysis.ipynb", Format::Html);
+        assert!(
+            html.contains("<pre class=\"nb-output\">loaded</pre>"),
+            "{html}"
+        );
+        assert!(html.contains(&format!("<img class=\"nb-image\" src=\"data:image/png;base64,{PNG}\" alt=\"&lt;Figure&gt;\">")), "{html}");
+        assert!(
+            html.contains("<pre class=\"nb-output\">42</pre>") && !html.contains("answer()"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("secret()") && !html.contains("hidden"),
+            "{html}"
+        );
+        assert!(
+            html.contains("quiet()") && !html.contains("unseen"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("#| label") && !html.contains("#| echo"),
+            "{html}"
+        );
+        // Markdown: text in code blocks, images as data URIs, the code as written.
+        let gfm = md(&v, "Analysis.ipynb", Format::Gfm);
+        assert!(
+            gfm.contains("```python\n#| label: fig-load\nprint('loaded')\n```\n\n```\nloaded\n```"),
+            "{gfm}"
+        );
+        assert!(
+            gfm.contains(&format!("![](data:image/png;base64,{PNG})")),
+            "{gfm}"
+        );
+        assert!(
+            gfm.contains("```\n42\n```") && !gfm.contains("answer()"),
+            "{gfm}"
+        );
+        assert!(
+            !gfm.contains("secret()") && !gfm.contains("unseen"),
+            "{gfm}"
+        );
+
+        // A paired note: its sidecar's outputs, matched to its blocks; other languages alone.
+        let html = md(&v, "Report.md", Format::Html);
+        assert!(
+            html.contains("<pre class=\"nb-output\">from the sidecar</pre>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("skipped()") && !html.contains("stale"),
+            "{html}"
+        );
+        assert!(
+            html.contains("ls") && html.matches("class=\"ox-outputs\"").count() == 1,
+            "{html}"
+        );
+
+        // Embeds by label: the output, and the code too with echo=true.
+        let html = md(&v, "Uses.md", Format::Html);
+        assert_eq!(
+            html.matches("<pre class=\"nb-output\">loaded</pre>")
+                .count(),
+            2,
+            "{html}"
+        );
+        assert_eq!(
+            html.matches("print(&#x27;loaded&#x27;)").count()
+                + html.matches("print('loaded')").count(),
+            1,
+            "{html}"
+        );
+        let gfm = md(&v, "Uses.md", Format::Gfm);
+        assert!(gfm.starts_with("```\nloaded\n```"), "{gfm}");
+        assert!(!gfm.contains("embed"), "{gfm}");
+
+        // Saved as Markdown, output images go in a folder beside the export.
+        let gfm = md(&v, "Analysis.ipynb", Format::Gfm);
+        let out = d.path().join("out/My Analysis.md");
+        save(&out, Format::Gfm, &gfm).unwrap();
+        let saved = std::fs::read_to_string(&out).unwrap();
+        assert!(
+            saved.contains("![](<My Analysis_files/output-1.png>)") && !saved.contains("base64"),
+            "{saved}"
+        );
+        let png = std::fs::read(d.path().join("out/My Analysis_files/output-1.png")).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
     }
 
     #[test]

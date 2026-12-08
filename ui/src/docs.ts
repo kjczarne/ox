@@ -2,6 +2,7 @@
 // are mirrored to the others, saves go through the core with the hash the doc was loaded at,
 // and changes on disk reload clean docs or flag a conflict on dirty ones.
 
+import { isMarkdownPath } from "./notekind";
 import { Annotation, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { createSignal, type Accessor, type Setter } from "solid-js";
@@ -233,7 +234,7 @@ export class Doc {
         this.hash = r.hash;
         this.saved = content;
         if (this.notebook && r.notebook) this.savedNotebook(content, r.notebook);
-        if (/\.(md|markdown)$/i.test(this.path) && isPairedText(content) !== !!this.notebook?.paired) void this.pairingChanged(content);
+        if (isMarkdownPath(this.path) && isPairedText(content) !== !!this.notebook?.paired) void this.pairingChanged(content);
         if (this.text() === content) this.setDirty(false);
         this.setConflict(null);
         this.setDeleted(false);
@@ -263,8 +264,14 @@ export class Doc {
   applyDisk(content: string, hash: string, nb?: NotebookPayload) {
     this.local = null;
     const next = content.replace(/\r\n/g, "\n");
-    if (this.notebook && nb) this.notebook.update(nb);
+    // A note that is now a notebook or no longer one, or a notebook now a note that runs
+    // (converted, or `jupyter:` added on another device): a new model, and views built for it.
+    const was = this.notebook;
+    const changed = !!nb !== !!was || (!!nb && !!was && (nb.paired ?? null) !== was.paired);
+    if (changed) this.notebook = nb ? new NotebookModel(nb) : null;
+    else if (this.notebook && nb) this.notebook.update(nb);
     this.replaceText(next, this.notebook && nb ? nb.cells : undefined);
+    if (changed) for (const v of [...this.views]) rebuildView?.(v);
     this.saved = content;
     this.hash = hash;
     this.crlf = /\r\n/.test(content) && !/(^|[^\r])\n/.test(content);

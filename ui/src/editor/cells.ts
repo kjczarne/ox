@@ -7,6 +7,7 @@ import { invertedEffects } from "@codemirror/commands";
 import { Facet, StateEffect, StateField, type EditorState, type Text, type Transaction, type TransactionSpec } from "@codemirror/state";
 import type { WidgetState } from "../render/widgethost";
 import type { CellKind, CellSpan, NbOutput, NotebookPayload } from "../types";
+import { fenceLang } from "./pandoc";
 
 /** What the cell edits need from an editor (an EditorView has it all). */
 export interface CellTarget {
@@ -38,8 +39,10 @@ export function fnv(s: string): string {
 /** Whether a fence's info (` ```python`, ` ```{python}`, ` ```py title="x"`) names the
  * language, as the core decides (`notebook::runs_in`). */
 export function runsIn(info: string, language: string): boolean {
-  const word = (info.trim().replace(/^\{/, "").split(/[\s},]/)[0] ?? "").toLowerCase();
-  return word === language || (language === "python" && ["py", "python3", "ipython"].includes(word));
+  // `{r, echo=FALSE}` is R's cell (editor/pandoc.ts); IRkernel calls its language "R".
+  const word = fenceLang(info).toLowerCase();
+  const lang = language.toLowerCase();
+  return word === lang || (lang === "python" && ["py", "python3", "ipython"].includes(word));
 }
 
 /** A paired note's code blocks: fences in the kernel's language, outside the frontmatter and
