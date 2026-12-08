@@ -64,6 +64,7 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | --- | --- | --- |
 | `table:insert` | Insert table | |
 | `table:edit` | Edit table cells (in place, in live preview) | |
+| `table:tab` | Table: edit in a tab of its own, every row and depth tag as written (Table tab plugin) | |
 | `table:format` | Format table (line up its columns) | |
 | `table:row-above`, `table:row-below`, `table:delete-row` | Table: insert row above or below, delete row | |
 | `table:move-row-up`, `table:move-row-down` | Table: move row up or down | |
@@ -84,6 +85,7 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `tab:new`, `tab:close` | New tab, close tab | Ctrl+T, Ctrl+W |
 | `tab:next`, `tab:prev` | Switch tabs | Ctrl+Tab, Ctrl+Shift+Tab |
 | `tab:close-others` | Close other tabs in this pane | |
+| `tab:reopen` | Reopen the tab closed last, where it was; again for the one before it | Ctrl+Shift+T |
 | `tab:move-left`, `tab:move-right` | Move the tab along its tab bar (or drag it) | |
 | `tab:split-right`, `tab:split-down` | Move the tab into a new pane on the right or below (or drag it onto a pane's half) | |
 | `workspace:save`, `workspace:load`, `workspace:delete` | Named layouts | |

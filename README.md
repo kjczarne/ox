@@ -14,7 +14,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | --- | --- | --- |
 | Editing | CodeMirror 6 with full Vim mode; a vimrc with `map`/`nmap`/`imap`/`vmap`/`noremap`, `exmap` to Ox commands; folding by heading and list; `[[` completion for notes, aliases, `#headings` and `#^blocks`; a pasted image is saved where Obsidian would put it (`Pasted image …png`, in the attachment folder) and embedded at the cursor | OX-1, OX-2, OX-4, OX-5 |
 | Live preview | Formatting, links, tags, callouts, KaTeX math, Mermaid, tables, images, embeds and checkboxes render in place; the lines or blocks under the cursor show source. Source view and reading view are one key away | OX-3 |
-| Tables | Wide tables scroll sideways instead of squeezing their columns. In live preview a cell is edited where it is (click it, or `table:edit`), with Tab, Enter and the arrow keys moving between cells; the table's text is lined up underneath as Obsidian's table editor writes it, rewriting only the lines that change. Commands and a right-click menu insert, delete, move and align rows and columns | OX-82–84 |
+| Tables | Wide tables scroll sideways instead of squeezing their columns. In live preview a cell is edited where it is (click it, or `table:edit`), with Tab, Enter and the arrow keys moving between cells; the table's text is lined up underneath as Obsidian's table editor writes it, rewriting only the lines that change. Commands and a right-click menu insert, delete, move and align rows and columns. A table can also be edited in a tab of its own (▦, `table:tab`), every row and depth tag as written, with a Depth column for the tags after rows | OX-82–84, OX-109 |
 | Code-block renderers | `tasks`, `query`, `timeline`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
 | HTML | HTML blocks in Markdown and `.html` notes render in sandboxed iframes, mounted only near the viewport, with heights cached by content hash; scripts only after opt-in. `![[report.html]]` embeds one | OX-8, OX-9, OX-10 |
 | Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf`; an embedded image opens in a tab with a middle-click or Ctrl+click, and its right-click menu opens it in a split, the default app or the file tree | OX-4, OX-21 |
@@ -28,7 +28,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Queries | `query` blocks: a Dataview-like language over notes, tasks, fields, tags and links, with a sandboxed `VIEW` script for custom HTML | OX-24, OX-28 |
 | Deadline timeline | A `timeline` block for the daily note and a Deadlines tab: bars from start to due, lateness, lanes, finished work, recurrences, dependency arrows; drag or use keys to reschedule, with Undo. The tab also shows the same tasks as a month calendar, and each layer says how many tasks it has | OX-29, OX-87–88 |
 | Reminders | `[remind:: 2026-12-10 09:00]` on a task: when the time comes (Ox open), a notice with Open, Done and Snooze, and a notification from the system in the desktop app and browsers (not yet on Android); set from the task editor or `reminders:set` with times such as `2h` or `tomorrow 9am`; a recurring task's reminder moves with its date ([docs/src/reminders.md](docs/src/reminders.md)) | OX-89–91 |
-| Capture and review | A thought, a task or a picture into an inbox folder, a note per capture, from anywhere: `capture:quick` (Alt+C), `ox capture`, `ox-desktop --capture` for a desktop shortcut, the MCP `capture` tool, and Android's Share menu and launcher shortcut. A weekly review (`review:inbox`) goes through the inbox, chosen folders and old daily notes' open tasks, one key per item: a task in a note with a date, done into the day's Work Log, moved under a heading, a note of its own, skipped or deleted; parts of an item go separately, and everything can be undone. The status bar counts what waits and says when a review is due, with a notification from the system (on Android, whether Ox is open or not) ([docs/src/inbox.md](docs/src/inbox.md)) | OX-100 to OX-103 |
+| Capture and review | A thought, a task or a picture into an inbox folder, a note per capture, from anywhere: `capture:quick` (Alt+C), `ox capture`, `ox-desktop --capture` for a desktop shortcut, the MCP `capture` tool, and Android's Share menu and launcher shortcut. A weekly review (`review:inbox`) goes through the inbox, chosen folders and old daily notes' open tasks, one key per item: a task in a note with a date, done or cancelled into the day's Work Log (an old task: marked where it is), moved under a heading, a note of its own, skipped or deleted; parts of an item go separately, and everything can be undone. The status bar counts what waits and says when a review is due, with a notification from the system (on Android, whether Ox is open or not) ([docs/src/inbox.md](docs/src/inbox.md)) | OX-100 to OX-103 |
 | Comments | Remarks on a note's words, kept in the note as footnotes labelled `c1`, `c2`… with who wrote them and when (`==words==[^c1]`, `[^c1]: **Name**, 2026-12-07 14:03: …`, replies indented under them), so Obsidian shows them too; HTML notes in Pandoc's footnote markup, a notebook's Markdown cells at the cell's end. `comment:add` on the selection or at the cursor, reply, edit your own, resolve (the reference, footnote and Ox's highlight go; undo brings them back), next and previous. In live preview, the words in their author's colour with a marker of their initials, the thread on hover, the footnotes folded; ordinary footnotes as superscripts. A Comments panel with the note's threads or the vault's, newest first. Agents comment and reply through MCP, and resolve only if allowed; exports leave comments out unless kept ([docs/src/comments.md](docs/src/comments.md)) | OX-104 to OX-108 |
 | Settings, plugins | A Settings dialog (`Mod+,`) for editor options, appearance (fonts, text and heading sizes, and each theme's colours down to the heading levels) and plugins; each plugin can be switched on and off and configured, stored in `.ox/config.toml` | part of OX-7 |
 | Databases | Obsidian Bases: `.base` files, `base` blocks and embeds open as tables and cards, with filters, formulas, sorting and grouping evaluated by the core in Bases' expression language; sorting, grouping and frozen columns (which stay in view as a wide table scrolls sideways) are saved into the base from the view, and property cells are edited in place, written to each note's frontmatter | beyond the design doc |
@@ -121,7 +121,7 @@ Ox only writes notes you edit, task lines you change from a query, notes whose l
 
 Markdown notes open in **live preview**: markup is hidden and the result shows, except on the lines your selection touches (and only while the editor has focus), so you edit the source exactly where you are. Clicking a rendered link follows it (middle-click or Ctrl+click opens a new tab, as it does for notes in the file tree, search, backlinks, the graph, databases, the calendar and the timeline); clicking a tag searches for it; clicking a checkbox completes the task. Rendered blocks (diagrams, task lists, queries, tables, HTML, embeds) show an `</>` button on hover that moves the cursor into their source.
 
-**Tables** keep their columns readable and scroll sideways when they are wider than the note. Click a cell to edit it in place: it shows its Markdown, Tab, Enter and the arrow keys move between cells, and the table's text is lined up underneath as you type. Only the lines that change are rewritten. `table:edit` does the same from the keyboard, and the `table:` commands (and a cell's right-click menu) insert, delete, move and align rows and columns ([docs/src/tables.md](docs/src/tables.md)).
+**Tables** keep their columns readable and scroll sideways when they are wider than the note. Click a cell to edit it in place: it shows its Markdown, Tab, Enter and the arrow keys move between cells, and the table's text is lined up underneath as you type. Only the lines that change are rewritten. `table:edit` does the same from the keyboard, and the `table:` commands (and a cell's right-click menu) insert, delete, move and align rows and columns. The **▦** button on a rendered table (or `table:tab`) opens it in a tab of its own, a grid of every row as written: a table with depth tags, drawn at the note's depth and not edited in place, is edited there cell by cell, its tags kept ([docs/src/tables.md](docs/src/tables.md)).
 
 `view:toggle-source` (Ctrl+E) switches between live preview and plain Markdown; `view:toggle-reading` switches to **reading view**, where everything renders and the note is read-only. Your Obsidian hotkeys for "Toggle reading view" and "Toggle source mode" are imported for these.
 
@@ -217,7 +217,7 @@ dim_blocked = true
 default_zoom = "week" # the Deadlines tab: "day", "week" or "month"
 ```
 
-Built-in plugins: 3DMD (depth), Agent chat, Banners, Calendar, Citations, Comments, Database, Deadline timeline, Export, Git and Syncthing (both off until switched on), Inbox and review, Kanban, Notebooks, Reminders, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
+Built-in plugins: 3DMD (depth), Agent chat, Banners, Calendar, Citations, Comments, Database, Deadline timeline, Export, Git and Syncthing (both off until switched on), Inbox and review, Kanban, Notebooks, Reminders, Table tab, Templates and Terminal. A switched-off plugin's blocks show as code, its commands and sidebar panels go, and its tabs offer to switch it back on. Plugins are built into Ox for now; the same interface (code-block renderers, commands, sidebar panels, views that are not files, file views, editor extensions, completions, links to notes not yet made, and status bar items) is what outside plugins will use.
 
 ## Tags and schemas
 
@@ -352,6 +352,7 @@ nmap <leader>t :today<CR>
 | `pane:close` / `pane:close-others` / `pane:toggle-pin` | Panes | |
 | `pane:toggle-zoom` | Zoom the active pane to fill the window, or show every pane again | `Alt+Z` |
 | `tab:new` / `tab:close` / `tab:close-others` | Tabs | `Mod+T`, `Mod+W` |
+| `tab:reopen` | Reopen the tab closed last, where it was | `Mod+Shift+T` |
 | `tab:move-left` / `tab:move-right` / `tab:split-right` / `tab:split-down` | Move a tab along its bar or into a new pane (also by dragging the tab) | |
 | `tab:next` / `tab:prev` | Cycle tabs | `Ctrl+Tab`, `Ctrl+Shift+Tab` |
 | `nav:back` / `nav:forward` | History of the current tab (also ‹ › in each tab bar and the mouse's side buttons) | `Alt+←`, `Alt+→` (`⌘[`, `⌘]` on macOS), `Mod+Alt+←`, `Mod+Alt+→` |
@@ -359,6 +360,7 @@ nmap <leader>t :today<CR>
 | `editor:insert-wikilink` / `editor:go-to-line` | Editing | |
 | `editor:toggle-checkbox` | Make the line a task, or complete or reopen it | `Mod+L` |
 | `table:insert` / `table:edit` / `table:format` | Insert a table; edit the cell under the cursor in place; line up the table's text | |
+| `table:tab` | Edit the table in a tab of its own, every row and depth tag as written (Table tab plugin) | |
 | `table:row-above` / `row-below` / `delete-row` / `move-row-up` / `move-row-down` | Rows of the table under the cursor | |
 | `table:column-left` / `column-right` / `delete-column` / `move-column-left` / `move-column-right` | Columns of the table under the cursor | |
 | `table:align-left` / `align-center` / `align-right` / `align-none` | The column's alignment | |
@@ -446,7 +448,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (225 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (226 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -477,10 +479,10 @@ cargo test             # core (225 tests, and one with a real kernel: see kernel
                        # is refused; exports without them; agents' tools and the setting),
                        # the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (115 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (121 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,
-                       # sidebar panels, moving tabs and drop zones, pane zoom, the calendar, templates (and a
+                       # sidebar panels, moving tabs and drop zones, pane zoom, closed tabs reopened, the calendar, templates (and a
                        # Jinja template's rounds of questions),
                        # appearance, help coverage, Kanban boards (read and written unchanged),
                        # database cells, sorting and cell edits, notebook cells (the cell map
@@ -493,11 +495,12 @@ cd ui && npm test      # UI (115 tests): chords, fuzzy matching, links, outline,
                        # and conflict markers, banners (the frontmatter read and written a line at a
                        # time, the crop dragged), pasted images (which are saved, the embeds), pipe
                        # tables (lined up as Obsidian writes them, wide characters, escaped pipes,
-                       # cells under the cursor, rows and columns, only changed lines rewritten),
+                       # cells under the cursor, rows and columns, only changed lines rewritten, depth tags after rows),
+                       # the table tab (a note's tables found and found again, the Depth column),
                        # the review (a selection's place, where things go, dates typed, the status item),
                        # comments (read as the core reads them; at the cursor, next and previous; whose
                        # remarks are yours, times, the vault's list, a notebook's cells)
-cd ui && npm run e2e   # 137 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 140 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

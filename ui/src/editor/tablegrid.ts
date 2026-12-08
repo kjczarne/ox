@@ -27,6 +27,26 @@ export const tableEditing = StateField.define<number | null>({
 /** The grid being edited in each editor. */
 const editing = new WeakMap<EditorView, TableGrid>();
 
+/** Opens the table starting at `from` in note `path` in a tab of its own: set by the Table tab plugin while it
+ * is on, when rendered tables get a button for it. */
+let tabOpener: ((view: EditorView, from: number, path: string) => void) | null = null;
+export function setTableTabOpener(f: ((view: EditorView, from: number, path: string) => void) | null) {
+  tabOpener = f;
+}
+export function tableTabOpener() {
+  return tabOpener;
+}
+
+/** The table commands for a table tab, when one is the active tab: true when it took the
+ * command. Set by the Table tab plugin. */
+let tabCommand: ((op: M.TableOp | "edit") => boolean) | null = null;
+export function setTableTabCommand(f: ((op: M.TableOp | "edit") => boolean) | null) {
+  tabCommand = f;
+}
+export function tableTabCommand(op: M.TableOp | "edit"): boolean {
+  return tabCommand?.(op) ?? false;
+}
+
 type Caret = "start" | "end";
 
 /** A table in the note's text: its first and last lines, if it starts a line (as rendered
@@ -44,7 +64,7 @@ export function tableAt(state: EditorState, pos: number): { from: number; to: nu
   return null;
 }
 
-function caretAt(el: HTMLElement, where: Caret | number) {
+export function caretAt(el: HTMLElement, where: Caret | number) {
   const sel = window.getSelection();
   if (!sel) return;
   const r = document.createRange();
@@ -60,7 +80,7 @@ function caretAt(el: HTMLElement, where: Caret | number) {
 }
 
 /** Where the caret is in a one-line field: its offset, and whether it is at either end. */
-function caretIn(el: HTMLElement): { collapsed: boolean; offset: number; start: boolean; end: boolean } {
+export function caretIn(el: HTMLElement): { collapsed: boolean; offset: number; start: boolean; end: boolean } {
   const sel = window.getSelection();
   const len = (el.textContent ?? "").length;
   if (!sel || !sel.rangeCount || !el.contains(sel.anchorNode)) return { collapsed: true, offset: len, start: len === 0, end: true };
@@ -73,7 +93,7 @@ function caretIn(el: HTMLElement): { collapsed: boolean; offset: number; start: 
 }
 
 /** The caret's place in the text under a point, if the point is over the field. */
-function offsetAtPoint(el: HTMLElement, x: number, y: number): number | null {
+export function offsetAtPoint(el: HTMLElement, x: number, y: number): number | null {
   const doc = document as any;
   let node: Node | null = null;
   let offset = 0;

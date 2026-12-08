@@ -42,7 +42,34 @@ A `|` typed in a cell is written as `\|`, so it stays in its cell. That includes
 
 Right-click a cell (or press and hold it, on a phone) to insert, delete or move rows and columns, set the column's alignment, or edit the table's source.
 
-Reading view, embeds and source view never edit cells in place. In source view the table is plain text, and the commands below still work on it. A table with [depth tags](depth.md) in it (`{d2}` after a row, say) is not edited in place either: it shows its rows at the tab's depth, and a click on it puts the cursor in its text.
+Reading view, embeds and source view never edit cells in place. In source view the table is plain text, and the commands below still work on it. A table with [depth tags](depth.md) in it (`{d2}` after a row, say) is not edited in place either: it shows its rows at the tab's depth, and a click on it puts the cursor in its text. To edit it cell by cell, open it in a tab of its own (below).
+
+## A table in a tab of its own
+
+The **▦** button at the top right of a rendered table (beside **</>**, *Edit source*; it shows when the pointer is over the table, and always on a touch screen), or `table:tab` with the cursor in the table, opens the table in a tab of its own: **Table · Note** (**Table 2 · Note** when the note has more than one). The *Table tab* plugin, on by default, gives it.
+
+The tab shows the table as written, whatever depth the note is shown at:
+
+- **Every row**, the ones tagged deeper too.
+- **Each cell's Markdown tags**, `5{d3}` say, drawn dimmed, where they can be edited.
+- **A Depth column**, in a note that uses depth tags, for the tag after a row: `| dates | 2 |{d2}` shows 2 there. Type a number to give the row a depth, or clear it for every depth. The tag is written after the row's closing pipe, where 3DMD reads it.
+
+Click a cell, or press Enter, to edit it. What you type goes into the note as you type it, lined up as in place, and the note's own tabs follow. It is saved as typing in the note is, and Ox never writes over a version changed elsewhere without asking.
+
+| Key | Does |
+| --- | --- |
+| Arrows, `h` `j` `k` `l` | Move between cells |
+| Enter, `i`, `a`, F2 | Edit the cell (`i` with the caret at its start) |
+| Tab, Shift+Tab | The next or previous cell; editing, Tab in the last cell adds a row |
+| `g`, `G` | The first or last row |
+| While editing: Enter, Shift+Enter, ↑ ↓ ← →, Escape | As in place; Escape stops editing and stays on the cell |
+| Ctrl+Z or `u`; Ctrl+Shift+Z, Ctrl+Y or Ctrl+R | Undo or redo what was done in this tab |
+| `m`, the Menu key or right-click | Insert, delete or move rows and columns, and align a column |
+| `o` | Open the note at the table, beside the tab (Ctrl+click on the note's name: in a new tab) |
+
+The buttons above the table add and delete rows and columns, and undo and redo. The table commands below also work in the tab while it is the active one, at its current cell.
+
+Tables in a quote or a list are not opened in a tab: their text is edited in the note.
 
 ## Commands
 
@@ -51,7 +78,8 @@ These work on the cell being edited, or on the table the cursor is in when you e
 | Command | Does |
 | --- | --- |
 | `table:insert` | Inserts an empty table (a header and a row, two columns) and edits its first cell |
-| `table:edit` | Edits the cell under the cursor in place (live preview) |
+| `table:edit` | Edits the cell under the cursor in place (live preview); in a table's tab, its current cell |
+| `table:tab` | Opens the table the cursor is in, in a tab of its own (*Table tab* plugin) |
 | `table:format` | Lines up the table's text without changing anything else |
 | `table:row-above`, `table:row-below`, `table:delete-row` | Rows. The header row stays where it is |
 | `table:move-row-up`, `table:move-row-down` | Swap a row with its neighbour |

@@ -17,6 +17,8 @@ export const DEFAULT_BINDINGS: Record<string, string[]> = {
   "file:rename": ["F2"],
   "tab:new": ["Mod+T"],
   "tab:close": ["Mod+W"],
+  // As in Obsidian and browsers.
+  "tab:reopen": ["Mod+Shift+T"],
   "tab:next": ["Ctrl+Tab", "Ctrl+PageDown"],
   "tab:prev": ["Ctrl+Shift+Tab", "Ctrl+PageUp"],
   // Alt+arrows as in browsers (Ctrl+Alt+arrows often switch desktops on Linux); on macOS,

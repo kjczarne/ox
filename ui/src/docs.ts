@@ -94,7 +94,14 @@ export class Doc {
   /** Text for a new editor view (always "\n" line endings). */
   editorText(): string {
     const v = this.views.values().next().value as EditorView | undefined;
-    return v ? v.state.doc.toString() : this.saved.replace(/\r\n/g, "\n");
+    return v ? v.state.doc.toString() : (this.local ?? this.saved).replace(/\r\n/g, "\n");
+  }
+
+  /** A view stops showing the doc. The last one leaves its text behind, so edits not saved yet
+   * (typed within the autosave delay before its tab closed, say) are what the save writes. */
+  removeView(v: EditorView) {
+    if (!this.views.delete(v) || this.views.size) return;
+    this.local = v.state.doc.sliceString(0, v.state.doc.length, this.crlf ? "\r\n" : "\n");
   }
 
   /**

@@ -51,10 +51,11 @@ It shows one item at a time, with where it is from. Each item takes one key:
 | --- | --- |
 | `t` | **A task** in a note: pick the note (and a heading), then say when. It is written as a task there, `- [ ] buy milk ⏳ 2026-12-11`, in your tasks format, so your Tasks queries find it. |
 | `x` | **Done already:** written as a done task, `- [x] … ✅ date`, under **Work Log** in the daily note of the day it was captured (made from the daily template if there is none). A task in an old daily note is marked done where it is. |
+| `c` | **Cancelled:** a task in an old daily note is marked cancelled where it is, `- [-] … ❌ date` (or `[cancelled:: date]`, in your tasks format). A capture is written as a cancelled task under **Work Log** in the daily note of the day it was captured, as `x` writes a done one. |
 | `m` | **Move** it under a heading of a note (or to the end of the note). |
 | `n` | **A new note** of its own: say its folder and name (the item's first line is offered), and choose a template if you like. A whole note keeps its frontmatter. |
 | `s` | **Skip** it: it stays for the next review. Shift+S goes back to the item before. |
-| `d` | **Delete** it, to the vault's trash. A task in an old daily note is dropped: marked cancelled, `- [-]`, where it is. |
+| `d` | **Delete** it, to the vault's trash. A task in an old daily note is not deleted: it is marked cancelled where it is, as `c` does. |
 | `e` | **Edit** its text first: type up a photo, fix a word. Esc keeps the change. |
 | `u` | **Undo** the last action: both notes go back as they were. |
 | `o` | **Open** its note beside the review. |

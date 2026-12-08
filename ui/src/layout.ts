@@ -208,6 +208,54 @@ export function selectTab(leafId: string, index: number) {
   });
 }
 
+/** A closed tab, kept so `tab:reopen` can bring it back: what it showed, and where it was. */
+export interface ClosedTab {
+  tab: Omit<Tab, "id">;
+  leafId: string;
+  index: number;
+}
+
+/** Closed tabs, the last closed last. */
+const closedTabs: ClosedTab[] = [];
+const CLOSED_KEPT = 30;
+
+function rememberClosed(leaf: Leaf, tabIds: readonly string[]) {
+  // Several tabs are kept as if closed one by one from the left: each one's place is among the
+  // tabs still open then, so reopening them, last first, puts them back in their order.
+  let gone = 0;
+  leaf.tabs.forEach((t, index) => {
+    if (!tabIds.includes(t.id)) return;
+    gone++;
+    // An empty tab has nothing to bring back.
+    if (!t.path) return;
+    const { id: _, ...tab } = JSON.parse(JSON.stringify(t)) as Tab;
+    closedTabs.push({ tab, leafId: leaf.id, index: index - gone + 1 });
+  });
+  closedTabs.splice(0, Math.max(0, closedTabs.length - CLOSED_KEPT));
+}
+
+/** Bring back the last closed tab that `ok` accepts (any it refuses on the way are dropped): in
+ * its pane at its place if the pane is still there, else in `elsewhere`. It is shown, with its
+ * history, mode and view as they were. null if there is none. */
+export function reopenClosedTab(ok: (path: string) => boolean, elsewhere: () => string): { leafId: string; tab: Tab } | null {
+  for (let c = closedTabs.pop(); c; c = closedTabs.pop()) {
+    if (!c.tab.path || !ok(c.tab.path)) continue;
+    const home = findLeaf(c.leafId);
+    const leafId = home ? home.id : elsewhere();
+    const tab: Tab = { ...c.tab, id: uid("t") };
+    mutate((s) => {
+      const leaf = findIn(s.root, leafId) as Leaf | undefined;
+      if (!leaf) return;
+      const at = home ? Math.min(c!.index, leaf.tabs.length) : leaf.active + 1;
+      leaf.tabs.splice(Math.min(at, leaf.tabs.length), 0, tab);
+      leaf.active = leaf.tabs.findIndex((t) => t.id === tab.id);
+    });
+    const placed = findLeaf(leafId)?.tabs.find((t) => t.id === tab.id);
+    if (placed) return { leafId, tab: placed };
+  }
+  return null;
+}
+
 /** Remove a tab; an emptied pane closes unless it is the last one. Returns removed tab IDs. */
 export function closeTab(leafId: string, tabId: string): string[] {
   const leaf = findLeaf(leafId);
@@ -215,6 +263,7 @@ export function closeTab(leafId: string, tabId: string): string[] {
   if (leaf.tabs.length <= 1 && leaves().length > 1) {
     return closeLeaf(leafId);
   }
+  rememberClosed(leaf, [tabId]);
   mutate((s) => {
     const l = findIn(s.root, leafId) as Leaf;
     const i = l.tabs.findIndex((t) => t.id === tabId);
@@ -231,6 +280,7 @@ export function closeOtherTabs(leafId: string): string[] {
   if (!leaf) return [];
   const keep = leaf.tabs[leaf.active]?.id;
   const removed = leaf.tabs.filter((t) => t.id !== keep).map((t) => t.id);
+  rememberClosed(leaf, removed);
   mutate((s) => {
     const l = findIn(s.root, leafId) as Leaf;
     l.tabs = l.tabs.filter((t) => t.id === keep);
@@ -268,6 +318,7 @@ export function closeLeaf(leafId: string): string[] {
   if (!leaf) return [];
   if (zoomId() === leafId) setZoomId(null);
   const removed = leaf.tabs.map((t) => t.id);
+  rememberClosed(leaf, removed);
   if (leaves().length <= 1) {
     mutate((s) => {
       const l = s.root as Leaf;
@@ -398,6 +449,12 @@ export function applyMoves(moves: [string, string][]) {
       }
     }
   });
+  // Closed tabs follow their notes too, to be reopened where the notes are now.
+  for (const { tab } of closedTabs) {
+    if (tab.path && map.has(tab.path)) tab.path = map.get(tab.path)!;
+    tab.back = tab.back.map((p) => map.get(p) ?? p);
+    tab.fwd = tab.fwd.map((p) => map.get(p) ?? p);
+  }
 }
 
 /** Geometric neighbour of the active pane in a direction, using on-screen positions. */

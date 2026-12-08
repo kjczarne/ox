@@ -800,7 +800,7 @@ pub struct Act {
     pub part: Option<String>,
     #[serde(default)]
     pub nth: usize,
-    /// `task`, `done`, `move`, `new` or `delete`.
+    /// `task`, `done`, `cancel`, `move`, `new` or `delete`.
     pub action: String,
     /// The note it goes into (`task`, `move`), or the new note's path (`new`).
     #[serde(default)]
@@ -1015,9 +1015,9 @@ pub fn act(v: &Vault, a: &Act) -> Result<Acted> {
     if text.trim().is_empty() && a.action != "delete" {
         return Err(Error::Invalid("the item is empty".into()));
     }
-    // A daily note's task marked done or dropped stays where it is.
+    // A daily note's task marked done, cancelled or dropped stays where it is.
     if let Some((idx, lines, eol, trailing)) = &task_at
-        && matches!(a.action.as_str(), "done" | "delete")
+        && matches!(a.action.as_str(), "done" | "cancel" | "delete")
     {
         let symbol = if a.action == "done" { 'x' } else { '-' };
         let mut lines = lines.clone();
@@ -1056,15 +1056,16 @@ pub fn act(v: &Vault, a: &Act) -> Result<Acted> {
             let h = a.heading.clone().unwrap_or_default();
             (Some(t.clone()), Some((t, h, out)))
         }
-        "done" => {
-            // Under the Work Log of the day it was captured.
+        "done" | "cancel" => {
+            // Under the Work Log of the day it was captured, done or cancelled.
             let day = field(&v.index(), &a.path, "captured")
                 .and_then(|c| NaiveDate::parse_from_str(c.get(..10)?, "%Y-%m-%d").ok())
                 .unwrap_or(today);
+            let symbol = if a.action == "done" { 'x' } else { '-' };
             let mut out = Vec::new();
             for (l, top) in as_tasks(&text, &cfg) {
                 if top {
-                    out.extend(tasks::set_status_line(&l, 'x', day, &cfg.tasks));
+                    out.extend(tasks::set_status_line(&l, symbol, day, &cfg.tasks));
                 } else {
                     out.push(l);
                 }
@@ -1094,7 +1095,7 @@ pub fn act(v: &Vault, a: &Act) -> Result<Acted> {
         v.check(&t, false)?;
         let mut before = read_or_none(v, &t)?;
         let mut created = None;
-        if before.is_none() && a.action == "done" {
+        if before.is_none() && matches!(a.action.as_str(), "done" | "cancel") {
             // A daily note is made from its template.
             if let Some(day) = daily::date_of(&cfg.daily, &t) {
                 let (_, made) = v.daily_open(day)?;
@@ -1664,6 +1665,87 @@ mod tests {
 
         finish(&v).unwrap();
         assert_eq!(status(&v).last, Some(Vault::today()));
+    }
+
+    #[test]
+    fn cancelled_in_place_or_into_the_work_log() {
+        let old = (Vault::today() - Duration::days(10))
+            .format("%Y-%m-%d")
+            .to_string();
+        let today = Vault::today().format("%Y-%m-%d").to_string();
+        let old_note = format!("Daily/{old}.md");
+        let day = format!("Daily/{today}.md");
+        for (format, mark) in [
+            ("emoji", format!("❌ {today}")),
+            // Fields two spaces apart, as the Tasks plugin writes them in Dataview's format.
+            ("dataview", format!(" [cancelled:: {today}]")),
+        ] {
+            let (dir, _) = vault(&[
+                (
+                    "Templates/Day.md",
+                    "# {{date}}\n\n## Work Log\n\n## Notes\n",
+                ),
+                (
+                    old_note.as_str(),
+                    "# Old\n\n## Work Log\n- [ ] not needed now\n    - a detail\n- [ ] still open\n",
+                ),
+            ]);
+            let cfg = dir.path().join(".ox/config.toml");
+            let text = std::fs::read_to_string(&cfg)
+                .unwrap()
+                .replace("\"emoji\"", &format!("\"{format}\""));
+            std::fs::write(&cfg, text).unwrap();
+            let v = Vault::open(dir.path()).unwrap();
+
+            // A task in an old daily note: cancelled where it is, what is under it kept.
+            let task = items(&v)
+                .into_iter()
+                .find(|i| i.text.contains("not needed now"))
+                .unwrap();
+            let r = act(
+                &v,
+                &Act {
+                    path: task.path.clone(),
+                    line: task.line,
+                    raw: Some(task.text.clone()),
+                    action: "cancel".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(r.target, None);
+            assert_eq!(
+                v.read(&old_note).unwrap().content,
+                format!(
+                    "# Old\n\n## Work Log\n- [-] not needed now {mark}\n    - a detail\n- [ ] still open\n"
+                ),
+                "{format}"
+            );
+
+            // A capture: a cancelled task under the Work Log of its day, the capture used up.
+            let c = capture(&v, "Call the bank", "test", None).unwrap();
+            let r = act(
+                &v,
+                &Act {
+                    path: c.path.clone(),
+                    hash: Some(v.read(&c.path).unwrap().hash),
+                    action: "cancel".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(r.target.as_deref(), Some(day.as_str()));
+            assert_eq!(
+                v.read(&day).unwrap().content,
+                format!("# {today}\n\n## Work Log\n- [-] Call the bank {mark}\n\n## Notes\n"),
+                "{format}"
+            );
+            assert!(!dir.path().join(&c.path).exists());
+            // Undo: the capture back, and the daily note it made gone.
+            undo(&v, &r.steps).unwrap();
+            assert!(dir.path().join(&c.path).exists());
+            assert!(!dir.path().join(&day).exists());
+        }
     }
 
     #[test]

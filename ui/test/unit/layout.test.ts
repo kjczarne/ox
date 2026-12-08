@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeLeafId, closeLeaf, layout, leaves, markActive, moveTab, moveTabToSplit, navTarget, newLeaf, newTab, replaceLayout, splitLeaf, toggleZoom, zoomedLeafId, type LayoutNode } from "../../src/layout.ts";
+import { activeLeafId, addTab, applyMoves, closeLeaf, closeOtherTabs, closeTab, layout, leaves, markActive, moveTab, moveTabToSplit, navTarget, newLeaf, newTab, reopenClosedTab, replaceLayout, setTab, splitLeaf, toggleZoom, zoomedLeafId, type LayoutNode } from "../../src/layout.ts";
 import { setNarrow } from "../../src/screen.ts";
 import { zoneAt } from "../../src/dnd.ts";
 
@@ -117,4 +117,41 @@ test("zoom: one pane fills the workspace until another pane comes forward or the
   toggleZoom(leaves()[0].id);
   setup();
   assert.equal(zoomedLeafId(), null, "a new layout starts unzoomed");
+});
+
+test("closed tabs reopen, the last closed first, where they were and as they were", () => {
+  const { la, lb, tab } = setup();
+  const all = () => true;
+  const here = () => leaves()[0].id;
+  reopenClosedTab(() => false, here); // tabs closed by earlier tests are forgotten
+  setTab(la.id, tab("a2"), { back: ["older"], mode: "source", view: { zoom: 2 } });
+  closeTab(la.id, tab("a2"));
+  closeTab(la.id, addTab(la.id, null).id); // an empty tab is not kept
+  closeLeaf(lb.id);
+  assert.deepEqual(shape(), ["a1", "a3"]);
+
+  let r = reopenClosedTab(all, here)!;
+  assert.equal(r.tab.path, "b1", "the last closed first; its pane has gone, so in the one given");
+  assert.deepEqual(shape(), ["a1", "a3", "b1"]);
+  r = reopenClosedTab(all, here)!;
+  assert.deepEqual(shape(), ["a1", "a2", "a3", "b1"], "in its pane, at its place");
+  assert.equal(leaves()[0].active, 1, "and shown");
+  assert.deepEqual([r.tab.back, r.tab.mode, r.tab.view], [["older"], "source", { zoom: 2 }], "with its history, mode and view");
+  assert.notEqual(r.tab.id, "", "a tab of its own");
+  assert.equal(reopenClosedTab(all, here), null, "nothing more: the empty tab was not kept");
+
+  // Several tabs closed at once come back in their order.
+  markActive(leaves()[0].id);
+  closeOtherTabs(leaves()[0].id); // a2 is shown: a1, a3 and b1 close
+  assert.deepEqual(shape(), ["a2"]);
+  for (let i = 0; i < 3; i++) reopenClosedTab(all, here);
+  assert.deepEqual(shape(), ["a1", "a2", "a3", "b1"]);
+
+  // A closed tab follows its note when it moves; one the caller refuses (deleted) is passed over.
+  closeTab(leaves()[0].id, tab("a1"));
+  closeTab(leaves()[0].id, tab("a3"));
+  applyMoves([["a1", "x/a1"]]);
+  r = reopenClosedTab((p) => p !== "a3", here)!;
+  assert.equal(r.tab.path, "x/a1");
+  assert.equal(reopenClosedTab(all, here), null, "the refused one is gone");
 });

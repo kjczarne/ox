@@ -50,7 +50,7 @@ At a depth, in live preview and reading view:
 
 - Blocks tagged deeper are hidden, with a thin **⋯ N lines deeper** marker in their place; click it to show those lines.
 - Text tagged deeper is hidden within its line, and the tags themselves are hidden.
-- A rendered [table](tables.md) shows only the rows the depth shows, and its cells leave out the text tagged deeper. Its tags are never drawn in it, at **all** either. A table with tags in it is not edited cell by cell: click it to edit its text, where the tags are.
+- A rendered [table](tables.md) shows only the rows the depth shows, and its cells leave out the text tagged deeper. Its tags are never drawn in it, at **all** either. A table with tags in it is not edited cell by cell in place: click it to edit its text, where the tags are, or open it in [a tab of its own](tables.md#a-table-in-a-tab-of-its-own) (the **▦** button, or `table:tab`), which shows every row with its tags and edits them cell by cell. A tag after a row stays after it when the table is lined up.
 - The lines your cursor is on show their source, with what would be hidden dimmed, so you never edit hidden text without seeing it.
 
 At **all**, and in source view, everything shows, with the tags dimmed.

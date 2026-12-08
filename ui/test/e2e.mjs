@@ -60,6 +60,9 @@ put("Checklist.md", "# Checklist\n\nBuy milk\n- bread\n- [ ] eggs\n");
 // A table with rows and text tagged deeper, and one without tags.
 put("Depth/Stock.md", "# Stock\n\nSummary.{d1}\n\n| Fruit | Count |\n|---|---|\n| figs | 3 |\n| dates | 2 |{d2}\n| limes | {sd3}5, bruised{e} |\n\n| Plain | Table |\n|---|---|\n| x | y |\n\nThe end.\n");
 // Tagged only deeper than 1: untagged text, and text at depths 2 and 3.
+put("Depth/Ledger.md", "# Ledger\n\nSummary.{d1}\n\n| Item | Qty |\n| --- | --: |\n| figs | 3 |\n| dates | 2 |{d2}\n| limes | 5{d3} |\n\nThe end.\n");
+put("Quick close.md", "# Quick close\n\nFirst line.\n");
+put("Reopen me.md", "# Reopen me\n\nOne.\nTwo.\nThree.\n");
 put("Depth/Brief.md", "# Brief\n\nThe gist. {sd2}Some colour.{e}\n\n{d3}\nDeep detail.\n\nThe end.\n");
 put("Depth/Survey.3dmd", "# Survey\n\nThree candidates passed.{d1} Two were close calls.{d3}\n\n{d2}\nBatch details.\n\n{sd3}\nDeep one.\n\nDeep two.\n{e}\n\nThe end.\n");
 // Notebooks: one written as Jupyter writes them (crates/ox-core/testdata), and a Plotly chart.
@@ -2492,6 +2495,121 @@ await check("3DMD: a rendered table shows the rows its depth shows, without the 
   await waitFor(async () => (await status()) === "Depth: all", "all again");
 });
 
+await check("Table tab: a table with depth tags in a tab of its own, every row and tag as written; edits keep the tags", async () => {
+  await openNote("ledger", "Ledger");
+  await editorFocused();
+  await putCursor(0);
+  const status = () => page.$eval('.statusbar .status-item[data-status="threedmd"]', (s) => s.textContent).catch(() => "");
+  await page.evaluate(() => document.activeElement?.blur());
+  await chord(["Alt"], "d");
+  await waitFor(async () => (await pickerRows()).includes("Depth 1"), "the depths");
+  await type("Depth 1");
+  await press("Enter");
+  await waitFor(async () => (await status()).startsWith("Depth: 1"), "depth 1");
+  // The rendered table, at depth 1, has a button for a tab of its own.
+  await waitFor(() => page.$(".pane.active .ox-table-to-source"), "the tagged table drawn at its depth");
+  const button = await page.waitForSelector(".pane.active .cm-ox-block .cm-ox-table-tab");
+  const b = await button.boundingBox();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await waitTab("Table · Ledger");
+  const grid = () => page.$$eval(".pane.active .ox-tabletab-grid tr", (rs) => rs.map((r) => [...r.children].map((c) => c.textContent.trim()).join("|")).join(" / "));
+  await waitFor(async () => (await grid()) === "Item|Qty|Depth / figs|3| / dates|2|2 / limes|5{d3}|", `every row, the tags as written (${await grid()})`);
+  assert(await page.$(".pane.active .ox-tabletab-grid .ox-depth-tag"), "the cell's tag drawn dimmed");
+  await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("ox-tabletab")), "the grid has the focus");
+  // A cell edited: typed into, then Tab; the table lined up, the tags where they were.
+  const cell = (r, c) => `.pane.active .ox-tabletab-grid [data-row="${r}"][data-col="${c}"] .ox-cell`;
+  const qty = await (await page.$(cell(1, 1))).boundingBox();
+  const at = { x: qty.x + qty.width - 2, y: qty.y + qty.height / 2 };
+  await page.mouse.click(at.x, at.y);
+  await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("ox-cell-edit")), "the cell edited").catch(async (e) => {
+    const seen = await page.evaluate((x, y) => ({
+      under: document.elementFromPoint(x, y)?.outerHTML.slice(0, 160),
+      focus: document.activeElement?.outerHTML.slice(0, 160),
+      cells: [...document.querySelectorAll(".ox-tabletab .ox-cell-active")].map((c) => `${c.closest(".pane")?.className}:${c.dataset.row},${c.dataset.col}`),
+      grids: document.querySelectorAll(".ox-tabletab-grid").length,
+    }), at.x, at.y);
+    throw new Error(`${e.message}; ${JSON.stringify({ at, qty, seen, state: await state() })}`);
+  });
+  await type("0");
+  const table = (rows) => `# Ledger\n\nSummary.{d1}\n\n${rows}\n\nThe end.\n`;
+  const lined = "| Item  |   Qty |\n| ----- | ----: |\n| figs  |    30 |\n| dates |     2 |{d2}\n| limes | 5{d3} |";
+  await waitFor(() => disk("Depth/Ledger.md") === table(lined), `typed, lined up, saved (${JSON.stringify(disk("Depth/Ledger.md"))})`);
+  // The Depth column: a number becomes the row's tag.
+  await press("Escape");
+  await press("j", "j", "l");
+  await press("Enter");
+  await waitFor(() => page.evaluate(() => document.activeElement?.closest("td")?.classList.contains("ox-tabletab-depth")), "the Depth cell edited");
+  await type("2");
+  await press("Escape");
+  await waitFor(() => disk("Depth/Ledger.md") === table(lined.replace("| limes | 5{d3} |", "| limes | 5{d3} |{d2}")), `the row tagged (${JSON.stringify(disk("Depth/Ledger.md"))})`);
+  // Table commands reach the tab; undo takes them back here.
+  await palette("table insert row below");
+  await waitFor(() => disk("Depth/Ledger.md").includes("| limes | 5{d3} |{d2}\n|       |       |\n"), "a row added below");
+  await press("u");
+  await waitFor(() => disk("Depth/Ledger.md") === table(lined.replace("| limes | 5{d3} |", "| limes | 5{d3} |{d2}")), "the row undone");
+  // The note follows: its table, at depth 1, shows the new figure and not the row tagged 2.
+  await chord(["Control"], "w");
+  await waitFor(async () => (await activeTab()) !== "Table · Ledger", "the table's tab closed");
+  await openNote("ledger", "Ledger");
+  const rendered = () => page.$$eval(".pane.active .cm-ox-table tr", (rs) => rs.map((r) => [...r.children].map((c) => c.textContent.trim()).join("|")).join(" / "));
+  await waitFor(async () => (await rendered()) === "Item|Qty / figs|30", `the note's table at depth 1 (${await rendered()})`);
+  // table:tab from the table's text opens it again.
+  await editorFocused();
+  await putCursor(disk("Depth/Ledger.md").indexOf("| figs"));
+  await palette("table edit in a tab");
+  await waitTab("Table · Ledger");
+  await chord(["Control"], "w");
+  await waitFor(async () => (await activeTab()) !== "Table · Ledger", "closed again");
+  await openNote("ledger", "Ledger");
+  await palette("depth: show all");
+  await waitFor(async () => (await status()) === "Depth: all", "all again");
+});
+
+await check("a note closed right after typing keeps what was typed", async () => {
+  await openNote("quick close", "Quick close");
+  await editorFocused();
+  await page.evaluate(() => {
+    const v = ((e) => (e.cmTile ?? e.cmView).view)(document.querySelector(".pane.active .cm-content"));
+    v.dispatch({ changes: { from: v.state.doc.length, insert: "Typed just before closing.\n" }, userEvent: "input.type" });
+  });
+  await chord(["Control"], "w");
+  await waitFor(() => disk("Quick close.md") === "# Quick close\n\nFirst line.\nTyped just before closing.\n", `saved as the tab closed (${JSON.stringify(disk("Quick close.md"))})`);
+});
+
+await check("Ctrl+Shift+T reopens the tab closed last: at its place, the note where it was left, its history kept", async () => {
+  const tabs = () => page.$$eval(".pane.active .tab .tab-title", (t) => t.map((x) => x.textContent));
+  await chord(["Control"], "t");
+  await openNote("quick close", "Quick close");
+  await openNote("reopen me", "Reopen me");
+  await editorFocused();
+  const at = await page.evaluate(() => {
+    const v = ((e) => (e.cmTile ?? e.cmView).view)(document.querySelector(".pane.active .cm-content"));
+    const pos = v.state.doc.toString().indexOf("Three.") + 2;
+    v.dispatch({ selection: { anchor: pos } });
+    return pos;
+  });
+  const before = await tabs();
+  await chord(["Control"], "w");
+  await waitFor(async () => !(await tabs()).includes("Reopen me"), "closed");
+  await chord(["Control", "Shift"], "t");
+  await waitTab("Reopen me");
+  await waitFor(async () => JSON.stringify(await tabs()) === JSON.stringify(before), `back at its place (${JSON.stringify(await tabs())} for ${JSON.stringify(before)})`);
+  await waitFor(
+    () => page.evaluate((at) => {
+      const e = document.querySelector(".pane.active .cm-content");
+      return !!e && (e.cmTile ?? e.cmView).view.state.selection.main.head === at;
+    }, at),
+    "the cursor where it was",
+  );
+  await editorFocused();
+  await chord(["Control", "Alt"], "ArrowLeft");
+  await waitTab("Quick close");
+  await chord(["Control"], "w");
+  await waitFor(async () => !(await tabs()).includes("Quick close"), "closed again");
+});
+
 await check("3DMD: a note tagged only at 2 and 3 still reads at depth 1, its untagged text alone", async () => {
   await openNote("brief", "Brief");
   const status = () => page.$eval('.statusbar .status-item[data-status="threedmd"]', (s) => s.textContent).catch(() => "");
@@ -3004,9 +3122,17 @@ await check("Review: a part as a task, a part done, the rest moved; tasks in old
   await press("m");
   await pickFirst("Home#Ideas", "Home › Ideas");
   await waitFor(() => disk("Projects/Home.md").endsWith("## Ideas\nAn idea for the house\n") && !existsSync(join(vault, capture)), "moved; the capture in the trash");
-  // The old daily note's tasks: dropped, undone, done; the last skipped.
+  // The old daily note's tasks: cancelled, undone, dropped, undone, done; the last skipped.
   await reviewShows("- [ ] oil the bicycle chain", "the first old task");
   assert((await page.$eval(".review-from", (e) => e.textContent)).includes("daily note of 2026-11-10"), "says where it is from");
+  assert((await page.$$eval(".review-keys button", (b) => b.map((x) => x.textContent.replace(/\s+/g, " ").trim()))).includes("c Cancel"), "a Cancel key");
+  await press("c");
+  const cancelled = new RegExp(`- \\[-\\] oil the bicycle chain( ❌ ${TODAY}|  \\[cancelled:: ${TODAY}\\])\n`);
+  await waitFor(() => cancelled.test(disk("Daily/2026-11-10.md")), "cancelled, with today's date");
+  await reviewShows("- [ ] an old idea to drop", "the next after cancelling");
+  await press("u");
+  await waitFor(() => disk("Daily/2026-11-10.md").includes("- [ ] oil the bicycle chain\n"), "cancelling undone");
+  await reviewShows("- [ ] oil the bicycle chain", "shown again after cancelling");
   await press("d");
   await waitFor(() => disk("Daily/2026-11-10.md").includes("- [-] oil the bicycle chain"), "dropped");
   await reviewShows("- [ ] an old idea to drop", "the next");

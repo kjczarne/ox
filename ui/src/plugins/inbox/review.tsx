@@ -376,6 +376,8 @@ function Review(props: { vctx: ViewContext; plugin: PluginContext; finished: () 
         return void asTask(it);
       case "x":
         return void act("done", {}, it.kind === "task" ? "Marked done" : "Done: in the Work Log of its day");
+      case "c":
+        return void act("cancel", {}, it.kind === "task" ? "Marked cancelled" : "Cancelled: in the Work Log of its day");
       case "m":
         return void move(it);
       case "n":
@@ -404,7 +406,7 @@ function Review(props: { vctx: ViewContext; plugin: PluginContext; finished: () 
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
-    if (!"txmnsSdeuro".includes(e.key) || e.key.length !== 1) return;
+    if (!"txcmnsSdeuro".includes(e.key) || e.key.length !== 1) return;
     e.preventDefault();
     e.stopPropagation();
     run(e.key);

@@ -18,6 +18,7 @@ import { bannersPlugin } from "./plugins/banners";
 import { remindersPlugin } from "./plugins/reminders";
 import { CaptureWindow, inboxPlugin } from "./plugins/inbox";
 import { commentsPlugin } from "./plugins/comments";
+import { tableTabPlugin } from "./plugins/tabletab";
 import { exportPlugin } from "./plugins/export";
 import { templatesPlugin } from "./plugins/templates";
 import { terminalPlugin } from "./plugins/terminal";
@@ -44,6 +45,7 @@ async function boot() {
   registerPlugin(kanbanPlugin);
   registerPlugin(notebookPlugin);
   registerPlugin(threedmdPlugin);
+  registerPlugin(tableTabPlugin);
   registerPlugin(citationsPlugin);
   registerPlugin(syncthingPlugin);
   registerPlugin(gitPlugin);

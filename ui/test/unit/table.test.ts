@@ -11,6 +11,8 @@ import {
   formatTable,
   lineDiff,
   parseTable,
+  rowTag,
+  setRowTag,
   splitRow,
   type Table,
 } from "../../src/editor/tablemodel.ts";
@@ -120,4 +122,31 @@ test("text that is not a table is not parsed as one", () => {
   assert.equal(parseTable("| a |"), null);
   assert.equal(parseTable("| a |\n| b |"), null);
   assert.ok(parseTable("| a |\n|:-:|"));
+});
+
+test("a depth tag after a row is the row's, not a cell, and stays after it", () => {
+  const src = "| Star   | Period |\n| ------ | ------ |\n| LST-07 | 3.4 d  |\n| LST-11 | 1.9 d  |{d2}\n| LST-19 | 5.7 d  | {depth=3}";
+  const t = parseTable(src)!;
+  assert.equal(t.align.length, 2, "no third column");
+  assert.deepEqual(t.rows[2], ["LST-11", "1.9 d"]);
+  assert.deepEqual(t.tags, ["", "", "{d2}", " {depth=3}"]);
+  assert.equal(formatTable(t), src, "byte for byte");
+  assert.equal(rowTag("| a |{d2}  "), "{d2}  ");
+  assert.equal(rowTag("| a {d2} |"), "", "inside a cell it is the cell's text");
+  assert.equal(rowTag("| a \\|{d2}"), "", "after an escaped pipe it is the cell's text");
+  assert.deepEqual(splitRow("| a | b |{d2}"), ["a", "b"]);
+  assert.deepEqual(cellAt(src, src.indexOf("1.9")), { row: 2, col: 1 });
+  // Cells typed into, rows added, moved and deleted: each tag stays with its row.
+  const typed = formatTable({ ...t, rows: t.rows.map((r, i) => (i === 2 ? ["LST-11", "1.95 d"] : r)) });
+  assert.ok(typed.includes("| LST-11 | 1.95 d |{d2}\n"), typed);
+  const moved = applyOp(applyOp(t, "row-above", 2, 0).table, "move-row-up", 4, 0).table;
+  assert.deepEqual(moved.rows.map((r) => r[0]), ["Star", "LST-07", "", "LST-19", "LST-11"]);
+  assert.deepEqual(moved.tags, ["", "", "", " {depth=3}", "{d2}"]);
+  assert.deepEqual(applyOp(t, "delete-row", 2, 0).table.tags, ["", "", " {depth=3}"]);
+  // Tags given and taken away; with none left the table has none.
+  const tagged = setRowTag(parseTable("| a |\n| --- |\n| x |")!, 1, "{d2}");
+  assert.equal(formatTable(tagged), "| a   |\n| --- |\n| x   |{d2}");
+  assert.deepEqual(setRowTag(tagged, 1, ""), parseTable("| a |\n| --- |\n| x |"));
+  assert.equal(formatTable(setRowTag(t, 3, "{d4}")).split("\n")[4], "| LST-19 | 5.7 d  | {d4}", "the spaces before it kept");
+  assert.equal(parseTable("| a |\n| --- |\n| x |")!.tags, undefined);
 });

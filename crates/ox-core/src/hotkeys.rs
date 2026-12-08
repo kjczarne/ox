@@ -19,6 +19,7 @@ pub const OBSIDIAN_COMMANDS: &[(&str, &str)] = &[
     ("workspace:split-vertical", "pane:split-right"),
     ("workspace:close", "tab:close"),
     ("workspace:close-others", "tab:close-others"),
+    ("workspace:undo-close-pane", "tab:reopen"),
     ("workspace:new-tab", "tab:new"),
     ("workspace:next-tab", "tab:next"),
     ("workspace:previous-tab", "tab:prev"),
@@ -253,6 +254,7 @@ mod tests {
         "editor:focus-left": [{"modifiers": ["Ctrl", "Mod"], "key": "ArrowLeft"}, {"modifiers": ["Alt"], "key": "H"}],
         "excalidraw:open": [{"modifiers": ["Alt"], "key": "G"}],
         "editor:delete-paragraph": [],
+        "workspace:undo-close-pane": [{"modifiers": ["Mod", "Shift"], "key": "T"}],
         "command-palette:open": [{"modifiers": ["Mod"], "key": "P"}, {"modifiers": [], "key": "F1"}]
     }"#;
 
@@ -265,6 +267,7 @@ mod tests {
             vec!["Mod+Ctrl+ArrowLeft", "Alt+H"]
         );
         assert_eq!(imp.bindings["palette:open"], vec!["Mod+P", "F1"]);
+        assert_eq!(imp.bindings["tab:reopen"], vec!["Mod+Shift+T"]);
         assert_eq!(
             imp.skipped,
             vec![("excalidraw:open".to_string(), vec!["Alt+G".to_string()])]

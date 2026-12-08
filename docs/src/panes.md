@@ -13,8 +13,9 @@ Split the active pane with `pane:split-right` (Ctrl+\\) or `pane:split-down` (Ct
 | `tab:new` / `tab:close` | Ctrl+T / Ctrl+W | New tab, close tab |
 | `tab:next` / `tab:prev` | Ctrl+Tab / Ctrl+Shift+Tab, `gt` / `gT` | Switch tabs |
 | `tab:close-others` | | Close the other tabs in the pane |
+| `tab:reopen` | Ctrl+Shift+T | Reopen the tab closed last |
 
-Middle-click a tab to close it. When a pane has more tabs than its tab bar can show, the bar scrolls to keep the active tab in view as you move between tabs; scroll it with the mouse wheel to see the others.
+Middle-click a tab to close it. Ctrl+Shift+T (`tab:reopen`, as in Obsidian) brings back the tab closed last: in its pane at its place (or in the pane notes open in, if its pane has closed too), the note where you left it, with its back and forward history. Press it again for the one closed before that, up to 30; a note deleted since is passed over. In a browser app window, if Ctrl+Shift+T reopens one of the browser's own tabs instead, use the palette there (*Reopen closed tab*), or the desktop app. When a pane has more tabs than its tab bar can show, the bar scrolls to keep the active tab in view as you move between tabs; scroll it with the mouse wheel to see the others.
 
 A tab shows its note where you left it: switch to another tab and back, or move the tab to another pane, and the same lines are in view with the cursor where it was. Boards and databases come back scrolled as they were, too: a wide table still moved sideways, a list of cards still moved down.
 

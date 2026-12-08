@@ -28,7 +28,7 @@ import { config } from "../state";
 import { codeBlocks } from "./codeblocks";
 import { markdownSupport } from "./lang";
 import { findSubpath } from "./outline";
-import { setTableEditing, TableGrid, tableEditing } from "./tablegrid";
+import { setTableEditing, TableGrid, tableEditing, tableTabOpener } from "./tablegrid";
 import { oxHighlight, oxTheme } from "./theme";
 
 export type PreviewMode = "live" | "reading";
@@ -458,11 +458,33 @@ class TableWidget extends BlockWidget {
     /** Drawn other than as written (see `tableText`): a click goes to its text. */
     readonly toSource: boolean,
   ) {
-    super(hash(src) + (cellsEditable ? "e" : "") + (toSource ? "s" : ""));
+    super(hash(src) + (cellsEditable ? "e" : "") + (toSource ? "s" : "") + (tableTabOpener() ? "t" : ""));
   }
   render(el: HTMLElement, view: EditorView) {
     el.classList.add("cm-ox-table");
     const grid = new TableGrid(el, view, this.src, this.path, this.cellsEditable);
+    // Beside "Edit source": the table in a tab of its own, every row and tag as written.
+    const opener = tableTabOpener();
+    if (opener && (this.cellsEditable || this.toSource)) {
+      const open = document.createElement("button");
+      open.className = "cm-ox-table-tab";
+      open.title = "Edit the table in a tab of its own (table:tab)";
+      open.setAttribute("aria-label", open.title);
+      open.textContent = "▦";
+      open.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.button > 1) return;
+        const wrap = el.closest<HTMLElement>(".cm-ox-block");
+        if (!wrap) return;
+        try {
+          opener(view, view.posAtDOM(wrap), this.path);
+        } catch {
+          // The table was drawn anew meanwhile.
+        }
+      });
+      el.parentElement?.append(open);
+    }
     if (this.toSource) {
       el.classList.add("ox-table-to-source");
       el.addEventListener("mousedown", (e) => {

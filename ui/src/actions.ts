@@ -19,7 +19,7 @@ import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
 import { openLintPanel } from "@codemirror/lint";
 import { host } from "./render/host";
 import { allEditors, configureEditors, destroyEditor, editorFor, existingEditor, TabEditor, type Target } from "./editor/tabeditor";
-import { editTableAtCursor, insertTable, refocusTable, tableCommand } from "./editor/tablegrid";
+import { editTableAtCursor, insertTable, refocusTable, tableCommand, tableTabCommand } from "./editor/tablegrid";
 import type { TableOp } from "./editor/tablemodel";
 import { applyVimrc } from "./editor/vimrc";
 import { conflicts, setUserBindings } from "./keymap";
@@ -34,6 +34,7 @@ import {
   closeTab,
   findLeaf,
   historyStep,
+  reopenClosedTab,
   layout,
   leafOfTab,
   leaves,
@@ -172,11 +173,14 @@ export function focusActive() {
     const kind = tabView(activeTab(leaf)?.path ?? null, activeTab(leaf)?.mode);
     // Back into the table cell being edited, if there is one.
     if (v && kind === "editor") refocusTable(v) || v.focus();
-    else
-      (
+    else {
+      const target =
         document.querySelector<HTMLElement>(`[data-leaf="${leaf.id}"] .pane-body [data-autofocus]`) ??
-        document.querySelector<HTMLElement>(`[data-leaf="${leaf.id}"] .pane-body`)
-      )?.focus();
+        document.querySelector<HTMLElement>(`[data-leaf="${leaf.id}"] .pane-body`);
+      // Already in the view, on a field of its own (a table tab's cell, say): it stays there.
+      if (target && now && now !== target && target.contains(now)) return;
+      target?.focus();
+    }
   });
 }
 
@@ -852,6 +856,20 @@ function closeActiveTab() {
   });
 }
 
+/** The last closed tab, back in its pane at its place (or in the pane notes open in), showing
+ * what it showed: a note at the place it was left, with its history, or a view as it was. A note
+ * since deleted is passed over. */
+function reopenTab() {
+  const r = reopenClosedTab(
+    (path) => isViewPath(path) || fileMap().has(path),
+    () => navTarget().leafId,
+  );
+  if (!r) return notify("No closed tab to reopen", "info", 2000);
+  markActive(r.leafId);
+  if (r.tab.path && !isViewPath(r.tab.path)) pushRecent(r.tab.path);
+  focusActive();
+}
+
 async function navStep(dir: -1 | 1) {
   const l = activeLeaf();
   const t = activeTab(l);
@@ -879,6 +897,7 @@ function withView(fn: (v: EditorView) => void) {
 
 /** A table command on the cell being edited, or the table the cursor is in. */
 function tableOp(op: TableOp) {
+  if (tableTabCommand(op)) return;
   withView((v) => {
     if (v.state.readOnly || currentEditor()?.mode === "reading") return;
     if (!tableCommand(v, op)) notify("The cursor is not in a table", "warn");
@@ -886,6 +905,7 @@ function tableOp(op: TableOp) {
 }
 
 function editTableCells(v: EditorView) {
+  if (tableTabCommand("edit")) return;
   if (currentEditor()?.mode !== "live") return notify("Table cells are edited in place in live preview", "warn");
   if (!editTableAtCursor(v)) notify("The cursor is not in a table", "warn");
 }
@@ -1114,6 +1134,7 @@ export function registerCommands() {
       },
     },
     { id: "tab:close", title: "Close tab", run: closeActiveTab },
+    { id: "tab:reopen", title: "Reopen closed tab", run: reopenTab },
     {
       id: "tab:close-others",
       title: "Close other tabs in this pane",
@@ -1227,7 +1248,7 @@ export function registerCommands() {
           if (!v.state.readOnly && mode !== "reading") insertTable(v, mode === "live");
         }),
     },
-    { id: "table:edit", title: "Edit table cells", run: () => withView(editTableCells) },
+    { id: "table:edit", title: "Edit table cells", run: () => (tableTabCommand("edit") ? undefined : withView(editTableCells)) },
     { id: "table:format", title: "Format table (line up its columns)", run: () => tableOp("format") },
     { id: "table:row-above", title: "Table: insert row above", run: () => tableOp("row-above") },
     { id: "table:row-below", title: "Table: insert row below", run: () => tableOp("row-below") },

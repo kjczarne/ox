@@ -8,6 +8,19 @@ export interface Table {
   rows: string[][];
   /** One per column. */
   align: Align[];
+  /** One per row: a depth tag after the row's closing pipe (`{d2}`, with the spaces before it as
+   * written), or "". Left out when no row has one. */
+  tags?: string[];
+}
+
+/** A 3DMD depth tag after a row's closing pipe, `| a | b |{d2}`: it gives the row a depth
+ * (docs/src/depth.md). It is not a cell, and lining the table up keeps it after the row. */
+const ROW_TAG = /\|(\s*(?:\{(?:d\d+|depth=\d+)\}[ \t]*)+)$/;
+
+/** The depth tag after a row's closing pipe, with the spaces before it, or "". */
+export function rowTag(line: string): string {
+  const m = ROW_TAG.exec(line);
+  return m && line[m.index - 1] !== "\\" ? m[1] : "";
 }
 
 export interface CellSpan {
@@ -23,6 +36,9 @@ export interface CellSpan {
 /** A row's cells as written, where they are in the line. A pipe escaped as `\|`, or inside
  * inline code or a wikilink, does not end a cell. */
 export function rowSpans(line: string): CellSpan[] {
+  // A depth tag after the closing pipe is the row's, not a cell.
+  const tag = rowTag(line);
+  if (tag) line = line.slice(0, line.length - tag.length);
   let i = 0;
   while (i < line.length && /\s/.test(line[i])) i++;
   if (line[i] === "|") i++;
@@ -67,6 +83,11 @@ export function splitRow(line: string): string[] {
 
 const SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
+/** Whether a line is a table's second, `| --- | :-: |`. */
+export function isSeparator(line: string): boolean {
+  return SEPARATOR.test(line);
+}
+
 function alignOf(cell: string): Align {
   const l = cell.startsWith(":");
   const r = cell.endsWith(":");
@@ -80,10 +101,12 @@ export function parseTable(src: string): Table | null {
   if (lines.length < 2 || !SEPARATOR.test(lines[1])) return null;
   const rows = [lines[0], ...lines.slice(2)].map(splitRow);
   const align = splitRow(lines[1]).map(alignOf);
+  const tags = [lines[0], ...lines.slice(2)].map(rowTag);
   const n = Math.max(align.length, ...rows.map((r) => r.length));
   return {
     rows: rows.map((r) => [...r, ...Array<string>(n - r.length).fill("")]),
     align: [...align, ...Array<Align>(n - align.length).fill(null)],
+    ...(tags.some(Boolean) ? { tags } : {}),
   };
 }
 
@@ -138,7 +161,7 @@ export function formatTable(t: Table): string {
   const n = t.align.length;
   const widths = Array.from({ length: n }, (_, c) => Math.max(3, ...t.rows.map((r) => displayWidth(r[c] ?? ""))));
   const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
-  const rows = t.rows.map((r) => line(widths.map((w, c) => pad(r[c] ?? "", w, t.align[c]))));
+  const rows = t.rows.map((r, i) => line(widths.map((w, c) => pad(r[c] ?? "", w, t.align[c]))) + (t.tags?.[i] ?? ""));
   return [rows[0], line(widths.map((w, c) => rule(w, t.align[c]))), ...rows.slice(1)].join("\n");
 }
 
@@ -188,7 +211,7 @@ export function cellOffset(src: string, row: number, col: number, end = false): 
   return at + (s ? (end ? s.to : s.from) : 0);
 }
 
-const copy = (t: Table): Table => ({ rows: t.rows.map((r) => [...r]), align: [...t.align] });
+const copy = (t: Table): Table => ({ rows: t.rows.map((r) => [...r]), align: [...t.align], ...(t.tags ? { tags: [...t.tags] } : {}) });
 
 export function setCell(t: Table, row: number, col: number, raw: string): Table {
   const out = copy(t);
@@ -199,14 +222,19 @@ export function setCell(t: Table, row: number, col: number, raw: string): Table 
 /** An empty row before body row `at` (1 is the first under the header; past the end appends). */
 export function insertRow(t: Table, at: number): Table {
   const out = copy(t);
-  out.rows.splice(Math.max(1, Math.min(at, out.rows.length)), 0, Array<string>(out.align.length).fill(""));
+  const i = Math.max(1, Math.min(at, out.rows.length));
+  out.rows.splice(i, 0, Array<string>(out.align.length).fill(""));
+  out.tags?.splice(i, 0, "");
   return out;
 }
 
 /** Remove a body row; the header stays. */
 export function deleteRow(t: Table, row: number): Table {
   const out = copy(t);
-  if (row >= 1 && row < out.rows.length) out.rows.splice(row, 1);
+  if (row >= 1 && row < out.rows.length) {
+    out.rows.splice(row, 1);
+    out.tags?.splice(row, 1);
+  }
   return out;
 }
 
@@ -234,6 +262,20 @@ export function moveRow(t: Table, row: number, delta: number): Table {
   const to = row + delta;
   if (row < 1 || to < 1 || row >= out.rows.length || to >= out.rows.length) return out;
   [out.rows[row], out.rows[to]] = [out.rows[to], out.rows[row]];
+  if (out.tags) [out.tags[row], out.tags[to]] = [out.tags[to], out.tags[row]];
+  return out;
+}
+
+/** Give a row a depth tag (`{d2}`), or take its tag away (""). A tag already written keeps the
+ * spaces before it. */
+export function setRowTag(t: Table, row: number, tag: string): Table {
+  const out = copy(t);
+  if (row < 0 || row >= out.rows.length) return out;
+  const tags = out.tags ?? Array<string>(out.rows.length).fill("");
+  const space = /^\s*/.exec(tags[row])![0];
+  tags[row] = tag ? space + tag : "";
+  if (tags.some(Boolean)) out.tags = tags;
+  else delete out.tags;
   return out;
 }
 

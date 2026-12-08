@@ -46,7 +46,7 @@ export interface ReviewStatus {
   folder: string;
 }
 
-export type Action = "task" | "done" | "move" | "new" | "delete";
+export type Action = "task" | "done" | "cancel" | "move" | "new" | "delete";
 
 /** A note, and a heading in it ("" for its end). */
 export interface Place {
@@ -58,10 +58,11 @@ export interface Place {
 export const KEYS: { key: string; label: string; what: string }[] = [
   { key: "t", label: "Task", what: "a task in a note, with a date" },
   { key: "x", label: "Done", what: "done already: into the Work Log of its day" },
+  { key: "c", label: "Cancel", what: "cancelled, [-]: a task where it is; a capture into the Work Log of its day" },
   { key: "m", label: "Move", what: "under a heading of a note" },
   { key: "n", label: "New note", what: "a note of its own" },
   { key: "s", label: "Skip", what: "leave it for the next review" },
-  { key: "d", label: "Delete", what: "to the trash (a task: dropped)" },
+  { key: "d", label: "Delete", what: "to the trash (a task: cancelled, as c)" },
   { key: "e", label: "Edit", what: "change the text first" },
   { key: "u", label: "Undo", what: "the last action" },
 ];
