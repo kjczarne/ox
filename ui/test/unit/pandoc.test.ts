@@ -50,6 +50,7 @@ test("pandoc: fenced divs", () => {
   assert.deepEqual(divFence("::: {.callout-note collapse=true}")?.attrs?.classes, ["callout-note"]);
   assert.deepEqual(divFence(":::: warning ::::")?.attrs?.classes, ["warning"]);
   assert.deepEqual(divFence(":::"), { colons: 3, attrs: null });
+  for (const empty of ["::: {}", "::: { }", ":::: {} ::::"]) assert.deepEqual(divFence(empty)?.attrs, { id: null, classes: [], kv: [] }, empty);
   for (const no of ["::", "    ::: x", "::: two words", "::: {d2}"]) assert.equal(divFence(no), null, no);
 });
 

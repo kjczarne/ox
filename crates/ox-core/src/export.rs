@@ -1674,7 +1674,7 @@ mod tests {
 
     const QUARTO_NOTE: &str = "---\ntitle: Report\nauthor: Ana\n---\n# Results {#sec-results}\n\n\
 ::: {.callout-tip}\n## Read this first\nInside the **tip**.\n:::\n\n\
-::: {.columns #main}\nIn a div.\n:::\n\n\
+:::: {.columns #main}\n::: {}\nIn a div.\n:::\n::::\n\n\
 ![Growth by year](g.png){#fig-growth width=50%}\n\n\
 As @fig-growth shows (see [@fig-growth] and [-@fig-growth]), in @sec-results; not @fig-missing \
 or user@fig-mail.com. By {{< meta author >}}, press {{< kbd Ctrl-C >}}, {{< var site.name >}}.\n\n\
@@ -1694,7 +1694,7 @@ $$\nE = mc^2\n$$ {#eq-energy}\n\n\
             "<h1 id=\"sec-results\">Results</h1>",
             "<div class=\"callout callout-tip\">\n<div class=\"callout-title\">Read this first</div>",
             "Inside the <strong>tip</strong>.",
-            "<div id=\"main\" class=\"columns\">",
+            "<div id=\"main\" class=\"columns\">\n<div>",
             "<figure id=\"fig-growth\">",
             "<img src=\"g.png\" alt=\"Growth by year\" style=\"width: 50%\">",
             "<figcaption>Figure 1: Growth by year</figcaption>",
@@ -1731,7 +1731,7 @@ $$\nE = mc^2\n$$ {#eq-energy}\n\n\
             "{gfm}"
         );
         assert!(
-            gfm.contains("::: {.columns #main}\nIn a div.\n:::"),
+            gfm.contains(":::: {.columns #main}\n::: {}\nIn a div.\n:::\n::::"),
             "{gfm}"
         );
         assert!(

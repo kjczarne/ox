@@ -173,7 +173,13 @@ pub fn div_fence(line: &str) -> Option<DivFence> {
     // Attributes, or one word, maybe followed by more colons.
     let rest = rest.trim_end_matches(':').trim_end();
     let attrs = if let Some(inner) = rest.strip_prefix('{') {
-        parse_attrs(inner.strip_suffix('}')?)?
+        let inner = inner.strip_suffix('}')?;
+        // `::: {}` is an empty attribute set, as in Pandoc: a plain div.
+        if inner.trim().is_empty() {
+            Attrs::default()
+        } else {
+            parse_attrs(inner)?
+        }
     } else if !rest.is_empty() && rest.chars().all(ident_char) {
         Attrs {
             classes: vec![rest.to_string()],
@@ -412,6 +418,9 @@ mod tests {
         assert_eq!(div_fence("::: {.cols}").unwrap().colons, 3);
         assert_eq!(div_fence(":::").unwrap().attrs, None);
         assert_eq!(div_fence("::::::").unwrap().colons, 6);
+        for s in ["::: {}", "::: { }", ":::: {} ::::"] {
+            assert_eq!(div_fence(s).unwrap().attrs, Some(Attrs::default()), "{s}");
+        }
         for s in [
             ":: x",
             "::: two words",

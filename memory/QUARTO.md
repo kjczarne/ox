@@ -94,7 +94,7 @@ Agreed and built on 2026-12-08, on branch `quarto`: OX-122–127 in [the design 
 | Attribute blocks, `## Results {#sec-results .unnumbered}` | Cut from the heading text; the `#id` is an anchor | Dimmed away from the cursor | Heading ids and classes in HTML |
 | Fenced divs, `::: {.class #id}` … `:::` | Contents indexed as usual | A thin bar with the classes; plugins draw their own classes | `<div>` in HTML; kept as written in Markdown |
 | Quarto callouts, `::: {.callout-note title="…" collapse="true"}` | — | Drawn as Ox's callouts | Through Ox's callout path, for every format |
-| Cross-reference labels: `{#fig-x}` on images and divs, `{#tbl-x}`, `$$ … $$ {#eq-x}`, `{#sec-x}`, `#| label:` with `#| fig-cap:` | `ParsedNote.labels`: id, kind, caption, number in the note | — | Anchors |
+| Cross-reference labels: `{#fig-x}` on images and divs, `{#tbl-x}`, `$$ … $$ {#eq-x}`, `{#sec-x}`, `#\| label:` with `#\| fig-cap:` | `ParsedNote.labels`: id, kind, caption, number in the note | — | Anchors |
 | Cross-references, `@fig-x` and `[@fig-x]` | Not citations: Quarto's prefixes (`fig`, `tbl`, `sec`, `eq`, `lst`, `thm`, `lem`, `cor`, `prp`, `cnj`, `def`, `exm`, `exr`, `sol`, `rem`, `alg`) mark a cross-reference | A chip ("Figure 2"), the caption on hover, a click jumps; `@fig-` completes from the note's labels | "Figure 2", linked, in HTML; kept as written in Markdown |
 | `{{< include part.qmd >}}` | A link, relative to the note (`/` is the project root); backlinks and renames cover it | An embed | The file copied in |
 | `{{< embed nb.ipynb#label >}}` | A link | The cell's output, as `![[nb.ipynb#^label]]` | The output |

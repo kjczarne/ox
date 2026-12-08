@@ -68,7 +68,7 @@ put("Quarto/Talk.qmd", "---\ntitle: Talk\n---\n# Talk\n\nSome **bold** words and
 put("Quarto/Quarto index.md", "# Quarto index\n\nSlides: [[Talk]] and [[Talk.qmd|the qmd]].\n");
 put(
   "Quarto/Syntax.md",
-  '# Syntax {#sec-syntax}\n\n::: {.callout-tip title="Read this"}\nInside the tip.\n:::\n\n![Growth by year](../Images/tall.svg){#fig-growth width=40}\n\n' +
+  '# Syntax {#sec-syntax}\n\n::: {.callout-tip title="Read this"}\nInside the tip.\n:::\n\n::: {}\nA plain div.\n:::\n\n![Growth by year](../Images/tall.svg){#fig-growth width=40}\n\n' +
     "As @fig-growth and [@fig-growth] show, in @sec-syntax. Press {{< kbd Ctrl-K >}}.\n\n```{mermaid}\n%%| fig-cap: Flow\ngraph LR; A-->B\n```\n\n{{< include _part.md >}}\n\nEnd.\n",
 );
 put("Quarto/_part.md", "Included words.\n");
@@ -3874,6 +3874,9 @@ await check("Quarto's syntax in a .md note: callout divs, figures, cross-referen
   await openNote("syntax", "Syntax");
   await waitFor(() => page.$eval(".pane.active .cm-line.cm-ox-callout-tip.cm-ox-callout-title", (l) => l.textContent.includes("Read this")), "the callout div's title");
   await waitFor(() => page.$$eval(".pane.active .cm-line.cm-ox-callout-tip", (ls) => ls.some((l) => l.textContent.includes("Inside the tip."))), "its body inside the callout");
+  // `::: {}` is a div with no attributes: a faint bar, like any other div's fence.
+  await waitFor(() => page.$$eval(".pane.active .cm-ox-div-bar", (bs) => bs.map((b) => b.textContent).join("|") === "div"), "the ::: {} fence as a div bar");
+  assert(!(await page.$$eval(".pane.active .cm-line", (ls) => ls.some((l) => l.textContent.includes("{}")))), "no raw ::: {} line");
   await waitFor(
     () => page.$$eval(".pane.active .cm-ox-crossref", (cs) => cs.map((c) => c.textContent).join("|") === "Figure 1|Figure 1|Syntax"),
     "cross-references as Figure 1 and the section's heading",

@@ -133,7 +133,9 @@ export function divFence(line: string): DivFence | null {
   let attrs: Attrs | null;
   if (rest.startsWith("{")) {
     if (!rest.endsWith("}")) return null;
-    attrs = parseAttrs(rest.slice(1, -1));
+    const inner = rest.slice(1, -1);
+    // `::: {}` is an empty attribute set, as in Pandoc: a plain div.
+    attrs = inner.trim() ? parseAttrs(inner) : { id: null, classes: [], kv: [] };
   } else if (rest && IDENT.test(rest)) attrs = { id: null, classes: [rest], kv: [] };
   else return null;
   return attrs ? { colons, attrs } : null;

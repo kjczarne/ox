@@ -85,7 +85,7 @@ Text in a div.
 :::
 ```
 
-A `.callout-note`, `-tip`, `-important`, `-warning` or `-caution` div looks like an Obsidian callout in the editor, with its `title` (or its type) on the first line. Other divs show their classes on a faint bar. HTML exports make them `<div>`s and callouts coloured boxes; GitHub-flavoured exports turn callouts into GitHub alerts.
+A `.callout-note`, `-tip`, `-important`, `-warning` or `-caution` div looks like an Obsidian callout in the editor, with its `title` (or its type) on the first line. Other divs show their classes on a faint bar, and a div with no attributes (`::: {}`) shows "div". HTML exports make them `<div>`s and callouts coloured boxes; GitHub-flavoured exports turn callouts into GitHub alerts.
 
 ### Cross-references
 
@@ -97,7 +97,7 @@ A label is an id with one of Quarto's prefixes: `fig-` for figures, `tbl-` for t
 | A table | a caption line after it, `: Totals {#tbl-totals}` |
 | A section | `# Results {#sec-results}` |
 | An equation | `$$ E = mc^2 $$ {#eq-energy}`, or `{#eq-energy}` after a block's closing `$$` |
-| A code cell's figure | `#| label: fig-plot` with `#| fig-cap: …` |
+| A code cell's figure | `#\| label: fig-plot` with `#\| fig-cap: …` |
 
 `@fig-growth` refers to one. Live preview shows it as "Figure 1" (a section's reference shows its heading), with the caption on hover; click it to go to the label. `[@fig-growth]` reads the same, and `[-@fig-growth]` shows only the number. A reference to a label the note does not have shows as `?@fig-growth`. Typing `@fig-` offers the note's figures, and likewise for the other prefixes.
 
