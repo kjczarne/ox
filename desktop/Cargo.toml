@@ -2,7 +2,7 @@
 # development packages on Linux; see README.md for setup.
 [package]
 name = "ox-desktop"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 description = "Ox desktop app: the Ox UI in a native window, backed by ox-core in-process"

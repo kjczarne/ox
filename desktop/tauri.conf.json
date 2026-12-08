@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Ox",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "identifier": "local.ox.editor",
   "build": {
     "frontendDist": "../ui/dist",
