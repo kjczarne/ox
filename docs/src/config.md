@@ -256,6 +256,22 @@ A folder outside the vault, a day that is not a weekday or a time that is not `H
 | `frontmatter` | `false` | Keep the frontmatter (Markdown formats) |
 | `title` | `true` | The note's name as a title (HTML and PDF) |
 
+**`[plugins.sendto]`** ([Sending a note to a program](send-to.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `allowed` | `"pandoc"` | The programs notes may be sent to, one per line (or a list) |
+| `allow_all` | `false` | Any frontmatter key holding options may name a program on `PATH` |
+
+**`[plugins.sendto.programs.<name>]`**: a program's own settings; a program with a table is allowed too.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `command` | the name | What to run: a name on `PATH` or a full path (`~` works) |
+| `args` | `[]` | Arguments before the options, such as `["render"]` for Quarto |
+| `timeout` | `300` | Seconds a run from the app or an agent may take |
+
 **`[plugins.agent]`** ([Agent chat](agent-chat.md))
 
 | Key | Default | Meaning |

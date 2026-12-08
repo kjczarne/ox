@@ -5,6 +5,7 @@ import type { Conflict as SyncConflict, SyncStatus } from "./plugins/syncthing/m
 import type { BlameData, Commit, GitOverview, GitRepoList, GitStatus, Person } from "./plugins/git/model";
 import type { Acted, Action, ReviewItem, ReviewStatus, Step } from "./plugins/inbox/model";
 import type { ListedThread, Thread } from "./comments";
+import type { Listing as SendToListing, Outcome as SendToOutcome } from "./plugins/sendto/model";
 
 /** A note an agent changed, recorded on this device until a commit names the agent. */
 export interface AgentChange {
@@ -370,6 +371,8 @@ export const api = {
   exportTarget: (path: string, format: string, folder: string): Promise<{ target: string; exists: boolean; browser: string | null }> => call("export.target", { path, format, folder }),
   exportSave: (path: string, format: string, folder: string, content: string): Promise<{ path: string }> => call("export.save", { path, format, folder, content }),
   exportOpen: (path: string, folder = false): Promise<void> => call("export.open", { path, folder }),
+  sendtoPrograms: (path: string): Promise<SendToListing> => call("sendto.programs", { path }),
+  sendtoRun: (path: string, program: string, approve = false): Promise<SendToOutcome> => call("sendto.run", { path, program, approve }),
   baseQuery: (q: { path?: string; source?: string; this?: string; view?: string }): Promise<BaseResult> => call("base.query", q),
   baseUpdate: (q: { path?: string; source?: string; view?: string; set: Record<string, unknown> }): Promise<{ source: string }> => call("base.update", q),
   setProperty: (path: string, key: string, value: unknown): Promise<{ written: boolean }> => call("note.set_property", { path, key, value }),

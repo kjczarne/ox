@@ -237,8 +237,10 @@ put(".stignore", ".git\n");
 const exportDir = mkdtempSync(join(tmpdir(), "ox-e2e-export-"));
 put(
   ".ox/config.toml",
-  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n`,
+  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[plugins.sendto]\nallowed = "pandoc\\nfake"\n\n[plugins.sendto.programs.fake]\ncommand = "sh"\nargs = ["-c", "printf '%s\\\\n' \\"$@\\" > sent-args.txt; echo made > made.txt; echo sent", "sh"]\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n`,
 );
+// Send to: options for a fake program (sh, which writes down its arguments).
+put("Send/Send Me.md", '---\nfake:\n  to: revealjs\n  V: {theme: white}\n  title: "${this.stem}"\n  o: made.txt\n---\n# Slides to send\n');
 put("Templates/Person.md", "---\ntags: [person]\n---\n# {{title}}\n\nMet on {{date}}.\n");
 put("Templates/Standup.md", "## Standup with {{prompt:Who?|the team}}\n- {{cursor}}\n");
 // A template with logic (Jinja): a choice, a question only some answers lead to, and lookups.
@@ -3720,6 +3722,84 @@ await check("Comments panel on a phone: in the Panels drawer", async () => {
   assert((await commentCards()).length === 2, "both threads");
   await page.setViewport({ width: 1400, height: 900 });
   await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+});
+
+const sentArgs = join(vault, "Send/sent-args.txt");
+const SENT = "--to\nrevealjs\n-V\ntheme=white\n--title\nSend Me\n-o\nmade.txt\nSend Me.md\n";
+
+await check("Send to: a new command line is shown first, then runs in the note's folder", async () => {
+  // After the phone layout, as the Comments checks do.
+  await waitFor(async () => (await state()).panes.some((p) => !p.pinned), "the panes");
+  await focusUnpinned();
+  let seen = "";
+  await waitFor(async () => {
+    await chord(["Control"], "o");
+    await page.waitForSelector(".picker-input");
+    await type("send me");
+    const found = await waitFor(async () => (await pickerRows())[0] === "Send Me", "Send Me row", 1000).then(
+      () => true,
+      () => false,
+    );
+    if (!found) {
+      seen = `rows ${JSON.stringify(await pickerRows())}, input ${JSON.stringify(await page.$eval(".picker-input", (i) => i.value).catch(() => null))}, focus ${await page.evaluate(() => `${document.activeElement?.tagName}.${document.activeElement?.className}`)}`;
+      await press("Escape");
+    }
+    return found;
+  }, "Send Me in the switcher", 8000).catch((e) => {
+    throw new Error(`${e.message}: ${seen}`);
+  });
+  await press("Enter");
+  await waitTab("Send Me");
+  await palette("send note to a program");
+  await page.waitForSelector(".sendto-approve");
+  const shown = await page.$eval(".sendto-approve", (e) => e.textContent);
+  assert(shown.includes("Send Send/Send Me.md to fake?") && shown.includes("sh -c") && shown.includes("--to revealjs -V theme=white --title 'Send Me' -o made.txt 'Send Me.md'") && shown.includes(join(realpathSync(vault), "Send")), shown);
+  await waitFor(() => page.evaluate(() => !!document.activeElement?.matches(".sendto-approve .btn.primary")), "Run focused");
+  await press("Enter");
+  await waitFor(() => existsSync(sentArgs), "the program ran", 8000);
+  assert(readFileSync(sentArgs, "utf8") === SENT, readFileSync(sentArgs, "utf8"));
+  await waitFor(async () => (await notices()).includes("fake wrote Send/made.txt"), "the notice");
+});
+
+await check("Send to: an approved line runs straight away; changed options are asked about again", async () => {
+  rmSync(sentArgs);
+  await palette("send note to a program");
+  await waitFor(() => existsSync(sentArgs), "ran again", 8000);
+  assert(!(await page.$(".sendto-approve")), "not asked again");
+  rmSync(sentArgs);
+  put("Send/Send Me.md", '---\nfake:\n  to: revealjs\n  V: {theme: black}\n  title: "${this.stem}"\n  o: made.txt\n---\n# Slides to send\n');
+  await waitFor(async () => {
+    await palette("send note to a program");
+    return !!(await page.waitForSelector(".sendto-approve", { timeout: 1500 }).catch(() => null));
+  }, "asked about the new options", 8000);
+  assert((await page.$eval(".sendto-approve", (e) => e.textContent)).includes("theme=black"), "the new line");
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".sendto-approve")), "closed");
+  assert(!existsSync(sentArgs) && !(await notices()).includes("Running fake"), "not run");
+  await openNote("Export Me", "Export Me");
+  await palette("send note to a program");
+  await waitFor(async () => (await notices()).includes("Export Me.md has no options for a program in its frontmatter"), "says what to add");
+});
+
+await check("Send to from an agent: asked in Ox, naming the agent, then run", async () => {
+  const mcp = mcpClient();
+  try {
+    await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "e2e" } });
+    const sent = mcp.tool("send_to", { path: "Send Me" });
+    await page.waitForSelector(".sendto-approve");
+    const shown = await page.$eval(".sendto-approve", (e) => e.textContent);
+    assert(shown.includes("claude-code wants to send Send/Send Me.md to fake") && shown.includes("theme=black"), shown);
+    await page.click(".sendto-approve .btn.primary");
+    const r = await sent;
+    assert(!r.error && r.text.includes("it succeeded") && r.text.includes("It wrote Send/made.txt") && r.text.includes("Output:\nsent"), r.text);
+    assert(readFileSync(sentArgs, "utf8") === SENT.replace("white", "black"), readFileSync(sentArgs, "utf8"));
+    // Approved now: the agent runs it again without asking.
+    rmSync(sentArgs);
+    const again = await mcp.tool("send_to", { path: "Send Me", program: "fake" });
+    assert(!again.error && existsSync(sentArgs) && !(await page.$(".sendto-approve")), again.text);
+  } finally {
+    mcp.close();
+  }
 });
 
 await check("no errors in the page", async () => {

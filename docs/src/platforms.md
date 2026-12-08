@@ -44,6 +44,7 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Notebooks: running cells, live widgets | Yes, with Jupyter kernels installed | Yes, with Jupyter kernels installed | No: no Jupyter kernels on the phone |
 | Export to Markdown and HTML | Yes | Yes | Yes |
 | Export to PDF | Yes, with Chrome or Chromium installed | Yes, with Chrome or Chromium installed | No: it prints with Chrome |
+| Send a note to a program with options from its frontmatter ([Sending a note to a program](send-to.md)) | Yes, with the program installed on the computer serving Ox | Yes, with the program installed | No: the phone runs no other programs |
 | Tags registry and frontmatter schemas | Yes | Yes | Yes |
 | Agent chat (Ollama) | Yes | Yes | Not checked yet: with Ollama on another computer, its address in the plugin's settings |
 | MCP server for Claude Code | Yes | Yes | No: Claude Code does not run on the phone |

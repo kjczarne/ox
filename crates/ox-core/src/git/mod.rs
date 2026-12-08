@@ -235,12 +235,14 @@ pub(crate) struct Creds {
 }
 
 /// Ox's own files that belong to this machine (its index, its layout, its record of agents'
-/// changes): never staged, not listed as changes. At any depth: a repository in a folder of the
-/// vault may have been opened as a vault of its own.
+/// changes, the command lines it approved for Send to): never staged, not listed as changes.
+/// At any depth: a repository in a folder of the vault may have been opened as a vault of its
+/// own.
 pub fn machine_file(path: &str) -> bool {
     let at = |p: &str| {
         p == ".ox/workspace.json"
             || p == crate::agent_changes::FILE
+            || p == crate::sendto::FILE
             || p.starts_with(".ox/index.sqlite")
     };
     at(path) || path.match_indices('/').any(|(i, _)| at(&path[i + 1..]))

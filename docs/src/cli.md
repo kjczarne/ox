@@ -41,6 +41,20 @@ ox export "Grant Proposal" -f pdf -o ~/Desktop/grant.pdf -v ~/notes
 ox export Daily/2026-11-27 -f commonmark -o - | wc -w
 ```
 
+## Sending a note to a program
+
+```text
+ox send-to PROGRAM NOTE [-v VAULT] [-n|--dry-run] [-- EXTRA…]
+```
+
+Runs a program on a note with the options kept under the program's name in the note's frontmatter (see [Sending a note to a program](send-to.md)): in the note's folder, with the options, then `EXTRA`, then the note's file name. Only the programs the Send to plugin allows run (Pandoc unless set otherwise). The command line is printed before it runs; `--dry-run` prints it without running anything. The program prints to the terminal, and `ox` exits with its status.
+
+```sh
+ox send-to pandoc "Quarterly review" -v ~/notes
+ox send-to pandoc Talks/Talk.md --dry-run
+ox send-to pandoc Talk -- --slide-level=3
+```
+
 ## Setting up a vault
 
 ```text

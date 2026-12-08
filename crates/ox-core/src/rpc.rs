@@ -436,6 +436,8 @@ pub fn features() -> Value {
         "kernels": desktop,
         "open_external": desktop,
         "pdf": desktop && !android,
+        // Sending a note to another program (Pandoc…): there are none to run on a phone.
+        "send_to": desktop && !android,
         "zotero": !android,
         // Changes by other apps may not reach the watcher (shared storage on Android): the UI
         // asks for a rescan when it comes back and now and then.
@@ -1777,6 +1779,38 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             open_external(&what).map_err(|e| invalid(e.to_string()))?;
             Ok(json!({}))
         }
+        "sendto.programs" => {
+            // The programs a note has options for, with their command lines (Send to).
+            let PathP { path } = params(p)?;
+            ok(crate::sendto::programs(v, &path).map_err(sendto_error)?)
+        }
+        "sendto.run" => {
+            // Run one. A command line this device has not approved is refused unless `approve`
+            // says the person has just seen it.
+            #[derive(Deserialize)]
+            struct RunP {
+                path: String,
+                program: String,
+                #[serde(default)]
+                approve: bool,
+            }
+            let r: RunP = params(p)?;
+            let inv = crate::sendto::plan(v, &r.path, &r.program, &[]).map_err(sendto_error)?;
+            if !crate::sendto::is_approved(v, &inv) {
+                if !r.approve {
+                    return Err(RpcError {
+                        code: "not_approved".into(),
+                        message: format!(
+                            "This command line is new on this device, or its options changed: {}",
+                            inv.line
+                        ),
+                        data: Some(json!({ "line": inv.line, "cwd": inv.cwd })),
+                    });
+                }
+                crate::sendto::approve(v, &inv);
+            }
+            ok(crate::sendto::run(&inv).map_err(sendto_error)?)
+        }
         "daily.list" => {
             // Daily notes between two dates (inclusive), for the calendar.
             let r: DailyRangeP = params(p)?;
@@ -1886,6 +1920,14 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
 }
 
 fn git_error(p: crate::git::Problem) -> RpcError {
+    RpcError {
+        code: p.code.into(),
+        message: p.message,
+        data: None,
+    }
+}
+
+fn sendto_error(p: crate::sendto::Problem) -> RpcError {
     RpcError {
         code: p.code.into(),
         message: p.message,

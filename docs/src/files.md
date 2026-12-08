@@ -15,6 +15,7 @@ Everything Ox keeps is in a `.ox/` folder in the vault, hidden from the file tre
 | `.ox/workspace.json` | Your layout, open tabs, sidebars, theme, recent notes, named workspaces | Yes: the default layout returns |
 | `.ox/index.sqlite` | The full-text search index, a cache | Yes: Ox rebuilds it. Leave it out of sync and backups |
 | `.ox/agents.json` | The notes agents changed on this device, until a commit names them ([Who wrote what](authorship.md#agents)) | Yes: the next commit names no agent |
+| `.ox/sendto.json` | The command lines this device has approved for [Send to](send-to.md#asking-first) | Yes: each is asked about again |
 | `.ox/review.toml` | When the inbox was last reviewed, for every device ([Capture and review](inbox.md)) | Yes: a review is due on the next review day |
 
 Ox also uses:
@@ -29,6 +30,7 @@ If the vault is a Git repository, a `.gitignore` with these lines keeps the mach
 .ox/index.sqlite*
 .ox/workspace.json
 .ox/agents.json
+.ox/sendto.json
 ```
 
 `.mailmap` at the vault's root (Git's own file) joins one person's several names and addresses; see [Who wrote what](authorship.md#one-person-several-names).

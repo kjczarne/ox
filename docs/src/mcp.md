@@ -45,6 +45,7 @@ Then start Claude Code in the vault, for example with `terminal:claude` in Ox, a
 | `reply_comment` | Replies in a thread |
 | `resolve_comment` | Resolves a thread, only if you let agents (`agents_resolve` in `[plugins.comments]`) |
 | `validate` | [Problems](schemas.md#problems) in a note or the vault |
+| `send_to` | Runs a program on a note with the options in its frontmatter ([Sending a note to a program](send-to.md)); a command line new to this device is put to you in Ox first |
 
 Notes can be named by path (`Projects/Alpha.md`) or as a wikilink names them (`Alpha`).
 

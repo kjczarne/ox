@@ -31,6 +31,7 @@ pub mod reminders;
 pub mod rpc;
 pub mod schema;
 pub mod search;
+pub mod sendto;
 pub mod switcher;
 pub mod syncthing;
 pub mod tagreg;

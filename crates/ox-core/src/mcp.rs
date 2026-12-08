@@ -25,6 +25,8 @@ use std::time::Duration;
 
 pub const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const EDITOR_TIMEOUT: Duration = Duration::from_secs(4);
+/// How long the user has to allow an agent's new command line (Send to) in Ox.
+const APPROVE_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub const INSTRUCTIONS: &str = "Ox is the user's Markdown and HTML notes editor. These tools read and write the notes \
 in one vault (an Obsidian-style folder). Paths are relative to the vault root, e.g. `Daily/2026-11-27.md`; \
@@ -182,6 +184,13 @@ pub fn tools() -> Vec<Value> {
             json!({ "type": "object", "properties": { "path": path } }),
             true,
         ),
+        tool(
+            "send_to",
+            "Send a note to a program",
+            "Run a program on a Markdown note with the options kept under the program's name in its frontmatter (such as `pandoc:` with `to`, `output`, `V`), as the user's Send to does in Ox: in the note's folder, with the note's file last. Only programs the user allows. A command line the user has not run before, or whose options changed, is put to the user in Ox first. Returns the command line, the exit status, the output file and the end of what the program printed. `program` may be left out when the note has options for one program only.",
+            json!({ "type": "object", "properties": { "path": path, "program": { "type": "string", "description": "The frontmatter key naming the program, such as pandoc" } }, "required": ["path"] }),
+            false,
+        ),
     ]
 }
 
@@ -200,6 +209,11 @@ impl From<rpc::RpcError> for ToolError {
 impl From<String> for ToolError {
     fn from(e: String) -> Self {
         ToolError(e)
+    }
+}
+impl From<crate::sendto::Problem> for ToolError {
+    fn from(e: crate::sendto::Problem) -> Self {
+        ToolError(e.message)
     }
 }
 
@@ -1002,6 +1016,89 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
             crate::agent_changes::record(v, agent, &path);
             Ok(format!("Resolved {id} in {path}"))
         }
+        "send_to" => {
+            let path = resolve_note(v, req_str(args, "path")?)?;
+            let program = match str_arg(args, "program") {
+                Some(p) => p.to_string(),
+                None => {
+                    let l = crate::sendto::programs(v, &path)?;
+                    match l.programs.as_slice() {
+                        [one] => one.program.clone(),
+                        [] => {
+                            return Err(ToolError(match l.refused.first() {
+                                Some(r) => r.reason.clone(),
+                                None => format!(
+                                    "{path} has no options for a program in its frontmatter (such as `pandoc:` with its options)"
+                                ),
+                            }));
+                        }
+                        many => {
+                            let names: Vec<&str> =
+                                many.iter().map(|e| e.program.as_str()).collect();
+                            return Err(ToolError(format!(
+                                "{path} has options for {}: say which program",
+                                names.join(", ")
+                            )));
+                        }
+                    }
+                }
+            };
+            let inv = crate::sendto::plan(v, &path, &program, &[])?;
+            if !crate::sendto::is_approved(v, &inv) {
+                let asked = v.ui_request(
+                    "sendto.approve",
+                    json!({ "path": path, "program": program, "line": inv.line, "cwd": inv.cwd, "agent": agent }),
+                    APPROVE_TIMEOUT,
+                );
+                match asked {
+                    Ok(r) if r["approved"].as_bool() == Some(true) => {
+                        crate::sendto::approve(v, &inv)
+                    }
+                    Ok(_) => {
+                        return Err(ToolError(format!(
+                            "The user did not allow `{}` to run.",
+                            inv.line
+                        )));
+                    }
+                    Err(e) => {
+                        return Err(ToolError(format!(
+                            "`{}` has not been run from Ox on this device (or its options changed), so the user has to allow it, and could not be asked: {e} Ask the user to send {path} to {program} in Ox once.",
+                            inv.line
+                        )));
+                    }
+                }
+            }
+            let o = crate::sendto::run(&inv)?;
+            let shown = |p: &str| {
+                std::path::Path::new(p)
+                    .strip_prefix(v.root())
+                    .map(|r| r.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| p.to_string())
+            };
+            let mut s = format!(
+                "Ran `{}` in the folder of {path}: {}.",
+                o.line,
+                match o.code {
+                    Some(0) => "it succeeded".to_string(),
+                    Some(c) => format!("it failed with status {c}"),
+                    None => "it was stopped by a signal".to_string(),
+                }
+            );
+            if let Some(out) = &o.output {
+                if o.wrote {
+                    let _ = write!(s, " It wrote {}.", shown(out));
+                } else {
+                    let _ = write!(s, " {} is not there.", shown(out));
+                }
+            }
+            if !o.stdout.is_empty() {
+                let _ = write!(s, "\n\nOutput:\n{}", o.stdout);
+            }
+            if !o.stderr.is_empty() {
+                let _ = write!(s, "\n\nErrors and warnings:\n{}", o.stderr);
+            }
+            if o.ok { Ok(s) } else { Err(ToolError(s)) }
+        }
         "validate" => {
             let fmt = |d: &crate::lint::Diagnostic| {
                 format!(
@@ -1603,7 +1700,8 @@ mod tests {
                 "add_comment",
                 "reply_comment",
                 "resolve_comment",
-                "validate"
+                "validate",
+                "send_to"
             ]
         );
         let r = handle(&v, &json!({ "jsonrpc": "2.0", "id": 2, "method": "nope" })).unwrap();

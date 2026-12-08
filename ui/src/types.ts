@@ -136,6 +136,8 @@ export interface Features {
   zotero: boolean;
   /** Changes by other apps may not reach the watcher: rescan now and then. */
   rescan: boolean;
+  /** Sending a note to another program (Pandoc…); not on Android. */
+  send_to?: boolean;
 }
 
 export interface Hit {

@@ -22,6 +22,7 @@ import { tableTabPlugin } from "./plugins/tabletab";
 import { exportPlugin } from "./plugins/export";
 import { templatesPlugin } from "./plugins/templates";
 import { terminalPlugin } from "./plugins/terminal";
+import { sendtoPlugin } from "./plugins/sendto";
 import { timelinePlugin } from "./plugins/timeline";
 import { features, setFiles, setFolders, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
@@ -64,6 +65,7 @@ async function boot() {
   setVault(info);
   // Plugins for what this platform has (no terminal on Android).
   if (features().terminal) registerPlugin(terminalPlugin);
+  if (features().send_to) registerPlugin(sendtoPlugin);
   document.title = `${info.name} · Ox`;
   const f = await api.files();
   setFiles(f.files);

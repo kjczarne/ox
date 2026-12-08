@@ -226,5 +226,7 @@ export const HELP: Record<string, string> = {
   "export:gfm": "Exports the open note as GitHub-Flavored Markdown with the Export plugin's options, without asking.",
   "export:commonmark": "Exports the open note as CommonMark with the Export plugin's options, without asking.",
   "export:html": "Exports the open note as one self-contained HTML file, with images, maths and diagrams inside it. Task, query and timeline blocks are drawn as they look in the note (as pictures: nothing in them can be clicked).",
+  "sendto:run":
+    "Runs a program on the open note with the options kept under the program's name in its frontmatter, such as `pandoc:` with `to: revealjs` and `output: \"${this.stem}.html\"`. It runs in the note's folder, with the note's file last, after the note is saved.\n\nA command line this device has not run, or one whose options changed, is shown first: Enter runs it. Only the programs in the Send to plugin's options may run (Pandoc, unless you change them). With options for several programs, you choose one. A notice says how it went, with Open for the file it wrote and Output for what it printed.",
   "export:pdf": "Exports the open note as a PDF, printed by Chrome or Chromium. Without either, the print dialog opens so you can choose Save as PDF.",
 };

@@ -7,6 +7,7 @@ import { getDoc } from "./docs";
 import { existingEditor, type TabEditor } from "./editor/tabeditor";
 import { activeLeaf, activeTab, findLeaf, leafOfTab, leaves, navTarget } from "./layout";
 import { isViewPath } from "./plugins";
+import { approveRun } from "./plugins/sendto/approve";
 import type { OxEvent } from "./types";
 
 let lastNoteTab: string | null = null;
@@ -98,6 +99,13 @@ async function answer(method: string, params: any): Promise<unknown> {
       const mode = params?.new_tab || (cur && isViewPath(cur.path)) ? "tab" : "current";
       await openPath(path, { leafId: leaf?.id, mode, target: typeof params?.line === "number" ? { line: params.line } : undefined, focus: false });
       return { opened: path };
+    }
+    case "sendto.approve": {
+      // An agent wants to run a command line this device has not run (Send to): the user decides.
+      const p = params ?? {};
+      return {
+        approved: await approveRun({ program: String(p.program ?? ""), path: String(p.path ?? ""), line: String(p.line ?? ""), cwd: String(p.cwd ?? ""), agent: String(p.agent || "An agent") }),
+      };
     }
     case "agent.approve": {
       // The chat agent wants to change a note: the user decides.

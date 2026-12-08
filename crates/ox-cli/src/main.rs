@@ -154,6 +154,26 @@ enum Cmd {
         #[arg(long)]
         comments: bool,
     },
+    /// Run a program on a note with the options under its name in the note's frontmatter
+    ///
+    /// With `pandoc: {to: revealjs, standalone: true, output: "${this.stem}.html"}` in the
+    /// frontmatter of Talk.md, `ox send-to pandoc Talk` runs `pandoc --to revealjs --standalone
+    /// --output Talk.html Talk.md` in the note's folder. Only programs the Send to plugin allows
+    /// ([plugins.sendto] in .ox/config.toml; Pandoc unless set otherwise).
+    SendTo {
+        /// The program: its key in the frontmatter, such as pandoc
+        program: String,
+        /// The note, as a vault path or a name
+        note: String,
+        #[arg(long, short)]
+        vault: Option<PathBuf>,
+        /// Print the command line (and the folder it runs in) instead of running it
+        #[arg(long, short = 'n')]
+        dry_run: bool,
+        /// More arguments for the program, after `--`; they go before the note's file
+        #[arg(last = true)]
+        extra: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -535,6 +555,40 @@ fn main() -> Result<()> {
                     export::save_references(&v, &out, fmt, &r.text).map_err(anyhow::Error::msg)?
             {
                 eprintln!("The cited references are in {}", refs.display());
+            }
+            Ok(())
+        }
+        Cmd::SendTo {
+            program,
+            note,
+            vault,
+            dry_run,
+            extra,
+        } => {
+            use ox_core::sendto;
+            let v = open_vault(vault)?;
+            let path = {
+                let idx = v.index();
+                idx.resolve(&note, "")
+                    .with_context(|| format!("no note {note:?} in {}", v.root().display()))?
+            };
+            let inv = sendto::plan(&v, &path, &program, &extra)?;
+            let cd = format!("cd {}", sendto::quote(&inv.cwd.to_string_lossy()));
+            if dry_run {
+                println!("{cd} && {}", inv.line);
+                return Ok(());
+            }
+            eprintln!("{cd} && {}", inv.line);
+            let status = std::process::Command::new(&inv.command)
+                .args(&inv.args)
+                .current_dir(&inv.cwd)
+                .status()
+                .map_err(|e| sendto::spawn_problem(&inv, &e))?;
+            if !status.success() {
+                std::process::exit(status.code().unwrap_or(1));
+            }
+            if let Some(o) = inv.output.as_ref().filter(|o| o.exists()) {
+                eprintln!("Wrote {}", o.display());
             }
             Ok(())
         }

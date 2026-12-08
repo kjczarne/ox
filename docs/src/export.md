@@ -56,6 +56,10 @@ PDF export prints the HTML page with Chrome, Chromium, Edge or Brave, run in the
 
 The page uses your text and code fonts and heading sizes from [Appearance](settings.md#appearance), and the light theme's accent colour.
 
+## Other programs
+
+To run Pandoc or another program on a note, with options kept in the note's frontmatter, see [Sending a note to a program](send-to.md).
+
 ## From the command line
 
 `ox export` does the same without the app; see [Command line](cli.md#exporting). Without the app to draw them, its HTML and PDF show query blocks as lists and tables, as the Markdown formats do.

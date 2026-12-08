@@ -25,6 +25,7 @@
 - [Banners](banners.md)
 - [Comments](comments.md)
 - [Exporting notes](export.md)
+- [Sending a note to a program](send-to.md)
 
 # Finding things
 
