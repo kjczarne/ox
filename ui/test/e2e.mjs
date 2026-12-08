@@ -715,12 +715,14 @@ await check("vim folding: zM folds sections, zR unfolds", async () => {
 
 await check("insert template expands variables at the cursor", async () => {
   put("Templates/Meeting.md", "## Meeting {{date:YYYY}} about {{title}}\n");
-  await sleep(300);
   await editorFocused();
   await press("Escape", "G", "o", "Escape");
   await palette("insert template");
   await waitFor(async () => (await pickerRows()).includes("Meeting"), "template row");
   await type("meeting");
+  // The list filters as results arrive: an Enter before they do picks a row of an earlier
+  // query, so pick only once Meeting is first.
+  await waitFor(async () => (await pickerRows())[0] === "Meeting", "Meeting first");
   await press("Enter");
   await waitFor(() => disk("Projects/Alpha Renamed.md").includes(`## Meeting ${TODAY.slice(0, 4)} about Alpha Renamed`), "template text", 5000);
 });
