@@ -5,13 +5,13 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-12-08
+updated: 2026-12-09
 status: proposed
 ---
 
-# Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android, Syncthing, Git, Capture, Authorship, Comments, Git Repositories, Send To, Quarto
+# Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android, Syncthing, Git, Capture, Authorship, Comments, Git Repositories, Send To, Quarto, Team Tasks, Hydrox
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 7 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 and 7 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Proposals 8 to 10 were added on 2026-12-06, and their main decisions taken the same day; a few are still open, and 9 is built before 10. Proposal 11 was added, agreed and built on 2026-12-07, and proposals 9, 8 and 10 were built the same day (10 without comments on notebook code cells). Proposals 12 and 13 were added, agreed and built on 2026-12-08. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 7 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 and 7 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Proposals 8 to 10 were added on 2026-12-06, and their main decisions taken the same day; a few are still open, and 9 is built before 10. Proposal 11 was added, agreed and built on 2026-12-07, and proposals 9, 8 and 10 were built the same day (10 without comments on notebook code cells). Proposals 12 and 13 were added, agreed and built on 2026-12-08. Proposal 14, team tasks, was proposed on 2026-12-08 with four of its decisions taken that day; the rest are open. Proposal 15, building Hydrox and making Ox its editor, was proposed on 2026-12-09; all its decisions are open. Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
@@ -28,6 +28,8 @@ Features proposed after M4 and the first round of UI changes, kept here to pick 
 | 11 | Git: chosen folders, several repositories, and a panel | built 2026-12-07 | — (now OX-92–95 in the design doc) |
 | 12 | Send a note to a program (Pandoc options in the frontmatter) | built 2026-12-08 | — (now OX-110–114 in the design doc) |
 | 13 | Quarto: `.qmd` notes, Quarto syntax in Markdown, rendering and running; its own plan, [QUARTO.md](QUARTO.md) | 7–11 days; built 2026-12-08 | OX-122–127 (and the notebooks plan's step 5, OX-119–121) |
+| 14 | Team tasks: GitHub Projects and issue searches as task sources, edited both ways; assignees, estimates and people; capacity, a forecast and a Team tab; its own plan, [TEAM_TASKS.md](TEAM_TASKS.md) | about 17 days | Which queries see GitHub items, how notes are tied to items, new items, the token, what "my work" is, and six more, each with a recommendation |
+| 15 | Hydrox: its core in Rust in Ox's workspace (`hydrox-core`, the `hydrox` command line), Ox as its editor (IDs as links, checks on save, entity timeline, lineage, results matrix), then a shared server with the gate as Git hooks; its own plan, [HYDROX.md](HYDROX.md) | about 20 days (phase A), 9 more (phase B); phase C later | All open: the language (Rust, not Python), the repository, where an instance sits, the scope, Hydrox's two open decisions, and eight more, each with a recommendation |
 
 Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here; its step 5 was built on 2026-12-08 as part of proposal 13, finishing the plan (OX-115–121).
 

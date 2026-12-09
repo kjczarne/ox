@@ -66,5 +66,11 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Who wrote what: a note's history, who wrote each line, `.mailmap`, agents named in commits ([Who wrote what](authorship.md)) | Yes: history and lines need the note in a repository the Git plugin syncs; agents' changes are recorded without Git | Yes, the same | Yes, through Ox's own Git; with no hover, a tap on a line of the gutter shows what its commit changed |
 | Comments in Markdown notes, HTML notes (in their source) and notebooks' Markdown cells, a Comments panel, agents' comments over MCP ([Comments](comments.md)) | Yes | Yes | Yes: the panel in the Panels drawer; with no hover, a tap on a comment's marker shows its thread there |
 | Comments on notebook code cells, kept in the cell's metadata (proposal 10, step 7) | Proposed | Proposed | Proposed |
+| Assignees, estimates and people: queries, the task editor, timeline lanes by person (proposal 14) | Proposed | Proposed | Proposed |
+| GitHub Projects and issue searches as task sources, edited both ways, with a project board (proposal 14) | Proposed: a token, or the `gh` program's | Proposed, the same | Proposed: a token kept on the device; each device keeps its own copy |
+| The Team tab: load against capacity, a queue with a forecast, triage (proposal 14) | Proposed | Proposed | Proposed: one person at a time |
+| Hydrox records: IDs as links, kinds' schemas, new records and experiments, the gate's checks on save, recorded records read-only (proposal 15) | Proposed | Proposed | Proposed: reading, drafting and checking, with the core in the app |
+| Hydrox views: an entity's timeline, lineage, the results matrix, `hydrox-timeline` and `hydrox-matrix` blocks (proposal 15) | Proposed | Proposed | Proposed: the matrix scrolls sideways |
+| Hydrox with a shared server: acceptance by the gate, blobs, rejected pushes in the Git panel, plate import (proposal 15, phase B) | Proposed | Proposed | Proposed: the server's address and a token kept on the device |
 
 The vault itself is the same folder everywhere; Ox keeps nothing about your notes outside it except, on Android, the settings for that device, and on every device how to reach Syncthing there and its Git token.
