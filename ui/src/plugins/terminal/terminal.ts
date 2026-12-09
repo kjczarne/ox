@@ -88,10 +88,10 @@ function create(settings: Record<string, any>): Live {
       if (sel) void navigator.clipboard.writeText(sel);
       return false;
     }
-    if (e.key === "V" || e.key === "v") {
-      void navigator.clipboard.readText().then((s) => s && term.paste(s));
-      return false;
-    }
+    // Chrome and WebKitGTK paste on Ctrl+Shift+V themselves, and xterm takes that paste event:
+    // the terminal only must not send the key on as ^V. Reading the clipboard here as well
+    // pasted the text twice (and WebKitGTK refuses that read unless Ox wrote the clipboard).
+    if (e.key === "V" || e.key === "v") return false;
     return true;
   });
   return t;

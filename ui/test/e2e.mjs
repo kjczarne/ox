@@ -536,8 +536,81 @@ await check("follow link under cursor (Alt+Enter) and navigate back", async () =
   await editorFocused();
   await chord(["Alt"], "Enter");
   await waitTab("Gamma");
+  // The tab's title changes before its note has loaded: wait for the text.
+  await waitFor(async () => (await editorText()).includes("Links:"), "Gamma shown");
   await chord(["Control", "Alt"], "ArrowLeft");
   await waitTab("Beta");
+  await waitFor(async () => (await editorText()).includes("Details"), "Beta shown");
+});
+
+await check("back before a followed link's note has loaded: the tab shows its note, not the link's", async () => {
+  await editorFocused();
+  // The cursor is back on [[Gamma]]. Gamma's text is held back, so Back comes while it loads.
+  await page.evaluate(() => (window.__oxHoldReads = 800));
+  try {
+    await chord(["Alt"], "Enter");
+    await waitTab("Gamma");
+    await waitFor(() => page.evaluate(() => window.__oxHeld > 0), "Gamma being read");
+    await chord(["Control", "Alt"], "ArrowLeft");
+    await waitTab("Beta");
+    await waitFor(() => page.evaluate(() => window.__oxHeld === 0), "Gamma's text arrived", 5000);
+  } finally {
+    await page.evaluate(() => (window.__oxHoldReads = 0));
+  }
+  await sleep(300);
+  const text = await editorText();
+  assert(text.includes("Details") && !text.includes("Links:"), `the Beta tab shows: ${text}`);
+  assert((await activeTab()) === "Beta", "the tab is Beta");
+});
+
+await check("keys typed while a followed link's note loads (as an agent types) go into that note", async () => {
+  await editorFocused();
+  // The cursor is still on [[Gamma]]. Gamma's text is held back while the keys come.
+  await page.evaluate(() => (window.__oxHoldReads = 1500));
+  try {
+    await chord(["Alt"], "Enter");
+    await waitTab("Gamma");
+    await waitFor(() => page.evaluate(() => window.__oxHeld > 0), "Gamma being read");
+    await press("Escape", "G", "o");
+    await type("typed while Gamma loaded");
+    await press("Escape");
+    assert(await page.evaluate(() => window.__oxHeld > 0), "Gamma arrived before the typing ended: hold it longer");
+  } finally {
+    await page.evaluate(() => (window.__oxHoldReads = 0));
+  }
+  await waitFor(async () => {
+    const t = await editorText();
+    return t.includes("Links:") && t.includes("typed while Gamma loaded");
+  }, "typed into Gamma", 5000);
+  await waitFor(() => disk("Gamma.md").includes("typed while Gamma loaded"), "saved in Gamma.md", 5000);
+  assert(!disk("Projects/Beta.md").includes("typed while"), "nothing typed into Beta");
+  await chord(["Control", "Alt"], "ArrowLeft");
+  await waitTab("Beta");
+  await waitFor(async () => (await editorText()).includes("Details"), "Beta shown");
+});
+
+await check("[[note# completes the note's headings and blocks, with the note name once", async () => {
+  await waitFor(async () => (await editorText()).includes("Details"), "Beta shown");
+  await editorFocused();
+  await press("Escape", "G", "o");
+  const accept = async (typed, label) => {
+    await type(typed);
+    await waitFor(
+      () => page.$$eval(".cm-tooltip-autocomplete li", (els, label) => els.some((e) => e.querySelector(".cm-completionLabel")?.textContent === label), label),
+      `${label} offered`,
+    );
+    await sleep(150); // completions ignore Enter for 75 ms after they appear
+    await press("Enter");
+  };
+  await accept("Plans in [[Alpha#Pla", "Plans");
+  await accept(", here [[#Det", "Details");
+  await accept(", a block [[Beta#^blo", "^block-1");
+  await press("Escape");
+  const line = () => disk("Projects/Beta.md").split("\n").find((l) => l.startsWith("Plans in"));
+  const want = "Plans in [[Alpha#Plans]], here [[#Details]], a block [[Beta#^block-1]]";
+  await waitFor(() => line() === want, "the links saved whole", 5000).catch(() => {
+    throw new Error(`saved: ${line()}`);
+  });
 });
 
 await check("split right duplicates the note into a new pane", async () => {
@@ -1472,6 +1545,20 @@ await check("a terminal runs a shell in the vault folder; Ctrl+W stays in the sh
   assert((await activeTab()) === "Terminal", "Ctrl+W did not close the tab");
   assert(!(await termText()).includes("abc def"), "Ctrl+W deleted a word in the shell");
   await chord(["Control"], "u");
+});
+
+await check("Ctrl+Shift+V pastes into the terminal once", async () => {
+  // With the clipboard readable, a second paste (Ox reading the clipboard as well as the
+  // browser pasting) would show.
+  await browser.defaultBrowserContext().overridePermissions(`http://127.0.0.1:${PORT}`, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("echo pasted-$((6*7))"));
+  await chord(["Control", "Shift"], "V");
+  await waitFor(async () => (await termText()).includes("echo pasted-$((6*7))"), "the line pasted");
+  await sleep(300);
+  await press("Enter");
+  await waitFor(async () => (await termText()).includes("pasted-42"), "the pasted command ran", 8000);
+  const times = (await termText()).split("echo pasted-").length - 1;
+  assert(times === 1, `pasted ${times} times: ${await termText()}`);
 });
 
 await check("the note and selection can be sent to the terminal", async () => {

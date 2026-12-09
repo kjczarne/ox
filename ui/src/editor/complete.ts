@@ -48,7 +48,8 @@ export function wikilinkSource(pathOf: PathOf) {
         }),
       };
     }
-    // Headings or blocks of the target note (or this note for `[[#…`).
+    // Headings or blocks of the target note (or this note for `[[#…`). These complete what
+    // follows the `#`: the note name before it stays as typed.
     const note = inner.slice(0, hash);
     const sub = inner.slice(hash + 1);
     const block = sub.startsWith("^");
@@ -57,13 +58,13 @@ export function wikilinkSource(pathOf: PathOf) {
     if (!target || ctx.aborted) return null;
     let options: Completion[] = [];
     if (target === here && !block && ctx.view) {
-      options = headingsOf(ctx.view.state).map((h) => ({ label: h.text, detail: "#".repeat(h.level), apply: insertLink(`${note}#${h.text}`) }));
+      options = headingsOf(ctx.view.state).map((h) => ({ label: h.text, detail: "#".repeat(h.level), apply: insertLink(h.text) }));
     } else {
       const meta = await api.meta(target).catch(() => null);
       if (!meta || ctx.aborted) return null;
       options = block
-        ? (meta.blocks ?? []).map((b) => ({ label: "^" + b.id, apply: insertLink(`${note}#^${b.id}`) }))
-        : (meta.headings ?? []).map((h) => ({ label: h.text, detail: "#".repeat(h.level), apply: insertLink(`${note}#${h.text}`) }));
+        ? (meta.blocks ?? []).map((b) => ({ label: "^" + b.id, apply: insertLink(`^${b.id}`) }))
+        : (meta.headings ?? []).map((h) => ({ label: h.text, detail: "#".repeat(h.level), apply: insertLink(h.text) }));
     }
     return { from: m.from + prefixLen + hash + 1, options, validFor: /^[^\]|#\n]*$/ };
   };

@@ -513,7 +513,7 @@ cd ui && npm test      # UI (137 tests): chords, fuzzy matching, links, outline,
                        # remarks are yours, times, the vault's list, a notebook's cells),
                        # Send to's notices, Quarto's syntax (fences, attributes, divs, labels,
                        # shortcodes, includes) and plugin (render output, variables, tabsets)
-cd ui && npm run e2e   # 148 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 152 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

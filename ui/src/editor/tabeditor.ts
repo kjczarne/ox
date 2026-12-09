@@ -20,6 +20,20 @@ const positions = new Map<string, { anchor: number; head: number; top: number }>
 const byView = new WeakMap<EditorView, TabEditor>();
 
 type Snapshot = ReturnType<EditorView["scrollSnapshot"]>;
+
+/** Whether a key types its own character (no Ctrl, Alt or Cmd). */
+function typedText(e: KeyboardEvent): boolean {
+  return !e.ctrlKey && !e.altKey && !e.metaKey && [...e.key].length === 1;
+}
+
+/** Type `text` as the keyboard would: through the editor's input handlers (closing brackets),
+ * as `input.type` (which opens completions). */
+function typeText(view: EditorView, text: string) {
+  const { from, to } = view.state.selection.main;
+  const insert = () => view.state.update(view.state.replaceSelection(text), { userEvent: "input.type", scrollIntoView: true });
+  if (!view.state.facet(EditorView.inputHandler).some((h) => h(view, from, to, text, insert))) view.dispatch(insert());
+}
+
 let env: EditorEnv;
 
 export function configureEditors(e: EditorEnv) {
@@ -32,6 +46,9 @@ export class TabEditor {
   path: string | null = null;
   private seq = 0;
   private loading: { path: string; promise: Promise<void> } | null = null;
+  /** Keys pressed in the editor while this tab loads another note (see `holdKey`). */
+  private held: KeyboardEvent[] = [];
+  private replaying = false;
   mode: EditorMode = "live";
   /** Where the view was scrolled to when its tab was hidden. An element taken out of the page
    * forgets its scroll position (WebKitGTK does not get it back), so it is put back when the
@@ -57,7 +74,55 @@ export class TabEditor {
       },
     });
     byView.set(view, this);
+    view.dom.addEventListener("keydown", (e) => this.holdKey(e, view), true);
     return view;
+  }
+
+  /** While the tab loads another note, its title already names that note but the editor still
+   * shows the one before, so keys typed then would edit (and save) the wrong note. They are held
+   * and typed into the new note once it is shown. The load takes some 20 ms: this matters only
+   * to actors that switch notes and type at once, such as AI agents driving the keyboard. Ox's
+   * own hotkeys are not held: they are taken on the window, before the editor sees them. */
+  private holdKey(e: KeyboardEvent, view: EditorView) {
+    if (!this.loading || this.replaying || view !== this.view || e.target !== view.contentDOM || e.isComposing) return;
+    this.held.push(e);
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  /** Press the held keys again, in the note now shown. */
+  private replayHeld() {
+    const keys = this.held;
+    this.held = [];
+    const view = this.view;
+    this.replaying = true;
+    try {
+      for (let i = 0; i < keys.length; i++) {
+        // A key that opened yet another note: the rest wait for that one.
+        if (this.loading || this.view !== view) {
+          this.held = keys.slice(i);
+          return;
+        }
+        const k = keys[i];
+        const again = new KeyboardEvent("keydown", {
+          key: k.key,
+          code: k.code,
+          keyCode: k.keyCode,
+          location: k.location,
+          repeat: k.repeat,
+          ctrlKey: k.ctrlKey,
+          shiftKey: k.shiftKey,
+          altKey: k.altKey,
+          metaKey: k.metaKey,
+          bubbles: true,
+          cancelable: true,
+        });
+        // A key no handler took is text, which the browser would have typed.
+        if (view.contentDOM.dispatchEvent(again) && typedText(k)) typeText(view, k.key);
+      }
+    } finally {
+      this.replaying = false;
+    }
   }
 
   /** Each document gets a fresh view: Vim keeps global position markers (its jump list) tied
@@ -112,6 +177,13 @@ export class TabEditor {
   /** Show `path` (loading it if needed) and move to `target`. Throws on unreadable files. */
   async open(path: string, target?: Target): Promise<void> {
     if (path === this.path && this.doc) {
+      // Back to the note shown while another was loading (a link followed, then Back at once):
+      // that load is dropped, or it would land in this tab under this note's name.
+      if (this.loading) {
+        this.seq++;
+        this.loading = null;
+        this.replayHeld();
+      }
       if (target) this.jump(target);
       return;
     }
@@ -124,8 +196,15 @@ export class TabEditor {
     this.loading = { path, promise };
     try {
       await promise;
+    } catch (e) {
+      // The note could not be shown: the keys meant for it go nowhere.
+      if (this.loading?.promise === promise) this.held = [];
+      throw e;
     } finally {
-      if (this.loading?.promise === promise) this.loading = null;
+      if (this.loading?.promise === promise) {
+        this.loading = null;
+        this.replayHeld();
+      }
     }
   }
 
@@ -196,6 +275,7 @@ export class TabEditor {
 
   destroy() {
     this.seq++;
+    this.held = [];
     this.remember();
     if (this.doc) {
       this.doc.removeView(this.view);
