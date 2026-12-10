@@ -651,10 +651,7 @@ mod tests {
                  - [ ] Call insurer  [scheduled:: 2026-11-30]\n\
                  - [ ] Inverted  [start:: 2026-12-05]  [due:: 2026-12-01]\n",
             ),
-            (
-                "Projects/Chores.md",
-                "- [ ] dishes  [due:: 2026-11-28]\n",
-            ),
+            ("Projects/Chores.md", "- [ ] dishes  [due:: 2026-11-28]\n"),
         ])
     }
 
@@ -716,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn block_matches_the_daily_note_script() {
+    fn block_lists_open_tasks_due_in_its_window() {
         let idx = vault();
         let c = cfg();
         let o = run_at(
@@ -775,7 +772,7 @@ mod tests {
         assert!(o.edges.iter().any(|e| e.from == "Projects/Grant.md:2"
             && e.to == "Projects/Grant.md:3"
             && !e.conflict));
-        // The Kanban file is excluded by the query line, not by the timeline.
+        // The chores board is excluded by the query line, not by the timeline.
         let all = run_at(&idx, "", Some("2026-11-27"), None, &c);
         assert!(names(&all).contains(&"dishes".to_string()));
     }
@@ -801,7 +798,7 @@ mod tests {
         let mut c = cfg();
         c.plugins.insert(
             "timeline".into(),
-            serde_json::json!({ "query": "path does not include Kanban", "enabled": true }),
+            serde_json::json!({ "query": "path does not include Chores", "enabled": true }),
         );
         let o = run_at(
             &idx,
@@ -841,7 +838,7 @@ mod tests {
         let mut c = cfg();
         c.plugins.insert(
             "timeline".into(),
-            serde_json::json!({ "query": "path does not include Kanban", "enabled": true }),
+            serde_json::json!({ "query": "path does not include Chores", "enabled": true }),
         );
         let range = Some(("2026-11-16", "2027-02-28"));
         let shown = run_at(

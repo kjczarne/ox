@@ -595,7 +595,10 @@ token = "team-token"
         let start = "# This computer\n[plugins.git]\ntoken = \"plugin-wide\"\n";
         let one = with_device(Some(start), "My Projects", &values).unwrap();
         assert!(one.contains("token = \"plugin-wide\""), "{one}");
-        assert!(one.contains("[plugins.git.device.\"My Projects\"]"), "{one}");
+        assert!(
+            one.contains("[plugins.git.device.\"My Projects\"]"),
+            "{one}"
+        );
         let mut clear = serde_json::Map::new();
         clear.insert("token".into(), json!(""));
         clear.insert("username".into(), Value::Null);

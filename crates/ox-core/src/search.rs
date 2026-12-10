@@ -611,7 +611,7 @@ mod tests {
     #[test]
     fn parses_queries() {
         let p = parse_query(
-            r#"deep work "focus time" -shallow tag:#todo/later path:Notes status=active kind:md"#,
+            r#"deep work "focus time" -shallow tag:#todo/later path:Vault status=active kind:md"#,
         );
         assert_eq!(p.terms, vec!["deep", "work", "focus time"]);
         assert_eq!(p.exclude, vec!["shallow"]);

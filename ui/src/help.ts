@@ -106,7 +106,7 @@ export const HELP: Record<string, string> = {
   "depth:shallower": "Shows the note one level of detail shallower: content tagged deeper than the new depth is hidden.",
   "depth:all": "Shows all of the note again, with its depth tags dimmed.",
   "citations:insert": "Picks a reference from the library (Zotero, or the `.bib` or CSL JSON file set in `[citations]`) and inserts a Pandoc citation, `[@key]`, at the cursor. Inside a citation already, the reference is added to it: `[@a; @b]`. Typing `[@` completes the same way.",
-  "citations:open-note": "Opens the literature note of the citation at the cursor (asking which, when it cites several), or of a reference you pick. A reference without one gets it, made from the literature note template in the notes folder (`Literature/@key`).",
+  "citations:open-note": "Opens the literature note of the citation at the cursor (asking which, when it cites several), or of a reference you pick. A reference without one gets it, made from the literature note template in the notes folder (`References/@key`).",
   "citations:open-in-zotero": "Shows the citation at the cursor (or a reference you pick) in Zotero, with a `zotero://select` link. Zotero must be installed.",
   "citations:reload": "Reads the reference library again and says where it comes from and how many references it has. Ox reads it again by itself when Zotero's database or the library file changes.",
   "banners:add": "Puts a banner across the top of the open note: pick an image from the vault (or type an image's https:// address), written into the frontmatter as Obsidian's Banners plugin does, `banner: \"![[image.jpg]]\"`. Drag the image to choose which part of it shows (`banner_y`, 0 for its top to 1 for its bottom).",

@@ -87,6 +87,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
   - Only read it: `grep`, `find`, and reading `.obsidian/*.json`.
   - Test on copies in a scratch directory.
   - `ox index` and `ox search` write `.ox/index.sqlite`, so they are not read-only. Ask before running anything that writes there.
+- **Nothing from the vault goes into the repository.** The vault is private; this repository is not the place for any of its structure. Proposals, docs, tests, comments and commit messages describe what vaults commonly hold, with invented examples, and never name the live vault's folders, notes, templates or tags, give its counts, list its plugins or settings, or quote its contents.
 - **The desktop.** Fedora, GNOME on Wayland.
 - **The phone.** Android, through the app in `desktop/` (proposal 5). Check phone changes at phone size in headless Chrome (the e2e tests do) and on the Android emulator (`make android ANDROID_TARGET=x86_64 ANDROID_PROFILE=--debug`; `docs/src/android.md`).
 - **WebKitGTK is not Chrome.** The desktop app runs on WebKitGTK, which behaves differently: Shift+Tab, for example, arrives with `key: "Unidentified"`.

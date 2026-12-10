@@ -111,10 +111,10 @@ test("git: several repositories summed up in the status item", () => {
 });
 
 test("git: which repository holds a note", () => {
-  const list = [clean, team, { ...team, folder: "Notes", name: "Notes" }];
+  const list = [clean, team, { ...team, folder: "Vault", name: "Vault" }];
   assert.equal(repoFor("Group/Shared/Plan.md", list)?.name, "Team", "the longest folder");
-  assert.equal(repoFor("Notes/Other.md", list)?.folder, "Notes");
-  assert.equal(repoFor("Brainstorm/a.md", list)?.folder, "", "a folder name is not a prefix");
+  assert.equal(repoFor("Vault/Other.md", list)?.folder, "Vault");
+  assert.equal(repoFor("Vaultstorm/a.md", list)?.folder, "", "a folder name is not a prefix");
   assert.equal(repoFor("Daily/a.md", [team]), null);
   assert.equal(repoFor(null, list), null);
 });

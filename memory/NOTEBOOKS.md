@@ -42,6 +42,9 @@ The design below was agreed on 2026-11-28. Steps 1 (notebooks without running), 
   - process handling in `term.rs`;
   - the agent's ask-before-writing approvals;
   - `yamlw::set_property` for frontmatter edits.
+- **Notes in Obsidian:**
+  - Python code blocks are mostly snippets, which must not become runnable;
+  - Obsidian's Execute Code plugin keeps no outputs and starts a fresh process per block.
 
 ## 3. Design
 

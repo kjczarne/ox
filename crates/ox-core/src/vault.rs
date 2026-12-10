@@ -3107,7 +3107,9 @@ mod tests {
             .text;
         // Without citations, a link to a literature note stays a link.
         assert!(
-            md.contains("See [@doe2021](Literature/@doe2021.md) and [The book](Literature/@doe2021.md)."),
+            md.contains(
+                "See [@doe2021](Literature/@doe2021.md) and [The book](Literature/@doe2021.md)."
+            ),
             "{md}"
         );
         // Agents find references, and get one by key.

@@ -73,7 +73,14 @@ Agreed and built on 2026-12-08, on branch `quarto`: OX-122–127 in [the design 
   - the editor marks such links as unresolved;
   - comments don't work in `.3dmd`.
 
+**Markdown habits Ox must keep working** (Quarto's own syntax is rare in Obsidian vaults):
 
+- Obsidian callouts;
+- plain `mermaid` fences;
+- `$$` maths;
+- plain code fences (`python`), never braced;
+- papers linked as `[[@citekey]]`;
+- Pandoc's fenced divs (`::: {.cols}`) in slide decks.
 
 ## 3. Design
 

@@ -82,13 +82,6 @@ Four main decisions were taken on 2026-12-08 (section 1). The rest are open, eac
   - the Git plugin never stages Ox's machine files (`.ox/index.sqlite*`, `.ox/workspace.json`);
   - **there is no GitHub code,** and the `gh` program is not used.
 
-
-
-  | --- | --- |
-
-- **Assignees:**
-- **Queries:**
-
 **GitHub** (checked 2026-12-08):
 
 - **Projects have REST endpoints** (API version 2026-03-10) for projects, fields, items, drafts and views, beside GraphQL's `projectV2`. Conditional REST requests answered "not modified" do not count against the rate limit.
@@ -96,6 +89,7 @@ Four main decisions were taken on 2026-12-08 (section 1). The rest are open, eac
   - a classic token, or the `gh` program's, needs `project` (`read:project` to read only) and `repo`;
   - fine-grained tokens reach org-owned projects (the organisation's Projects permission), but not projects a user owns;
   - an organisation may require approval of fine-grained tokens.
+- **The `gh` program:** a sign-in without the project scope gets it with `gh auth refresh -s project`, once.
 
 ## 3. Design
 
@@ -122,6 +116,7 @@ away = ["2026-12-22..2027-01-02"]
   Case is ignored. A name no entry knows is still a person, shown as written in a colour picked from it, and the Team tab offers to add it.
 - **Me:**
   - `people.me` (the Git identity) is joined to its entry by email or name;
+  - `me` in a query or an `[assignee:: me]` means that person.
 - **A People page in settings** lists, adds and edits the entries. The settings writer learns quoted table names, which it refuses today.
 - **`[plugins.team]`** holds:
   - `capacity` (default `30h` a week);
@@ -136,6 +131,7 @@ away = ["2026-12-22..2027-01-02"]
 
 - **Assignees:**
   - `Task` gains `assignees`, read from `[assignee:: A, B]` (or `assignees`), with links allowed;
+  - a task with none takes its note's frontmatter `assignee:` or `assignees:`.
 - **Estimates:** `Task` gains `estimate`, in hours, read from `[estimate:: …]`:
   - `90m`, `4h`, `1.5d`, `1d 2h`;
   - a bare number is hours, and a day is `day_hours`.
@@ -351,6 +347,7 @@ Every action goes through the task edit path, with an Undo notice. A GitHub item
 
 - **Writing GitHub items into notes:** decided against (section 1).
 - **Other trackers** (Jira, Linear, GitLab): the source shape allows them.
+- **Time actually spent:** comparing estimates with time recorded in notes can come once estimates exist.
 - **GitHub's own issue dependencies** as timeline arrows.
 - **Webhooks and GitHub's notifications:** they need a server. Ox pulls.
 - **Remaining time on tasks in progress:** a task counts its whole estimate until it is done.

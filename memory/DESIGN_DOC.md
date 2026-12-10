@@ -14,7 +14,7 @@ status: draft
 
 ## Purpose and scope
 
-Ox is a personal, keyboard-first editor for a folder of Markdown and HTML files. It replaces Obsidian for one user's daily work and is the editor client for Hydrox repositories. It is a separate project from Hydrox: Hydrox is strict (validation gate, immutability, signatures), Ox is permissive. They share one thing, the schema format.
+Ox is a personal, keyboard-first editor for a folder of Markdown and HTML files. It replaces Obsidian for one user's daily work and is the editor client for Hydrox repositories (Hydrox's design is kept outside this repository). It is a separate project from Hydrox: Hydrox is strict (validation gate, immutability, signatures), Ox is permissive. They share one thing, the schema format.
 
 **Why build it:** Obsidian is closed source, renders HTML embeds poorly (the HTML embed plugin slows the whole app), and limits what can be changed. HTML is now a common output format for AI agents, while Markdown stays faster to write. Ox treats both as first-class and is fully modifiable.
 
@@ -386,7 +386,7 @@ flowchart LR
 | YAML | `serde_yaml`-compatible YAML 1.2 loader, safe mode | Matches Hydrox NFR-5 |
 | Schemas | `jsonschema` crate (core), `ajv` (editor hints) | Both support 2020-12 |
 | Index | SQLite + FTS5 via `rusqlite` | Same choice as Hydrox |
-| Math, diagrams | KaTeX, Mermaid | Already used in the vault |
+| Math, diagrams | KaTeX, Mermaid | What Obsidian uses |
 | Terminal | xterm.js + `portable-pty` | Claude Code inside Ox |
 | Agents | `rmcp` (official Rust MCP SDK) | Standard tool interface |
 
@@ -426,7 +426,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 
 **Acceptance tests (end-to-end):**
 
-- [ ] Open a vault with no `.ox/` folder; the index completes under 5 s and the switcher finds any note by name, alias or heading.
+- [ ] Open an Obsidian vault with no `.ox/` folder; the index completes under 5 s and the switcher finds any note by name, alias or heading.
 - [ ] Imported hotkeys work: daily previous/next, focus left/right, split, toggle sidebars, open command palette.
 - [ ] `exmap` in the vimrc maps a Vim key sequence to `daily:today`.
 - [ ] Today's daily note opens pinned in the left pane; opening notes from the switcher never replaces it.
@@ -435,7 +435,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - [ ] The deadline timeline renders from a `query` block with an HTML view script.
 - [ ] A note with 50 large HTML blocks scrolls smoothly and typing stays under 16 ms per keystroke.
 - [ ] `![[report.html]]` embeds an agent-written HTML report; its scripts run only after opt-in and cannot read the vault.
-- [ ] Typing `#to` offers `todo/later`, `todo/learning`, … from the registry; `#nonsense/x` gets a warning.
+- [ ] Typing `#to` offers `todo/later`, `todo/reading`, … from the registry; `#nonsense/x` gets a warning.
 - [ ] In a Hydrox repo, a sample record with a missing required key shows an inline error naming the key; saving runs `hydrox fmt` and the bytes match Hydrox's canonical form.
 - [ ] `[[SMP-01JD…]]` opens the record wherever it sits in the tree.
 - [ ] Claude Code, via MCP, reads the active note and selection and writes a reply note that appears in Ox without a reload.

@@ -59,7 +59,7 @@ A key with one of Quarto's label prefixes, such as `[@fig-growth]` or `[@tbl-tot
 
 ## Literature notes
 
-A reference's literature note is `Literature/@smith2020.md`: the folder and name come from the Citations plugin's settings, or from `[citations] notes_folder` and `note_name`. Following a `[[@key]]` link to a note that does not exist yet, clicking a citation, or `citations:open-note` makes the note from the literature note template.
+A reference's literature note is `References/@smith2020.md`: the folder and name come from the Citations plugin's settings, or from `[citations] notes_folder` and `note_name`. Following a `[[@key]]` link to a note that does not exist yet, clicking a citation, or `citations:open-note` makes the note from the literature note template.
 
 The template is `[citations] note_template` if you set one, else the Citations plugin's template, else a short one of Ox's. It gets the Citations plugin's variables:
 
@@ -105,7 +105,7 @@ Agents, in the [agent chat](agent-chat.md) and through [MCP](mcp.md), have two t
 [citations]
 library = ""              # a .bib or CSL JSON file; empty or missing: Zotero
 zotero = ""               # Zotero's data folder; empty: find it; "off": never read Zotero
-notes_folder = "Literature"   # where literature notes go
+notes_folder = "References"   # where literature notes go
 note_name = "@{{citekey}}"
 note_template = ""        # empty: the Citations plugin's template
 style = "apa"             # a style name, or a .csl file

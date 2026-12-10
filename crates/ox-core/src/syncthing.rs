@@ -985,7 +985,7 @@ mod tests {
         );
         // The vault itself, with `~` for the home folder.
         let home = sync.join("Notes");
-        let tilde = json!([{ "id": "vault", "path": "~/notes", "devices": [] }]);
+        let tilde = json!([{ "id": "vault", "path": "~/vault", "devices": [] }]);
         let f = match_folder(&tilde, &root, "", Some(&home), "ME").unwrap();
         assert_eq!((f.id.as_str(), f.sub.as_str()), ("vault", ""));
         assert_eq!(
@@ -1011,7 +1011,7 @@ mod tests {
         let state = Arc::new(Mutex::new(
             json!({ "state": "idle", "needTotalItems": 0, "needBytes": 0, "globalBytes": 2048, "inSyncBytes": 2048 }),
         ));
-        let folders = json!([{ "id": "vault", "label": "Notes", "path": folder_path, "paused": false,
+        let folders = json!([{ "id": "vault", "label": "Vault", "path": folder_path, "paused": false,
             "devices": [{ "deviceID": "ME-1234" }, { "deviceID": "PHONE-12" }, { "deviceID": "LAPTOP-1" }] }]);
         let (c, s) = (calls.clone(), state.clone());
         std::thread::spawn(move || {

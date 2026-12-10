@@ -66,7 +66,7 @@ Add [MiniJinja](https://github.com/mitsuhiko/minijinja) (Jinja2 syntax, Rust) to
 - **Syntax:** `{% if %}`, `{% for %}`, filters (`| upper`, `| default("…")`), `{% include "Header" %}` to reuse a template, macros. Templates still render to plain Markdown.
 - **Sandbox:** MiniJinja can reach nothing outside what Ox passes in. Templates load only from the templates folder and `.ox/templates/`, through a custom loader.
 - **In the core:** daily notes created by the core, the command line and agents render templates the same way the editor does.
-- **Opting in:** a template turns the engine on with a frontmatter key, `ox-template: jinja`, which is removed from the output. Templates without it keep today's behaviour, so templates written for other plugins (the literature note template) are untouched. Rejected alternative: always running MiniJinja, because it turns unknown `{{placeholders}}` into errors or empty text.
+- **Opting in:** a template turns the engine on with a frontmatter key, `ox-template: jinja`, which is removed from the output. Templates without it keep today's behaviour, so templates written for other plugins (the Citations plugin's literature notes) are untouched. Rejected alternative: always running MiniJinja, because it turns unknown `{{placeholders}}` into errors or empty text.
 - **Compatibility inside Jinja templates:** Obsidian placeholders that are not valid Jinja (`{{date:YYYY}}`, `{{date+1d}}`) are translated before rendering (`{{ date("YYYY") }}`, `{{ date(offset="+1d") }}`), so a template can be upgraded by adding the key and nothing else.
 
 Ox functions and values to offer (first cut):
@@ -103,7 +103,7 @@ date: {{ date("YYYY-MM-DD") }}
 {% for t in due %}- [[{{ t.path }}|{{ t.description }}]]
 {% endfor %}
 {% endif %}
-## Work Log
+## Notes
 {{ cursor() }}
 ```
 
@@ -120,6 +120,9 @@ date: {{ date("YYYY-MM-DD") }}
 - The opt-in: the frontmatter key (recommended), a file extension such as `.jinja.md`, or a plugin setting naming template folders.
 - Whether `tasks()` and `query()` read the index as it is when the template runs (simple), or wait for pending saves.
 - Templater (`<%* … %>` JavaScript): not run by Ox, which would mean a JavaScript engine and code with access to the vault. What Templater templates commonly do:
+  - **Pick from a list:** `choose()` covers it.
+  - **List the note's headings as links:** a loop over `this.headings` covers it.
+  - **Reshape nested frontmatter objects in JavaScript:** no equivalent.
 
   Decide whether the last one matters enough to keep JavaScript templates (for example, by running them in the sandboxed frame that `query` view scripts already use).
 
@@ -133,9 +136,9 @@ date: {{ date("YYYY-MM-DD") }}
 **Status: implemented** on 2026-11-28, and added to [the design document](DESIGN_DOC.md) as OX-56–60.
 
 - **Decisions** (2026-11-28):
-  - **Library:** Zotero's own database, read from a copy (never the live file), with keys from Better BibTeX's database, then Zotero's Citation Key field. A `.bib` or CSL JSON file is read instead when one is set and exists. Reason: an export file is often missing or stale, and Better BibTeX does not always answer, so an export-only design could show nothing.
+  - **Library:** Zotero's own database, read from a copy (never the live file), with keys from Better BibTeX's database, then Zotero's Citation Key field. A `.bib` or CSL JSON file is read instead when one is set and exists. Reason: the Citations plugin's export file need not exist, and Better BibTeX did not answer in Zotero 10.0.8, so an export-only design could show nothing. Better BibTeX's database has keys for nearly every item.
   - **Default style:** APA.
-  - **Zotero-running features** (local API, the Better BibTeX picker): not now.
+  - **Zotero-running features** (local API, the Better BibTeX picker): not now: they need Zotero's local API switched on and Better BibTeX loaded.
   - **Bare `@key`:** not a citation; only bracketed citations count, as recommended.
   - **`[[@key]]` links are citations too.** Notes often cite by linking to the literature note, `[[@key]]` or `[[@key|alias]]`, rather than with Pandoc's `[@key]`. A link whose key is in the library shows as a citation, completes from the library, creates its literature note from the template when followed, and exports as a citation; it stays a link for backlinks and renames. `[@key]` works as proposed.
 - **Different from the plan:**
@@ -149,8 +152,12 @@ date: {{ date("YYYY-MM-DD") }}
 
 ### 2.1 Today
 
+The usual Obsidian set-up for citations, which Ox must work with:
 
 - Zotero with Better BibTeX exports a BibLaTeX file (`.bib`) that Obsidian's Citations plugin reads.
+- Literature notes, one per reference and named `@citekey`, are made from a template with `{{authorString}}`, `{{year}}`, `{{DOI}}`, `{{zoteroSelectURI}}` and similar.
+- Citations are written in Pandoc's syntax, `[@citekey]`; the Citations plugin's alternative form is `@citekey`.
+- The Zotero Integration plugin adds formatted citation and bibliography styles and annotation import.
 
 Ox shows `[@key]` as plain text. Nothing links a citation to its literature note or to Zotero, and exports keep `[@key]` as written.
 
@@ -163,22 +170,22 @@ Keep Zotero and Better BibTeX; keep Pandoc's citation syntax. Ox reads the libra
 ```toml
 [citations]
 library = "~/Zotero/My Library.bib"   # BibLaTeX, BibTeX or CSL JSON
-notes_folder = "Literature"
+notes_folder = "References"
 note_name = "@{{citekey}}"
-note_template = "Templates/Literature"
+note_template = "Templates/Literature Note"
 style = "apa"                         # a CSL style name or a .csl file
 ```
 
-Better BibTeX rewrites the file when the library changes; Ox watches it and re-reads it. Zotero need not be running. Parsing: [hayagriva](https://github.com/typst/hayagriva) (Typst's bibliography crate) reads BibLaTeX and renders CSL styles. Check that its BibLaTeX import covers the vault's export before committing to it; the `biblatex` crate is the fallback for parsing.
+Better BibTeX rewrites the file when the library changes; Ox watches it and re-reads it. Zotero need not be running. Parsing: [hayagriva](https://github.com/typst/hayagriva) (Typst's bibliography crate) reads BibLaTeX and renders CSL styles. Check that its BibLaTeX import covers a real Better BibTeX export before committing to it; the `biblatex` crate is the fallback for parsing.
 
 **In the editor:**
 
 - Typing `[@` suggests references, matching author, title, year and key, and inserts `[@key]`. Multiple keys and locators follow Pandoc: `[@smith2020, p. 12; @doe2021]`.
 - Live preview shows a citation as "(Smith 2020)" (in the chosen style's short form), with the full reference, the abstract and links (DOI, Zotero, the literature note) on hover.
-- Clicking a citation opens `Literature/@key`; Ctrl+click opens the item in Zotero (`zotero://select/items/@key`).
+- Clicking a citation opens its literature note, `@key` in the notes folder; Ctrl+click opens the item in Zotero (`zotero://select/items/@key`).
 - A citation whose key is not in the library is underlined as a problem, like a schema problem.
 
-**Literature notes.** "Open literature note" (`citations:open-note`) opens `Literature/@key`, creating it from the literature note template with the same variables the Citations plugin fills (`{{citekey}}`, `{{title}}`, `{{authorString}}`, `{{year}}`, `{{DOI}}`, `{{abstract}}`, `{{zoteroSelectURI}}`, `{{URL}}`…), so existing notes and the template keep working.
+**Literature notes.** "Open literature note" (`citations:open-note`) opens the literature note, creating it from the literature-note template with the same variables the Citations plugin fills (`{{citekey}}`, `{{title}}`, `{{authorString}}`, `{{year}}`, `{{DOI}}`, `{{abstract}}`, `{{zoteroSelectURI}}`, `{{URL}}`…), so existing notes and the template keep working.
 
 **Connections.** The index records which notes cite which keys:
 
@@ -404,6 +411,7 @@ Proposed on 2026-11-28: an APK of Ox for the user's phone, built from the same c
   - agent chat, which expects Ollama on the same machine.
 
   The rest (notes, links, tasks, queries, search, templates, Bases, Kanban, citations from a file, 3DMD, export to Markdown and HTML) is plain Rust over files.
+- **Obsidian** keeps its mobile layout per device.
 - **The build machine** has no Android SDK or NDK and no Rust Android targets. Java 25 is installed, but Android's Gradle plugin may need Java 17 or 21. All of these install into the home folder without `sudo`.
 
 ### 5.2 Proposal
@@ -610,6 +618,7 @@ Proposed on 2026-12-06, from the user's note: "When I take notes in different so
     - Capturing without opening a note.
     - An inbox, and a way to go through it.
     - Reminders: Ox's notices show only inside its window, while it is open.
+- **Without an inbox,** captures land in the daily note or in a few notes kept for ideas, tasks are left behind in daily notes, and nothing says when it is time for a review.
 
 ### 8.2 Proposal
 
@@ -641,7 +650,7 @@ Proposed on 2026-12-06, from the user's note: "When I take notes in different so
 - An item can be split first: one paper page often holds a task, a done task and an idea.
 - **What the review covers:**
   - the inbox;
-  - folders added in the settings (`Clippings/`, say);
+  - folders added in the settings (a web clipper's folder, say);
   - open tasks left in daily notes older than a week. Each goes where a task should go, or is marked done or dropped.
 - **Every move goes through the save path:**
   - each item is two edits, taken out of the inbox and written where it goes;
@@ -716,7 +725,7 @@ Proposed on 2026-12-06, from the user's note: "Accounts and collaboration – th
   - **History:** the Git plugin (proposal 7) commits, pulls and pushes, but Ox shows no history of a note.
   - **The Git identity:** commits carry the repository's or the machine's identity. On Android it comes from the plugin's **Author name** and **Author email**, kept on the device.
   - **Agents:** an agent writing through MCP (`write_note`) is not told apart from the person using Ox.
-  - **`authors:` is taken.** Literature notes commonly hold a paper's authors in it, and web clippings use `author:`.
+- **`authors:` is often taken:** literature notes use it for a paper's authors, and web clippings use `author:`.
 - **Git's conventions to follow:**
   - `user.name` and `user.email` for who you are;
   - `.mailmap` for one person under several names;
@@ -775,6 +784,7 @@ Taken as recommended on 2026-12-07 (the user may overrule them):
 
 ### 9.5 Risks
 
+- **A vault not in Git** has no history of who wrote each line. Until it is, Ox can show only what it records itself: agents' changes.
 - **Commits by device, not by person.** If one person commits for a whole vault (the Git plugin's automatic sync), Git credits them with everyone's work on that device. Each person needs their own device and identity, or the attribution is only as good as that.
 - **Email addresses are personal.** Ox writes names into notes, never emails; emails stay in Git.
 
@@ -803,7 +813,11 @@ Proposed on 2026-12-06, from the user's note: "We would need a way to include co
     - in the editor, `[^1]` and its definition are plain text;
     - there is no footnote panel.
   - **Agents:** they can read and write notes, but cannot leave a remark beside the text.
-  - **Footnotes:**
+- **In Obsidian:**
+  - footnotes are numbered (`[^1]`) or inline (`^[…]`);
+  - `==highlights==` have one colour, unless a plugin such as Highlightr writes `<mark style=…>`;
+  - `%%` hides Kanban settings and remarks to self;
+  - the Linter plugin can renumber footnotes, when its re-indexing is on.
 - **Jupyter** has no comment format of its own. Cell metadata is the place it leaves for tools, and Ox already keeps its own keys there (`metadata.ox`).
 
 ### 10.2 Proposal
@@ -820,6 +834,7 @@ Periods ranged from ==1.0–5.7 d==[^c1], with false-alarm probabilities below 0
 - **Telling comments from footnotes:**
   - comment footnotes are labelled `c1`, `c2`, and so on;
   - ordinary footnotes keep their numbers;
+  - Obsidian numbers footnotes, so a `c` label does not clash with them.
 - **The anchor** is the highlighted text before the reference: `==…==`, the highlight Obsidian already has. A comment with no selection is a reference alone. A comment's highlight is coloured by its author (proposal 9) when Ox draws it; nothing about colour is written into the file.
 - **Replies** are indented list items in the footnote, each with its author and time.
 - **In live preview:**
@@ -917,18 +932,19 @@ Proposed on 2026-12-07, from the user's note: "I would like the Git plugin to ha
 - **In Ox** (proposal 7, OX-74–78):
   - **One repository:** the one that holds the vault's folder, found from the vault's root (`git rev-parse` in `git/cli.rs`, `Repository::discover` in `git/libgit.rs`). The vault may be a folder of a bigger repository; Ox then commits only the vault's files (the `prefix`). A repository in a folder *of the vault* is not seen.
   - **A repository inside the vault's own** would be committed as an embedded repository. `git status` lists it as one untracked folder, and `git add -A` makes it a gitlink, which clones elsewhere as an empty folder.
-  - **Settings:** flat keys in `[plugins.git]` of the vault's `.ox/config.toml`. The token, user name and author are one set per device. The settings writer takes dotted keys of letters, digits, `_` and `-` only, so it cannot name a folder such as `My Projects`.
+  - **Settings:** flat keys in `[plugins.git]` of the vault's `.ox/config.toml`. The token, user name and author are one set per device. The settings writer takes dotted keys of letters, digits, `_` and `-` only, so it cannot name a folder such as `My Notes`.
   - **State:** one lock, one last report and one waiting push for the vault.
   - **Interface:** a status item, seven commands, and pickers for the changed files and conflicts. No panel.
   - **The watcher** drops events from `.git` at the vault's root only. A `.git` in a folder reaches it on every fetch, and is dropped later as hidden.
   - **Machine files** (`.ox/index.sqlite*`, `.ox/workspace.json`) are left out at the vault's root only.
+- **A folder shared with a team** is the typical case: its own repository, with the team's remote, while the rest of the vault syncs another way.
 - **Obsidian Git** keeps one repository per vault; its "custom base path" setting points it at a folder of the vault. Its Source Control view in the sidebar lists the changes and has a box for the commit message and buttons to commit, pull and push.
 
 ### 11.2 Proposal
 
 **Repositories are folders of the vault.** The plugin keeps a list of folders to sync, each with its repository:
 
-- **A folder at the top of its own repository** (its `.git` is in it), such as `Group/Shared`: the team's repository, inside the vault.
+- **A folder at the top of its own repository** (its `.git` is in it), such as `Team/Shared`: the team's repository, inside the vault.
 - **A folder inside a bigger repository:** Ox commits only that folder's files, as it does today for a vault inside a bigger repository. This is how part of a repository is synced.
 - **The vault's root** (`""`): the one repository of today.
 
@@ -943,7 +959,7 @@ commit_message = "vault backup: {{date}} {{time}}"   # every repository's, unles
 auto_sync = 0
 
 [[plugins.git.repos]]
-folder = "Group/Shared"
+folder = "Team/Shared"
 name = "Team"                                     # optional: else the folder's name
 commit_message = "{{hostname}}: {{numFiles}} notes"
 auto_sync = 15
@@ -1003,7 +1019,7 @@ sync_on_start = true
 
 ### 11.3 Steps
 
-1. **The list and its settings** in the core: `[[plugins.git.repos]]`, defaults from `[plugins.git]`, `git.repos` with the folders that have a `.git`, `git.repos.set` keeping the file's layout, and device keys per repository. Tests on a copy of the vault's `config.toml`. 1 day.
+1. **The list and its settings** in the core: `[[plugins.git.repos]]`, defaults from `[plugins.git]`, `git.repos` with the folders that have a `.git`, `git.repos.set` keeping the file's layout, and device keys per repository. Tests on a settings file with comments and an odd layout. 1 day.
 2. **Several repositories in the core:**
    - state per repository, and paths in the vault's terms;
    - the outer repository leaving inner ones alone, and machine files at any depth;
@@ -1077,7 +1093,10 @@ pandoc:
 ### 12.1 Today
 
 - **In Ox:** no program is run with options from a note. `ox export` and the Export plugin write Markdown, HTML and PDF themselves (PDF through headless Chrome). There is no `${…}` syntax, and nothing guards which programs a vault may run: kernels and the terminal are started by the user.
-  - **On this machine** Pandoc, Quarto, Marp and Typst are not installed.
+- **In Obsidian:**
+  - **Pandoc commands are kept in the note's body,** in a code block to copy into a terminal, and such notes use Pandoc's own syntax (fenced divs, attributes), so Pandoc must read them as written.
+  - **Plugins** (Pandoc, Enhancing Export) keep options per format, not per note.
+- **On the build machine** Pandoc, Quarto, Marp and Typst were not installed.
 
 ### 12.2 Design
 

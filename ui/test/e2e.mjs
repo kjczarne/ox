@@ -234,7 +234,7 @@ const syncthing = createServer((req, res) => {
   if (req.headers["x-api-key"] !== "e2e-key") return answer(403, "CSRF Error");
   const path = req.url.split("?")[0];
   if (path === "/rest/system/status") return answer(200, { myID: "ME", tilde: "/nowhere" });
-  if (path === "/rest/config/folders") return answer(200, [{ id: "vault", label: "Notes", path: realpathSync(vault), paused: false, devices: [{ deviceID: "ME" }, { deviceID: "PHONE" }] }]);
+  if (path === "/rest/config/folders") return answer(200, [{ id: "vault", label: "Vault", path: realpathSync(vault), paused: false, devices: [{ deviceID: "ME" }, { deviceID: "PHONE" }] }]);
   if (path === "/rest/db/status") return answer(200, stState);
   if (path === "/rest/system/connections") return answer(200, { connections: { PHONE: { connected: true, paused: false } } });
   if (path === "/rest/db/completion") return answer(200, { completion: 100, needBytes: 0, needItems: 0 });

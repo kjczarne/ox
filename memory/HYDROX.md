@@ -100,9 +100,6 @@ All open, each with a recommendation:
   - there are no IDs, no canonical frontmatter, no immutability, no blob store;
   - the problems pane (OX-35) is a palette list only.
 
-
-
-
 ## 3. Design
 
 ### 3.1 Where each part of Hydrox's design goes

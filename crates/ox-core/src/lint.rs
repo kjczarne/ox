@@ -643,16 +643,16 @@ mod tests {
     #[test]
     fn undeclared_tag_namespaces_warn() {
         let (_d, cfg, s) = setup();
-        let reg = TagRegistry::parse("todo: Tasks\nuw: Research group\n");
+        let reg = TagRegistry::parse("todo: Tasks\nlab: Research group\n");
         let text = "---\ntags: [daily, todo/x]\n---\nSee #todo/later and #nonsense/x, `#code` too.\n```\n#not-in-code\n```\n";
         let r = lint("a.md", text, &cfg, &s, Some(&reg));
         let d = at(&r);
         assert_eq!(d.len(), 2, "{d:?}");
         assert_eq!(d[0].0, 1);
         assert!(d[0].2.starts_with("#daily: the namespace `daily`"), "{d:?}");
-        assert_eq!((d[1].0, d[1].1), (3, 19));
+        assert_eq!((d[1].0, d[1].1), (3, 20));
         assert!(d[1].2.starts_with("#nonsense/x"), "{d:?}");
-        assert_eq!(r.diagnostics[1].end_col, 30);
+        assert_eq!(r.diagnostics[1].end_col, 31);
         // Columns count UTF-16 units.
         let r = lint("a.md", "é #nonsense\n", &cfg, &s, Some(&reg));
         assert_eq!(r.diagnostics[0].col, 2);

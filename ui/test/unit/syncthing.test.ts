@@ -10,7 +10,7 @@ const ok: SyncStatus = {
   address: "http://127.0.0.1:8384",
   config_file: null,
   problem: null,
-  folder: { id: "vault", label: "Notes", path: "/home/x/vault", sub: "", paused: false, devices: ["PHONE", "LAPTOP"] },
+  folder: { id: "vault", label: "Vault", path: "/home/x/vault", sub: "", paused: false, devices: ["PHONE", "LAPTOP"] },
   state: "idle",
   error: "",
   need_items: 0,
@@ -24,7 +24,7 @@ const text = (s: Partial<SyncStatus>) => describe({ ...ok, ...s }).text;
 test("syncthing: the status item says how the vault's folder is doing", () => {
   assert.deepEqual(describe(ok), {
     text: "Syncthing: up to date",
-    title: "Folder “Notes” (vault)\nShared with 2 devices: 1 online\nClick to open Syncthing",
+    title: "Folder “Vault” (vault)\nShared with 2 devices: 1 online\nClick to open Syncthing",
     level: "ok",
   });
   assert.equal(text({ state: "syncing", need_items: 3, need_bytes: 5 * 1024 * 1024 }), "Syncthing: syncing, 3 left (5.0 MB)");

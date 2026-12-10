@@ -149,11 +149,13 @@ mod tests {
     #[test]
     fn parses_maps_and_lists() {
         let r = TagRegistry::parse(
-            "todo: Things to do\ntodo/later: Put off\nUW:\n  description: Research group\n",
+            "todo: Things to do\ntodo/later: Put off\nLAB:\n  description: Research group\n",
         );
         assert!(r.error.is_none());
         assert_eq!(r.tags.len(), 3);
-        assert!(r.declares("todo/later/moving") && r.declares("#lab/seminar") && r.declares("Todo"));
+        assert!(
+            r.declares("todo/later/moving") && r.declares("#lab/seminar") && r.declares("Todo")
+        );
         assert!(!r.declares("nonsense/x"));
         assert_eq!(r.description("todo/later"), Some("Put off"));
         assert_eq!(r.description("lab"), Some("Research group"));
@@ -184,7 +186,7 @@ mod tests {
         assert!(r.error.is_none(), "{text}");
         assert_eq!(
             r.tags.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
-            ["2024", "todo", "todo/later", "lab"]
+            ["2024", "lab", "todo", "todo/later"]
         );
         assert!(text.contains("todo: \"\"  # 30 notes"), "{text}");
     }

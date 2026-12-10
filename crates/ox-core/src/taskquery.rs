@@ -1345,8 +1345,7 @@ mod tests {
             vec!["note under it", "child task  [due:: 2026-12-02]"]
         );
 
-        let q3 =
-            "scheduled on or before 2026-11-26\nnot done\npath includes Projects/Chores.md";
+        let q3 = "scheduled on or before 2026-11-26\nnot done\npath includes Projects/Chores.md";
         assert_eq!(descs(&run_q(&idx, q3, None)), vec![vec!["dishes"]]);
 
         let q4 = "not done\npreset hide_date_fields\ntags include todo/later\nsort by priority\ngroup by tags\nshow tree";
