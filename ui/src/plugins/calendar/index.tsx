@@ -5,9 +5,9 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { api } from "../../api";
 import { onIndexChange } from "../../bus";
-import { currentPath, focusActive, openPath, refreshFiles } from "../../actions";
+import { focusActive, notePath, openPath, refreshFiles } from "../../actions";
 import { confirmModal } from "../../components/modals";
-import { activeLeaf } from "../../layout";
+import { activeLeaf, activeTab, panelOf } from "../../layout";
 import type { PluginContext, PluginSpec } from "../../plugins";
 import { showPanel } from "../../sidebars";
 import { notify } from "../../state";
@@ -51,7 +51,7 @@ function Calendar(props: { ctx: PluginContext }) {
   onCleanup(() => clearInterval(tick));
 
   const openDate = createMemo(() => {
-    const p = currentPath();
+    const p = notePath();
     for (const [d, n] of notes()) if (n.path === p) return d;
     return null;
   });
@@ -67,7 +67,8 @@ function Calendar(props: { ctx: PluginContext }) {
   const pick = async (date: string, e: MouseEvent) => {
     const existing = notes().get(date);
     const mode = e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : "current";
-    const leafId = activeLeaf()?.id;
+    // In the active pane, pinned or not; from the calendar's own tab, where notes open from a panel.
+    const leafId = panelOf(activeTab()?.path) ? undefined : activeLeaf()?.id;
     if (existing) {
       await openPath(existing.path, { leafId, mode });
       return;

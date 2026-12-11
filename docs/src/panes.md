@@ -86,6 +86,19 @@ Each sidebar holds panels as tabs: Files, Search and the Calendar on the left; O
 
 The arrangement is saved with the workspace. `sidebar:reset` puts every panel back in its first place.
 
+## Panels in tabs
+
+Any sidebar panel can move into a pane, where it is a tab like a note's: the Agent chat beside the note it talks about, the graph across a whole pane, the outline in a column of its own.
+
+- **Into a tab:** drag the panel's tab from the sidebar onto a pane. The middle of the pane, or its tab bar, adds it there as a tab; an edge splits the pane and puts it in the new one. Or run `panel:move-to-tab` (*Move a panel to a tab*), pick the panel, and it opens as a tab in the active pane.
+- **Back to a sidebar:** drag its tab onto a sidebar, to the place you drop it. Or run `panel:move-to-sidebar` (*Move panel back to the sidebar*) with the tab active, and it goes to the end of its own sidebar's tabs. With no panel tab active, the command takes the one panel in a tab, or asks which when there are more.
+
+A panel tab does not close. It has no ×, and Ctrl+W, a middle-click and *Close other tabs* leave it where it is. The pane holding it stays too: `pane:close` says why instead, and `pane:close-others` closes only the other panes. To take the panel away, move it back to a sidebar, or turn its plugin off in **Settings → Plugins**. A plugin turned on again brings its panel back to its sidebar.
+
+Panels about the note you are reading (Outline, Backlinks, the local graph, Comments, the Agent chat's note) follow the note shown last before you switched to the panel's tab. A note you open from a panel tab, by a link or from the file tree, goes to another pane, or to a new tab beside the panel when it is alone in the only pane.
+
+Panel tabs are saved with the workspace and come back in their tabs, not in a sidebar. `sidebar:reset` leaves them where they are. On the phone the commands do the moving, as tabs are not dragged there; the panel shows in the one pane's tabs instead of a drawer.
+
 ## Workspaces
 
 Ox saves your layout (panes, tabs, sizes, sidebars, theme) as you work, and restores it when you open the vault again.

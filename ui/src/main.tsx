@@ -1,6 +1,6 @@
 import { render } from "solid-js/web";
 import { api, inApp, onEvent } from "./api";
-import { advancePinnedDaily, applyConfigPayload, defaultLayout, focusActive, handleEvent, registerCommands, restoreWorkspace } from "./actions";
+import { advancePinnedDaily, applyConfigPayload, defaultLayout, flushWorkspaceSave, focusActive, handleEvent, registerCommands, restoreWorkspace } from "./actions";
 import { flushAll } from "./docs";
 import { installKeymap } from "./keymap";
 import { installDragCleanup } from "./dnd";
@@ -25,7 +25,7 @@ import { terminalPlugin } from "./plugins/terminal";
 import { sendtoPlugin } from "./plugins/sendto";
 import { quartoPlugin } from "./plugins/quarto";
 import { timelinePlugin } from "./plugins/timeline";
-import { features, setFiles, setFolders, setTheme, setVault, theme } from "./state";
+import { features, setFiles, setFolders, setModalFocusFallback, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
 import { VaultChooser } from "./components/VaultChooser";
 import { registerBuiltinPanels } from "./components/Sidebar";
@@ -82,12 +82,18 @@ async function boot() {
   root.textContent = "";
   render(() => <App />, root);
   focusActive();
+  setModalFocusFallback(focusActive);
 
   window.addEventListener("blur", () => void flushAll());
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void flushAll();
+    if (document.visibilityState !== "hidden") return;
+    flushWorkspaceSave();
+    void flushAll();
   });
-  window.addEventListener("beforeunload", () => void flushAll());
+  window.addEventListener("beforeunload", () => {
+    flushWorkspaceSave();
+    void flushAll();
+  });
   // Where other apps' changes may not reach the watcher (Android's shared storage), look again
   // when Ox comes back to the front, and every minute while it is there.
   if (features().rescan) {

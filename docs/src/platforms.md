@@ -27,6 +27,7 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Pasting images into a note ([Pasting images](editing.md#pasting-images)) | Yes | Yes | Not checked yet: the same code, if the keyboard's clipboard hands Ox the image |
 | Panes, tabs and sidebars | Yes | Yes | One pane with its tabs, and the sidebars as drawers |
 | Zooming a pane ([Panes](panes.md#zooming-a-pane)) | Yes | Yes | No: the one pane fills the screen already |
+| Panels in tabs: a sidebar panel moved into a pane as a tab that does not close, and back ([Panes](panes.md#panels-in-tabs)) | Yes | Yes | Yes: by the commands, as the phone does not drag tabs |
 | Hotkeys and the command palette | Yes; the browser keeps Ctrl+W, Ctrl+T and Ctrl+N | Yes | The palette and a bar along the bottom; hotkeys with a keyboard attached |
 | Workspaces (saved layouts) | Yes | Yes | Yes; the phone keeps a layout of its own |
 | Settings | Yes, in the vault (`.ox/config.toml`) | Yes, in the vault | The vault's, with the editor's and appearance settings kept per device |

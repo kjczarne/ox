@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eventChord, normBinding, normChord, resolveBindings, unnamedKey } from "../../src/chords.ts";
+import { eventChord, isReplayedKey, markReplayedKey, normBinding, normChord, resolveBindings, unnamedKey } from "../../src/chords.ts";
 
 test("normalises chords for Linux and macOS", () => {
   assert.equal(normChord("mod+shift+o"), "Ctrl+Shift+O");
@@ -52,4 +52,12 @@ test("sequences register their prefixes", () => {
   const r = resolveBindings({}, { "x:y": ["Mod+K Mod+S"] });
   assert.ok(r.prefixes.has("Ctrl+K"));
   assert.deepEqual(r.byBinding.get("Ctrl+K Ctrl+S"), ["x:y"]);
+});
+
+test("a key an editor replays is known as one, and no other key is", () => {
+  const pressed = { key: "Escape" };
+  const replay = { key: "Escape" };
+  markReplayedKey(replay);
+  assert.ok(isReplayedKey(replay));
+  assert.ok(!isReplayedKey(pressed));
 });

@@ -5,7 +5,7 @@
 
 import { createSignal } from "solid-js";
 import { api, type GitResult } from "../../api";
-import { currentPath, openPath } from "../../actions";
+import { notePath, openPath } from "../../actions";
 import { runCommand } from "../../commands";
 import { confirmModal, Picker, pickFolder, promptModal } from "../../components/modals";
 import { noteForCompare, openCompareDialog, saveCompared } from "../../components/MergeDialog";
@@ -106,7 +106,7 @@ export async function currentRepo(title: string, among?: GitStatus[]): Promise<G
   }
   if (list.length === 1) return list[0];
   const inPanel = panelRepo() !== null && document.activeElement?.closest(".git-panel") ? list.find((r) => r.folder === panelRepo()) : undefined;
-  const here = inPanel ?? repoFor(currentPath(), list);
+  const here = inPanel ?? repoFor(notePath(), list);
   if (here) return here;
   return pickRepo(title, list);
 }

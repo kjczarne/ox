@@ -3,6 +3,7 @@
 
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { markReplayedKey } from "../chords";
 import { acquireDoc, releaseDoc, remoteChange, setViewRebuild, type Doc } from "../docs";
 import { config } from "../state";
 import { forgetScroll } from "../viewscroll";
@@ -117,6 +118,7 @@ export class TabEditor {
           bubbles: true,
           cancelable: true,
         });
+        markReplayedKey(again);
         // A key no handler took is text, which the browser would have typed.
         if (view.contentDOM.dispatchEvent(again) && typedText(k)) typeText(view, k.key);
       }

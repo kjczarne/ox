@@ -4,7 +4,7 @@
 import { completionStatus } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
 import { runCommand } from "./commands";
-import { eventChord, resolveBindings, unnamedKey } from "./chords";
+import { eventChord, isReplayedKey, resolveBindings, unnamedKey } from "./chords";
 import { closeModal, isMac, modal, setPendingKeys } from "./state";
 
 export { eventChord, normBinding, normChord } from "./chords";
@@ -99,7 +99,7 @@ function nameKey(e: KeyboardEvent) {
 
 function handleKeydown(e: KeyboardEvent) {
   nameKey(e);
-  if (e.isComposing) return;
+  if (e.isComposing || isReplayedKey(e)) return;
   if (modal()) {
     // The modal handles its own keys; Escape closes it even if focus wandered off.
     if (e.key === "Escape" && !(e.target as Element | null)?.closest?.(".modal")) {

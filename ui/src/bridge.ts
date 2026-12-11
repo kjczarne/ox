@@ -5,7 +5,7 @@
 import { api } from "./api";
 import { getDoc } from "./docs";
 import { existingEditor, type TabEditor } from "./editor/tabeditor";
-import { activeLeaf, activeTab, findLeaf, leafOfTab, leaves, navTarget } from "./layout";
+import { activeLeaf, activeTab, findLeaf, leafOfTab, leaves, navTarget, noteTab, panelOf } from "./layout";
 import { isViewPath } from "./plugins";
 import { approveRun } from "./plugins/sendto/approve";
 import type { OxEvent } from "./types";
@@ -28,6 +28,12 @@ function noteEditor(): TabEditor | undefined {
   const cur = activeTab();
   if (cur?.path && !isViewPath(cur.path)) {
     const ed = existingEditor(cur.id);
+    if (ed?.path) return ed;
+  }
+  // A panel's own tab (the Agent chat moved into a pane): the note the panels show.
+  if (panelOf(cur?.path)) {
+    const t = noteTab();
+    const ed = t && existingEditor(t.id);
     if (ed?.path) return ed;
   }
   if (lastNoteTab && leafOfTab(lastNoteTab)) {

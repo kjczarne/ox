@@ -19,7 +19,9 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `sidebar:toggle-left`, `sidebar:toggle-right` | Show or hide a sidebar (also the buttons at the ends of the status bar) | |
 | `sidebar:show-left`, `sidebar:hide-left`, `sidebar:show-right`, `sidebar:hide-right` | Show or hide one sidebar | |
 | `sidebar:toggle-both` | Hide both sidebars, or show them again | |
-| `sidebar:reset` | Put every panel back in its first place | |
+| `sidebar:reset` | Put every panel back in its first place (a panel in a tab stays there) | |
+| `panel:move-to-tab` | Move a sidebar panel into the active pane as a tab that does not close (or drag its tab onto a pane) | |
+| `panel:move-to-sidebar` | Move the panel in the active tab (or one picked) back to its sidebar (or drag its tab onto a sidebar) | |
 | `nav:back`, `nav:forward` | Back and forward in the tab's history (also the ‹ › buttons and the mouse's side buttons) | Alt+←, Alt+→ (⌘[ and ⌘] on a Mac), Ctrl+Alt+←, Ctrl+Alt+→ |
 
 ## Notes and files
@@ -79,12 +81,12 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `pane:split-right`, `pane:split-down` | Split | Ctrl+\\, Ctrl+Shift+\\ |
 | `pane:focus-left`, `-right`, `-up`, `-down` | Focus the neighbouring pane | |
 | `pane:focus-next` | Focus next pane | |
-| `pane:close`, `pane:close-others` | Close panes | |
+| `pane:close`, `pane:close-others` | Close panes (not one holding a panel tab) | |
 | `pane:toggle-pin` | Pin or unpin pane | |
 | `pane:toggle-zoom` | Zoom the active pane to fill the window, or show every pane again | Alt+Z |
-| `tab:new`, `tab:close` | New tab, close tab | Ctrl+T, Ctrl+W |
+| `tab:new`, `tab:close` | New tab, close tab (not a panel's) | Ctrl+T, Ctrl+W |
 | `tab:next`, `tab:prev` | Switch tabs | Ctrl+Tab, Ctrl+Shift+Tab |
-| `tab:close-others` | Close other tabs in this pane | |
+| `tab:close-others` | Close other tabs in this pane, keeping panel tabs | |
 | `tab:reopen` | Reopen the tab closed last, where it was; again for the one before it | Ctrl+Shift+T |
 | `tab:move-left`, `tab:move-right` | Move the tab along its tab bar (or drag it) | |
 | `tab:split-right`, `tab:split-down` | Move the tab into a new pane on the right or below (or drag it onto a pane's half) | |

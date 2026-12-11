@@ -1,7 +1,9 @@
-// What is being dragged over the panes: a tab, or a file from the file tree. HTML drag and drop
-// hides the payload during dragover, so the drag sources record it here.
+// What is being dragged over the panes: a tab, a file from the file tree, or a panel from a
+// sidebar (`draggingPanel` in sidebars.ts). HTML drag and drop hides the payload during dragover,
+// so the drag sources record it here.
 
 import { createSignal } from "solid-js";
+import { setDraggingPanel } from "./sidebars";
 
 export const [draggingTab, setDraggingTab] = createSignal<{ tabId: string; leafId: string } | null>(null);
 export const [draggingPath, setDraggingPath] = createSignal<string | null>(null);
@@ -9,6 +11,7 @@ export const [draggingPath, setDraggingPath] = createSignal<string | null>(null)
 export function endPaneDrag() {
   setDraggingTab(null);
   setDraggingPath(null);
+  setDraggingPanel(null);
 }
 
 /** Where a drop on a pane goes: one of its halves (a new pane there), or into it as a tab. */

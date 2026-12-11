@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { activeLeafId, addTab, applyMoves, closeLeaf, closeOtherTabs, closeTab, layout, leaves, markActive, moveTab, moveTabToSplit, navTarget, newLeaf, newTab, reopenClosedTab, replaceLayout, setTab, splitLeaf, toggleZoom, zoomedLeafId, type LayoutNode } from "../../src/layout.ts";
+import { activeLeafId, activeTab, addTab, applyMoves, closeLeaf, closeOtherTabs, closeTab, layout, leaves, markActive, moveTab, moveTabToSplit, navTarget, newLeaf, newTab, noteTab, panelOf, panelPath, panelTab, panelsIn, removePanelTab, reopenClosedTab, replaceLayout, selectTab, setTab, splitLeaf, togglePin, toggleZoom, zoomedLeafId, type LayoutNode } from "../../src/layout.ts";
 import { setNarrow } from "../../src/screen.ts";
 import { zoneAt } from "../../src/dnd.ts";
 
@@ -154,4 +154,90 @@ test("closed tabs reopen, the last closed first, where they were and as they wer
   r = reopenClosedTab((p) => p !== "a3", here)!;
   assert.equal(r.tab.path, "x/a1");
   assert.equal(reopenClosedTab(all, here), null, "the refused one is gone");
+});
+
+test("a panel's tab does not close, nor does the pane that holds it", () => {
+  const agent = panelPath("agent");
+  assert.equal(panelOf(agent), "agent");
+  assert.equal(panelOf("notes/a.md"), null);
+  assert.equal(panelOf("ox:terminal"), null, "a plugin view is not a panel");
+
+  const a = newLeaf([newTab("a1"), newTab(agent), newTab("a2")]);
+  const b = newLeaf([newTab("b1")]);
+  replaceLayout({ type: "split", id: "s0", dir: "row", children: [a, b], sizes: [1, 1] });
+  const [la, lb] = leaves();
+  const panel = panelTab("agent")!;
+  assert.equal(panel.leaf.id, la.id);
+  assert.deepEqual(panelsIn(la), ["agent"]);
+  reopenClosedTab(() => false, () => la.id); // forget tabs closed by earlier tests
+
+  assert.deepEqual(closeTab(la.id, panel.tab.id), [], "the tab stays");
+  assert.deepEqual(closeLeaf(la.id), [], "and so does its pane");
+  assert.deepEqual(shape(), { row: [["a1", agent, "a2"], ["b1"]] });
+
+  // The other tabs close as before; the panel's stays with them.
+  selectTab(la.id, 2);
+  const removed = closeOtherTabs(la.id);
+  assert.equal(removed.length, 1, "a1 closes, the panel stays");
+  assert.deepEqual(shape(), { row: [[agent, "a2"], ["b1"]] });
+  assert.equal(activeTab(leaves()[0])?.path, "a2", "the tab that was shown still is");
+  assert.equal(reopenClosedTab(() => true, () => la.id)?.tab.path, "a1", "only a1 is in the closed list");
+
+  // The pane without a panel closes; the last pane, holding one, keeps everything.
+  assert.equal(closeLeaf(lb.id).length, 1);
+  assert.deepEqual(closeLeaf(leaves()[0].id), []);
+  assert.deepEqual(shape(), ["a1", agent, "a2"]);
+
+  // Taking the panel out (back to a sidebar, or its plugin off): a pane left empty closes.
+  const c = splitLeaf(leaves()[0].id, "row", null);
+  moveTab(panelTab("agent")!.tab.id, c.id, 0);
+  assert.deepEqual(shape(), { row: [["a1", "a2"], [agent]] });
+  assert.equal(removePanelTab("agent"), true);
+  assert.deepEqual(shape(), ["a1", "a2"]);
+  assert.equal(removePanelTab("agent"), false, "not in a tab any more");
+});
+
+test("notes open beside a panel's tab, never over it", () => {
+  const agent = panelPath("agent");
+  const a = newLeaf([newTab("a1"), newTab(agent)]);
+  const b = newLeaf([newTab("b1")]);
+  replaceLayout({ type: "split", id: "s0", dir: "row", children: [a, b], sizes: [1, 1] });
+  const [la, lb] = leaves();
+  markActive(lb.id);
+  markActive(la.id); // the panel's tab is shown in the active pane
+  assert.equal(activeTab()?.path, agent);
+  assert.deepEqual(navTarget(), { leafId: lb.id, created: false }, "to the other pane, as from a pinned pane");
+
+  // The other pane pinned: no other pane takes notes, so beside the panel (no new split).
+  togglePin(lb.id);
+  assert.deepEqual(navTarget(), { leafId: la.id, created: false });
+  togglePin(lb.id);
+
+  // A note shown in the panel's pane: notes open there as usual.
+  selectTab(la.id, 0);
+  assert.deepEqual(navTarget(), { leafId: la.id, created: false });
+
+  // One pane showing the panel: beside it.
+  replaceLayout(newLeaf([newTab(agent)]));
+  assert.deepEqual(navTarget(), { leafId: leaves()[0].id, created: false });
+  assert.equal(leaves().length, 1);
+});
+
+test("panels in a tab show the note beside them", () => {
+  const agent = panelPath("outline");
+  const a = newLeaf([newTab("a1"), newTab(agent)]);
+  const b = newLeaf([newTab("b1"), newTab("b2")]);
+  replaceLayout({ type: "split", id: "s0", dir: "row", children: [a, b], sizes: [1, 1] });
+  const [la, lb] = leaves();
+  markActive(lb.id);
+  assert.equal(noteTab()?.path, "b2", "a note's tab active: that note");
+  markActive(la.id); // the panel's tab, in the other pane
+  assert.equal(activeTab()?.path, agent);
+  assert.equal(noteTab()?.path, "b2", "the panel's own tab active: the note active before it");
+  selectTab(la.id, 0);
+  assert.equal(noteTab()?.path, "a1");
+  selectTab(la.id, 1);
+  assert.equal(noteTab()?.path, "a1", "the note hidden behind the panel, in its own pane");
+  closeTab(la.id, leaves()[0].tabs[0].id);
+  assert.equal(noteTab()?.path, "b2", "that note closed: the one the other pane shows");
 });

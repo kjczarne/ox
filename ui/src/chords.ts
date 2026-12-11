@@ -172,3 +172,15 @@ export function resolveBindings(defaults: Record<string, string[]>, user: Record
   }
   return { byCommand, byBinding, prefixes };
 }
+
+/** Keys an editor held while its note loaded, pressed again once the note shows
+ * (`editor/tabeditor.ts`). The window's keymap saw each one when it was pressed and let it
+ * through, so it lets the replay through too: a held Escape must not close a palette opened
+ * since. */
+const replayedKeys = new WeakSet<object>();
+export function markReplayedKey(e: object) {
+  replayedKeys.add(e);
+}
+export function isReplayedKey(e: object): boolean {
+  return replayedKeys.has(e);
+}

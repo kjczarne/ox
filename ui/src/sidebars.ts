@@ -1,10 +1,13 @@
 // The two sidebars. Each holds one or two sections stacked top and bottom, and each section
 // holds panels as tabs (files, search, outline, the calendar…). Panels can be dragged between
-// sections and sidebars; dropping one at the foot of a sidebar opens a section below. The
-// arrangement is saved with the workspace.
+// sections and sidebars; dropping one at the foot of a sidebar opens a section below. A panel
+// can also go into a pane as a tab (`ox:panel:<id>`, see layout.ts), and back: it is in one
+// place at a time. The arrangement is saved with the workspace.
 
 import { createSignal, type JSX } from "solid-js";
 import { createStore, produce } from "solid-js/store";
+import { activeLeaf, addTab, findLeaf, markActive, moveTab, moveTabToSplit, panelOf, panelPath, panelTab, removePanelTab, selectTab, type Tab } from "./layout";
+import { narrow } from "./screen";
 
 export type Side = "left" | "right";
 
@@ -35,7 +38,14 @@ const DEFAULTS: Record<Side, Section[]> = {
 };
 
 function freshSide(side: Side): SideState {
-  return { open: true, width: side === "left" ? 260 : 300, sections: structuredClone(DEFAULTS[side]), split: 0.6 };
+  // Without the panels that are in tabs.
+  const sections = structuredClone(DEFAULTS[side])
+    .map((sec) => {
+      const tabs = sec.tabs.filter((t) => !panelTab(t));
+      return { tabs, active: tabs.includes(sec.active) ? sec.active : (tabs[0] ?? "") };
+    })
+    .filter((sec) => sec.tabs.length);
+  return { open: true, width: side === "left" ? 260 : 300, sections, split: 0.6 };
 }
 
 export const [sides, setSides] = createStore<Record<Side, SideState>>({ left: freshSide("left"), right: freshSide("right") });
@@ -57,7 +67,7 @@ export function locate(id: string): { side: Side; index: number } | null {
 }
 
 function place(p: PanelSpec) {
-  if (locate(p.id)) return;
+  if (locate(p.id) || panelTab(p.id)) return;
   setSides(
     produce((s) => {
       const st = s[p.home.side];
@@ -74,12 +84,15 @@ export function registerPanel(p: PanelSpec) {
   place(p);
 }
 
+/** A panel gone (its plugin was turned off): in a sidebar it keeps its place, hidden, for when it
+ * comes back; a tab holding it closes, and it comes back in its sidebar. */
 export function unregisterPanel(id: string) {
   setPanelMap((m) => {
     const n = new Map(m);
     n.delete(id);
     return n;
   });
+  removePanelTab(id);
 }
 
 /** Tabs of a section that have a registered panel (a plugin's panel disappears while it is off). */
@@ -110,8 +123,17 @@ export function selectPanel(side: Side, index: number, id: string) {
   setSides(side, "sections", index, "active", id);
 }
 
-/** Open a panel's sidebar and switch its section to it. Returns where it is. */
+/** Open a panel's sidebar and switch its section to it, or bring its tab forward if it is in a
+ * tab. Returns where it is in the sidebars (null for a tab). */
 export function showPanel(id: string): { side: Side; index: number } | null {
+  const tab = panelTab(id);
+  if (tab) {
+    markActive(tab.leaf.id);
+    selectTab(tab.leaf.id, tab.leaf.tabs.indexOf(tab.tab));
+    // On a phone the drawers close to show it, as for a note.
+    if (narrow()) for (const side of ["left", "right"] as Side[]) setOpen(side, false);
+    return null;
+  }
   const p = getPanel(id);
   if (p && !locate(id)) place(p);
   const at = locate(id);
@@ -126,6 +148,8 @@ export function showPanel(id: string): { side: Side; index: number } | null {
  * at the bottom; `to.at` is the position among that section's tabs.
  */
 export function movePanel(id: string, to: { side: Side; index: number; at?: number }) {
+  // Out of its tab, if it is in one.
+  removePanelTab(id);
   setSides(
     produce((s) => {
       let fromSide: Side | null = null;
@@ -172,6 +196,76 @@ export function movePanel(id: string, to: { side: Side; index: number; at?: numb
   );
 }
 
+/** Take a panel out of the sidebars (its section closes if it was the last panel there). */
+function takeFromSides(id: string) {
+  setSides(
+    produce((s) => {
+      for (const side of ["left", "right"] as Side[]) {
+        const i = s[side].sections.findIndex((sec) => sec.tabs.includes(id));
+        if (i < 0) continue;
+        const sec = s[side].sections[i];
+        const old = sec.tabs.indexOf(id);
+        sec.tabs.splice(old, 1);
+        if (sec.active === id) sec.active = sec.tabs[Math.max(0, old - 1)] ?? "";
+        if (!sec.tabs.length) s[side].sections.splice(i, 1);
+      }
+    }),
+  );
+}
+
+/**
+ * Move a panel into pane `leafId` as a tab, before tab `at` (default: after the active tab), and
+ * show it. A panel already in a tab moves to there. Returns the tab, or null for an unknown
+ * panel or pane.
+ */
+export function movePanelToTab(id: string, leafId: string, at?: number): Tab | null {
+  const leaf = findLeaf(leafId);
+  if (!getPanel(id) || !leaf) return null;
+  const was = panelTab(id);
+  if (was) {
+    moveTab(was.tab.id, leafId, at ?? leaf.tabs.length);
+    return panelTab(id)?.tab ?? null;
+  }
+  takeFromSides(id);
+  const tab = addTab(leafId, panelPath(id), at);
+  markActive(leafId);
+  return panelTab(id)?.tab ?? tab;
+}
+
+/** Move a panel into a new pane on one side of pane `leafId` (into the pane itself if it is empty). */
+export function movePanelToSplit(id: string, leafId: string, side: "left" | "right" | "top" | "bottom"): Tab | null {
+  const leaf = findLeaf(leafId);
+  if (!leaf) return null;
+  const empty = !leaf.tabs.length;
+  const tab = movePanelToTab(id, leafId, leaf.tabs.length);
+  if (tab && !empty) moveTabToSplit(tab.id, leafId, side);
+  return tab;
+}
+
+/** Send a panel in a tab back to a sidebar, where it first appears, and show it there. Returns
+ * whether it was in a tab. */
+export function movePanelToSidebar(id: string): boolean {
+  if (!removePanelTab(id)) return false;
+  const p = getPanel(id);
+  if (p) {
+    place(p);
+    showPanel(id);
+  }
+  return true;
+}
+
+/** Panels the sidebars hold that could go into a tab (registered ones), in sidebar order. */
+export function sidebarPanels(): PanelSpec[] {
+  const m = panelMap();
+  return (["left", "right"] as Side[]).flatMap((side) => sides[side].sections.flatMap((sec) => sec.tabs.map((t) => m.get(t)).filter((p): p is PanelSpec => !!p)));
+}
+
+/** The panel the active tab holds, if it holds one. */
+export function activePanelTab(): string | null {
+  const leaf = activeLeaf();
+  return panelOf(leaf?.tabs[leaf.active]?.path);
+}
+
 // Dragging a panel tab (HTML drag and drop does not expose the payload during dragover).
 export const [draggingPanel, setDraggingPanel] = createSignal<string | null>(null);
 
@@ -197,24 +291,27 @@ export function restoreSide(side: Side, saved: any) {
     st.sections = saved.sections
       .slice(0, 2)
       .map((sec: any) => {
-        const tabs = (Array.isArray(sec?.tabs) ? sec.tabs : []).filter((t: unknown): t is string => typeof t === "string" && !seen.has(t));
+        // A panel the restored layout shows in a tab is not in a sidebar too.
+        const tabs = (Array.isArray(sec?.tabs) ? sec.tabs : []).filter((t: unknown): t is string => typeof t === "string" && !seen.has(t) && !panelTab(t));
         tabs.forEach((t: string) => seen.add(t));
         return { tabs, active: typeof sec?.active === "string" ? sec.active : tabs[0] ?? "" };
       })
       .filter((sec: Section) => sec.tabs.length);
   } else if (typeof saved.tab === "string") {
     const known = side === "left" ? OLD_LEFT : OLD_RIGHT;
-    if (known[saved.tab]) st.sections[0].active = known[saved.tab];
+    if (known[saved.tab] && st.sections[0]?.tabs.includes(known[saved.tab])) st.sections[0].active = known[saved.tab];
   }
   setSides(side, st);
 }
 
-/** After both sidebars are restored: panels that were placed nowhere go to their home. */
+/** After both sidebars are restored: panels that were placed nowhere (in no sidebar and no tab)
+ * go to their home. */
 export function placeMissing() {
   for (const p of panelMap().values()) place(p);
 }
 
-/** Put both sidebars back to the default arrangement (panels keep their homes). */
+/** Put both sidebars back to the default arrangement (panels keep their homes). Panels in tabs
+ * stay there. */
 export function resetSides() {
   setSides({ left: freshSide("left"), right: freshSide("right") });
   placeMissing();

@@ -1,6 +1,8 @@
 // Pane layout: a tree of splits whose leaves are panes holding tabs. A pinned pane is never
 // the target of navigation; notes opened from it go to another pane. A zoomed pane fills the
-// workspace, as tmux zooms one, while the others keep their places, hidden.
+// workspace, as tmux zooms one, while the others keep their places, hidden. A tab can also hold
+// a sidebar panel (the path `ox:panel:<id>`): such a tab does not close, nor does its pane, and
+// no note is opened over it.
 
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
@@ -48,6 +50,18 @@ export function newLeaf(tabs: Tab[] = [], pinned = false): Leaf {
   return { type: "leaf", id: uid("l"), tabs, active: Math.max(0, tabs.length - 1), pinned };
 }
 
+/** The path of a tab that holds sidebar panel `id`. */
+export const PANEL_PREFIX = "ox:panel:";
+
+export function panelPath(id: string): string {
+  return PANEL_PREFIX + id;
+}
+
+/** The panel a tab's path holds, or null for any other tab. */
+export function panelOf(path: string | null | undefined): string | null {
+  return path?.startsWith(PANEL_PREFIX) ? path.slice(PANEL_PREFIX.length) : null;
+}
+
 export const [layout, setLayout] = createStore<{ root: LayoutNode }>({ root: newLeaf() });
 export const [activeLeafId, setActiveLeafId] = createSignal<string>("");
 let lastUnpinned = "";
@@ -63,6 +77,21 @@ export function findLeaf(id: string, node: LayoutNode = layout.root): Leaf | und
 
 export function leafOfTab(tabId: string): Leaf | undefined {
   return leaves().find((l) => l.tabs.some((t) => t.id === tabId));
+}
+
+/** The tab that holds panel `id`, and its pane. */
+export function panelTab(id: string): { leaf: Leaf; tab: Tab } | null {
+  const path = panelPath(id);
+  for (const leaf of leaves()) {
+    const tab = leaf.tabs.find((t) => t.path === path);
+    if (tab) return { leaf, tab };
+  }
+  return null;
+}
+
+/** The panels a pane holds in its tabs. */
+export function panelsIn(leaf: Leaf): string[] {
+  return leaf.tabs.map((t) => panelOf(t.path)).filter((id): id is string => !!id);
 }
 
 function findIn(node: LayoutNode, id: string): LayoutNode | undefined {
@@ -99,6 +128,32 @@ export function markActive(leafId: string) {
   setActiveLeafId(leafId);
   const l = findLeaf(leafId);
   if (l && !l.pinned) lastUnpinned = leafId;
+  noteSeen();
+}
+
+// The tab last active that is not a panel's: "the note" for panels while a panel tab is active.
+let lastNoteTab: string | null = null;
+
+function noteSeen() {
+  const t = activeTab();
+  if (t && !panelOf(t.path)) lastNoteTab = t.id;
+}
+
+/**
+ * The tab panels show things about: the active tab, or, while a panel's own tab is active, the
+ * tab that was active before it (if it is still open), else one another pane shows. So an
+ * outline in a tab beside a note keeps showing that note.
+ */
+export function noteTab(): Tab | undefined {
+  const cur = activeTab();
+  if (!panelOf(cur?.path)) return cur;
+  const last = lastNoteTab ? leafOfTab(lastNoteTab)?.tabs.find((t) => t.id === lastNoteTab) : undefined;
+  if (last) return last;
+  for (const l of leaves()) {
+    const t = l.tabs[l.active];
+    if (t && !panelOf(t.path)) return t;
+  }
+  return undefined;
 }
 
 /** The zoomed pane: it fills the workspace and the other panes are hidden. Only ever the
@@ -132,17 +187,23 @@ export function navTarget(): { leafId: string; created: boolean } {
   const act = activeLeaf();
   // A phone has one pane: notes open in it, pinned or not, and never in a new split.
   if (narrow() && act) return { leafId: act.id, created: false };
-  if (act && (!act.pinned || !activeTab(act)?.path)) return { leafId: act.id, created: false };
+  // A pane showing a panel keeps it, as a pinned pane keeps its note.
+  const onPanel = (l: Leaf) => !!panelOf(activeTab(l)?.path);
+  if (act && !onPanel(act) && (!act.pinned || !activeTab(act)?.path)) return { leafId: act.id, created: false };
+  const other = (l: Leaf | undefined): l is Leaf => !!l && l.id !== act?.id && !l.pinned;
   const last = findLeaf(lastUnpinned);
-  if (last && !last.pinned) return { leafId: last.id, created: false };
-  const any = leaves().find((l) => !l.pinned);
+  if (other(last) && !onPanel(last)) return { leafId: last.id, created: false };
+  const any = leaves().find((l) => other(l) && !onPanel(l)) ?? (other(last) ? last : leaves().find(other));
   if (any) return { leafId: any.id, created: false };
+  // The active pane shows a panel and no other pane takes notes: a new tab beside the panel.
+  if (act && !act.pinned) return { leafId: act.id, created: false };
   const leaf = splitLeaf(act!.id, "row", null);
   return { leafId: leaf.id, created: true };
 }
 
 function mutate(fn: (root: { root: LayoutNode }) => void) {
   setLayout(produce(fn));
+  noteSeen();
 }
 
 export function setTab(leafId: string, tabId: string, patch: Partial<Tab>) {
@@ -256,10 +317,12 @@ export function reopenClosedTab(ok: (path: string) => boolean, elsewhere: () => 
   return null;
 }
 
-/** Remove a tab; an emptied pane closes unless it is the last one. Returns removed tab IDs. */
+/** Remove a tab; an emptied pane closes unless it is the last one. Returns removed tab IDs. A
+ * panel's tab does not close: nothing is removed. */
 export function closeTab(leafId: string, tabId: string): string[] {
   const leaf = findLeaf(leafId);
   if (!leaf) return [];
+  if (panelOf(leaf.tabs.find((t) => t.id === tabId)?.path)) return [];
   if (leaf.tabs.length <= 1 && leaves().length > 1) {
     return closeLeaf(leafId);
   }
@@ -275,16 +338,17 @@ export function closeTab(leafId: string, tabId: string): string[] {
   return [tabId];
 }
 
+/** Close every tab of a pane but the active one and panels' tabs. Returns removed tab IDs. */
 export function closeOtherTabs(leafId: string): string[] {
   const leaf = findLeaf(leafId);
   if (!leaf) return [];
   const keep = leaf.tabs[leaf.active]?.id;
-  const removed = leaf.tabs.filter((t) => t.id !== keep).map((t) => t.id);
+  const removed = leaf.tabs.filter((t) => t.id !== keep && !panelOf(t.path)).map((t) => t.id);
   rememberClosed(leaf, removed);
   mutate((s) => {
     const l = findIn(s.root, leafId) as Leaf;
-    l.tabs = l.tabs.filter((t) => t.id === keep);
-    l.active = 0;
+    l.tabs = l.tabs.filter((t) => !removed.includes(t.id));
+    l.active = Math.max(0, l.tabs.findIndex((t) => t.id === keep));
   });
   return removed;
 }
@@ -312,10 +376,11 @@ export function splitLeaf(leafId: string, dir: "row" | "column", path: string | 
   return findLeaf(fresh.id)!;
 }
 
-/** Close a pane and every tab in it. Returns the removed tab IDs. */
+/** Close a pane and every tab in it. Returns the removed tab IDs. A pane that holds a panel's
+ * tab stays as it is (see `panelsIn`). */
 export function closeLeaf(leafId: string): string[] {
   const leaf = findLeaf(leafId);
-  if (!leaf) return [];
+  if (!leaf || panelsIn(leaf).length) return [];
   if (zoomId() === leafId) setZoomId(null);
   const removed = leaf.tabs.map((t) => t.id);
   rememberClosed(leaf, removed);
@@ -342,6 +407,23 @@ export function closeLeaf(leafId: string): string[] {
   });
   if (activeLeafId() === leafId) markActive(leaves()[0].id);
   return removed;
+}
+
+/** Take panel `id`'s tab out of the layout: the panel went back to a sidebar, or its plugin was
+ * turned off. A pane left empty closes, unless it is the last. Returns whether there was one. */
+export function removePanelTab(id: string): boolean {
+  const at = panelTab(id);
+  if (!at) return false;
+  mutate((s) => {
+    const l = findIn(s.root, at.leaf.id) as Leaf;
+    const i = l.tabs.findIndex((t) => t.id === at.tab.id);
+    if (i < 0) return;
+    l.tabs.splice(i, 1);
+    if (l.active >= l.tabs.length) l.active = Math.max(0, l.tabs.length - 1);
+    else if (i < l.active) l.active--;
+  });
+  if (!findLeaf(at.leaf.id)?.tabs.length && leaves().length > 1) closeLeaf(at.leaf.id);
+  return true;
 }
 
 /**

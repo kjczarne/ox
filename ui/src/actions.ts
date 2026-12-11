@@ -47,6 +47,9 @@ import {
   neighbour,
   newLeaf,
   newTab,
+  noteTab,
+  panelOf,
+  panelsIn,
   replaceLayout,
   selectTab,
   setTab,
@@ -94,9 +97,9 @@ import type { ConfigPayload, FileKind, OxEvent } from "./types";
 import { confirmModal, pickFolder, pickFrom, pickHeading, promptModal, showCommandHelp, showHelpPicker, showPalette, showSwitcher, showAgentChanges, showVaultProblems } from "./components/modals";
 import { showSettings } from "./components/Settings";
 import { openTaskEditor } from "./components/TaskEditor";
-import { fileViewFor, isViewPath, showFileViewLine, syncPlugins } from "./plugins";
+import { fileViewFor, isViewPath, panelPlugin, showFileViewLine, syncPlugins } from "./plugins";
 import { applyAppearance } from "./appearance";
-import { placeMissing, resetSides, restoreSide, showPanel, sideSnapshot } from "./sidebars";
+import { activePanelTab, getPanel, movePanelToSidebar, movePanelToTab, placeMissing, resetSides, restoreSide, showPanel, sideSnapshot, sidebarPanels } from "./sidebars";
 
 // ---------------------------------------------------------------------------------------------
 // Basics
@@ -127,8 +130,9 @@ export function editorMode(path: string | null, mode?: TabMode): EditorMode {
   return mode === "source" || mode === "reading" ? mode : "live";
 }
 
-export function tabView(path: string | null, mode?: TabMode): "empty" | "editor" | "html" | "image" | "external" | "view" | "fileview" {
+export function tabView(path: string | null, mode?: TabMode): "empty" | "editor" | "html" | "image" | "external" | "view" | "panel" | "fileview" {
   if (!path) return "empty";
+  if (panelOf(path)) return "panel";
   if (isViewPath(path)) return "view";
   // A board or a database, unless the tab was switched to the file's text.
   if (!mode && hasFileView(path)) return "fileview";
@@ -156,6 +160,29 @@ export function currentView(): EditorView | undefined {
 
 export function currentPath(): string | null {
   return activeTab()?.path ?? null;
+}
+
+/** The path of the note panels show things about: the active tab's, or while a panel's own tab
+ * is active, the note's beside it (see `noteTab`). */
+export function notePath(): string | null {
+  return noteTab()?.path ?? null;
+}
+
+/** The editor of the note panels show things about (see `notePath`). */
+export function noteEditor(): TabEditor | undefined {
+  const t = noteTab();
+  return t ? existingEditor(t.id) : undefined;
+}
+
+/** While a panel's own tab is active, make the note beside it active (its pane, and its tab if
+ * the panel hid it), so that what a panel does to the note happens where it can be seen. */
+export function bringNoteForward() {
+  if (!panelOf(activeTab()?.path)) return;
+  const t = noteTab();
+  const l = t && leafOfTab(t.id);
+  if (!t || !l) return;
+  markActive(l.id);
+  selectTab(l.id, l.tabs.findIndex((x) => x.id === t.id));
 }
 
 export function focusActive() {
@@ -221,7 +248,8 @@ export async function openPath(path: string, opts: OpenOpts = {}) {
     leafId = opts.leafId ?? navTarget().leafId;
     const leaf = findLeaf(leafId)!;
     const cur = leaf.tabs[leaf.active];
-    if (mode === "tab" || !cur) tabId = addTab(leafId, path).id;
+    // A panel's tab is never replaced: the note goes in a new tab beside it.
+    if (mode === "tab" || !cur || panelOf(cur.path)) tabId = addTab(leafId, path).id;
     else {
       tabId = cur.id;
       navigateTab(leafId, cur.id, path, opts.record ?? true);
@@ -566,20 +594,27 @@ function serializeNode(n: LayoutNode): SavedNode {
 }
 
 function exists(path: string | null) {
-  return !!path && (fileMap().has(path) || path.startsWith(".ox/") || isViewPath(path));
+  if (!path) return false;
+  // A panel's tab, while the panel is there (its plugin on).
+  const panel = panelOf(path);
+  if (panel != null) return !!getPanel(panel);
+  return fileMap().has(path) || path.startsWith(".ox/") || isViewPath(path);
 }
 
-function deserializeNode(n: SavedNode): LayoutNode | null {
+function deserializeNode(n: SavedNode, seen = new Set<string>()): LayoutNode | null {
   if (n.type === "leaf") {
-    const tabs = n.tabs.filter((t) => exists(t.path)).map((t) => ({ ...newTab(t.path), mode: t.mode, view: t.view }));
+    // A panel is in one tab at most.
+    const once = (p: string | null) => !panelOf(p) || (!seen.has(p!) && !!seen.add(p!));
+    const tabs = n.tabs.filter((t) => exists(t.path) && once(t.path)).map((t) => ({ ...newTab(t.path), mode: t.mode, view: t.view }));
     const leaf = newLeaf(tabs, n.pinned);
     leaf.active = Math.min(n.active, Math.max(0, tabs.length - 1));
     return leaf;
   }
-  const children = n.children.map(deserializeNode).filter((c): c is LayoutNode => !!c);
+  const built = n.children.map((c) => deserializeNode(c, seen));
+  const children = built.filter((c): c is LayoutNode => !!c);
   if (!children.length) return null;
   if (children.length === 1) return children[0];
-  const sizes = n.children.map((c, i) => (deserializeNode(c) ? n.sizes[i] ?? 1 : null)).filter((s): s is number => s != null);
+  const sizes = built.map((c, i) => (c ? n.sizes[i] ?? 1 : null)).filter((s): s is number => s != null);
   return { type: "split", id: `s${Math.random().toString(36).slice(2)}`, dir: n.dir, children, sizes: sizes.length === children.length ? sizes : children.map(() => 1) };
 }
 
@@ -603,16 +638,28 @@ export function workspaceSnapshot() {
 
 let lastSaved = "";
 let wsTimer: number | undefined;
+let wsPending: (() => void) | null = null;
 export function scheduleSaveWorkspace(snapshot: ReturnType<typeof workspaceSnapshot>) {
   const json = JSON.stringify(snapshot);
   // Back to what was saved last: a save still waiting (of a layout in between, such as a tab
   // opened and closed again) must not happen.
   clearTimeout(wsTimer);
+  wsPending = null;
   if (json === lastSaved) return;
-  wsTimer = window.setTimeout(() => {
+  const save = () => {
+    wsPending = null;
     lastSaved = json;
     api.saveWorkspace(snapshot).catch((e) => console.warn("workspace not saved", e));
-  }, 1500);
+  };
+  wsPending = save;
+  wsTimer = window.setTimeout(save, 1500);
+}
+
+/** Make a save still waiting now: the page is going away (a reload, the window closing, the
+ * app sent to the background), and a layout changed just before must not be lost. */
+export function flushWorkspaceSave() {
+  clearTimeout(wsTimer);
+  wsPending?.();
 }
 
 /** Restore a saved layout. `full` also restores saved workspaces and the current name. */
@@ -854,9 +901,62 @@ function closeActiveTab() {
       focusActive();
       return;
     }
+    const panel = panelOf(t.path);
+    if (panel) return notify(`${panelStays(panel)}.`, "info", 6000);
     destroyTabs(closeTab(l.id, t.id));
     focusActive();
   });
+}
+
+function panelName(id: string): string {
+  return getPanel(id)?.title ?? id;
+}
+
+/** Why a panel's tab stays open, and how it goes. */
+function panelStays(id: string): string {
+  const plugin = panelPlugin(id);
+  return `The ${panelName(id)} panel stays open: “Move panel back to the sidebar” puts it back${plugin ? `, and turning off the ${plugin.name} plugin closes it` : ""}`;
+}
+
+/** Close a pane, unless it holds a panel's tab. */
+function closePane(l: Leaf, quiet = false): boolean {
+  const held = panelsIn(l);
+  if (held.length) {
+    if (!quiet) notify(`This pane holds the ${held.map(panelName).join(" and ")} panel${held.length > 1 ? "s" : ""}, so it stays. ${panelStays(held[0])}.`, "info", 6000);
+    return false;
+  }
+  destroyTabs(closeLeaf(l.id));
+  return true;
+}
+
+/** Move a panel from a sidebar into a tab of the active pane: the one named, or one picked. */
+async function panelToTab(id?: unknown) {
+  let panel = typeof id === "string" && id ? id : null;
+  if (!panel) {
+    const choices = sidebarPanels();
+    if (!choices.length) return notify("Every panel is in a tab already", "info", 2000);
+    const title = await pickFrom("Move which panel to a tab?", choices.map((p) => p.title));
+    panel = choices.find((p) => p.title === title)?.id ?? null;
+    if (!panel) return focusActive();
+  }
+  if (!getPanel(panel)) return notify(`No panel “${panel}”`, "warn");
+  const leaf = activeLeaf() ?? findLeaf(navTarget().leafId);
+  if (leaf) movePanelToTab(panel, leaf.id);
+  focusActive();
+}
+
+/** Send the active tab's panel (or the one named, or one picked) back to its sidebar. */
+async function panelToSidebar(id?: unknown) {
+  let panel = typeof id === "string" && id ? id : activePanelTab();
+  if (!panel) {
+    const inTabs = leaves().flatMap((l) => panelsIn(l));
+    if (!inTabs.length) return notify("No panel is in a tab", "info", 2000);
+    const title = inTabs.length === 1 ? panelName(inTabs[0]) : await pickFrom("Move which panel back to the sidebar?", inTabs.map(panelName));
+    panel = inTabs.find((p) => panelName(p) === title) ?? null;
+    if (!panel) return focusActive();
+  }
+  if (!movePanelToSidebar(panel)) notify(`The ${panelName(panel)} panel is not in a tab`, "info", 2000);
+  focusActive();
 }
 
 /** The last closed tab, back in its pane at its place (or in the pane notes open in), showing
@@ -1096,7 +1196,7 @@ export function registerCommands() {
       title: "Close pane",
       run: () =>
         onActive((l) => {
-          destroyTabs(closeLeaf(l.id));
+          closePane(l);
           focusActive();
         }),
     },
@@ -1105,7 +1205,11 @@ export function registerCommands() {
       title: "Close other panes",
       run: () =>
         onActive((l) => {
-          for (const other of leaves()) if (other.id !== l.id) destroyTabs(closeLeaf(other.id));
+          const stay = leaves().filter((other) => other.id !== l.id && !closePane(other, true));
+          if (stay.length) {
+            const held = stay.flatMap((x) => panelsIn(x)).map(panelName);
+            notify(`The pane${stay.length > 1 ? "s" : ""} holding the ${held.join(" and ")} panel${held.length > 1 ? "s" : ""} stay${stay.length > 1 ? "" : "s"}`, "info", 4000);
+          }
           focusLeaf(l.id);
         }),
     },
@@ -1196,6 +1300,8 @@ export function registerCommands() {
       },
     },
     { id: "sidebar:reset", title: "Reset sidebar layout", run: () => resetSides() },
+    { id: "panel:move-to-tab", title: "Move a panel to a tab", run: panelToTab },
+    { id: "panel:move-to-sidebar", title: "Move panel back to the sidebar", run: panelToSidebar },
     {
       id: "filetree:focus",
       title: "Focus file tree",

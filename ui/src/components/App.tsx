@@ -1,6 +1,6 @@
 import { createEffect, For, Show } from "solid-js";
 import { getDoc } from "../docs";
-import { layout, zoomedLeafId } from "../layout";
+import { layout, panelOf, zoomedLeafId } from "../layout";
 import {
   closeModal,
   connected,
@@ -65,7 +65,8 @@ function StatusBar() {
         )}
       </Show>
       <StatusItems />
-      <Show when={currentPath()}>
+      {/* A panel's tab has no file to show. */}
+      <Show when={currentPath() && !panelOf(currentPath())}>
         <span class="status-path">{currentPath()}</span>
         <span class="status-save" classList={{ dirty: !!doc()?.dirty(), conflict: !!doc()?.conflict() }}>
           {doc()?.conflict() ? "conflict" : doc()?.dirty() ? "unsaved" : "saved"}

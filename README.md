@@ -19,7 +19,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | HTML | HTML blocks in Markdown and `.html` notes render in sandboxed iframes, mounted only near the viewport, with heights cached by content hash; scripts only after opt-in. `![[report.html]]` embeds one | OX-8, OX-9, OX-10 |
 | Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf`; an embedded image opens in a tab with a middle-click or Ctrl+click, and its right-click menu opens it in a split, the default app or the file tree | OX-4, OX-21 |
 | Navigation | Split panes, tabs you drag to reorder or onto half of a pane to split it, pinned panes, a pane zoomed to fill the window and back (Alt+Z, as in tmux), focus by direction, back and forward (buttons in each tab bar, Alt+arrows, mouse buttons), quick switcher, command palette with help for every command, outline, file tree | OX-12, OX-14 to OX-17, OX-21, OX-85–86 |
-| Sidebars | Panels as tabs in sidebars of one or two sections; drag panels between sections and sidebars; hide either sidebar with buttons or commands; the arrangement is saved with the workspace | OX-12 |
+| Sidebars | Panels as tabs in sidebars of one or two sections; drag panels between sections and sidebars; hide either sidebar with buttons or commands; the arrangement is saved with the workspace. Any panel moves into a pane as a tab that does not close (the Agent chat beside your notes), and back to its sidebar by dragging or a command ([docs/src/panes.md](docs/src/panes.md#panels-in-tabs)) | OX-12, OX-128 to OX-131 |
 | Workspaces | Save, load and delete named layouts; the default layout pins today's daily note on the left | OX-13 |
 | Hotkeys | Every action is a command with a stable ID; `.ox/keymap.toml`; Obsidian's `hotkeys.json` is imported automatically; conflicts are reported | OX-16 |
 | Backlinks, graph, tags | Linked and unlinked mentions; a local graph to depth 3, filtered by tag or folder; a nested tag tree with counts | OX-18, OX-19, OX-31 |
@@ -390,6 +390,7 @@ nmap <leader>t :today<CR>
 | `workspace:save` / `workspace:load` / `workspace:delete` | Named layouts | |
 | `sidebar:toggle-left` / `sidebar:toggle-right` / `sidebar:toggle-both` | Hide or show sidebars (also the buttons at the ends of the status bar) | |
 | `sidebar:show-left` / `-hide-left` / `-show-right` / `-hide-right` / `sidebar:reset` | Sidebars | |
+| `panel:move-to-tab` / `panel:move-to-sidebar` | A sidebar panel into the active pane as a tab that does not close, and back | |
 | `theme:toggle` / `theme:light` / `theme:dark` | Theme | |
 | `settings:open` / `settings:plugins` | Settings | `Mod+,` |
 | `timeline:open` / `timeline:insert-block` | Deadlines tab; insert a `timeline` block (deadline timeline plugin) | |
@@ -490,10 +491,10 @@ cargo test             # core (262 tests, and one with a real kernel: see kernel
                        # outputs in exports, embeds by label, converting notebooks and notes,
                        # the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (137 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (142 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,
-                       # sidebar panels, moving tabs and drop zones, pane zoom, closed tabs reopened, the calendar, templates (and a
+                       # sidebar panels (and panels in tabs), moving tabs and drop zones, pane zoom, closed tabs reopened, the calendar, templates (and a
                        # Jinja template's rounds of questions),
                        # appearance, help coverage, Kanban boards (read and written unchanged),
                        # database cells, sorting and cell edits, notebook cells (the cell map
@@ -513,7 +514,7 @@ cd ui && npm test      # UI (137 tests): chords, fuzzy matching, links, outline,
                        # remarks are yours, times, the vault's list, a notebook's cells),
                        # Send to's notices, Quarto's syntax (fences, attributes, divs, labels,
                        # shortcodes, includes) and plugin (render output, variables, tabsets)
-cd ui && npm run e2e   # 152 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 158 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

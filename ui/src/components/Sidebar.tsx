@@ -1,6 +1,7 @@
-// The sidebars: sections of panel tabs, with drag and drop between them (see sidebars.ts).
+// The sidebars: sections of panel tabs, with drag and drop between them and onto the panes,
+// where a panel becomes a tab (see sidebars.ts). A panel's tab dragged from a pane drops here too.
 
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
+import { createEffect, createMemo, createRoot, createSignal, For, on, Show } from "solid-js";
 import { runCommand } from "../commands";
 import {
   draggingPanel,
@@ -83,6 +84,8 @@ function SectionResizer(props: { side: Side }) {
 
 /** Where a dragged panel would land: before tab `at` of a section, or into a section. */
 const [dropAt, setDropAt] = createSignal<{ side: Side; index: number; at?: number } | null>(null);
+// A drag that ends elsewhere (a panel dropped on a pane) leaves no marker behind.
+createRoot(() => createEffect(() => !draggingPanel() && setDropAt(null)));
 
 function endDrag() {
   setDraggingPanel(null);
@@ -170,7 +173,7 @@ function SectionView(props: { side: Side; index: number; first: boolean; last: b
               data-panel={id}
               draggable={true}
               classList={{ on: active() === id, "drop-before": markerBefore(id) }}
-              title={`${getPanel(id)?.title ?? id} · drag to move`}
+              title={`${getPanel(id)?.title ?? id} · drag to move, or onto a pane to make it a tab`}
               onClick={() => selectPanel(props.side, props.index, id)}
               onDragStart={(e) => {
                 e.dataTransfer?.setData("text/x-ox-panel", id);

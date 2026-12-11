@@ -4,7 +4,8 @@ import { api } from "../api";
 import { acquireDoc, getDoc, releaseDoc, type Doc } from "../docs";
 import { editorFor } from "../editor/tabeditor";
 import { bindingsFor, displayBinding } from "../keymap";
-import { activeLeaf, activeLeafId, closeTab, findLeaf, leafOfTab, leaves, markActive, moveTab, moveTabToSplit, selectTab, setTab, togglePin, toggleZoom, zoomedLeafId, type Leaf, type Tab } from "../layout";
+import { activeLeaf, activeLeafId, closeTab, findLeaf, leafOfTab, leaves, markActive, moveTab, moveTabToSplit, panelOf, selectTab, setTab, togglePin, toggleZoom, zoomedLeafId, type Leaf, type Tab } from "../layout";
+import { draggingPanel, getPanel, movePanelToSplit, movePanelToTab, setDraggingPanel } from "../sidebars";
 import { draggingPath, draggingTab, endPaneDrag, setDraggingTab, zoneAt, type DropZone } from "../dnd";
 import { editorTick, features, fileMap } from "../state";
 import { imageAuxClick, imageContextMenu, imageMouseDown, openExternal } from "../render/imagemenu";
@@ -22,6 +23,8 @@ function navKey(id: string): string {
 
 function tabTitle(path: string | null, view?: Record<string, unknown>) {
   if (!path) return "New tab";
+  const panel = panelOf(path);
+  if (panel) return getPanel(panel)?.title ?? panel;
   if (isViewPath(path)) return typeof view?.title === "string" && view.title ? view.title : viewTitle(path);
   return isMarkdownPath(path) ? stem(path) : basename(path);
 }
@@ -37,8 +40,11 @@ const [tabDrop, setTabDrop] = createSignal<{ leafId: string; at: number } | null
 function TabButton(props: { leaf: Leaf; tab: Tab; index: number }) {
   const active = () => props.leaf.active === props.index;
   const doc = () => docOf(props.tab.path);
+  // A panel's tab does not close (see layout.ts).
+  const panel = () => panelOf(props.tab.path);
   const close = (e: MouseEvent) => {
     e.stopPropagation();
+    if (panel()) return;
     for (const id of closeTab(props.leaf.id, props.tab.id)) destroyEditor(id);
     focusActive();
   };
@@ -52,13 +58,17 @@ function TabButton(props: { leaf: Leaf; tab: Tab; index: number }) {
         deleted: !!doc()?.deleted(),
         "drop-before": tabDrop()?.leafId === props.leaf.id && tabDrop()?.at === props.index,
         dragging: draggingTab()?.tabId === props.tab.id,
+        "panel-tab": !!panel(),
       }}
-      title={props.tab.path ?? ""}
+      data-panel-tab={panel() ?? undefined}
+      title={panel() ? `${tabTitle(props.tab.path)} panel · drag it onto a sidebar to put it back` : (props.tab.path ?? "")}
       draggable={true}
       onDragStart={(e) => {
         e.dataTransfer?.setData("text/x-ox-tab", props.tab.id);
         if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
         setDraggingTab({ tabId: props.tab.id, leafId: props.leaf.id });
+        // A panel's tab can also be dropped on a sidebar.
+        if (panel()) setDraggingPanel(panel());
       }}
       onDragEnd={() => {
         setTabDrop(null);
@@ -76,10 +86,12 @@ function TabButton(props: { leaf: Leaf; tab: Tab; index: number }) {
       }}
     >
       <span class="tab-title">{tabTitle(props.tab.path, props.tab.view)}</span>
-      <span class="tab-close" onMouseDown={(e) => e.stopPropagation()} onClick={close} title="Close tab">
-        <span class="tab-dot" />
-        <span class="tab-x">×</span>
-      </span>
+      <Show when={!panel()}>
+        <span class="tab-close" onMouseDown={(e) => e.stopPropagation()} onClick={close} title="Close tab">
+          <span class="tab-dot" />
+          <span class="tab-x">×</span>
+        </span>
+      </Show>
     </div>
   );
 }
@@ -340,6 +352,17 @@ function PluginView(props: { tab: Tab }) {
   );
 }
 
+/** A sidebar panel shown in a tab: the same panel, drawn as in its sidebar. */
+function PanelHost(props: { id: string }) {
+  return (
+    <div class="panel-in-tab" data-panel-host={props.id}>
+      <Show when={getPanel(props.id)} keyed fallback={<div class="empty-view"><p>No panel “{props.id}”.</p></div>}>
+        {(p) => p.render()}
+      </Show>
+    </div>
+  );
+}
+
 function TabBody(props: { tab: Tab }) {
   const kind = () => tabView(props.tab.path, props.tab.mode);
   return (
@@ -358,6 +381,9 @@ function TabBody(props: { tab: Tab }) {
       </Match>
       <Match when={kind() === "view"}>
         <PluginView tab={props.tab} />
+      </Match>
+      <Match when={kind() === "panel" && panelOf(props.tab.path)} keyed>
+        {(id) => <PanelHost id={id} />}
       </Match>
       <Match when={kind() === "fileview" && fileViewFor(fileMap().get(props.tab.path!)?.view)} keyed>
         {(v) => (
@@ -391,7 +417,7 @@ function PaneDrop(props: { leaf: Leaf }) {
     return z !== "center" && props.leaf.tabs.length > 1;
   };
   const over = (e: DragEvent) => {
-    if (!draggingTab() && !draggingPath()) return;
+    if (!draggingTab() && !draggingPath() && !draggingPanel()) return;
     const z = zoneAt(e.clientX, e.clientY, (e.currentTarget as HTMLElement).getBoundingClientRect());
     if (!useful(z)) {
       setZone(null);
@@ -405,11 +431,17 @@ function PaneDrop(props: { leaf: Leaf }) {
     const z = zone();
     const t = draggingTab();
     const path = draggingPath();
+    const panel = draggingPanel();
     setZone(null);
     endPaneDrag();
     if (!z) return;
     e.preventDefault();
-    if (t) {
+    if (!t && panel) {
+      // A panel from a sidebar: a tab in this pane, or a new pane on that side.
+      if (z === "center") movePanelToTab(panel, props.leaf.id, props.leaf.tabs.length);
+      else movePanelToSplit(panel, props.leaf.id, z);
+      focusActive();
+    } else if (t) {
       if (z === "center") moveTab(t.tabId, props.leaf.id, props.leaf.tabs.length);
       else moveTabToSplit(t.tabId, props.leaf.id, z);
       focusActive();
@@ -467,7 +499,7 @@ export function PaneView(props: { leaf: Leaf }) {
     return i < 0 ? tabs.length : i;
   };
   const stripOver = (e: DragEvent) => {
-    if (!draggingTab()) return;
+    if (!draggingTab() && !draggingPanel()) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
     const at = insertAt(e.clientX);
@@ -476,12 +508,14 @@ export function PaneView(props: { leaf: Leaf }) {
   };
   const stripDrop = (e: DragEvent) => {
     const t = draggingTab();
+    const panel = draggingPanel();
     const at = insertAt(e.clientX);
     setTabDrop(null);
     endPaneDrag();
-    if (!t) return;
+    if (!t && !panel) return;
     e.preventDefault();
-    moveTab(t.tabId, props.leaf.id, at);
+    if (t) moveTab(t.tabId, props.leaf.id, at);
+    else movePanelToTab(panel!, props.leaf.id, at);
     focusActive();
   };
   return (
@@ -570,7 +604,7 @@ export function PaneView(props: { leaf: Leaf }) {
         <Show when={tab()} keyed fallback={<EmptyView />}>
           {(t) => <TabBody tab={t} />}
         </Show>
-        <Show when={draggingTab() || draggingPath()}>
+        <Show when={draggingTab() || draggingPath() || draggingPanel()}>
           <PaneDrop leaf={props.leaf} />
         </Show>
       </div>

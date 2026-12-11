@@ -5,19 +5,19 @@
 import { EditorView } from "@codemirror/view";
 import { createSignal, onMount, Show } from "solid-js";
 import { api, type CommentOp } from "../../api";
-import { currentEditor, currentPath, openPath, tabView, type OpenMode } from "../../actions";
+import { currentPath, openPath, tabView, type OpenMode } from "../../actions";
 import { commentKind, parseDoc, threadAt, type Thread } from "../../comments";
 import { cellsField } from "../../editor/cells";
-import type { TabEditor } from "../../editor/tabeditor";
-import { activeTab } from "../../layout";
+import { existingEditor, type TabEditor } from "../../editor/tabeditor";
+import { activeTab, type Tab } from "../../layout";
 import { closeModal, notify, openModal } from "../../state";
 import { notebookPlace } from "./model";
 
-/** The editor the active tab shows. Not one it keeps out of sight while it shows something else,
- * such as an HTML note rendered (that editor may still hold the note shown before). */
-export function shownEditor(): TabEditor | undefined {
-  const ed = currentEditor();
-  const t = activeTab();
+/** The editor a tab (the active one by default) shows. Not one it keeps out of sight while it
+ * shows something else, such as an HTML note rendered (that editor may still hold the note shown
+ * before). */
+export function shownEditor(t: Tab | undefined = activeTab()): TabEditor | undefined {
+  const ed = t ? existingEditor(t.id) : undefined;
   return ed?.path && t?.path === ed.path && tabView(t.path, t.mode) === "editor" ? ed : undefined;
 }
 

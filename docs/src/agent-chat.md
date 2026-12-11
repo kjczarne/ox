@@ -14,6 +14,8 @@ The **Agent** panel in the right sidebar is a chat with an AI agent that works o
 
 2. Open the Agent panel (`agent:show`). Ox finds Ollama at `http://localhost:11434` and picks your first model; choose another in the menu at the top of the panel.
 
+For more room, drag the panel's tab onto a pane, or run `panel:move-to-tab` and pick **Agent**: the chat becomes a tab of its own, beside your notes ([Panels in tabs](panes.md#panels-in-tabs)). It does not close there; `panel:move-to-sidebar` puts it back, and turning the plugin off closes it. In a tab it still talks about the note you showed last.
+
 Settings → Agents says whether Ollama answers and which models it has. If Ollama runs on another computer, set its address in the plugin's options (plain `http`, such as `http://studio.local:11434`).
 
 ## Asking

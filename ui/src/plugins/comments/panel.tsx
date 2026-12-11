@@ -6,10 +6,10 @@
 import { noteStem } from "../../notekind";
 import { createEffect, createMemo, createResource, createSignal, For, Index, on, onCleanup, onMount, Show } from "solid-js";
 import { api } from "../../api";
-import { currentPath, focusActive } from "../../actions";
+import { bringNoteForward, focusActive, notePath as contextPath } from "../../actions";
 import { onIndexChange } from "../../bus";
 import { commentKind, parseDoc, type ListedThread, type Remark, type Thread } from "../../comments";
-import { activeTab } from "../../layout";
+import { activeTab, noteTab } from "../../layout";
 import { colorOf, initials } from "../../people";
 import { config, docTick, editorTick, notify } from "../../state";
 import { countText, editable, filterThreads, isMine, when } from "./model";
@@ -65,7 +65,8 @@ export function CommentsPanel() {
     docTick();
     editorTick();
     activeTab();
-    const ed = shownEditor();
+    // The note's, also while the panel is in a tab of its own.
+    const ed = shownEditor(noteTab());
     const kind = commentKind(ed?.path);
     if (!ed?.path || !kind) return null;
     return { path: ed.path, view: ed.view, doc: ed.view.state.doc, kind };
@@ -82,7 +83,7 @@ export function CommentsPanel() {
   onCleanup(offIndex);
   const unedited = createMemo(() => {
     activeTab();
-    const p = currentPath();
+    const p = contextPath();
     return !note() && commentKind(p) ? p : null;
   });
   const [savedThreads] = createResource(
@@ -123,6 +124,7 @@ export function CommentsPanel() {
 
   /** Act on a thread in the note's editor, opening the note first from the vault's list. */
   const act = async (t: ListedThread, f: (view: NonNullable<ReturnType<typeof note>>["view"]) => Promise<unknown>) => {
+    bringNoteForward();
     let ed = shownEditor();
     if (ed?.path !== t.path) {
       await openThread(t.path, t.id, t.line, "current", false);
@@ -136,6 +138,7 @@ export function CommentsPanel() {
   };
   const go = (t: ListedThread, e?: MouseEvent | KeyboardEvent) => {
     setCurrent(t.id);
+    bringNoteForward();
     void openThread(t.path, t.id, t.line, e && inNewTab(e) ? "tab" : "current");
   };
   const resolve = (t: ListedThread) => act(t, (view) => applyOp(view, t.path, { op: "resolve", id: t.id }));

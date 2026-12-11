@@ -6,7 +6,7 @@ import { currentHeading, headingsOf, type OutlineHeading } from "../editor/outli
 import { rank } from "../fuzzy";
 import { activeTab } from "../layout";
 import { docTick, editorTick } from "../state";
-import { currentEditor, focusActive } from "../actions";
+import { bringNoteForward, focusActive, noteEditor } from "../actions";
 import { Highlighted } from "./modals";
 
 let cacheDoc: Text | null = null;
@@ -34,7 +34,8 @@ export function Outline() {
   const editor = createMemo(() => {
     editorTick();
     activeTab();
-    return currentEditor();
+    // The note's, also while the outline is in a tab of its own.
+    return noteEditor();
   });
   let lastDocTick = -1;
   const headings = createMemo(() => {
@@ -42,7 +43,7 @@ export function Outline() {
     // Cheap re-check on every editor update: a tab gets a new view when it opens another note.
     editorTick();
     activeTab();
-    const ed = currentEditor();
+    const ed = noteEditor();
     if (!ed?.path) return [];
     const fresh = t !== lastDocTick;
     lastDocTick = t;
@@ -66,6 +67,7 @@ export function Outline() {
   const minLevel = createMemo(() => Math.min(6, ...headings().map((h) => h.level)));
 
   const jump = (h: OutlineHeading) => {
+    bringNoteForward();
     editor()?.jump({ line: h.line });
     focusActive();
   };

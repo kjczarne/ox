@@ -69,6 +69,13 @@ export function openModal(render: () => JSX.Element, onClose?: () => void, opts:
   modal()?.onClose?.();
   setModalSignal({ render, restoreFocus: active, onClose, cls: opts.cls });
 }
+let focusFallback: (() => void) | null = null;
+/** Where focus goes when a modal closes and the element it came from is gone (an editor whose
+ * note finished loading meanwhile gets a fresh view): the active pane. */
+export function setModalFocusFallback(f: () => void) {
+  focusFallback = f;
+}
+
 /** Close the modal; `restore` returns focus to where it was (false when the modal's action
  * moves focus itself, e.g. by opening a note). */
 export function closeModal(restore = true) {
@@ -77,7 +84,9 @@ export function closeModal(restore = true) {
   m?.onClose?.();
   const el = m?.restoreFocus;
   // Synchronously: a deferred focus could steal focus from a modal opened right after.
-  if (restore && el && document.contains(el) && !modal()) el.focus();
+  if (!restore || !el || modal()) return;
+  if (document.contains(el)) el.focus();
+  else focusFallback?.();
 }
 
 // Notices

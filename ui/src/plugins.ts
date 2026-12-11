@@ -97,7 +97,10 @@ export interface PluginContext {
   registerShortcode(name: string, r: ShortcodeRenderer): void;
   registerCommand(...cmds: Command[]): void;
   registerView(view: ViewSpec): void;
-  /** A sidebar panel (a tab in a sidebar section); `home` is where it first appears. */
+  /** A sidebar panel (a tab in a sidebar section); `home` is where it first appears. The user can
+   * move it into a pane as a tab, where it stays until moved back or the plugin is turned off.
+   * A panel about the note should read `notePath()` or `noteEditor()` (actions.ts), not the
+   * active tab, which is the panel's own while it is in a tab. */
   registerPanel(panel: PanelSpec): void;
   /** Show files of a kind as something other than text (Ctrl+E still shows their source). */
   registerFileView(view: FileViewSpec): void;
@@ -146,6 +149,8 @@ const specs = new Map<string, PluginSpec>();
 const active = new Map<string, Active>();
 const views = new Map<string, { view: ViewSpec; plugin: string }>();
 const fileViews = new Map<string, FileViewSpec>();
+/** Which plugin each plugin panel comes from. */
+const panelPlugins = new Map<string, string>();
 /** Bumped when plugins or views change, for reactive readers. */
 const [version, setVersion] = createSignal(0);
 
@@ -160,6 +165,12 @@ export function allPlugins(): PluginSpec[] {
 
 export function getPlugin(id: string): PluginSpec | undefined {
   return specs.get(id);
+}
+
+/** The plugin a panel comes from (none for Ox's own panels). */
+export function panelPlugin(panelId: string): PluginSpec | undefined {
+  const id = panelPlugins.get(panelId);
+  return id ? specs.get(id) : undefined;
 }
 
 function rawSettings(id: string): Record<string, unknown> {
@@ -218,6 +229,7 @@ function activate(spec: PluginSpec) {
       a.disposers.push(() => views.delete(view.id));
     },
     registerPanel: (panel) => {
+      panelPlugins.set(panel.id, spec.id);
       registerPanel(panel);
       a.disposers.push(() => unregisterPanel(panel.id));
     },

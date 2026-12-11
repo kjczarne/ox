@@ -7,7 +7,7 @@ import { onIndexChange } from "../bus";
 import { host } from "../render/host";
 import { searchQuery, setSearchQuery } from "../state";
 import type { GraphData, LineMatch, MentionFile, SearchResult, TagCount } from "../types";
-import { currentPath, focusActive } from "../actions";
+import { focusActive, notePath } from "../actions";
 import { confirmModal } from "./modals";
 
 const name = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/, "");
@@ -226,7 +226,7 @@ export function BacklinksPane() {
   const [linked, setLinked] = createSignal<MentionFile[]>([]);
   const [unlinked, setUnlinked] = createSignal<MentionFile[] | null>(null);
   const [showUnlinked, setShowUnlinked] = createSignal(false);
-  const path = createMemo(() => currentPath());
+  const path = createMemo(() => notePath());
   let seq = 0;
   const load = async () => {
     const p = path();
@@ -287,7 +287,7 @@ export function GraphPane() {
   let svg!: SVGSVGElement;
   let box!: HTMLDivElement;
   let sim: ReturnType<typeof forceSimulation<GNode>> | null = null;
-  const path = createMemo(() => currentPath());
+  const path = createMemo(() => notePath());
 
   const load = async () => {
     const p = path();

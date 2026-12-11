@@ -8,10 +8,10 @@ import { createStore, produce } from "solid-js/store";
 import { api } from "../../api";
 import { activeNoteEditor } from "../../bridge";
 import { onAgentEvent } from "../../bus";
-import { currentPath, followTarget, saveSettings } from "../../actions";
+import { followTarget, notePath, saveSettings } from "../../actions";
 import type { PluginContext, PluginSpec } from "../../plugins";
 import { showPanel } from "../../sidebars";
-import { notify } from "../../state";
+import { editorTick, notify } from "../../state";
 
 interface Item {
   kind: "user" | "assistant" | "tool" | "notice" | "error";
@@ -202,11 +202,13 @@ function ChatPanel(props: { ctx: PluginContext }) {
     if (!a) return;
     e.preventDefault();
     const href = a.getAttribute("href") ?? "";
-    if (href.startsWith("ox-note:")) void followTarget(decodeURIComponent(href.slice(8)), currentPath() ?? "", { mode: e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : "current" });
+    if (href.startsWith("ox-note:")) void followTarget(decodeURIComponent(href.slice(8)), notePath() ?? "", { mode: e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : "current" });
     else if (/^https?:/i.test(href)) window.open(href, "_blank", "noopener");
   };
   const note = () => {
     void running();
+    // Again when an editor opens (a tab's editor is made after the tab).
+    editorTick();
     return activeNoteEditor()?.path ?? null;
   };
 
@@ -286,6 +288,8 @@ function ChatPanel(props: { ctx: PluginContext }) {
         <textarea
           ref={input}
           class="agent-box"
+          // In a tab of its own, the chat's box takes the focus when the tab does.
+          data-autofocus
           rows={3}
           placeholder="Ask about your notes… (Enter sends, Shift+Enter new line)"
           value={draft()}

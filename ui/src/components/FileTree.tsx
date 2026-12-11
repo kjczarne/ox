@@ -7,7 +7,7 @@ import { expanded, features, files, folders, notify, setExpanded } from "../stat
 import { openExternal } from "../render/imagemenu";
 import { endPaneDrag, setDraggingPath } from "../dnd";
 import type { FileInfo } from "../types";
-import { basename, currentPath, dirname, focusActive, joinPath, moveInteractive, newFolder, newNoteIn, onReveal, openPath, renameInteractive, renamePath, stem, trashPath } from "../actions";
+import { basename, notePath, dirname, focusActive, joinPath, moveInteractive, newFolder, newNoteIn, onReveal, openPath, renameInteractive, renamePath, stem, trashPath } from "../actions";
 import { Highlighted } from "./modals";
 import { api } from "../api";
 
@@ -253,7 +253,7 @@ export function FileTree() {
       tabIndex={0}
       onKeyDown={onKey}
       onFocus={() => {
-        if (!cursor()) setCursor(currentPath() ?? rows()[0]?.path ?? null);
+        if (!cursor()) setCursor(notePath() ?? rows()[0]?.path ?? null);
       }}
       onDragOver={(e) => {
         e.preventDefault();
@@ -269,7 +269,7 @@ export function FileTree() {
         {(r) => (
           <div
             class="tree-row"
-            classList={{ folder: r.folder, cursor: cursor() === r.path, current: currentPath() === r.path, drop: dropTarget() === r.path, [`kind-${r.kind}`]: !!r.kind, sidecar: !!r.pairedWith }}
+            classList={{ folder: r.folder, cursor: cursor() === r.path, current: notePath() === r.path, drop: dropTarget() === r.path, [`kind-${r.kind}`]: !!r.kind, sidecar: !!r.pairedWith }}
             style={{ "padding-left": `${8 + r.depth * 14}px` }}
             title={r.pairedWith ? `The outputs of ${basename(r.pairedWith)}, kept by Ox. Click to open the note.` : undefined}
             draggable={true}

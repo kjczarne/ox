@@ -35,7 +35,7 @@ import {
 import { focusGitPanel, GitPanel } from "./panel";
 import { blameExtension, clearBlame, lineHistory, refreshBlame, toggleBlame } from "./gutter";
 import { showHistory } from "./history";
-import { currentPath } from "../../actions";
+import { notePath } from "../../actions";
 import { notify } from "../../state";
 
 // Syncing when Ox starts happens once per page load, not each time the plugin is switched on.
@@ -179,7 +179,7 @@ export const gitPlugin: PluginSpec = {
         id: "git:history",
         title: "Git: the note's history",
         run: () => {
-          const p = currentPath();
+          const p = notePath();
           if (!p) return notify("Open a note first", "warn");
           return showHistory(p);
         },

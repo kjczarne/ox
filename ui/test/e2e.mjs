@@ -589,6 +589,44 @@ await check("keys typed while a followed link's note loads (as an agent types) g
   await waitFor(async () => (await editorText()).includes("Details"), "Beta shown");
 });
 
+await check("a key held while a note loads, pressed again once it shows, does not close a palette opened meanwhile", async () => {
+  // Beta's text is held back while it loads in place of Gamma, so the Escape below is held for it.
+  const open = async (q, title) => {
+    await chord(["Control"], "o");
+    await page.waitForSelector(".picker-input");
+    await type(q);
+    await waitFor(async () => (await pickerRows())[0] === title, `${title} first in the switcher`);
+    await press("Enter");
+    await waitTab(title);
+  };
+  try {
+    await open("gamma", "Gamma");
+    await editorFocused();
+    await page.evaluate(() => (window.__oxHoldReads = 1500));
+    try {
+      await open("beta", "Beta");
+      await waitFor(() => page.evaluate(() => window.__oxHeld > 0), "Beta being read");
+      // Into the editor, which still shows Gamma while Beta loads.
+      await page.focus(".pane.active .cm-content");
+      await press("Escape");
+      await chord(["Control"], "p");
+      await page.waitForSelector(".picker-input");
+      assert(await page.evaluate(() => window.__oxHeld > 0), "Beta arrived before the palette opened: hold it longer");
+    } finally {
+      await page.evaluate(() => (window.__oxHoldReads = 0));
+    }
+    await waitFor(async () => (await editorText()).includes("Details"), "Beta shown, the Escape pressed again in it", 5000);
+    await sleep(200);
+    assert(await page.$(".picker-input"), "the palette still open");
+    await press("Escape");
+    await waitFor(async () => !(await page.$(".picker-input")), "the palette closed by its own Escape");
+    // Back in the editor, though the one the palette was opened from has made way for Beta's.
+    await editorFocused();
+  } finally {
+    if (await page.$(".picker-input")) await press("Escape");
+  }
+});
+
 await check("[[note# completes the note's headings and blocks, with the note name once", async () => {
   await waitFor(async () => (await editorText()).includes("Details"), "Beta shown");
   await editorFocused();
@@ -1954,6 +1992,236 @@ await check("a file dragged from the tree onto a pane's right half opens in a ne
   await waitFor(async () => (await state()).panes.length === panes, "closed again");
 });
 
+// Panels in tabs (proposal 16): a sidebar panel moved into a pane as a tab that does not close.
+/** Drag one element onto another with HTML drag events, dropping at a fraction of the target's
+ * box; returns the drop hint shown on a pane, if any. */
+const dragOnto = (fromSel, toSel, where) =>
+  page.evaluate(
+    async (fromSel, toSel, where) => {
+      const dt = new DataTransfer();
+      const from = document.querySelector(fromSel);
+      from.dispatchEvent(new DragEvent("dragstart", { dataTransfer: dt, bubbles: true }));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const to = document.querySelector(toSel);
+      const r = to.getBoundingClientRect();
+      const at = { clientX: r.left + r.width * where[0], clientY: r.top + r.height * where[1] };
+      to.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+      await new Promise((r) => requestAnimationFrame(r));
+      const hint = document.querySelector(".pane-drop-hint")?.className ?? null;
+      to.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, ...at }));
+      from.dispatchEvent(new DragEvent("dragend", { dataTransfer: dt, bubbles: true }));
+      return hint;
+    },
+    fromSel,
+    toSel,
+    where,
+  );
+const paneTitles = (id) => page.$$eval(`[data-leaf="${id}"] .tab .tab-title`, (els) => els.map((e) => e.textContent));
+const noticeTexts = () => page.$$eval(".notice", (n) => n.map((x) => x.textContent));
+const clearNotices = () => page.$$eval(".notice", (ns) => ns.forEach((n) => n.click()));
+/** The pane notes open in for these checks: the widest unpinned one, unzoomed and active (a
+ * click on a narrow pane's tab bar can land on its buttons). */
+const mainPane = async () => {
+  await press("Escape");
+  if (await page.$(".pane.zoomed")) await runCommandNamed("Zoom or unzoom pane");
+  const id = await page.$$eval(".pane", (ps) =>
+    ps
+      .filter((p) => !p.classList.contains("pinned") && !p.querySelector(".tab.active")?.textContent.includes("Terminal"))
+      .map((p) => ({ id: p.dataset.leaf, w: p.getBoundingClientRect().width }))
+      .sort((a, b) => b.w - a.w)[0].id,
+  );
+  await page.$eval(`[data-leaf="${id}"] .tabbar .tabs`, (el) => el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+  await waitFor(async () => (await state()).active?.id === id, "the main pane active");
+  return id;
+};
+/** Every panel in a tab back to its sidebar, so that a failed check leaves none behind; and the
+ * layout saved so, as a check after this one may reload the page (setting a phone's viewport
+ * does). */
+const panelsBack = async () => {
+  await press("Escape");
+  for (let i = 0; i < 5; i++) {
+    const id = await page
+      .$eval(".tab[data-panel-tab]", (t) => {
+        t.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+        return t.dataset.panelTab;
+      })
+      .catch(() => null);
+    if (!id) break;
+    await runCommandNamed("Move panel back to the sidebar");
+    await waitFor(async () => !(await page.$(`.tab[data-panel-tab="${id}"]`)), `${id} back in its sidebar`);
+  }
+  await waitFor(() => !existsSync(join(vault, ".ox/workspace.json")) || !disk(".ox/workspace.json").includes("ox:panel:"), "the layout saved without panel tabs", 5000);
+};
+/** Show a tab as a mousedown on it does (a click on a tab at the end of a crowded tab bar can
+ * land on the pane's buttons drawn over it). */
+const selectTabEl = (sel) => page.$eval(sel, (t) => t.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+/** Run a command from the palette once it is the first row. (The palette fills its rows as it
+ * can: Enter pressed before then runs whichever command was first, such as the one used last.)
+ * The query goes into the palette's own field, so that no key can land in a note. */
+const runCommandNamed = async (title) => {
+  await chord(["Control"], "p");
+  await page.waitForSelector(".picker-input");
+  await page.$eval(
+    ".picker-input",
+    (i, v) => {
+      i.value = v;
+      i.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    title.toLowerCase(),
+  );
+  let rows = [];
+  await waitFor(async () => (rows = await pickerRows())[0] === title, `${title} first in the palette`).catch(async (e) => {
+    const open = await page.evaluate(() => {
+      const m = document.querySelector(".modal");
+      return m ? `${m.className}: ${m.textContent.slice(0, 160)}` : "no modal";
+    });
+    throw new Error(`${e.message}: the palette shows ${JSON.stringify(rows.slice(0, 4))}; open: ${open}`);
+  });
+  await press("Enter");
+};
+/** Move a panel to a tab with the command, once the panel picker (not the palette before it)
+ * shows the panel first. */
+const panelToTab = async (title) => {
+  await runCommandNamed("Move a panel to a tab");
+  await waitFor(async () => (await pickerRows()).includes("Files"), "the panel picker");
+  await page.$eval(
+    ".picker-input",
+    (i, v) => {
+      i.value = v;
+      i.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    title.toLowerCase(),
+  );
+  let rows = [];
+  await waitFor(async () => (rows = await pickerRows())[0] === title, `${title} first in the panel picker`).catch(async (e) => {
+    const more = await page.evaluate(() => ({
+      inputs: [...document.querySelectorAll(".picker-input")].map((i) => `${i.placeholder}=${i.value}`),
+      tabs: [...document.querySelectorAll(".tab")].map((t) => t.textContent),
+      side: [...document.querySelectorAll("[data-panel]")].map((b) => b.dataset.panel),
+    }));
+    throw new Error(`${e.message}: rows ${JSON.stringify(rows)}; ${JSON.stringify(more)}`);
+  });
+  await press("Enter");
+  await waitTab(title);
+};
+
+await check("the Agent chat dragged from the sidebar onto a pane becomes a tab that does not close", async () => {
+  try {
+    const main = await mainPane();
+    const order = (await sideTabs("right"))[0];
+    const at = order.indexOf("Agent");
+    assert(at >= 0, JSON.stringify(order));
+    const panes = (await state()).panes.length;
+    // Onto the lower half of the pane notes open in: a new pane there, holding the chat. (Below,
+    // not beside: the column it makes goes again with the pane, leaving the panes' widths as
+    // the checks after this one expect them.)
+    const hint = await dragOnto('.sidebar.right .side-tab-list button[data-panel="agent"]', `[data-leaf="${main}"] .pane-drop`, [0.5, 0.95]);
+    assert(hint?.includes("bottom"), `the lower half shown as the target: ${hint}`);
+    await waitTab("Agent");
+    const agentPane = (await state()).active.id;
+    assert(agentPane !== main && (await state()).panes.length === panes + 1, "a new pane");
+    assert(!(await sideTabs("right")).flat().includes("Agent"), "out of the sidebar");
+    assert(await page.$(".pane.active .panel-in-tab .agent-panel"), "the chat drawn in the pane");
+    assert(await page.$(".pane.active .agent-msg.assistant"), "the conversation went with it");
+    assert(!(await page.$('.tab[data-panel-tab="agent"] .tab-close')), "no × on its tab");
+    assert(!(await page.$(".pane-drop")), "no drop overlay left behind");
+    assert(!(await page.$(".sidebar .panel-drop")), "nor the sidebars'");
+    await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("agent-box")), "the chat's box has the keyboard");
+    assert(!(await page.$eval(".statusbar", (e) => e.textContent.includes("ox:panel"))), "no path in the status bar");
+
+    // Ctrl+W, middle-click and Close pane leave it, and say how it goes.
+    await clearNotices();
+    await chord(["Control"], "w");
+    await waitFor(async () => (await noticeTexts()).some((n) => n.includes("Agent panel stays open")), "a notice says why");
+    assert((await noticeTexts()).some((n) => n.includes("turning off the Agent chat plugin closes it")), JSON.stringify(await noticeTexts()));
+    await page.$eval('.tab[data-panel-tab="agent"]', (t) => t.dispatchEvent(new MouseEvent("mousedown", { button: 1, bubbles: true })));
+    await runCommandNamed("Close pane");
+    await waitFor(async () => (await noticeTexts()).some((n) => n.includes("This pane holds the Agent panel")), "the pane stays, and says why");
+    assert((await state()).panes.length === panes + 1 && (await paneTitles(agentPane)).join() === "Agent", "tab and pane still there");
+    await clearNotices();
+
+    // A link in the chat opens in another pane, never over the chat.
+    await page.$eval(`[data-leaf="${agentPane}"] .agent-msg.assistant a[href="ox-note:Gamma"]`, (a) => a.click());
+    await waitTab("Gamma");
+    assert((await state()).active.id !== agentPane, "in another pane");
+    assert((await paneTitles(agentPane)).join() === "Agent", "the chat's pane keeps it");
+
+    // Dragged back onto the right sidebar's tab row, at the place it came from: its pane closes.
+    const rest = (await sideTabs("right"))[0];
+    const target = at < rest.length ? `.sidebar.right .side-tab-list button[data-panel]:nth-child(${at + 1})` : ".sidebar.right .side-tabs-end";
+    await dragOnto('.tab[data-panel-tab="agent"]', target, [0.05, 0.5]);
+    await waitFor(async () => JSON.stringify((await sideTabs("right"))[0]) === JSON.stringify(order), `back in its place (${JSON.stringify(order)})`);
+    await waitFor(async () => (await state()).panes.length === panes, "its pane, left empty, closed");
+    assert(await page.$(".sidebar.right .agent-panel"), "shown in the sidebar");
+    assert(!(await page.$(".sidebar .drop-before")), "no drop marker left behind");
+  } finally {
+    await panelsBack();
+  }
+});
+
+await check("the outline moved to a tab by command shows the note beside it, and goes back by command", async () => {
+  try {
+    await mainPane();
+    await openNote("Long read", "Long read");
+    const leafId = (await state()).active.id;
+    const order = (await sideTabs("right"))[0];
+    await runCommandNamed("Move a panel to a tab");
+    await waitFor(async () => (await pickerRows()).includes("Files"), "the panel picker");
+    const offered = await pickerRows();
+    assert(offered.includes("Outline") && offered.includes("Files"), `every panel in a sidebar is offered: ${JSON.stringify(offered)}`);
+    await type("Outline");
+    await press("Enter");
+    await waitTab("Outline");
+    // Its own tab is active, and it shows the note it was opened beside.
+    await waitFor(() => page.$$eval(".pane.active .panel-in-tab .outline-row", (rs) => rs.some((r) => r.textContent.includes("Part 2"))), "the note's headings");
+    // A heading clicked: the note comes forward.
+    await page.evaluate(() => [...document.querySelectorAll(".pane.active .panel-in-tab .outline-row")].find((r) => r.textContent.includes("Part 2")).click());
+    await waitTab("Long read");
+    assert((await state()).active.id === leafId, "in its pane");
+    // Back: the outline's tab, then the command.
+    await selectTabEl('.tab[data-panel-tab="outline"]');
+    await waitTab("Outline");
+    await runCommandNamed("Move panel back to the sidebar");
+    await waitFor(async () => !(await page.$('.tab[data-panel-tab="outline"]')), "the tab gone");
+    await waitFor(async () => (await sideTabs("right"))[0].includes("Outline"), "back in the right sidebar");
+    assert(await page.$(".sidebar.right .outline"), "shown there");
+    // Its old place, as other checks find it (a plain move within the sidebar).
+    await dragOnto('.sidebar.right .side-tab-list button[data-panel="outline"]', ".sidebar.right .side-tab-list button[data-panel]:first-child", [0.05, 0.5]);
+    await waitFor(async () => JSON.stringify((await sideTabs("right"))[0]) === JSON.stringify(order), "in its old place");
+  } finally {
+    await panelsBack();
+  }
+});
+
+await check("turning a plugin off closes its panel's tab; on again, the panel is back in its sidebar", async () => {
+  try {
+    await mainPane();
+    const beside = await activeTab();
+    await panelToTab("Agent");
+    // The chat, in the tab in front of the note, still names that note as the one it is about.
+    await waitFor(async () => (await page.$eval(".pane.active .panel-in-tab .agent-context", (c) => c.textContent)).includes(beside), `the chat about ${beside}`);
+    const flip = () => page.$eval('.plugin-row[data-plugin="agent"] .switch', (s) => s.click());
+    await chord(["Control"], ",");
+    await page.waitForSelector(".settings");
+    await page.click('.settings-nav-item[data-section="plugins"]');
+    await flip();
+    await waitFor(() => /\[plugins\.agent\][^[]*enabled = false/.test(configToml()), "enabled = false written");
+    await press("Escape");
+    await waitFor(async () => !(await page.$('.tab[data-panel-tab="agent"]')), "the tab closed");
+    assert(!(await page.$(".agent-panel")), "the chat is nowhere");
+    await chord(["Control"], ",");
+    await page.waitForSelector(".settings");
+    await page.click('.settings-nav-item[data-section="plugins"]');
+    await flip();
+    await waitFor(() => /\[plugins\.agent\][^[]*enabled = true/.test(configToml()), "enabled = true written");
+    await press("Escape");
+    await waitFor(async () => (await sideTabs("right"))[0].includes("Agent"), "back in the right sidebar");
+    assert(!(await page.$('.tab[data-panel-tab="agent"]')), "and not in a tab");
+  } finally {
+    await panelsBack();
+  }
+});
+
 await check("a database (.base file) opens as a table, sorted as the base says, and switches to cards", async () => {
   // Room to work: close the terminal an earlier check left open.
   await page.evaluate(() => [...document.querySelectorAll(".tab")].find((t) => t.textContent.includes("Terminal"))?.querySelector(".tab-close")?.click());
@@ -3304,6 +3572,33 @@ await check("workspace layout survives a reload", async () => {
   assert(!(await page.$(".review")), "the review's tab, closed before the reload, is not back");
 });
 
+await check("a panel in a tab comes back in its tab after a reload, and not in its sidebar", async () => {
+  try {
+    await mainPane();
+    await panelToTab("Agent");
+    await sleep(1800); // workspace saves are debounced
+    await page.reload();
+    await page.waitForSelector(".app");
+    await waitFor(() => page.$('.tab[data-panel-tab="agent"]'), "the Agent's tab restored");
+    assert(!(await sideTabs("right")).flat().includes("Agent"), "not in the sidebar too");
+    assert(!(await page.$('.tab[data-panel-tab="agent"] .tab-close')), "still without a ×");
+    await selectTabEl('.tab[data-panel-tab="agent"]');
+    await waitTab("Agent");
+    await waitFor(() => page.$(".pane.active .panel-in-tab .agent-panel"), "the chat drawn in its tab");
+    await runCommandNamed("Move panel back to the sidebar");
+    await waitFor(async () => !(await page.$('.tab[data-panel-tab="agent"]')), "the tab gone");
+    await waitFor(async () => (await sideTabs("right"))[0].includes("Agent"), "back in the sidebar");
+    // A reload at once, before the save that waits for a pause: the page saves the layout as it
+    // goes, so the panel is not back in its tab.
+    await page.reload();
+    await page.waitForSelector(".app");
+    await waitFor(async () => (await sideTabs("right"))[0].includes("Agent"), "in the sidebar after a reload at once");
+    assert(!(await page.$('.tab[data-panel-tab="agent"]')), "not in a tab again");
+  } finally {
+    await panelsBack();
+  }
+});
+
 await check("at phone size: one pane, a bottom bar, and the sidebars as drawers", async () => {
   await page.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: true });
   await waitFor(() => page.$(".app.phone"), "the phone layout");
@@ -3331,6 +3626,10 @@ await check("at phone size: one pane, a bottom bar, and the sidebars as drawers"
   await press("Enter");
   await waitTab("Growth report.ipynb");
   assert((await visiblePanes()) === 1, "still one pane");
+  // A notebook's buttons wrap rather than make the page wider than the screen, which would zoom
+  // it all out (and put the foot of a drawer behind the bottom bar).
+  await page.waitForSelector(".pane.active .nb-toolbar");
+  assert((await page.evaluate(() => document.documentElement.scrollWidth)) <= 412, "a notebook is no wider than the screen");
   await page.setViewport({ width: 1400, height: 900 });
   await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
 });
@@ -3356,6 +3655,31 @@ await check("Syncthing at phone size: the status at the foot of the file drawer,
   await waitFor(async () => !(await page.$(".phone-btn[aria-label=Files] .phone-mark")), "nothing to attend to", 6000);
   await page.setViewport({ width: 1400, height: 900 });
   await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+});
+
+await check("at phone size, a panel moves into the one pane's tabs and back by command", async () => {
+  try {
+    await page.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: true });
+    await waitFor(() => page.$(".app.phone"), "the phone layout");
+    await panelToTab("Agent");
+    await waitFor(() => page.$(".pane.active .panel-in-tab .agent-box"), "the chat fills the pane");
+    const width = await page.$eval(".pane.active .panel-in-tab", (e) => e.getBoundingClientRect().width);
+    assert(width > 380, `the whole width: ${width}`);
+    assert(!(await page.$(".sidebar.right")), "no drawer open");
+    // Shown again by its command: the tab comes forward, and no drawer opens.
+    await clearNotices();
+    await runCommandNamed("Agent: show the chat");
+    await waitTab("Agent");
+    assert(!(await page.$(".sidebar.right")), "still no drawer");
+    await runCommandNamed("Move panel back to the sidebar");
+    await waitFor(async () => !(await page.$('.tab[data-panel-tab="agent"]')), "the tab gone");
+    await waitFor(() => page.$(".sidebar.right .agent-panel"), "back in the panels drawer, shown");
+    await runCommandNamed("Hide right sidebar");
+  } finally {
+    await panelsBack();
+    await page.setViewport({ width: 1400, height: 900 });
+    await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+  }
 });
 
 // Git (proposal 7), through the git program: the vault becomes a repository, with a bare one
