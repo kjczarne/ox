@@ -7,6 +7,7 @@ import { Annotation, Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { api, RpcError } from "./api";
+import { emitSaved } from "./bus";
 import { cellsAtLines, cellsField, cellsFromSpans, NotebookModel, refreshOutputs, setCells, spansFromCells } from "./editor/notebook";
 import { merge3 } from "./merge3";
 import { config, notify } from "./state";
@@ -238,6 +239,7 @@ export class Doc {
         if (this.text() === content) this.setDirty(false);
         this.setConflict(null);
         this.setDeleted(false);
+        emitSaved(this.path);
       } catch (e) {
         ok = false;
         if (e instanceof RpcError && e.code === "conflict" && !force) {

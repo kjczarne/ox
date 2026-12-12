@@ -21,6 +21,10 @@ In a terminal, Ctrl+letter keys go to the program running there: Ctrl+C, Ctrl+D,
 
 Ctrl+Shift+C copies the terminal's selection, and Ctrl+Shift+V pastes.
 
+## Links to notes
+
+A note's path followed by a line number in what a program prints, such as `Notes/Talk.md:12` or `Notes/Talk.md:12:5` from a linter or a compiler, is a link: click it to open the note at that line, in another pane, so the terminal stays where it is (with Ctrl, in a new tab beside the terminal). Only notes in the vault are links, with paths from the vault's folder, where terminals start. [Linting a folder](lint.md#a-folder-or-the-vault-in-a-terminal) prints its report this way.
+
 ## Sessions
 
 A terminal keeps running while you switch to other tabs. Closing its tab ends the shell. If you reload the window, each terminal tab reconnects to its shell and shows the recent output. When the shell exits, press Enter in the tab to start a new one.

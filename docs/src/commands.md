@@ -216,7 +216,7 @@ These need the Git plugin; see [Syncing with Git](git.md).
 | `export:commonmark` | Export note as CommonMark |
 | `export:html` | Export note as HTML |
 | `export:pdf` | Export note as PDF |
-| `sendto:run` | Send note to a program… (with the options in its frontmatter; see [Sending a note to a program](send-to.md)) |
+| `sendto:run` | Send note to a program… (with the options in its frontmatter, or one offered for every note, picked from a list; see [Sending a note to a program](send-to.md)) |
 
 ## Quarto
 
@@ -225,6 +225,18 @@ These need the Git plugin; see [Syncing with Git](git.md).
 | `quarto:render` | Render the note with Quarto (see [Quarto documents](quarto.md#rendering-and-previewing)) |
 | `quarto:render-project` | Render the note's Quarto project |
 | `quarto:preview` | Preview the note with Quarto in a terminal |
+
+## Lint
+
+| ID | Command |
+| --- | --- |
+| `lint:note` | Lint the note (with the linter set in the Lint plugin; see [Linting notes](lint.md)) |
+| `lint:next` | Lint: next problem |
+| `lint:previous` | Lint: previous problem |
+| `lint:fix` | Lint: fix the note (one undo takes the fixes back) |
+| `lint:clear` | Lint: clear the note's problems |
+| `lint:terminal` | Lint a folder or the vault in a terminal |
+| `lint:write-config` | Lint: write a starting config (`.markdownlint.jsonc`, never over one that exists) |
 
 ## Tags, schemas and problems
 
@@ -262,4 +274,4 @@ These need the Git plugin; see [Syncing with Git](git.md).
 | `keymap:show-conflicts` | Show hotkey conflicts | |
 | `theme:toggle`, `theme:light`, `theme:dark` | Theme | |
 
-Commands from plugins (calendar, templates, export, Send to, agent chat, deadline timeline, reminders, Kanban, database and terminal) exist while their plugins are on.
+Commands from plugins (calendar, templates, export, Send to, Lint, agent chat, deadline timeline, reminders, Kanban, database and terminal) exist while their plugins are on.

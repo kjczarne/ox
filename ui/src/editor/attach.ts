@@ -31,6 +31,41 @@ export function imagesToSave<F extends { type: string }>(files: readonly F[], ha
   });
 }
 
+/** What a paste event showed of the clipboard. */
+export interface PasteSeen {
+  types: readonly string[];
+  files: number;
+  text: string;
+  uris: string;
+}
+
+/** What a paste event's clipboard data shows (a DataTransfer, or anything shaped like one). */
+export function seenIn(d: { types: readonly string[]; files: { length: number }; getData(type: string): string }): PasteSeen {
+  return { types: [...d.types], files: d.files.length, text: d.getData("text/plain"), uris: d.getData("text/uri-list") };
+}
+
+/** The type of an image saved under extension `ext`, for showing it from its bytes. */
+export function imageMime(ext: string): string | null {
+  const e = ext.toLowerCase() === "jpeg" ? "jpg" : ext.toLowerCase();
+  return Object.entries(IMAGE_TYPES).find(([, x]) => x === e)?.[0] ?? null;
+}
+
+/**
+ * Whether the clipboard holds files the page was not shown: WebKitGTK keeps a file manager's
+ * copy (where a file is, not the picture) from a page, which sees the type `text/uri-list` with
+ * nothing in it, and no files. The desktop app reads those from the clipboard itself.
+ */
+export function copiedFilesHidden(seen: PasteSeen): boolean {
+  return seen.files === 0 && !seen.text && !seen.uris && seen.types.includes("text/uri-list");
+}
+
+/** What to say about copied files that were not pasted, as they are not images (none if all were). */
+export function skippedNotice(names: readonly string[]): string | null {
+  if (!names.length) return null;
+  const list = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+  return `Only images are pasted from copied files; left out: ${list}`;
+}
+
 /** What goes into the note for the saved files: an embed of each, one to a line. */
 export function embedText(links: readonly string[]): string {
   return links.map((l) => `![[${l}]]`).join("\n");

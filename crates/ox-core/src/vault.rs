@@ -171,6 +171,13 @@ pub struct AttachResult {
     pub link: String,
 }
 
+/// What `Vault::attach_copies` saved, and the names of the copied files it left out.
+#[derive(Serialize, Debug)]
+pub struct AttachedCopies {
+    pub saved: Vec<AttachResult>,
+    pub skipped: Vec<String>,
+}
+
 /// The folder a file pasted into `note` goes to, by Obsidian's `attachmentFolderPath`: "/" is
 /// the vault's root, "./" the note's folder, "./sub" a folder inside it, anything else a folder
 /// from the root.
@@ -1632,6 +1639,33 @@ impl Vault {
         self.attach_as(note, &stem, ext, bytes)
     }
 
+    /// Save image files copied in another app (a file manager copies where a file is, not the
+    /// picture) as pasted images beside `note`, each under its own extension. Files Ox does not
+    /// show as images are left out, by name; nothing is saved if one cannot be read. Not in the
+    /// method table: it reads outside the vault, so only the desktop app calls it, with the paths
+    /// on the desktop's clipboard.
+    pub fn attach_copies(&self, note: &str, files: &[PathBuf]) -> Result<AttachedCopies> {
+        let mut images = Vec::new();
+        let mut skipped = Vec::new();
+        for f in files {
+            let name = f
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| f.to_string_lossy().to_string());
+            match name.rsplit_once('.') {
+                Some((_, ext)) if FileKind::from_path(&name) == FileKind::Image && f.is_file() => {
+                    images.push((ext.to_string(), fs::read(f)?));
+                }
+                _ => skipped.push(name),
+            }
+        }
+        let saved = images
+            .iter()
+            .map(|(ext, bytes)| self.attach(note, ext, bytes))
+            .collect::<Result<_>>()?;
+        Ok(AttachedCopies { saved, skipped })
+    }
+
     pub(crate) fn attach_as(
         &self,
         note: &str,
@@ -2716,6 +2750,44 @@ mod tests {
         assert!(v.attach("Notes/Day.md", "p/ng", b"x").is_err());
         assert!(v.attach("Notes/Day.md", "", b"x").is_err());
         assert!(v.attach(".obsidian/x.md", "png", b"x").is_err());
+    }
+
+    #[test]
+    fn copied_image_files_are_pasted_as_images() {
+        let (d, v) = vault(&[
+            ("Notes/Day.md", "# Day\n"),
+            (".obsidian/app.json", r#"{"attachmentFolderPath":"./"}"#),
+        ]);
+        // Copied in a file manager, from outside the vault.
+        let away = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let p = away.path().join(name);
+            fs::write(&p, bytes).unwrap();
+            p
+        };
+        let photo = file("Cat photo.JPG", b"\xff\xd8\xff photo");
+        let drawing = file("diagram.svg", b"<svg/>");
+        let pdf = file("notes.pdf", b"%PDF");
+        let folder = away.path().join("Pictures");
+        fs::create_dir(&folder).unwrap();
+        let gone = away.path().join("gone.png");
+        let r = v
+            .attach_copies("Notes/Day.md", &[photo, pdf, drawing, folder, gone])
+            .unwrap();
+        let paths: Vec<&str> = r.saved.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(paths.len(), 2, "{r:?}");
+        assert!(paths[0].starts_with("Notes/Pasted image ") && paths[0].ends_with(".jpg"));
+        assert!(paths[1].starts_with("Notes/Pasted image ") && paths[1].ends_with(".svg"));
+        assert_eq!(
+            fs::read(d.path().join(paths[0])).unwrap(),
+            b"\xff\xd8\xff photo"
+        );
+        assert_eq!(fs::read(d.path().join(paths[1])).unwrap(), b"<svg/>");
+        assert_eq!(r.saved[0].link, paths[0].strip_prefix("Notes/").unwrap());
+        assert_eq!(r.skipped, vec!["notes.pdf", "Pictures", "gone.png"]);
+        // Not a method: a client of `ox serve` may not have the server read outside the vault.
+        let p = serde_json::json!({ "note": "Notes/Day.md", "files": ["/etc/hostname"] });
+        assert!(crate::rpc::dispatch(&v, "file.attach_copies", p).is_err());
     }
 
     #[test]

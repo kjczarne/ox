@@ -1,8 +1,12 @@
 // What the Send to plugin says, kept free of the DOM so it is tested in node.
 
-/** A program the note has options for (`sendto.programs`). */
+/** A program the note can be sent to (`sendto.programs`). */
 export interface Entry {
   program: string;
+  /** How it is offered, such as "Render with Quarto" (its table's `title`). */
+  title: string | null;
+  /** The note names it in its frontmatter; otherwise it is offered for every note. */
+  from_note: boolean;
   /** The command line, quoted as a shell would need it. */
   line: string | null;
   /** The note's folder, where it runs. */
@@ -65,9 +69,16 @@ export function outcomeNotice(o: Outcome, root: string): { text: string; kind: "
   return { text: `${o.program} finished`, kind: "info" };
 }
 
-/** How a program is offered when a note has options for several. */
-export function pickLabel(e: Entry): string {
-  return `${e.program}: ${e.line ?? e.error ?? ""}`;
+/** How a program is offered in the picker: its title (or name), and the command line. */
+export function pickRow(e: Entry): { label: string; detail: string } {
+  return { label: e.title ?? e.program, detail: e.line ?? e.error ?? "" };
+}
+
+/** Whether to ask which program: when there is more than one, or when the only one is not one
+ * the note names (Quarto's render, offered for every note), so that nothing the note did not
+ * ask for runs unseen. */
+export function mustPick(l: Listing): boolean {
+  return l.programs.length > 1 || (l.programs.length === 1 && !l.programs[0].from_note);
 }
 
 /** Everything a run printed, for the Output dialog. */

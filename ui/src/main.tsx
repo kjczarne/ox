@@ -24,6 +24,7 @@ import { templatesPlugin } from "./plugins/templates";
 import { terminalPlugin } from "./plugins/terminal";
 import { sendtoPlugin } from "./plugins/sendto";
 import { quartoPlugin } from "./plugins/quarto";
+import { lintPlugin } from "./plugins/lint";
 import { timelinePlugin } from "./plugins/timeline";
 import { features, setFiles, setFolders, setModalFocusFallback, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
@@ -67,6 +68,8 @@ async function boot() {
   // Plugins for what this platform has (no terminal on Android).
   if (features().terminal) registerPlugin(terminalPlugin);
   if (features().send_to) registerPlugin(sendtoPlugin);
+  // The linter runs through Send to.
+  if (features().send_to) registerPlugin(lintPlugin);
   // Its commands only where programs can run; its shortcode and tabsets everywhere.
   registerPlugin(quartoPlugin);
   document.title = `${info.name} · Ox`;

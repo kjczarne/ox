@@ -271,6 +271,11 @@ A folder outside the vault, a day that is not a weekday or a time that is not `H
 | `command` | the name | What to run: a name on `PATH` or a full path (`~` works) |
 | `args` | `[]` | Arguments before the options, such as `["render"]` for Quarto |
 | `timeout` | `300` | Seconds a run from the app or an agent may take |
+| `every_note` | `false` | Offered for every note, with no key in its frontmatter |
+| `title` | the name | How Send to's list names it, such as `"Count the words"` |
+| `at_root` | `false` | Runs at the vault's root and is given the note's vault path (`Notes/Talk.md`), not in the note's folder with its file name |
+| `ask_once` | `false` | On a note without options of its own, approved once on this device for every note: for the command and its arguments |
+| `hidden` | `false` | Runs only by name (`ox send-to`, agents), not offered in Send to's list |
 
 **`[plugins.quarto]`** ([Quarto documents](quarto.md#rendering-and-previewing))
 
@@ -281,6 +286,21 @@ A folder outside the vault, a day that is not a weekday or a time that is not `H
 | `timeout` | `300` | Seconds a render may take |
 
 A `[plugins.sendto.programs.quarto]` table, if there is one, is used instead of these.
+
+**`[plugins.lint]`** ([Linting notes](lint.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | While on, Send to allows `lint` (the linter on a note) and `lint-fix` (with its fix arguments) |
+| `preset` | `"markdownlint-cli2"` | The linter: `"markdownlint-cli2"`, `"rumdl"` or `"other"` |
+| `command` | the preset's | The linter: a name on `PATH` or a full path; needed with `"other"` |
+| `args` | the preset's | Arguments before the note's path, in one line as a shell takes them (rumdl: `"check --color never"`) |
+| `fix_args` | the preset's | Arguments that fix what can be fixed (`"--fix"`; rumdl: `"check --fix --color never"`) |
+| `pattern` | `""` | For another linter: a regular expression matching one problem's line, with groups named `path`, `line`, `message` and maybe `column` and `rule` |
+| `timeout` | `30` | Seconds a run may take |
+| `on_save` | `false` | Lint a note again each time it is saved, while it is open |
+
+`[plugins.sendto.programs.lint]` and `.lint-fix` tables, if there are any, are used instead of these.
 
 **`[plugins.agent]`** ([Agent chat](agent-chat.md))
 

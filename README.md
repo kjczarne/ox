@@ -12,7 +12,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 
 | Area | In this version | Requirements |
 | --- | --- | --- |
-| Editing | CodeMirror 6 with full Vim mode; a vimrc with `map`/`nmap`/`imap`/`vmap`/`noremap`, `exmap` to Ox commands; folding by heading and list; `[[` completion for notes, aliases, `#headings` and `#^blocks`; a pasted image is saved where Obsidian would put it (`Pasted image …png`, in the attachment folder) and embedded at the cursor | OX-1, OX-2, OX-4, OX-5 |
+| Editing | CodeMirror 6 with full Vim mode; a vimrc with `map`/`nmap`/`imap`/`vmap`/`noremap`, `exmap` to Ox commands; folding by heading and list; `[[` completion for notes, aliases, `#headings` and `#^blocks`; a pasted image, or an image file copied in a file manager, is saved where Obsidian would put it (`Pasted image …png`, in the attachment folder) and embedded at the cursor | OX-1, OX-2, OX-4, OX-5 |
 | Live preview | Formatting, links, tags, callouts, KaTeX math, Mermaid, tables, images, embeds and checkboxes render in place; the lines or blocks under the cursor show source. Source view and reading view are one key away | OX-3 |
 | Tables | Wide tables scroll sideways instead of squeezing their columns. In live preview a cell is edited where it is (click it, or `table:edit`), with Tab, Enter and the arrow keys moving between cells; the table's text is lined up underneath as Obsidian's table editor writes it, rewriting only the lines that change. Commands and a right-click menu insert, delete, move and align rows and columns. A table can also be edited in a tab of its own (▦, `table:tab`), every row and depth tag as written, with a Depth column for the tags after rows; there rows and columns are dragged by their handles, or moved with Shift and an arrow | OX-82–84, OX-109, OX-132 |
 | Code-block renderers | `tasks`, `query`, `timeline`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
@@ -38,8 +38,9 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Banners | An image across the top of a note, edge to edge, from the frontmatter Obsidian's Banners plugin writes (`banner: "![[image.jpg]]"`, `banner_y` for which part shows); drag the image to move the crop, written back into `banner_y`; add, remove and lock from the palette ([docs/src/banners.md](docs/src/banners.md)) | OX-79 to OX-81 |
 | Notebooks | Jupyter notebooks (`.ipynb`) are notes: Markdown cells with links, tags, tasks and headings; code cells with their saved outputs (text, pandas tables, images, Plotly charts); edited as one document with cell commands, and saved back cell by cell in the file's own layout; outputs are searchable. Cells run in your installed Jupyter kernels (Ctrl+Enter, Shift+Enter, run all, interrupt, restart), with outputs streaming in and saved into the notebook. A Markdown note with `jupyter:` in its frontmatter runs too: its Python blocks are cells, its outputs go in a notebook beside it that Ox keeps (`_Report.ipynb`: out of the switcher and search, moved and trashed with the note), and edited blocks show *code changed* ([memory/NOTEBOOKS.md](memory/NOTEBOOKS.md)). Exports carry the outputs, with Quarto's `#\|` options (`echo`, `output`, `include`, `eval`); a labelled cell's outputs embed in any note (`![[Analysis.ipynb#^fig-load]]`); a notebook converts to a note with its outputs beside it, and back. ipywidgets work as in JupyterLab (sliders, `interact`, Output widgets, linked widgets), anywidgets such as Plotly's `FigureWidget` in sandboxed frames, and widget state is saved in the notebook so widgets show without a kernel | OX-115 to OX-121; widgets OX-61 to OX-63 |
 | Export | A note as GitHub-Flavored Markdown, CommonMark, self-contained HTML (typeset maths, drawn diagrams, embedded images, and task, query and timeline blocks drawn as in the note) or PDF (printed by headless Chrome), from the app or `ox export`; Obsidian syntax and query blocks become plain Markdown; notebooks and notes that run export with their outputs | OX-11 |
-| Send to | Run Pandoc (or another program you allow) on a note with the options kept under its name in the frontmatter (`pandoc: {to: revealjs, output: "${this.stem}.html"}`), in the note's folder: from the app (`sendto:run`), `ox send-to` or agents (`send_to`); a command line new to this device is shown first ([docs/src/send-to.md](docs/src/send-to.md)) | OX-110 to OX-114 |
+| Send to | Run Pandoc (or another program you allow) on a note with the options kept under its name in the frontmatter (`pandoc: {to: revealjs, output: "${this.stem}.html"}`), in the note's folder: from the app (`sendto:run`), `ox send-to` or agents (`send_to`); a command line new to this device is shown first. Programs set up for every note (Quarto's render, a linter) are offered beside the note's own, picked from a list with their command lines ([docs/src/send-to.md](docs/src/send-to.md)) | OX-110 to OX-114, OX-133 |
 | Quarto | `.qmd` files are notes ([docs/src/quarto.md](docs/src/quarto.md)), and Quarto's and Pandoc's syntax works in every note: braced code cells, attributes, fenced divs and callout divs, cross-references (`@fig-growth` as "Figure 1", completed from the note's labels), shortcodes (`include` as a link, `embed`, `meta`, `kbd`, `video`), drawn in live preview and HTML exports. The Quarto plugin renders a note or its project with `quarto` through Send to's approvals, previews it in a terminal, and draws `{{< var >}}` and tabsets. A `.qmd` with code cells runs in a Jupyter kernel for its language, outputs in `_Talk.ipynb` | OX-122 to OX-127 |
+| Lint | A command-line Markdown linter (markdownlint-cli2, rumdl, or another you install) on the open note, its problems marked on their lines and counted in the status bar, next and previous, fixed with one undo to take the fixes back, on save if you like; a starting `.markdownlint.jsonc` with the rules that clash with notes off; a folder or the vault in a terminal, whose `path:line` links open the note. Through Send to: asked once on this device ([docs/src/lint.md](docs/src/lint.md)) | OX-134 to OX-138 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
 | Tags and schemas | A tag registry (`.ox/tags.yaml`) for completion and warnings; frontmatter schemas (JSON Schema 2020-12 in YAML) chosen by `kind:` or folder and tag rules; inline diagnostics, key and value completion, hover docs, inserting required keys; a list of every problem in the vault | OX-32 to OX-34, most of OX-35 |
 | Agents | An MCP server with the 12 tools of OX-36 and two for references (OX-60), reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes; an agent chat panel on local models in Ollama, using the same tools and asking before it changes a note | OX-36 to OX-38, part of OX-40 |
@@ -371,8 +372,9 @@ nmap <leader>t :today<CR>
 | `template:insert` / `template:new-note` | Insert a template at the cursor; new note from a template (templates plugin) | |
 | `calendar:show` | The calendar panel (calendar plugin) | |
 | `export:note` / `export:gfm` / `export:commonmark` / `export:html` / `export:pdf` | Export the note (export plugin) | |
-| `sendto:run` | Run a program on the note with the options in its frontmatter (Send to plugin) | |
+| `sendto:run` | Run a program on the note with the options in its frontmatter, or one offered for every note; asks which when there are several (Send to plugin) | |
 | `quarto:render` / `render-project` / `preview` | Render the note, or its Quarto project, with Quarto; preview it in a terminal (Quarto plugin) | |
+| `lint:note` / `next` / `previous` / `fix` / `clear` / `terminal` / `write-config` | Lint the note and mark its problems; go to them; fix them; a folder or the vault in a terminal; a starting config (Lint plugin) | |
 | `agent:show` / `agent:new` / `agent:stop` / `agent:ask-selection` | Agent chat (agent plugin) | |
 | `database:new` / `database:insert-block` / `freeze-columns` | A database for the folder; a `base` block; columns that stay in view as a table scrolls sideways (database plugin) | |
 | `kanban:new` / `kanban:timeline` | A new board; the board on the timeline (Kanban plugin) | |
@@ -455,7 +457,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (262 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (269 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -485,13 +487,15 @@ cargo test             # core (262 tests, and one with a real kernel: see kernel
                        # trips byte for byte, highlights kept, CRLF, notebook cells, HTML notes, what
                        # is refused; exports without them; agents' tools and the setting),
                        # Send to (options to arguments in the order written, variables, which programs
-                       # may run, approvals, runs with a time limit, the RPC, agents asked in Ox),
+                       # may run, approvals, runs with a time limit, the RPC, agents asked in Ox,
+                       # programs for every note, the linter at the vault's root asked about once,
+                       # on a folder for a terminal), the Lint plugin's starting config,
                        # Quarto (.qmd links and renames, attributes, labels and numbering, includes,
                        # HTML and Markdown exports, quarto through Send to, .qmd kernels), notebook
                        # outputs in exports, embeds by label, converting notebooks and notes,
                        # the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (144 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (156 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,
                        # sidebar panels (and panels in tabs), moving tabs and drop zones, pane zoom, closed tabs reopened, the calendar, templates (and a
@@ -513,9 +517,11 @@ cd ui && npm test      # UI (144 tests): chords, fuzzy matching, links, outline,
                        # the review (a selection's place, where things go, dates typed, the status item),
                        # comments (read as the core reads them; at the cursor, next and previous; whose
                        # remarks are yours, times, the vault's list, a notebook's cells),
-                       # Send to's notices, Quarto's syntax (fences, attributes, divs, labels,
+                       # Send to's notices and when it asks which program, the Lint plugin (markdownlint-cli2's
+                       # and rumdl's lines, a pattern of one's own, marks kept with their lines through edits),
+                       # links to notes in a terminal, Quarto's syntax (fences, attributes, divs, labels,
                        # shortcodes, includes) and plugin (render output, variables, tabsets)
-cd ui && npm run e2e   # 159 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 163 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

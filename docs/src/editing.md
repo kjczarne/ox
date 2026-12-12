@@ -29,6 +29,8 @@ Your vimrc can map keys to any Ox command; see [Hotkeys and vimrc](keys.md).
 
 Paste an image (a screenshot, or an image copied from a web page) into a note with Ctrl+V and Ox saves it in the vault and embeds it where the cursor is, as Obsidian does: the file is named `Pasted image 20261203101500.png` (the date and time, with ` 1`, ` 2` on the end if that name is taken), and the note gets `![[Pasted image 20261203101500.png]]`.
 
+An image file copied in a file manager, such as GNOME Files, pastes the same way: Ox saves a copy of it, named as above with the file's own extension (`.jpg`, `.svg`). Copied files that are not images are left out, and a notice names them. A browser hands Ox the copied file itself. The desktop app reads it from the clipboard, as WebKitGTK does not hand a page the files that were copied.
+
 The file goes where Obsidian's *Default location for new attachments* says (`attachmentFolderPath` in `.obsidian/app.json`), or `[files] attachment_folder` in the [configuration](config.md): the vault's root, the note's folder (`./`), a folder inside it (`./assets`), or a folder of its own (`Attachments`).
 
 When what you copied has text as well as a picture of it, as cells copied from a spreadsheet do, the text is pasted and no image is saved.

@@ -187,8 +187,8 @@ pub fn tools() -> Vec<Value> {
         tool(
             "send_to",
             "Send a note to a program",
-            "Run a program on a Markdown note with the options kept under the program's name in its frontmatter (such as `pandoc:` with `to`, `output`, `V`), as the user's Send to does in Ox: in the note's folder, with the note's file last. Only programs the user allows. A command line the user has not run before, or whose options changed, is put to the user in Ox first. Returns the command line, the exit status, the output file and the end of what the program printed. `program` may be left out when the note has options for one program only.",
-            json!({ "type": "object", "properties": { "path": path, "program": { "type": "string", "description": "The frontmatter key naming the program, such as pandoc" } }, "required": ["path"] }),
+            "Run a program on a Markdown note with the options kept under the program's name in its frontmatter (such as `pandoc:` with `to`, `output`, `V`), as the user's Send to does in Ox: in the note's folder, with the note's file last. Only programs the user allows. A command line the user has not run before, or whose options changed, is put to the user in Ox first. Returns the command line, the exit status, the output file and the end of what the program printed. `program` may be left out when the note has options for one program only. Programs offered for every note, such as `quarto` (its render) while the Quarto plugin is on, need no key in the note and run only when named.",
+            json!({ "type": "object", "properties": { "path": path, "program": { "type": "string", "description": "The frontmatter key naming the program, such as pandoc, or a program offered for every note, such as quarto" } }, "required": ["path"] }),
             false,
         ),
     ]
@@ -1021,8 +1021,11 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
             let program = match str_arg(args, "program") {
                 Some(p) => p.to_string(),
                 None => {
+                    // The programs the note names; those offered for every note are
+                    // run only by name.
                     let l = crate::sendto::programs(v, &path)?;
-                    match l.programs.as_slice() {
+                    let named: Vec<_> = l.programs.iter().filter(|e| e.from_note).collect();
+                    match named.as_slice() {
                         [one] => one.program.clone(),
                         [] => {
                             return Err(ToolError(match l.refused.first() {

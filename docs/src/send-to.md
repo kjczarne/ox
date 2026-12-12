@@ -1,6 +1,6 @@
 # Sending a note to a program
 
-A note can keep the options for a program, such as Pandoc, in its frontmatter, under the program's name. **Send note to a program…** (`sendto:run`) runs that program on the note with those options, so the command lives with the note instead of in a code block you copy into a terminal.
+A note can keep the options for a program, such as Pandoc, in its frontmatter, under the program's name. **Send note to a program…** (`sendto:run`) runs that program on the note with those options, so the command lives with the note instead of in a code block you copy into a terminal. Some programs need no options and are offered for every note, such as Quarto's render (see [Choosing the program](#choosing-the-program)).
 
 ```yaml
 ---
@@ -85,6 +85,28 @@ timeout = 600                        # seconds, from the app and agents; default
 
 With this table, `quarto: {to: revealjs}` runs `/opt/quarto/bin/quarto render --to revealjs Note.md`. While the [Quarto plugin](quarto.md#rendering-and-previewing) is on, Quarto needs no table: it is allowed, runs as `quarto render`, and needs no `quarto:` key, since Quarto reads the frontmatter itself. If the app says a program is not installed but your terminal finds it, the app has a different `PATH`: set `command` to the program's full path.
 
+A program that needs no options can be offered for every note, under a name of your choosing:
+
+```toml
+[plugins.sendto.programs.wordcount]
+command = "wc"
+args = ["-w"]
+every_note = true                    # offered for every note, with no key in its frontmatter
+title = "Count the words"            # how the list names it; default: the program's name
+```
+
+Such a program is listed only when it is installed. A note that should not offer it says so with the program's name set to false (`wordcount: false`); a note with options under the name runs it with those options, as any program.
+
+Three more keys suit a program that checks notes rather than turning them into something:
+
+| Key | Does |
+| --- | --- |
+| `at_root = true` | Runs it at the vault's root, given the note's path from there (`Notes/Talk.md`), so it finds config files at the root |
+| `ask_once = true` | Asks once on this device for every note, not for each one: for the command and its arguments. A note with options of its own under the program's name is still asked about |
+| `hidden = true` | Runs it only by name (`ox send-to`, agents), not in the list |
+
+The [Lint plugin](lint.md) sets up its linter this way.
+
 ## Asking first
 
 An option can run code: Pandoc's `filter` and `lua-filter` options run programs, and a shared folder may hold notes someone else wrote. So the first time this device sends a note to a program, Ox shows the whole command line and the folder it runs in. **Run** (Enter) runs it; **Don't run** (Escape) does not. After that, the same command line runs straight away. If the note's options for that program change, or the note is renamed, Ox asks again. Changing the note's text does not.
@@ -102,7 +124,11 @@ A notice says how it went:
 
 **Output** shows everything the program printed. A program from the app or an agent has 5 minutes to finish (its `timeout`); after that, it and the programs it started are stopped.
 
-With options for more than one program in a note, the command asks which one to run.
+## Choosing the program
+
+A note can be sent to the programs its frontmatter names and to those offered for every note: Quarto's render while the Quarto plugin is on (as **Render with Quarto**), the linter while the Lint plugin is on and it is installed (as **Lint the note**; see [Linting notes](lint.md)), and any program with `every_note = true`. When there is more than one, or the only one is offered for every note, **Send note to a program…** lists them, with each one's command line under its name. Type to narrow the list; Enter runs the one selected, and Escape runs none. A note with options for just one program, and nothing offered for every note, runs it without asking.
+
+**Render with Quarto** runs as **Render the note with Quarto** does, with that command's notice, and **Lint the note** as `lint:note` does, marking the problems on the note. `quarto: false` (or `lint: false`) in a note leaves it out of its list.
 
 ## From the command line
 
@@ -116,7 +142,7 @@ The same programs are allowed, but nothing is asked first: you typed the command
 
 ## Agents
 
-Agents get the MCP tool `send_to`, which takes the note and the program. A command line this device has already approved runs straight away. A new or changed one is shown to you in Ox, naming the agent, and runs only if you choose **Run**. If Ox is not open, the agent is told to ask you to run it once yourself. See [Claude Code and MCP](mcp.md).
+Agents get the MCP tool `send_to`, which takes the note and the program; without a program, it runs the one the note's frontmatter names, if it names only one. A command line this device has already approved runs straight away. A new or changed one is shown to you in Ox, naming the agent, and runs only if you choose **Run**. If Ox is not open, the agent is told to ask you to run it once yourself. See [Claude Code and MCP](mcp.md).
 
 ## Where it works
 

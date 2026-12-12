@@ -278,12 +278,42 @@ writeFileSync(
   '#!/bin/sh\nprintf \'%s\\n\' "$*" > quarto-args.txt\nlast=""\nfor a in "$@"; do last="$a"; done\nif [ "$last" = render ]; then mkdir -p _site; echo x > _site/index.html; echo "Output created: _site/index.html" >&2\nelse out="${last%.*}.html"; echo x > "$out"; echo "Output created: $out" >&2; fi\n',
 );
 chmodSync(fakeQuarto, 0o755);
+// The Lint plugin: a stand-in for markdownlint-cli2 that prints its kind of lines (MD018, a
+// heading without the space after its #) for `:path` and `folder/**/*.md`, and fixes with --fix.
+const fakeLint = join(quartoDir, "mdlint");
+writeFileSync(
+  fakeLint,
+  `#!/bin/sh
+echo "markdownlint-cli2 v0.0.0 (a stand-in)"
+fix=""
+found=0
+for a in "$@"; do [ "$a" = --fix ] && fix=1; done
+lint() {
+  if [ -n "$fix" ]; then sed -i 's/^#\\([^# ]\\)/# \\1/' "$1"; return; fi
+  awk -v f="$1" '/^#[^# ]/ { printf "%s:%d:1 error MD018/no-missing-space-atx No space after hash on atx style heading [Context: \\"%s\\"]\\n", f, NR, $0; bad = 1 } END { exit bad }' "$1" >&2 || found=1
+}
+for a in "$@"; do
+  case "$a" in
+    --fix) ;;
+    :*) lint "\${a#:}" ;;
+    */\\*\\*/\\*.md) for f in "\${a%/\\*\\*/\\*.md}"/*.md; do lint "$f"; done ;;
+  esac
+done
+echo "Summary: done"
+exit $found
+`,
+);
+chmodSync(fakeLint, 0o755);
 put(
   ".ox/config.toml",
-  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[plugins.sendto]\nallowed = "pandoc\\nfake"\n\n[plugins.sendto.programs.fake]\ncommand = "sh"\nargs = ["-c", "printf '%s\\\\n' \\"$@\\" > sent-args.txt; echo made > made.txt; echo sent", "sh"]\n\n[plugins.quarto]\ncommand = "${fakeQuarto}"\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n`,
+  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[plugins.sendto]\nallowed = "pandoc\\nfake"\n\n[plugins.sendto.programs.fake]\ncommand = "sh"\nargs = ["-c", "printf '%s\\\\n' \\"$@\\" > sent-args.txt; echo made > made.txt; echo sent", "sh"]\n\n[plugins.quarto]\ncommand = "${fakeQuarto}"\n\n[plugins.lint]\ncommand = "${fakeLint}"\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n`,
 );
 // Send to: options for a fake program (sh, which writes down its arguments).
 put("Send/Send Me.md", '---\nfake:\n  to: revealjs\n  V: {theme: white}\n  title: "${this.stem}"\n  o: made.txt\n---\n# Slides to send\n');
+// A note that leaves out Quarto and the linter (offered for every note): nothing to send it to.
+put("Send/Kept Back.md", "---\nquarto: false\nlint: false\n---\n# Kept back\n");
+// The Lint plugin: a heading without its space, for the stand-in linter.
+put("Lint/Rough draft.md", "# Rough draft\n\n#no-space heading\nSome text.\n");
 put("Templates/Person.md", "---\ntags: [person]\n---\n# {{title}}\n\nMet on {{date}}.\n");
 put("Templates/Standup.md", "## Standup with {{prompt:Who?|the team}}\n- {{cursor}}\n");
 // A template with logic (Jinja): a choice, a question only some answers lead to, and lookups.
@@ -4321,6 +4351,15 @@ await check("Comments panel on a phone: in the Panels drawer", async () => {
 
 const sentArgs = join(vault, "Send/sent-args.txt");
 const SENT = "--to\nrevealjs\n-V\ntheme=white\n--title\nSend Me\n-o\nmade.txt\nSend Me.md\n";
+/** Send the open note, picking `label` from the programs offered. */
+async function sendTo(label) {
+  await palette("send note to a program");
+  await page.waitForSelector(".picker-input");
+  await waitFor(async () => (await pickerRows()).includes(label), `${label} offered`);
+  await type(label);
+  await waitFor(async () => (await pickerRows())[0] === label, `${label} first`);
+  await press("Enter");
+}
 
 await check("Send to: a new command line is shown first, then runs in the note's folder", async () => {
   // After the phone layout, as the Comments checks do.
@@ -4345,7 +4384,14 @@ await check("Send to: a new command line is shown first, then runs in the note's
   });
   await press("Enter");
   await waitTab("Send Me");
+  // The program the note names, then the linter and Quarto's render, offered for every note;
+  // each with its command line.
   await palette("send note to a program");
+  await page.waitForSelector(".picker-input");
+  await waitFor(async () => JSON.stringify(await pickerRows()) === '["fake","Lint the note","Render with Quarto"]', "the three programs");
+  const details = await page.$$eval(".picker-row .picker-detail", (ds) => ds.map((d) => d.textContent));
+  assert(details[0].startsWith("sh -c") && details[1] === `${fakeLint} ':Send/Send Me.md'` && details[2] === `${fakeQuarto} render 'Send Me.md'`, JSON.stringify(details));
+  await press("Enter");
   await page.waitForSelector(".sendto-approve");
   const shown = await page.$eval(".sendto-approve", (e) => e.textContent);
   assert(shown.includes("Send Send/Send Me.md to fake?") && shown.includes("sh -c") && shown.includes("--to revealjs -V theme=white --title 'Send Me' -o made.txt 'Send Me.md'") && shown.includes(join(realpathSync(vault), "Send")), shown);
@@ -4358,22 +4404,33 @@ await check("Send to: a new command line is shown first, then runs in the note's
 
 await check("Send to: an approved line runs straight away; changed options are asked about again", async () => {
   rmSync(sentArgs);
-  await palette("send note to a program");
+  await sendTo("fake");
   await waitFor(() => existsSync(sentArgs), "ran again", 8000);
   assert(!(await page.$(".sendto-approve")), "not asked again");
   rmSync(sentArgs);
   put("Send/Send Me.md", '---\nfake:\n  to: revealjs\n  V: {theme: black}\n  title: "${this.stem}"\n  o: made.txt\n---\n# Slides to send\n');
   await waitFor(async () => {
-    await palette("send note to a program");
+    await sendTo("fake");
     return !!(await page.waitForSelector(".sendto-approve", { timeout: 1500 }).catch(() => null));
   }, "asked about the new options", 8000);
   assert((await page.$eval(".sendto-approve", (e) => e.textContent)).includes("theme=black"), "the new line");
   await press("Escape");
   await waitFor(async () => !(await page.$(".sendto-approve")), "closed");
   assert(!existsSync(sentArgs) && !(await notices()).includes("Running fake"), "not run");
-  await openNote("Export Me", "Export Me");
+  await openNote("kept back", "Kept Back");
   await palette("send note to a program");
-  await waitFor(async () => (await notices()).includes("Export Me.md has no options for a program in its frontmatter"), "says what to add");
+  await waitFor(async () => (await notices()).includes("Send/Kept Back.md has no options for a program in its frontmatter"), "says what to add");
+});
+
+await check("Send to: Quarto's render, picked for a note that names no program, runs as the Quarto plugin's", async () => {
+  await openNote("send me", "Send Me");
+  await sendTo("Render with Quarto");
+  await page.waitForSelector(".sendto-approve");
+  const shown = await page.$eval(".sendto-approve", (e) => e.textContent);
+  assert(shown.includes("to quarto?") && shown.includes(`${fakeQuarto} render 'Send Me.md'`), shown);
+  await press("Enter");
+  await waitFor(async () => (await notices()).includes("Quarto wrote Send/Send Me.html"), "Quarto's notice");
+  assert(readFileSync(join(vault, "Send/quarto-args.txt"), "utf8") === "render Send Me.md\n", "the arguments");
 });
 
 await check("Send to from an agent: asked in Ox, naming the agent, then run", async () => {
@@ -4513,6 +4570,126 @@ await check("a notebook exports with its outputs, and converts to a note with it
   const nb = JSON.parse(disk("Quarto/Convert.ipynb"));
   assert(!nb.metadata.ox && nb.cells.some((c) => c.outputs?.some((o) => o.data?.["image/png"])), "a notebook of its own, its outputs kept");
   await waitTab("Convert.ipynb");
+});
+
+const lintMarkText = () => page.$$eval(".pane.active .ox-lint-mark", (ms) => ms.map((m) => m.textContent).join(""));
+/** The lines with a problem (tinted: a tag drawn as a chip is not underlined). */
+const lintLines = () => page.$$eval(".pane.active .cm-line.ox-lint-line", (ls) => ls.map((l) => l.textContent).join("|"));
+const lintStatus = () => page.$eval('.status-item[data-status="lint"]', (e) => e.textContent).catch(() => "");
+const ROUGH = "Lint/Rough draft.md";
+
+await check("Lint: a note linted once asked, its problems marked, counted, stepped to and kept with their lines", async () => {
+  await openNote("rough draft", "Rough draft");
+  await editorFocused();
+  await palette("lint the note");
+  await page.waitForSelector(".sendto-approve");
+  const shown = await page.$eval(".sendto-approve", (e) => e.textContent);
+  assert(shown.includes(`Run the linter on ${ROUGH}?`) && shown.includes("once for every note") && shown.includes(`${fakeLint} ':${ROUGH}'`) && shown.includes(realpathSync(vault)), shown);
+  await waitFor(() => page.evaluate(() => !!document.activeElement?.matches(".sendto-approve .btn.primary")), "Run focused");
+  await press("Enter");
+  await waitFor(async () => (await notices()).includes(`1 lint problem in ${ROUGH}`), "the notice");
+  assert((await notices()).includes("no linter config"), "it points to a starting config");
+  await waitFor(async () => (await lintLines()).includes("no-space heading") && (await lintMarkText()).includes("heading"), "the problem marked on its line");
+  await waitFor(async () => (await lintStatus()) === "1 lint", "counted in the status bar");
+  await editorFocused();
+  await press("Escape", "g", "g");
+  await palette("lint: next problem");
+  await waitFor(async () => (await cursorLine()) === "#no-space heading", "the cursor on the problem");
+  await waitFor(async () => (await notices()).includes("1/1 MD018/no-missing-space-atx: No space after hash"), "what it is");
+  // A line typed above: the mark stays with its line.
+  await editorFocused();
+  await press("Escape", "g", "g", "O");
+  await type("Added above.");
+  await press("Escape");
+  await waitFor(() => disk(ROUGH).startsWith("Added above.\n"), "saved", 5000);
+  assert((await lintLines()).includes("no-space heading") && !(await lintLines()).includes("Added"), "the mark moved with its line");
+});
+
+await check("Lint: a fix asked about, one undo away, then linted again; from Send to; cleared", async () => {
+  await editorFocused();
+  await palette("lint: fix the note");
+  await page.waitForSelector(".sendto-approve");
+  const shown = await page.$eval(".sendto-approve", (e) => e.textContent);
+  assert(shown.includes(`Fix ${ROUGH} with the linter?`) && shown.includes("one undo") && shown.includes(`${fakeLint} --fix ':${ROUGH}'`), shown);
+  await waitFor(() => page.evaluate(() => !!document.activeElement?.matches(".sendto-approve .btn.primary")), "Run focused");
+  await press("Enter");
+  await waitFor(() => disk(ROUGH).includes("\n# no-space heading\n"), "fixed on disk", 5000);
+  await waitFor(async () => (await docText()).includes("\n# no-space heading\n"), "and in the editor");
+  await waitFor(async () => (await notices()).includes(`Fixed: no lint problems left in ${ROUGH}`), "linted again");
+  await waitFor(async () => !(await lintLines()) && !(await lintStatus()), "no marks, none counted");
+  // One undo takes the fix back.
+  await editorFocused();
+  await press("Escape", "u");
+  await waitFor(async () => (await docText()).includes("\n#no-space heading\n"), "undone in the editor");
+  await waitFor(() => disk(ROUGH).includes("\n#no-space heading\n"), "and on disk", 5000);
+  // Picked in Send to: linted, and not asked again (approved for every note).
+  await sendTo("Lint the note");
+  await waitFor(async () => (await lintLines()).includes("no-space heading"), "marked again, from Send to");
+  assert(!(await page.$(".sendto-approve")), "not asked again");
+  await palette("lint: clear the note's problems");
+  await waitFor(async () => !(await lintLines()) && !(await lintStatus()), "cleared");
+});
+
+await check("Lint: on save when asked; a starting config written once; a folder's report in a terminal, its lines links", async () => {
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="plugin:lint"]');
+  // Clicked in the page: notices can be stacked over the switch on screen.
+  await (await settingRow("Lint on save")).$eval(".switch", (s) => s.click());
+  await waitFor(() => /\[plugins\.lint\][^[]*on_save = true/.test(configToml()), "on_save written");
+  await press("Escape");
+  await editorFocused();
+  await press("Escape", "G", "o");
+  await type("#another-one");
+  // The first Escape may only close the tag completions.
+  await press("Escape", "Escape");
+  await waitFor(async () => (await lintLines()).includes("another-one") && (await lintStatus()) === "2 lint", "linted on save", 8000);
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="plugin:lint"]');
+  await (await settingRow("Lint on save")).$eval(".setting-reset", (b) => b.click());
+  await waitFor(() => !configToml().includes("on_save"), "reset");
+  await press("Escape");
+  // A starting config, once.
+  await palette("lint: write a starting config");
+  await waitFor(async () => (await notices()).includes("Wrote .markdownlint.jsonc"), "written");
+  assert(disk(".markdownlint.jsonc").includes('"MD018": false'), "with the rules that clash with notes off");
+  await palette("lint: write a starting config");
+  await waitFor(async () => (await notices()).includes("has a linter config already"), "not written over");
+  // The note's folder in a terminal; a line of the report opens the note there.
+  const before = (await state()).panes.length;
+  await palette("lint a folder or the vault in a terminal");
+  await page.waitForSelector(".picker-input");
+  await waitFor(async () => JSON.stringify(await pickerRows()) === '["The note\'s folder, Lint","The whole vault"]', "which notes");
+  await press("Enter");
+  await waitFor(async () => (await state()).panes.length === before + 1, "a terminal beside the note");
+  await waitTab("Lint");
+  await waitFor(async () => (await termText()).includes(`${ROUGH}:4:1 error MD018`), "the report", 8000);
+  assert(!(await page.$(".sendto-approve")), "approved already, for every note");
+  const at = await page.evaluate((want) => {
+    const row = [...document.querySelectorAll(".pane.active .ox-terminal .xterm-rows > div")].find((r) => r.textContent.replace(/\u00a0/g, " ").startsWith(want));
+    const text = row && document.createTreeWalker(row, NodeFilter.SHOW_TEXT).nextNode();
+    if (!text) return null;
+    // The sixth character of the path.
+    const r = document.createRange();
+    r.setStart(text, 5);
+    r.setEnd(text, 6);
+    const b = r.getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+  }, `${ROUGH}:4:1`);
+  assert(at, "the report's line on screen");
+  await waitFor(
+    async () => {
+      await page.mouse.move(at.x - 2, at.y);
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.click(at.x, at.y);
+      return (await activeTab()) === "Rough draft";
+    },
+    "the link opened the note",
+    5000,
+  );
+  await waitFor(async () => (await cursorLine()) === "#no-space heading", "at the line");
+  assert((await state()).panes.length === before + 1, "the terminal stays");
 });
 
 await check("no errors in the page", async () => {

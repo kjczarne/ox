@@ -229,8 +229,88 @@ fn app_call<R: Runtime>(
         // notification (Android; elsewhere, nothing).
         "pending_capture" => pending_capture(app),
         "schedule_review" => schedule_review(app, params),
+        "paste_files" => paste_files(app, state, params),
+        "copied_file" => first_copied(&copied_files(app)?, COPIED_LIMIT).map_err(|e| err("io", e)),
         _ => Err(err("not_found", format!("no method app.{method}"))),
     }
+}
+
+/// The largest copied file the capture box takes from the clipboard (it goes to the page whole).
+const COPIED_LIMIT: u64 = 64 << 20;
+
+/// The first file of `files` (the clipboard's), for the capture box, which keeps a file to
+/// capture with the text: its name and its bytes in base64, or null if none is a file. Without a
+/// vault, as the capture window has none.
+fn first_copied(files: &[PathBuf], limit: u64) -> Result<Value, String> {
+    use base64::Engine;
+    let Some(f) = files.iter().find(|f| f.is_file()) else {
+        return Ok(Value::Null);
+    };
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let size = f.metadata().map_err(|e| format!("{name}: {e}"))?.len();
+    if size > limit {
+        return Err(format!(
+            "{name} is {} MB; a copied file can be up to {} MB",
+            size >> 20,
+            limit >> 20
+        ));
+    }
+    let bytes = std::fs::read(f).map_err(|e| format!("{name}: {e}"))?;
+    Ok(json!({
+        "name": name,
+        "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+    }))
+}
+
+#[derive(Deserialize)]
+struct NoteP {
+    note: String,
+}
+
+/// Paste the image files on the clipboard into note `note`. A file manager copies where a file
+/// is, not the picture, and WebKitGTK keeps that from the page (the paste event has no files and
+/// no text), so the editor asks the app, which reads the clipboard itself. The paths come from
+/// the clipboard, never from the page.
+fn paste_files<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &OxState,
+    params: Value,
+) -> Result<Value, RpcError> {
+    let NoteP { note } =
+        serde_json::from_value(params).map_err(|e| err("invalid", e.to_string()))?;
+    let vault = state
+        .vault()
+        .ok_or_else(|| err("no_vault", "no vault is open"))?;
+    let files = copied_files(app)?;
+    Ok(json!(vault.attach_copies(&note, &files)?))
+}
+
+/// The files on the desktop's clipboard (`text/uri-list`), read with GTK on its own thread. The
+/// window has the focus that Wayland asks for, as the user is pasting into it.
+#[cfg(target_os = "linux")]
+fn copied_files<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<PathBuf>, RpcError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+        let files: Vec<PathBuf> = clipboard
+            .wait_for_uris()
+            .iter()
+            .filter_map(|uri| gtk::glib::filename_from_uri(uri).ok().map(|(p, _)| p))
+            .collect();
+        let _ = tx.send(files);
+    })
+    .map_err(|e| err("internal", e.to_string()))?;
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .map_err(|_| err("timeout", "the clipboard did not answer"))
+}
+
+/// Elsewhere the webview hands a page the files it pastes.
+#[cfg(not(target_os = "linux"))]
+fn copied_files<R: Runtime>(_app: &AppHandle<R>) -> Result<Vec<PathBuf>, RpcError> {
+    Ok(Vec::new())
 }
 
 #[tauri::command]
@@ -535,7 +615,37 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::opens_outside;
+    use super::{first_copied, opens_outside};
+
+    #[test]
+    fn the_capture_box_takes_the_first_copied_file() {
+        let dir = std::env::temp_dir().join(format!("ox-copied-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Pictures")).unwrap();
+        std::fs::write(dir.join("cat.png"), b"\x89PNG").unwrap();
+        std::fs::write(dir.join("notes.pdf"), b"%PDF").unwrap();
+        // A folder is passed over; the first file is taken, whatever it is.
+        let files = [
+            dir.join("Pictures"),
+            dir.join("notes.pdf"),
+            dir.join("cat.png"),
+        ];
+        let v = first_copied(&files, 1 << 20).unwrap();
+        assert_eq!(v["name"], "notes.pdf");
+        assert_eq!(v["data"], "JVBERg==");
+        assert!(first_copied(&files[2..], 1 << 20).unwrap()["data"] == "iVBORw==");
+        // Nothing to take, and too big a file.
+        assert!(
+            first_copied(&[dir.join("Pictures"), dir.join("gone.png")], 1 << 20)
+                .unwrap()
+                .is_null()
+        );
+        let big = first_copied(&files[1..], 3).unwrap_err();
+        assert!(
+            big.starts_with("notes.pdf is ") && big.contains("can be up to"),
+            "{big}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn web_mail_and_zotero_links_leave_ox_and_nothing_else() {

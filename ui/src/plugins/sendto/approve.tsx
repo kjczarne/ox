@@ -3,7 +3,16 @@
 
 import { closeModal, openModal } from "../../state";
 
-export function approveRun(o: { program: string; path: string; line: string; cwd: string; agent?: string }): Promise<boolean> {
+export function approveRun(o: {
+  program: string;
+  path: string;
+  line: string;
+  cwd: string;
+  agent?: string;
+  /** In place of "Send … to …?" and the sentence under it (the linter's own wording). */
+  heading?: string;
+  explain?: string;
+}): Promise<boolean> {
   return new Promise((resolve) => {
     let answered = false;
     const answer = (yes: boolean) => {
@@ -23,9 +32,9 @@ export function approveRun(o: { program: string; path: string; line: string; cwd
             if (e.key === "Escape") answer(false);
           }}
         >
-          <h2>{o.agent ? `${o.agent} wants to send ${o.path} to ${o.program}` : `Send ${o.path} to ${o.program}?`}</h2>
+          <h2>{o.heading ?? (o.agent ? `${o.agent} wants to send ${o.path} to ${o.program}` : `Send ${o.path} to ${o.program}?`)}</h2>
           <p>
-            This command line is new on this device, or the note's options for {o.program} changed. It runs in <code>{o.cwd}</code>:
+            {o.explain ?? `This command line is new on this device, or the note's options for ${o.program} changed.`} It runs in <code>{o.cwd}</code>:
           </p>
           <pre class="agent-approve-text">{o.line}</pre>
           <div class="dialog-buttons">

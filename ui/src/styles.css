@@ -5853,3 +5853,8 @@ h5.ox-group {
   gap: 18px;
   font-size: 14px;
 }
+
+/* The Lint plugin: a line with a problem the linter found, under its underline. */
+.cm-line.ox-lint-line {
+  background-color: color-mix(in srgb, var(--warn) 7%, transparent);
+}

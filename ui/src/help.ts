@@ -233,7 +233,7 @@ export const HELP: Record<string, string> = {
   "export:commonmark": "Exports the open note as CommonMark with the Export plugin's options, without asking.",
   "export:html": "Exports the open note as one self-contained HTML file, with images, maths and diagrams inside it. Task, query and timeline blocks are drawn as they look in the note (as pictures: nothing in them can be clicked).",
   "sendto:run":
-    "Runs a program on the open note with the options kept under the program's name in its frontmatter, such as `pandoc:` with `to: revealjs` and `output: \"${this.stem}.html\"`. It runs in the note's folder, with the note's file last, after the note is saved.\n\nA command line this device has not run, or one whose options changed, is shown first: Enter runs it. Only the programs in the Send to plugin's options may run (Pandoc, unless you change them). With options for several programs, you choose one. A notice says how it went, with Open for the file it wrote and Output for what it printed.",
+    "Runs a program on the open note with the options kept under the program's name in its frontmatter, such as `pandoc:` with `to: revealjs` and `output: \"${this.stem}.html\"`. It runs in the note's folder, with the note's file last, after the note is saved.\n\nA command line this device has not run, or one whose options changed, is shown first: Enter runs it. Only the programs in the Send to plugin's options may run (Pandoc, unless you change them). Programs set up for every note, such as Render with Quarto, are offered too. With more than one to choose from, a list shows each with its command line: type to narrow it, Enter runs the one selected. A notice says how it went, with Open for the file it wrote and Output for what it printed.",
   "export:pdf": "Exports the open note as a PDF, printed by Chrome or Chromium. Without either, the print dialog opens so you can choose Save as PDF.",
   "quarto:render":
     "Renders the open note with Quarto (`quarto render Talk.qmd`, in the note's folder), after it is saved. Quarto reads the formats and options from the note's frontmatter; options under a `quarto:` key are passed too, as Send to passes them (`quarto: {to: pdf}`).\n\nIt goes through Send to: a command line this device has not run is shown first, and Enter runs it. A notice says how it went, with Open for the file Quarto wrote and Output for what it printed. Needs Quarto installed (or its path in the Quarto plugin's options).",
@@ -241,4 +241,15 @@ export const HELP: Record<string, string> = {
     "Renders the Quarto project the open note is in: `quarto render` in the folder holding `_quarto.yml` (the nearest one above the note). Shown first the first time, as Send to does.",
   "quarto:preview":
     "Runs `quarto preview` on the open note in a terminal beside it. Quarto opens your browser and renders the note again each time it is saved. Close the terminal (or press Ctrl+C in it) to stop. Needs the Terminal plugin.",
+  "lint:note":
+    "Saves the note and runs the Markdown linter set in the Lint plugin's options on it (markdownlint-cli2 unless you choose another), from the vault's root, so it finds the vault's config files. Each problem is underlined on its line, with the rule and its message when you hover; the status bar counts them. The first run on this device shows the command line: Ox asks once for every note, and again if the linter's command or arguments change. Also offered in Send note to a program as Lint the note.",
+  "lint:next": "Moves the cursor to the next problem the linter marked in this note, after the cursor, and says what it is. After the last, it goes back to the first.",
+  "lint:previous": "Moves the cursor to the problem the linter marked before the cursor, and says what it is. Before the first, it goes to the last.",
+  "lint:clear": "Takes the linter's marks off this note. They come back the next time it is linted.",
+  "lint:fix":
+    "Saves the note and lets the linter fix what it can in the file (its fix arguments, --fix to start with). The note shows the fixed text, and one undo takes the fixes back. Then it is linted again, to show what is left.",
+  "lint:terminal":
+    "Runs the linter on the note's folder or the whole vault (you choose) in a terminal beside the note, for a report on many notes. Each note's path and line in the report is a link: click it to open the note at that line. Needs the Terminal plugin.",
+  "lint:write-config":
+    "Writes .markdownlint.jsonc at the vault's root, a starting config for markdownlint-cli2 and rumdl that turns off the rules that clash with notes (tags at the top, a title in the frontmatter, long lines, HTML, bare URLs, depth tags in tables), with a comment on each. Never written over a linter config the vault has.",
 };

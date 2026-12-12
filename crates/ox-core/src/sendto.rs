@@ -24,6 +24,18 @@
 //! (`[plugins.quarto] command` names another program), with or without a `quarto:` key: Quarto
 //! reads its options from the frontmatter itself. It may also render a whole Quarto project,
 //! `quarto render` in the folder holding `_quarto.yml` (`plan_project`).
+//!
+//! A program like that, which runs on a note with no key in its frontmatter, is offered for
+//! every Markdown note (`every_note`): Quarto's, and any program whose table says
+//! `every_note = true`. A note lists them after the programs it names, when they are installed,
+//! so the app can offer all of them (`programs`); `program: false` leaves one out for a note.
+//!
+//! While the Lint plugin is on (proposal 17), its linter is two such programs: `lint`, and
+//! `lint-fix` with the linter's fix arguments (run by name, not offered). They run at the
+//! vault's root with the note's vault path (`at_root`), so the linter finds the vault's config
+//! files, and this device approves them once for every note (`ask_once`): for the command and
+//! its arguments. The same approval covers the linter run on a folder in a terminal
+//! (`plan_folder`).
 
 use crate::config::Config;
 use crate::index::{FileKind, hash_bytes};
@@ -45,6 +57,8 @@ pub const DEFAULT_TIMEOUT: u64 = 300;
 const TAIL: usize = 64 * 1024;
 /// Approvals kept.
 const KEEP: usize = 500;
+/// Seconds the linter may run for, unless the Lint plugin's options say otherwise.
+pub const LINT_TIMEOUT: u64 = 30;
 /// The variables a value may use, for error messages.
 const KNOWN: &str =
     "this.stem, this.name, this.ext, this.path, this.folder, vault, today, this.<frontmatter key>";
@@ -97,6 +111,92 @@ pub struct ProgramSettings {
     pub args: Vec<String>,
     /// Seconds, from the app and agents.
     pub timeout: Option<u64>,
+    /// It runs on any Markdown note with no frontmatter key, and is offered for every note
+    /// (`every_note = true`; Quarto's, while its plugin is on).
+    pub every_note: bool,
+    /// How it is offered when a note is sent (`title`), such as "Render with Quarto".
+    pub title: Option<String>,
+    /// It runs at the vault's root and is given the note's vault path (`at_root = true`),
+    /// rather than in the note's folder with its file name.
+    pub at_root: bool,
+    /// On a note without options of its own, it is approved once for every note
+    /// (`ask_once = true`): for its command and arguments, whatever the note.
+    pub ask_once: bool,
+    /// Run by name only, not offered when a note is sent (`hidden = true`; the linter's fix).
+    pub hidden: bool,
+    /// Its paths are globs (markdownlint-cli2's): a note is given as `:path`, which it takes
+    /// literally, and a folder as `folder/**/*.md`. Set by the Lint plugin's preset.
+    pub globs: bool,
+}
+
+/// A linter the Lint plugin knows (`[plugins.lint] preset`): what it runs, and how it fixes.
+struct LintPreset {
+    command: &'static str,
+    args: &'static [&'static str],
+    fix: &'static [&'static str],
+    globs: bool,
+}
+
+fn lint_preset(name: &str) -> LintPreset {
+    match name {
+        "rumdl" => LintPreset {
+            command: "rumdl",
+            args: &["check", "--color", "never"],
+            fix: &["check", "--fix", "--color", "never"],
+            globs: false,
+        },
+        "other" => LintPreset {
+            command: "",
+            args: &[],
+            fix: &[],
+            globs: false,
+        },
+        _ => LintPreset {
+            command: "markdownlint-cli2",
+            args: &[],
+            fix: &["--fix"],
+            globs: true,
+        },
+    }
+}
+
+/// Words as a shell splits them, for arguments typed in one line: spaces between them, quotes
+/// (`'…'` or `"…"`) keeping spaces, a backslash keeping the next character.
+pub fn split_words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut word = false;
+    let mut quote: Option<char> = None;
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some('"') if c == '\\' => cur.extend(chars.next()),
+            Some(_) => cur.push(c),
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                word = true;
+            }
+            None if c == '\\' => {
+                cur.extend(chars.next());
+                word = true;
+            }
+            None if c.is_whitespace() => {
+                if word {
+                    out.push(std::mem::take(&mut cur));
+                    word = false;
+                }
+            }
+            None => {
+                cur.push(c);
+                word = true;
+            }
+        }
+    }
+    if word {
+        out.push(cur);
+    }
+    out
 }
 
 /// The Send to plugin's settings, `[plugins.sendto]`.
@@ -108,8 +208,6 @@ pub struct Settings {
     /// The programs that may run (`allowed`, one per line); Pandoc unless set.
     pub allowed: Vec<String>,
     pub programs: BTreeMap<String, ProgramSettings>,
-    /// Programs that run without a frontmatter key (`quarto`, while its plugin is on).
-    pub optionless: Vec<String>,
 }
 
 fn split_names(s: &str) -> Vec<String> {
@@ -157,19 +255,33 @@ pub fn settings(cfg: &Config) -> Settings {
                 _ => vec![],
             };
             let timeout = t.get("timeout").and_then(J::as_u64).filter(|&s| s > 0);
+            let every_note = t.get("every_note").and_then(J::as_bool).unwrap_or(false);
+            let title = t
+                .get("title")
+                .and_then(J::as_str)
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .map(str::to_string);
+            let flag = |k: &str| t.get(k).and_then(J::as_bool).unwrap_or(false);
             programs.insert(
                 name.clone(),
                 ProgramSettings {
                     command,
                     args,
                     timeout,
+                    every_note,
+                    title,
+                    at_root: flag("at_root"),
+                    ask_once: flag("ask_once"),
+                    hidden: flag("hidden"),
+                    globs: false,
                 },
             );
         }
     }
     let mut allowed = allowed;
-    let mut optionless = vec![];
-    // The Quarto plugin: `quarto render`, unless the vault gives quarto a table of its own.
+    // The Quarto plugin: `quarto render`, unless the vault gives quarto a table of its own; on
+    // any note, with or without a `quarto:` key.
     let quarto = cfg.plugins.get("quarto");
     if quarto
         .and_then(|q| q.get("enabled"))
@@ -179,8 +291,7 @@ pub fn settings(cfg: &Config) -> Settings {
         if !allowed.iter().any(|a| a == "quarto") {
             allowed.push("quarto".into());
         }
-        optionless.push("quarto".to_string());
-        programs
+        let q = programs
             .entry("quarto".to_string())
             .or_insert_with(|| ProgramSettings {
                 command: quarto
@@ -194,14 +305,64 @@ pub fn settings(cfg: &Config) -> Settings {
                     .and_then(|q| q.get("timeout"))
                     .and_then(J::as_u64)
                     .filter(|&s| s > 0),
+                ..Default::default()
             });
+        q.every_note = true;
+        q.title.get_or_insert_with(|| "Render with Quarto".into());
+    }
+    // The Lint plugin: its linter on any Markdown note as `lint`, and with its fix arguments as
+    // `lint-fix`, unless the vault gives them tables of their own.
+    let lint = cfg.plugins.get("lint");
+    let lget = |k: &str| lint.and_then(|l| l.get(k));
+    if lget("enabled").and_then(J::as_bool).unwrap_or(true) {
+        let preset = lint_preset(lget("preset").and_then(J::as_str).unwrap_or(""));
+        let text = |k: &str| {
+            lget(k)
+                .and_then(J::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+        };
+        let words = |k: &str, default: &[&str]| match text(k) {
+            Some(t) => split_words(t),
+            None => default.iter().map(|a| a.to_string()).collect(),
+        };
+        let command = text("command").unwrap_or(preset.command).to_string();
+        let timeout = lget("timeout")
+            .and_then(J::as_u64)
+            .filter(|&s| s > 0)
+            .unwrap_or(LINT_TIMEOUT);
+        for (name, args, title, hidden) in [
+            ("lint", words("args", preset.args), "Lint the note", false),
+            (
+                "lint-fix",
+                words("fix_args", preset.fix),
+                "Fix the note's lint problems",
+                true,
+            ),
+        ] {
+            if !allowed.iter().any(|a| a == name) {
+                allowed.push(name.into());
+            }
+            programs
+                .entry(name.to_string())
+                .or_insert_with(|| ProgramSettings {
+                    command: Some(command.clone()),
+                    args,
+                    timeout: Some(timeout),
+                    every_note: true,
+                    title: Some(title.into()),
+                    at_root: true,
+                    ask_once: true,
+                    hidden,
+                    globs: preset.globs,
+                });
+        }
     }
     Settings {
         enabled: get("enabled").and_then(J::as_bool).unwrap_or(true),
         allow_all: get("allow_all").and_then(J::as_bool).unwrap_or(false),
         allowed,
         programs,
-        optionless,
     }
 }
 
@@ -222,6 +383,11 @@ impl Settings {
 
     pub fn allows(&self, name: &str) -> bool {
         valid_name(name) && (self.allow_all || self.listed(name))
+    }
+
+    /// It runs on a note with no key in its frontmatter.
+    pub fn every_note(&self, name: &str) -> bool {
+        self.programs.get(name).is_some_and(|p| p.every_note)
     }
 
     pub fn check(&self, program: &str) -> Result<(), Problem> {
@@ -489,8 +655,11 @@ pub struct Invocation {
     pub output: Option<PathBuf>,
     /// The command line, quoted as a shell would need it.
     pub line: String,
-    /// What an approval is for: the program, command, folder and arguments.
+    /// What an approval is for: the program, command, folder and arguments (without the
+    /// note's, for a program approved once for every note).
     pub hash: String,
+    /// Where the approval is kept: the note's path, or "" for every note (`ask_once`).
+    pub scope: String,
     /// Seconds, from the app and agents.
     pub timeout: u64,
 }
@@ -537,35 +706,37 @@ fn build(
         today: Vault::today().format("%Y-%m-%d").to_string(),
     };
     let own = s.programs.get(program).cloned().unwrap_or_default();
-    let command = match &own.command {
-        Some(c) => interpolate(c, &vars, &format!("programs.{program}.command"))?,
-        None => program.to_string(),
-    };
-    let mut args = own
-        .args
-        .iter()
-        .map(|a| interpolate(a, &vars, &format!("programs.{program}.args")))
-        .collect::<Result<Vec<_>, _>>()?;
+    let (command, mut args) = command_of(program, &own, &vars)?;
     let (options, output) = arguments(program, opts, &vars)?;
+    // Approved once for every note when the note adds nothing to the command line.
+    let once = own.ask_once && options.is_empty() && extra.is_empty();
     args.extend(options);
     args.extend(extra.iter().cloned());
-    let file = path.rsplit('/').next().unwrap_or(path);
-    args.push(if file.starts_with('-') {
-        format!("./{file}")
+    let approved = args.clone();
+    let note = if own.at_root {
+        path
     } else {
-        file.to_string()
+        path.rsplit('/').next().unwrap_or(path)
+    };
+    args.push(if own.globs {
+        format!(":{note}")
+    } else if note.starts_with('-') {
+        format!("./{note}")
+    } else {
+        note.to_string()
     });
-    let cwd = root.join(parent(path));
+    let cwd = if own.at_root {
+        root.to_path_buf()
+    } else {
+        root.join(parent(path))
+    };
     let output = output.map(|o| cwd.join(o));
-    let line = std::iter::once(&command)
-        .chain(&args)
-        .map(|a| quote(a))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let hash = hash_bytes(
-        serde_json::to_string(&(program, &command, &cwd, &args))
-            .unwrap_or_default()
-            .as_bytes(),
+    let line = line_of(&command, &args);
+    let hash = hash_of(
+        program,
+        &command,
+        &cwd,
+        if once { &approved } else { &args },
     );
     Ok(Invocation {
         note: path.to_string(),
@@ -576,8 +747,67 @@ fn build(
         output,
         line,
         hash,
+        scope: if once {
+            String::new()
+        } else {
+            path.to_string()
+        },
         timeout: own.timeout.unwrap_or(DEFAULT_TIMEOUT),
     })
+}
+
+/// What runs and its own arguments, with the note's variables.
+fn command_of(
+    program: &str,
+    own: &ProgramSettings,
+    vars: &Vars,
+) -> Result<(String, Vec<String>), Problem> {
+    let command = match &own.command {
+        Some(c) => interpolate(c, vars, &format!("programs.{program}.command"))?,
+        None => program.to_string(),
+    };
+    if command.trim().is_empty() {
+        return Err(Problem::new(
+            "no_command",
+            format!("{program} has no command to run: {}", setting_hint(program)),
+        ));
+    }
+    let args = own
+        .args
+        .iter()
+        .map(|a| interpolate(a, vars, &format!("programs.{program}.args")))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((command, args))
+}
+
+/// Where a program's command is set.
+fn setting_hint(program: &str) -> String {
+    if program == "lint" || program == "lint-fix" {
+        "set the linter's command in Settings → Plugin options → Lint (a full path if it is not \
+         on the app's PATH)"
+            .to_string()
+    } else {
+        format!(
+            "set `command` under [plugins.sendto.programs.{program}] in .ox/config.toml to its \
+             full path"
+        )
+    }
+}
+
+fn line_of(command: &str, args: &[String]) -> String {
+    std::iter::once(command)
+        .chain(args.iter().map(String::as_str))
+        .map(quote)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn hash_of(program: &str, command: &str, cwd: &Path, args: &[String]) -> String {
+    hash_bytes(
+        serde_json::to_string(&(program, command, cwd, args))
+            .unwrap_or_default()
+            .as_bytes(),
+    )
 }
 
 /// Send the note at `path` (a vault path) to `program`, with `extra` arguments after its
@@ -589,7 +819,7 @@ pub fn plan(v: &Vault, path: &str, program: &str, extra: &[String]) -> Result<In
     let none = Y::Null;
     let opts = match fm.get(program) {
         Some(o) => o,
-        None if s.optionless.iter().any(|o| o == program) => &none,
+        None if s.every_note(program) => &none,
         None => {
             return Err(Problem::new(
                 "no_options",
@@ -606,7 +836,7 @@ pub fn plan(v: &Vault, path: &str, program: &str, extra: &[String]) -> Result<In
 pub fn plan_project(v: &Vault, path: &str, program: &str) -> Result<Invocation, Problem> {
     let s = settings(&v.config());
     s.check(program)?;
-    if !s.optionless.iter().any(|o| o == program) {
+    if program != "quarto" || !s.every_note(program) {
         return Err(invalid(format!("{program} does not render projects")));
     }
     let root = crate::links::project_root(&v.index(), path)
@@ -630,43 +860,88 @@ pub fn plan_project(v: &Vault, path: &str, program: &str) -> Result<Invocation, 
         frontmatter: &fm,
         today: Vault::today().format("%Y-%m-%d").to_string(),
     };
-    let command = match &own.command {
-        Some(c) => interpolate(c, &vars, &format!("programs.{program}.command"))?,
-        None => program.to_string(),
-    };
-    let args = own
-        .args
-        .iter()
-        .map(|a| interpolate(a, &vars, &format!("programs.{program}.args")))
-        .collect::<Result<Vec<_>, _>>()?;
+    let (command, args) = command_of(program, &own, &vars)?;
     let cwd = v.root().join(&root);
-    let line = std::iter::once(&command)
-        .chain(&args)
-        .map(|a| quote(a))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let hash = hash_bytes(
-        serde_json::to_string(&(program, &command, &cwd, &args))
-            .unwrap_or_default()
-            .as_bytes(),
-    );
     Ok(Invocation {
-        note: yml,
+        note: yml.clone(),
         program: program.to_string(),
+        line: line_of(&command, &args),
+        hash: hash_of(program, &command, &cwd, &args),
+        scope: yml,
         command,
         args,
         cwd,
         output: None,
-        line,
-        hash,
         timeout: own.timeout.unwrap_or(DEFAULT_TIMEOUT),
     })
 }
 
-/// A program a note has options for.
+/// Run `program` (one that runs at the vault's root and is approved once for every note, as
+/// the linter is) on the Markdown notes in `folder` ("" for the whole vault), for a terminal:
+/// its own arguments, then the folder (`folder/**/*.md` for a program that takes globs, `.` for
+/// the vault). Its approval is the one for every note.
+pub fn plan_folder(v: &Vault, program: &str, folder: &str) -> Result<Invocation, Problem> {
+    let s = settings(&v.config());
+    s.check(program)?;
+    let own = s.programs.get(program).cloned().unwrap_or_default();
+    if !(own.every_note && own.at_root && own.ask_once) {
+        return Err(invalid(format!("{program} runs on one note at a time")));
+    }
+    let folder = folder.trim_matches('/');
+    if folder.split('/').any(|p| p == ".." || p == ".") || Path::new(folder).is_absolute() {
+        return Err(invalid(format!("{folder} is not a folder in the vault")));
+    }
+    let fm = Mapping::new();
+    let vars = Vars {
+        path: folder,
+        root: v.root(),
+        frontmatter: &fm,
+        today: Vault::today().format("%Y-%m-%d").to_string(),
+    };
+    let (command, mut args) = command_of(program, &own, &vars)?;
+    let cwd = v.root().to_path_buf();
+    let hash = hash_of(program, &command, &cwd, &args);
+    args.push(match (own.globs, folder) {
+        (true, "") => "**/*.md".to_string(),
+        (true, f) => format!("{}/**/*.md", glob_escape(f)),
+        (false, "") => ".".to_string(),
+        (false, f) if f.starts_with('-') => format!("./{f}"),
+        (false, f) => f.to_string(),
+    });
+    Ok(Invocation {
+        note: folder.to_string(),
+        program: program.to_string(),
+        line: line_of(&command, &args),
+        hash,
+        scope: String::new(),
+        command,
+        args,
+        cwd,
+        output: None,
+        timeout: own.timeout.unwrap_or(DEFAULT_TIMEOUT),
+    })
+}
+
+/// A folder's name in a glob, its glob characters taken literally.
+fn glob_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if "\\*?[]{}()!+@".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A program a note can be sent to.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Entry {
     pub program: String,
+    /// How it is offered (its table's `title`), such as "Render with Quarto".
+    pub title: Option<String>,
+    /// The note names it in its frontmatter; otherwise it is offered for every note.
+    pub from_note: bool,
     pub line: Option<String>,
     pub cwd: Option<String>,
     pub output: Option<String>,
@@ -689,8 +964,10 @@ pub struct Listing {
     pub refused: Vec<Refused>,
 }
 
-/// The programs a note has options for, in the order written: allowed ones, with their command
-/// lines, and keys that would name a program on `PATH` but are not allowed.
+/// The programs a note can be sent to: the ones it has options for, in the order written, then
+/// those offered for every note (`every_note`) that are installed and that the note does not
+/// name, each with its command line; and keys that would name a program on `PATH` but are not
+/// allowed.
 pub fn programs(v: &Vault, path: &str) -> Result<Listing, Problem> {
     let s = settings(&v.config());
     if !s.enabled {
@@ -725,29 +1002,74 @@ pub fn programs(v: &Vault, path: &str) -> Result<Listing, Problem> {
             });
             continue;
         }
+        out.programs.push(entry(
+            &approvals,
+            name,
+            true,
+            &s,
+            build(v.root(), path, name, val, &fm, &s, &[]),
+        ));
+    }
+    // Then those for every note, unless the note names them (`quarto: false` leaves Quarto
+    // out), when they can be started.
+    let none = Y::Null;
+    for (name, _) in s.programs.iter().filter(|(_, p)| p.every_note && !p.hidden) {
+        if fm.keys().any(|k| untag(k).as_str() == Some(name.as_str())) || !s.allows(name) {
+            continue;
+        }
+        let planned = build(v.root(), path, name, &none, &fm, &s, &[]);
+        match &planned {
+            Ok(inv) if !found(&inv.command) => continue,
+            Err(e) if e.code == "no_command" => continue,
+            _ => {}
+        }
         out.programs
-            .push(match build(v.root(), path, name, val, &fm, &s, &[]) {
-                Ok(inv) => Entry {
-                    program: name.to_string(),
-                    approved: approvals.iter().any(|a| {
-                        a.path == inv.note && a.program == inv.program && a.hash == inv.hash
-                    }),
-                    line: Some(inv.line),
-                    cwd: Some(inv.cwd.to_string_lossy().into_owned()),
-                    output: inv.output.map(|o| o.to_string_lossy().into_owned()),
-                    error: None,
-                },
-                Err(e) => Entry {
-                    program: name.to_string(),
-                    line: None,
-                    cwd: None,
-                    output: None,
-                    approved: false,
-                    error: Some(e.message),
-                },
-            });
+            .push(entry(&approvals, name, false, &s, planned));
     }
     Ok(out)
+}
+
+fn entry(
+    approvals: &[Approval],
+    name: &str,
+    from_note: bool,
+    s: &Settings,
+    planned: Result<Invocation, Problem>,
+) -> Entry {
+    let title = s.programs.get(name).and_then(|p| p.title.clone());
+    match planned {
+        Ok(inv) => Entry {
+            program: name.to_string(),
+            title,
+            from_note,
+            approved: approvals
+                .iter()
+                .any(|a| a.path == inv.scope && a.program == inv.program && a.hash == inv.hash),
+            line: Some(inv.line),
+            cwd: Some(inv.cwd.to_string_lossy().into_owned()),
+            output: inv.output.map(|o| o.to_string_lossy().into_owned()),
+            error: None,
+        },
+        Err(e) => Entry {
+            program: name.to_string(),
+            title,
+            from_note,
+            line: None,
+            cwd: None,
+            output: None,
+            approved: false,
+            error: Some(e.message),
+        },
+    }
+}
+
+/// Whether a command can be started: a path to an executable file, or a name on `PATH`.
+fn found(command: &str) -> bool {
+    if command.contains('/') || (cfg!(windows) && command.contains('\\')) {
+        executable(Path::new(command))
+    } else {
+        on_path(command).is_some()
+    }
 }
 
 /// Where `name` is on `PATH`, as an executable file.
@@ -818,17 +1140,17 @@ pub fn is_approved(v: &Vault, inv: &Invocation) -> bool {
     let _l = LOCK.lock();
     load(v)
         .iter()
-        .any(|a| a.path == inv.note && a.program == inv.program && a.hash == inv.hash)
+        .any(|a| a.path == inv.scope && a.program == inv.program && a.hash == inv.hash)
 }
 
 /// Approve this command line on this device (in place of the note's earlier one for the
-/// program).
+/// program, or the earlier one for every note).
 pub fn approve(v: &Vault, inv: &Invocation) {
     let _l = LOCK.lock();
     let mut list = load(v);
-    list.retain(|a| !(a.path == inv.note && a.program == inv.program));
+    list.retain(|a| !(a.path == inv.scope && a.program == inv.program));
     list.push(Approval {
-        path: inv.note.clone(),
+        path: inv.scope.clone(),
         program: inv.program.clone(),
         hash: inv.hash.clone(),
         time: SystemTime::now()
@@ -876,10 +1198,7 @@ pub struct Outcome {
 
 /// The message for a program that could not be started.
 pub fn spawn_problem(inv: &Invocation, e: &std::io::Error) -> Problem {
-    let hint = format!(
-        "set `command` under [plugins.sendto.programs.{}] in .ox/config.toml to its full path",
-        inv.program
-    );
+    let hint = setting_hint(&inv.program);
     match e.kind() {
         std::io::ErrorKind::NotFound => Problem::new(
             "not_installed",
@@ -1125,23 +1444,31 @@ mod tests {
     #[test]
     fn which_programs_may_run() {
         let s = settings(&cfg(""));
-        // Quarto too, while the Quarto plugin is on.
-        assert!(s.enabled && !s.allow_all && s.allowed == ["pandoc", "quarto"]);
-        let s = settings(&cfg("[plugins.quarto]\nenabled = false\n"));
-        assert!(s.allowed == ["pandoc"] && s.optionless.is_empty());
+        // Quarto and the linter too, while their plugins are on.
+        assert!(s.enabled && !s.allow_all && s.allowed == ["pandoc", "quarto", "lint", "lint-fix"]);
+        let s = settings(&cfg(
+            "[plugins.quarto]\nenabled = false\n[plugins.lint]\nenabled = false\n",
+        ));
+        assert!(s.allowed == ["pandoc"] && !s.every_note("quarto") && !s.every_note("lint"));
         assert!(s.check("pandoc").is_ok());
         assert_eq!(s.check("marp").unwrap_err().code, "not_allowed");
         let s = settings(&cfg(
             "[plugins.sendto]\nallowed = \"pandoc\\nmarp, typst\\n\"\n[plugins.sendto.programs.quarto]\ncommand = \"/opt/quarto\"\nargs = [\"render\"]\ntimeout = 600\n",
         ));
-        assert_eq!(s.allowed, ["pandoc", "marp", "typst", "quarto"]);
+        assert_eq!(
+            s.allowed,
+            ["pandoc", "marp", "typst", "quarto", "lint", "lint-fix"]
+        );
         assert!(s.check("quarto").is_ok() && s.check("typst").is_ok());
         assert_eq!(
             s.programs["quarto"],
             ProgramSettings {
                 command: Some("/opt/quarto".into()),
                 args: vec!["render".into()],
-                timeout: Some(600)
+                timeout: Some(600),
+                every_note: true,
+                title: Some("Render with Quarto".into()),
+                ..Default::default()
             }
         );
         let s = settings(&cfg("[plugins.sendto]\nallowed = \"\"\n"));
@@ -1173,7 +1500,7 @@ mod tests {
         let s = settings(&cfg(&text));
         assert!(
             s.allow_all
-                && s.allowed == ["pandoc", "quarto"]
+                && s.allowed == ["pandoc", "quarto", "lint", "lint-fix"]
                 && s.programs["quarto"].args == ["render"]
         );
     }
@@ -1191,7 +1518,7 @@ mod tests {
         (dir, v)
     }
 
-    const FAKE: &str = "[plugins.sendto]\nallowed = \"pandoc\"\n[plugins.sendto.programs.fake]\ncommand = \"sh\"\nargs = [\"-c\", \"printf '%s\\\\n' \\\"$@\\\" > args.txt; echo done; echo careful >&2\", \"sh\"]\n[plugins.sendto.programs.failing]\ncommand = \"sh\"\nargs = [\"-c\", \"echo 'no such format' >&2; exit 3\", \"sh\"]\n[plugins.sendto.programs.slow]\ncommand = \"sh\"\nargs = [\"-c\", \"sleep 30\", \"sh\"]\ntimeout = 1\n[plugins.sendto.programs.missing]\ncommand = \"ox-no-such-program\"\n";
+    const FAKE: &str = "[plugins.sendto]\nallowed = \"pandoc\"\n[plugins.sendto.programs.fake]\ncommand = \"sh\"\nargs = [\"-c\", \"printf '%s\\\\n' \\\"$@\\\" > args.txt; echo done; echo careful >&2\", \"sh\"]\n[plugins.sendto.programs.failing]\ncommand = \"sh\"\nargs = [\"-c\", \"echo 'no such format' >&2; exit 3\", \"sh\"]\n[plugins.sendto.programs.slow]\ncommand = \"sh\"\nargs = [\"-c\", \"sleep 30\", \"sh\"]\ntimeout = 1\n[plugins.sendto.programs.missing]\ncommand = \"ox-no-such-program\"\n[plugins.quarto]\ncommand = \"/nonexistent/quarto\"\n[plugins.lint]\ncommand = \"/nonexistent/linter\"\n";
 
     #[test]
     fn a_plan_runs_in_the_notes_folder() {
@@ -1386,6 +1713,242 @@ mod tests {
         assert_eq!(programs(&v, "N.md").unwrap_err().code, "off");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn programs_for_every_note() {
+        // A stand-in Quarto that can be started, a program of the vault's own for every note,
+        // and one that is not installed.
+        let bin = tempfile::tempdir().unwrap();
+        let quarto = bin.path().join("quarto");
+        std::fs::write(&quarto, "#!/bin/sh\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&quarto, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let cfg = format!(
+            "[plugins.quarto]\ncommand = \"{}\"\n[plugins.sendto.programs.words]\ncommand = \"sh\"\nargs = [\"-c\", \"wc -w \\\"$1\\\"\", \"sh\"]\nevery_note = true\ntitle = \"Count the words\"\n[plugins.sendto.programs.gone]\ncommand = \"ox-no-such-program\"\nevery_note = true\n[plugins.lint]\ncommand = \"/nonexistent/linter\"\n",
+            quarto.display()
+        );
+        let (_d, v) = vault(
+            &cfg,
+            &[
+                ("Talk.md", "---\npandoc: {to: html}\n---\n# Talk\n"),
+                ("Plain.md", "# Plain\n"),
+                ("Not here.md", "---\nquarto: false\n---\n"),
+            ],
+        );
+        let l = programs(&v, "Talk.md").unwrap();
+        let seen: Vec<_> = l
+            .programs
+            .iter()
+            .map(|e| (e.program.as_str(), e.title.as_deref(), e.from_note))
+            .collect();
+        // The note's own first; then the others by name; the one not installed left out.
+        assert_eq!(
+            seen,
+            [
+                ("pandoc", None, true),
+                ("quarto", Some("Render with Quarto"), false),
+                ("words", Some("Count the words"), false),
+            ]
+        );
+        assert_eq!(
+            l.programs[1].line.as_deref(),
+            Some(format!("{} render Talk.md", quarto.display()).as_str())
+        );
+        // A note naming no program still has them; `quarto: false` leaves Quarto out.
+        let names = |p: &str| {
+            programs(&v, p)
+                .unwrap()
+                .programs
+                .into_iter()
+                .map(|e| e.program)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("Plain.md"), ["quarto", "words"]);
+        assert_eq!(names("Not here.md"), ["words"]);
+        // They run with no key, and are approved for each note, as the others are.
+        let inv = plan(&v, "Plain.md", "words", &[]).unwrap();
+        assert_eq!(inv.args, ["-c", "wc -w \"$1\"", "sh", "Plain.md"]);
+        approve(&v, &inv);
+        assert!(programs(&v, "Plain.md").unwrap().programs[1].approved);
+        assert!(!programs(&v, "Talk.md").unwrap().programs[2].approved);
+        // Without `every_note`, a program's table still needs the note's key.
+        let (_d, v) = vault(
+            "[plugins.sendto.programs.words]\ncommand = \"sh\"\n[plugins.quarto]\nenabled = false\n[plugins.lint]\nenabled = false\n",
+            &[("Plain.md", "# Plain\n")],
+        );
+        assert!(programs(&v, "Plain.md").unwrap().programs.is_empty());
+        assert_eq!(
+            plan(&v, "Plain.md", "words", &[]).unwrap_err().code,
+            "no_options"
+        );
+    }
+
+    #[test]
+    fn words_as_a_shell_splits_them() {
+        assert_eq!(
+            split_words(r#"  check --config "my rules.jsonc" it\'s 'a "b"' x\ y "" "#),
+            [
+                "check",
+                "--config",
+                "my rules.jsonc",
+                "it's",
+                "a \"b\"",
+                "x y",
+                ""
+            ]
+        );
+        assert!(split_words("   ").is_empty());
+    }
+
+    #[test]
+    fn the_linter_from_the_lint_plugin() {
+        // markdownlint-cli2 to start with: its paths are globs, so a note goes literally.
+        let s = settings(&cfg(""));
+        let lint = &s.programs["lint"];
+        assert_eq!(lint.command.as_deref(), Some("markdownlint-cli2"));
+        assert!(lint.args.is_empty() && lint.globs && lint.at_root && lint.ask_once);
+        assert_eq!(
+            (lint.timeout, lint.title.as_deref(), lint.hidden),
+            (Some(LINT_TIMEOUT), Some("Lint the note"), false)
+        );
+        assert_eq!(s.programs["lint-fix"].args, ["--fix"]);
+        assert!(s.programs["lint-fix"].hidden && s.every_note("lint-fix"));
+        let s = settings(&cfg("[plugins.lint]\npreset = \"rumdl\"\ntimeout = 5\n"));
+        assert_eq!(s.programs["lint"].command.as_deref(), Some("rumdl"));
+        assert_eq!(s.programs["lint"].args, ["check", "--color", "never"]);
+        assert_eq!(
+            s.programs["lint-fix"].args,
+            ["check", "--fix", "--color", "never"]
+        );
+        assert!(!s.programs["lint"].globs && s.programs["lint"].timeout == Some(5));
+        // Another linter: its command and arguments as typed.
+        let s = settings(&cfg(
+            "[plugins.lint]\npreset = \"other\"\ncommand = \"~/bin/mylint\"\nargs = \"--format 'one line'\"\nfix_args = \"--fix\"\n",
+        ));
+        assert_eq!(s.programs["lint"].command.as_deref(), Some("~/bin/mylint"));
+        assert_eq!(s.programs["lint"].args, ["--format", "one line"]);
+        assert_eq!(s.programs["lint-fix"].args, ["--fix"]);
+        // A table of the vault's own wins, as Quarto's does.
+        let s = settings(&cfg(
+            "[plugins.sendto.programs.lint]\ncommand = \"vale\"\nevery_note = true\nat_root = true\nask_once = true\n",
+        ));
+        let lint = &s.programs["lint"];
+        assert!(lint.command.as_deref() == Some("vale") && lint.at_root && lint.ask_once);
+        assert!(!lint.hidden && !lint.globs && lint.title.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_linter_runs_at_the_root_and_is_asked_once() {
+        let bin = tempfile::tempdir().unwrap();
+        let linter = bin.path().join("mdlint");
+        std::fs::write(&linter, "#!/bin/sh\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&linter, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let cfg = |preset: &str, args: &str| {
+            format!(
+                "[plugins.quarto]\nenabled = false\n[plugins.lint]\npreset = \"{preset}\"\ncommand = \"{}\"\nargs = \"{args}\"\n",
+                linter.display()
+            )
+        };
+        let notes = [
+            ("Notes/A (draft).md", "# A\n"),
+            ("B.md", "# B\n"),
+            ("-dash.md", "# Dash\n"),
+            ("Own.md", "---\nlint: {config: strict.jsonc}\n---\n"),
+            ("Off.md", "---\nlint: false\n---\n"),
+        ];
+        let (d, v) = vault(&cfg("markdownlint-cli2", ""), &notes);
+        let root = d.path().canonicalize().unwrap();
+        // At the vault's root, with the note's vault path, taken literally.
+        let inv = plan(&v, "Notes/A (draft).md", "lint", &[]).unwrap();
+        assert_eq!(
+            (inv.cwd.as_path(), inv.args.as_slice()),
+            (root.as_path(), &[":Notes/A (draft).md".to_string()][..])
+        );
+        assert_eq!(
+            inv.line,
+            format!("{} ':Notes/A (draft).md'", linter.display())
+        );
+        assert_eq!(inv.scope, "");
+        // Offered for every note; the fix is not, but runs by name.
+        let names = |p: &str| {
+            programs(&v, p)
+                .unwrap()
+                .programs
+                .into_iter()
+                .map(|e| (e.program, e.approved))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("B.md"), [("lint".to_string(), false)]);
+        assert!(names("Off.md").is_empty());
+        assert_eq!(
+            plan(&v, "B.md", "lint-fix", &[]).unwrap().args,
+            ["--fix", ":B.md"]
+        );
+        // Approved on one note, approved on every note; a note's own options are asked about.
+        approve(&v, &inv);
+        assert_eq!(names("B.md"), [("lint".to_string(), true)]);
+        let own = plan(&v, "Own.md", "lint", &[]).unwrap();
+        assert_eq!(own.args, ["--config", "strict.jsonc", ":Own.md"]);
+        assert!(own.scope == "Own.md" && !is_approved(&v, &own));
+        assert!(!is_approved(
+            &v,
+            &plan(&v, "B.md", "lint-fix", &[]).unwrap()
+        ));
+        // On a folder or the vault, for a terminal: as globs, under the same approval.
+        let f = plan_folder(&v, "lint", "Projects (old)/").unwrap();
+        assert_eq!(f.args, ["Projects \\(old\\)/**/*.md"]);
+        assert!(f.cwd == root && is_approved(&v, &f));
+        assert_eq!(plan_folder(&v, "lint", "").unwrap().args, ["**/*.md"]);
+        assert_eq!(plan_folder(&v, "lint", "../x").unwrap_err().code, "invalid");
+        assert_eq!(plan_folder(&v, "pandoc", "").unwrap_err().code, "invalid");
+        // Changed arguments are asked about again.
+        let (_d2, v2) = vault(&cfg("markdownlint-cli2", "--no-globs"), &notes);
+        assert!(!is_approved(&v2, &plan(&v2, "B.md", "lint", &[]).unwrap()));
+        // A linter that takes paths: plain, `./` before one starting with a dash.
+        let (_d, v) = vault(&cfg("rumdl", ""), &notes);
+        assert_eq!(
+            plan(&v, "Notes/A (draft).md", "lint", &[]).unwrap().args,
+            ["check", "--color", "never", "Notes/A (draft).md"]
+        );
+        assert_eq!(
+            plan(&v, "-dash.md", "lint", &[])
+                .unwrap()
+                .args
+                .last()
+                .unwrap(),
+            "./-dash.md"
+        );
+        assert_eq!(
+            plan_folder(&v, "lint", "Notes")
+                .unwrap()
+                .args
+                .last()
+                .unwrap(),
+            "Notes"
+        );
+        assert_eq!(
+            plan_folder(&v, "lint", "").unwrap().args.last().unwrap(),
+            "."
+        );
+        // Another linter with no command yet: not offered, and says where to set it.
+        let (_d, v) = vault(
+            "[plugins.quarto]\nenabled = false\n[plugins.lint]\npreset = \"other\"\n",
+            &notes,
+        );
+        assert!(programs(&v, "B.md").unwrap().programs.is_empty());
+        let e = plan(&v, "B.md", "lint", &[]).unwrap_err();
+        assert!(
+            e.code == "no_command" && e.message.contains("Plugin options → Lint"),
+            "{e}"
+        );
+    }
+
     #[cfg(all(unix, feature = "desktop"))]
     #[test]
     fn running_programs() {
@@ -1469,6 +2032,25 @@ mod tests {
         .unwrap_err();
         assert_eq!(e.code, "not_allowed");
         assert_eq!(crate::rpc::features()["send_to"], true);
+        // The linter on a folder, for a terminal: asked about once, as for every note.
+        let folder = json!({ "program": "lint", "folder": "Talks" });
+        let e = call("sendto.plan_folder", folder.clone()).unwrap_err();
+        let data = e.data.unwrap();
+        assert!(e.code == "not_approved" && data["once"] == true);
+        assert_eq!(data["line"], "/nonexistent/linter 'Talks/**/*.md'");
+        let mut approve = folder.clone();
+        approve["approve"] = json!(true);
+        assert_eq!(
+            call("sendto.plan_folder", approve).unwrap()["line"],
+            data["line"]
+        );
+        assert!(call("sendto.plan_folder", folder).is_ok());
+        let e = call(
+            "sendto.run",
+            json!({ "path": "Talks/Talk.md", "program": "lint" }),
+        );
+        // Approved for the note too (and then not installed, as here).
+        assert_eq!(e.unwrap_err().code, "not_installed");
     }
 
     #[cfg(all(unix, feature = "desktop"))]

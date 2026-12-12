@@ -69,6 +69,12 @@ export const KEYS: { key: string; label: string; what: string }[] = [
 ];
 
 /** A note's frontmatter (with its closing line) and the text after it. */
+/** The extension a captured file is saved under: its name's, else its type's, else `bin`
+ * (`jpeg` as `jpg`). */
+export function fileExt(name: string, type = ""): string {
+  return (/\.([a-z0-9]{1,8})$/i.exec(name)?.[1] ?? type.split("/")[1] ?? "bin").toLowerCase().replace("jpeg", "jpg");
+}
+
 export function splitFrontmatter(text: string): [string, string] {
   const m = /^---\r?\n/.exec(text);
   if (!m) return ["", text];

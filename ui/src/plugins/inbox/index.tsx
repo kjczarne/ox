@@ -7,9 +7,10 @@ import { createSignal, onMount, Show } from "solid-js";
 import { openView } from "../../actions";
 import { api, inApp } from "../../api";
 import { onIndexChange } from "../../bus";
+import { copiedFilesHidden, imageMime, seenIn } from "../../editor/attach";
 import type { PluginContext, PluginSpec } from "../../plugins";
 import { closeModal, notify, openModal, vault } from "../../state";
-import { shouldTell, statusText, untilDue, type ReviewStatus } from "./model";
+import { fileExt, shouldTell, statusText, untilDue, type ReviewStatus } from "./model";
 import { mountReview } from "./review";
 
 /** A picture (or other file) to capture: its extension, bytes in base64, and a preview. */
@@ -25,12 +26,18 @@ function readFile(f: File): Promise<Picked> {
     const r = new FileReader();
     r.onload = () => {
       const s = String(r.result);
-      const ext = (/\.([a-z0-9]{1,8})$/i.exec(f.name)?.[1] ?? f.type.split("/")[1] ?? "bin").toLowerCase().replace("jpeg", "jpg");
+      const ext = fileExt(f.name, f.type);
       resolve({ ext, data: s.slice(s.indexOf(",") + 1), url: URL.createObjectURL(f), name: f.name || `picture.${ext}` });
     };
     r.onerror = () => reject(r.error);
     r.readAsDataURL(f);
   });
+}
+
+/** A file the desktop app read from the clipboard, by its name and its bytes in base64. */
+function pickedFrom(name: string, data: string): Picked {
+  const ext = fileExt(name);
+  return { ext, data, url: `data:${imageMime(ext) ?? "application/octet-stream"};base64,${data}`, name: name || `file.${ext}` };
 }
 
 /** The capture box: text (Enter captures, Shift+Enter a new line), and a picture pasted,
@@ -55,6 +62,17 @@ export function CaptureBox(props: { source: string; text?: string; file?: Picked
       notify(`Not read: ${(e as Error).message}`, "error");
     }
     return true;
+  };
+
+  /** A file copied in a file manager, which the desktop app's webview keeps from the page: the
+   * app reads it from the clipboard. */
+  const takeCopied = async () => {
+    try {
+      const c = await api.appCopiedFile();
+      if (c) setFile(pickedFrom(c.name, c.data));
+    } catch (e) {
+      notify(`Not read: ${(e as Error).message}`, "error");
+    }
   };
 
   const capture = async () => {
@@ -100,9 +118,14 @@ export function CaptureBox(props: { source: string; text?: string; file?: Picked
           }
         }}
         onPaste={(e) => {
-          if ([...(e.clipboardData?.items ?? [])].some((i) => i.kind === "file")) {
+          const d = e.clipboardData;
+          if (!d) return;
+          if ([...d.items].some((i) => i.kind === "file")) {
             e.preventDefault();
-            void take(e.clipboardData?.files);
+            void take(d.files);
+          } else if (inApp() && copiedFilesHidden(seenIn(d))) {
+            e.preventDefault();
+            void takeCopied();
           }
         }}
       />

@@ -27,6 +27,18 @@ export function emitIndexChange() {
   }, 250);
 }
 
+// A note's text was saved from Ox (lint on save).
+const savedSubs = new Set<(path: string) => void>();
+
+export function onSaved(f: (path: string) => void): () => void {
+  savedSubs.add(f);
+  return () => savedSubs.delete(f);
+}
+
+export function emitSaved(path: string) {
+  for (const f of [...savedSubs]) f(path);
+}
+
 // The reference library was read again (citations redraw).
 const librarySubs = new Set<Fn>();
 

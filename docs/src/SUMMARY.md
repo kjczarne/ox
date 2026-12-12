@@ -27,6 +27,7 @@
 - [Comments](comments.md)
 - [Exporting notes](export.md)
 - [Sending a note to a program](send-to.md)
+- [Linting notes](lint.md)
 
 # Finding things
 

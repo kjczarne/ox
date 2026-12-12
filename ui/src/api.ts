@@ -314,6 +314,12 @@ export const api = {
   appScheduleReview: (p: { at: number | null; title: string; text: string }): Promise<unknown> => call("app.schedule_review", p),
   /** Android: open the settings page that grants All files access. */
   appRequestStorage: (): Promise<unknown> => call("app.request_storage"),
+  /** The desktop app: save the image files on the clipboard (a file manager's copy, which
+   * WebKitGTK keeps from the page) beside note `note`; the names of other files left out. */
+  appPasteFiles: (note: string): Promise<{ saved: { path: string; link: string }[]; skipped: string[] }> => call("app.paste_files", { note }),
+  /** The desktop app: the first file on the clipboard (a file manager's copy), for the capture
+   * box: its name and bytes in base64; null if there is none. */
+  appCopiedFile: (): Promise<{ name: string; data: string } | null> => call("app.copied_file"),
   meta: (path: string): Promise<NoteMeta> => call("note.meta", { path }),
   createFolder: (path: string): Promise<void> => call("folder.create", { path }),
   rename: (from: string, to: string): Promise<RenameResult> => call("file.rename", { from, to }),
@@ -383,6 +389,11 @@ export const api = {
   exportOpen: (path: string, folder = false): Promise<void> => call("export.open", { path, folder }),
   sendtoPrograms: (path: string): Promise<SendToListing> => call("sendto.programs", { path }),
   sendtoRun: (path: string, program: string, approve = false, project = false): Promise<SendToOutcome> => call("sendto.run", { path, program, approve, project }),
+  /** The command line that runs `program` (the linter) on a folder's notes ("" the vault), for a terminal. */
+  sendtoPlanFolder: (program: string, folder: string, approve = false): Promise<{ line: string; cwd: string }> => call("sendto.plan_folder", { program, folder, approve }),
+  /** The linter config at the vault's root, if any (the Lint plugin). */
+  linterConfig: (): Promise<{ file: string | null }> => call("linter.config", {}),
+  linterWriteConfig: (): Promise<{ file: string }> => call("linter.write_config", {}),
   baseQuery: (q: { path?: string; source?: string; this?: string; view?: string }): Promise<BaseResult> => call("base.query", q),
   baseUpdate: (q: { path?: string; source?: string; view?: string; set: Record<string, unknown> }): Promise<{ source: string }> => call("base.update", q),
   setProperty: (path: string, key: string, value: unknown): Promise<{ written: boolean }> => call("note.set_property", { path, key, value }),

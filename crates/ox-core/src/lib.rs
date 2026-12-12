@@ -22,6 +22,7 @@ pub mod kernel;
 pub mod library;
 pub mod links;
 pub mod lint;
+pub mod linter;
 pub mod mcp;
 pub mod notebook;
 pub mod pandoc;

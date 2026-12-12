@@ -1,14 +1,18 @@
 // Terminal views (OX-38): xterm.js on a pseudo-terminal in the core. Each tab owns one shell
 // session; switching tabs keeps the terminal (and what runs in it) alive, closing the tab ends
 // it, and after a reload a tab re-attaches to its session and replays the recent output.
+// A `path:line` of a note in what it prints (a linter's report, say) is a link to that line.
 
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { openPath } from "../../actions";
 import { api } from "../../api";
 import { onTermEvent } from "../../bus";
-import { leafOfTab } from "../../layout";
+import { leafOfTab, leaves } from "../../layout";
 import type { PluginContext, ViewContext } from "../../plugins";
+import { fileMap } from "../../state";
+import { fileLinks } from "./links";
 
 export interface Live {
   id: number;
@@ -19,6 +23,17 @@ export interface Live {
   exited: boolean;
   /** Called when the tab's session changes (a new shell after the old one ended). */
   onSession?: (id: number) => void;
+  /** The tab showing it. */
+  tabId?: string;
+}
+
+/** Open a note a terminal links to, at its line: in another pane, so the terminal stays (in a
+ * tab beside it when there is none, or with Ctrl). */
+function openLinked(t: Live, path: string, line: number, newTab: boolean) {
+  const own = t.tabId ? leafOfTab(t.tabId)?.id : undefined;
+  const other = newTab ? undefined : leaves().find((l) => l.id !== own && !l.pinned);
+  const target = { line: Math.max(0, line - 1) };
+  void openPath(path, other ? { leafId: other.id, target } : { mode: "tab", leafId: own, target });
 }
 
 /** Terminals by session, kept while their tab exists (views come and go with tab switches). */
@@ -69,6 +84,23 @@ function create(settings: Record<string, any>): Live {
   const fit = new FitAddon();
   term.loadAddon(fit);
   const t: Live = { id: -1, term, fit, host, off: () => {}, exited: false };
+  term.registerLinkProvider({
+    provideLinks(y, callback) {
+      const text = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+      const files = fileMap();
+      const found = fileLinks(text, (p) => files.has(p));
+      callback(
+        found.length
+          ? found.map((l) => ({
+              range: { start: { x: l.start + 1, y }, end: { x: l.end, y } },
+              text: text.slice(l.start, l.end),
+              decorations: { underline: true, pointerCursor: true },
+              activate: (e: MouseEvent) => openLinked(t, l.path, l.line, e.ctrlKey || e.metaKey || e.button === 1),
+            }))
+          : undefined,
+      );
+    },
+  });
   term.onData((d) => {
     if (t.id < 0) return;
     if (t.exited) {
@@ -139,6 +171,7 @@ export function mountTerminal(el: HTMLElement, vctx: ViewContext, plugin: Plugin
 
   const show = (x: Live) => {
     t = x;
+    x.tabId = vctx.tabId;
     x.onSession = (id) => vctx.setState({ session: id });
     el.replaceChildren(x.host);
     if (!x.term.element) {

@@ -14,7 +14,7 @@ import { projectRoot } from "../../editor/pandoc";
 import { isMarkdownPath } from "../../notekind";
 import { pluginEnabled, type PluginSpec } from "../../plugins";
 import { config, dismissNotice, features, fileMap, notify, vault } from "../../state";
-import { showOutput } from "../sendto";
+import { setSendHandler, showOutput } from "../sendto";
 import { approveRun } from "../sendto/approve";
 import { outcomeNotice, shortPath, type Outcome } from "../sendto/model";
 import { queueLaunch } from "../terminal/terminal";
@@ -41,9 +41,9 @@ function report(o: Outcome, folder: string) {
   notify(text, o.ok ? "info" : "error", o.ok ? 9000 : 15000, actions);
 }
 
-/** `quarto render` on the note, or on its project. */
-async function render(project: boolean) {
-  const path = noteToRender();
+/** `quarto render` on the note (the one shown, or `note`), or on its project. */
+async function render(project: boolean, note?: string) {
+  const path = note ?? noteToRender();
   if (!path) return;
   const files = fileMap();
   const root = projectRoot(path, (p) => files.has(p));
@@ -125,6 +125,9 @@ export const quartoPlugin: PluginSpec = {
         { id: "quarto:render", title: "Render the note with Quarto", run: () => render(false) },
         { id: "quarto:render-project", title: "Render the note's Quarto project", run: () => render(true) },
       );
+      // Picked in Send to: rendered as by quarto:render, with its notice.
+      setSendHandler("quarto", (path) => render(false, path));
+      ctx.onDisable(() => setSendHandler("quarto", null));
     }
     if (features().terminal) {
       ctx.registerCommand({ id: "quarto:preview", title: "Preview the note with Quarto in a terminal", run: () => preview(ctx.settings().command) });

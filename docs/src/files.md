@@ -23,6 +23,7 @@ Ox also uses:
 - `.trash/` in the vault: where deleted notes go. Empty it yourself when you are sure.
 - `Inbox/` in the vault (or the folder set in the Inbox plugin): captures, a note each; see [Capture and review](inbox.md).
 - `.obsidian/`: read for daily notes, templates, hotkeys, the vimrc and the Tasks plugin's settings; never written.
+- `.markdownlint.jsonc` at the vault's root: written only when you ask for a [starting lint config](lint.md#a-starting-config), and never over a linter config that is there. It is the linter's own file, yours to change.
 
 If the vault is a Git repository, a `.gitignore` with these lines keeps the machine-specific files out:
 

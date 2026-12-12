@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { imageEmbeds, itemLabel, keywords, nthAt, parseTaskDates, rankFound, remember, shouldTell, splitFrontmatter, statusText, titleFrom, untilDue, type ReviewStatus } from "../../src/plugins/inbox/model.ts";
+import { fileExt, imageEmbeds, itemLabel, keywords, nthAt, parseTaskDates, rankFound, remember, shouldTell, splitFrontmatter, statusText, titleFrom, untilDue, type ReviewStatus } from "../../src/plugins/inbox/model.ts";
 
 test("a selection is the nth time its text occurs", () => {
   const t = "buy milk\nmilk the cow\nmilk";
@@ -64,4 +64,11 @@ test("the status item, and saying once that a review is due", () => {
   const at = new Date("2026-12-14T09:00:00").getTime();
   assert.equal(untilDue({ ...s, due: false, next: "2026-12-14T09:00" }, at - 60_000), 60_000);
   assert.equal(untilDue(s), null);
+});
+
+test("a captured file keeps its name's extension, else its type's", () => {
+  assert.equal(fileExt("Cat photo.JPEG"), "jpg");
+  assert.equal(fileExt("notes.pdf", "application/pdf"), "pdf");
+  assert.equal(fileExt("image", "image/png"), "png", "a pasted picture has no name of its own");
+  assert.equal(fileExt("README"), "bin");
 });

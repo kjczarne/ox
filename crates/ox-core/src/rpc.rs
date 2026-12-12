@@ -1846,12 +1846,49 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                             "This command line is new on this device, or its options changed: {}",
                             inv.line
                         ),
-                        data: Some(json!({ "line": inv.line, "cwd": inv.cwd })),
+                        data: Some(
+                            json!({ "line": inv.line, "cwd": inv.cwd, "once": inv.scope.is_empty() }),
+                        ),
                     });
                 }
                 crate::sendto::approve(v, &inv);
             }
             ok(crate::sendto::run(&inv).map_err(sendto_error)?)
+        }
+        "linter.config" => {
+            // The linter config at the vault's root (the Lint plugin), or null.
+            ok(json!({ "file": crate::linter::config_file(v) }))
+        }
+        "linter.write_config" => {
+            // The Lint plugin's starting config, where the vault has no linter config.
+            let file = crate::linter::write_starting_config(v).map_err(sendto_error)?;
+            ok(json!({ "file": file }))
+        }
+        "sendto.plan_folder" => {
+            // The command line that runs a program on a folder's notes ("" for the vault), for a
+            // terminal: the linter's, approved as for every note. Refused when not approved,
+            // unless `approve` says the person has just seen it.
+            #[derive(Deserialize)]
+            struct FolderP {
+                program: String,
+                #[serde(default)]
+                folder: String,
+                #[serde(default)]
+                approve: bool,
+            }
+            let r: FolderP = params(p)?;
+            let inv = crate::sendto::plan_folder(v, &r.program, &r.folder).map_err(sendto_error)?;
+            if !crate::sendto::is_approved(v, &inv) {
+                if !r.approve {
+                    return Err(RpcError {
+                        code: "not_approved".into(),
+                        message: format!("This command line is new on this device: {}", inv.line),
+                        data: Some(json!({ "line": inv.line, "cwd": inv.cwd, "once": true })),
+                    });
+                }
+                crate::sendto::approve(v, &inv);
+            }
+            ok(json!({ "line": inv.line, "cwd": inv.cwd }))
         }
         "daily.list" => {
             // Daily notes between two dates (inclusive), for the calendar.

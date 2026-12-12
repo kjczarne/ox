@@ -19,7 +19,7 @@ A note per capture is what Obsidian sees too, and two devices capturing at once 
 
 There are several ways in:
 
-- **In Ox:** `capture:quick` (Alt+C) opens a small box over whatever is open. Type and press Enter; Shift+Enter starts a new line, and Esc gives up. Paste or drop a picture into the box, or choose one with *a picture*. The tabs stay as they were.
+- **In Ox:** `capture:quick` (Alt+C) opens a small box over whatever is open. Type and press Enter; Shift+Enter starts a new line, and Esc gives up. Paste or drop a picture into the box, or choose one with *a picture*. A file copied in a file manager, such as GNOME Files, pastes too: in the desktop app, Ox reads it from the clipboard, as WebKitGTK does not hand a page the files that were copied. The tabs stay as they were.
 - **From the command line:**
 
   ```sh
