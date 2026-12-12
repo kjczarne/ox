@@ -18,7 +18,7 @@ import { popupMenu, type MenuItem } from "../../render/menu";
 import { cellHtml } from "../../render/table";
 import { wireLinks } from "../../render/tasks";
 import { notify } from "../../state";
-import { findAgain, findTables, markTags, rowTagInput, rowTagShown, tabTitle, usesDepth } from "./model";
+import { dropGap, dropTo, edgeScroll, findAgain, findTables, markTags, rowTagInput, rowTagShown, tabTitle, usesDepth } from "./model";
 
 /** What the table commands reach: the table tab that is the active tab, if any. */
 interface Controller {
@@ -43,6 +43,22 @@ export function mountTableTab(el: HTMLElement, vctx: ViewContext): () => void {
 
 type Caret = "start" | "end" | number;
 type Where = Caret | { x: number; y: number };
+type Axis = "row" | "col";
+
+/** Commands on a column that the Depth column, the tag after each row, does not take. */
+const COLUMN_ONLY = new Set<M.TableOp>(["delete-column", "move-column-left", "move-column-right", "align-left", "align-center", "align-right", "align-none"]);
+
+/** With Shift, the keys that move between cells move the current row or column instead. */
+const MOVE_KEYS: Record<string, M.TableOp> = {
+  ArrowUp: "move-row-up",
+  K: "move-row-up",
+  ArrowDown: "move-row-down",
+  J: "move-row-down",
+  ArrowLeft: "move-column-left",
+  H: "move-column-left",
+  ArrowRight: "move-column-right",
+  L: "move-column-right",
+};
 
 function TableTab(props: { vctx: ViewContext }) {
   const path = String(props.vctx.state.path ?? "");
@@ -60,6 +76,7 @@ function TableTab(props: { vctx: ViewContext }) {
   let disposed = false;
   let root!: HTMLDivElement;
   let grid!: HTMLTableElement;
+  let scroller!: HTMLDivElement;
   /** Where the caret goes in a cell that starts being edited. */
   let caret: Where = "end";
 
@@ -196,6 +213,7 @@ function TableTab(props: { vctx: ViewContext }) {
     if (editing()) commitDepth();
     const t = table();
     if (!t) return;
+    if (isDepth(col) && COLUMN_ONLY.has(o)) return notify("The Depth column is the tag after each row, not a column of the table: it stays last", "info", 3000);
     const c = Math.min(col, t.align.length - 1);
     const r = M.applyOp(t, o, row, c);
     write(r.table);
@@ -266,6 +284,154 @@ function TableTab(props: { vctx: ViewContext }) {
     popupMenu(items, at, "ox-table-menu");
   };
 
+  // Dragging a row or a column by its handle: the handle left of a body row, or above a column.
+
+  /** The row or column held by its handle. `gap` is where it would be dropped, once the pointer
+   * has moved: until then, letting go is a click, for its menu. */
+  let hold: { axis: Axis; from: number; pointer: number; x: number; y: number; el: HTMLElement; gap: number | null } | null = null;
+  const [dragged, setDragged] = createSignal<{ axis: Axis; from: number } | null>(null);
+  /** The line drawn where it would be dropped, in the scrolled grid's coordinates. */
+  const [dropLine, setDropLine] = createSignal<{ left: number; top: number; width: number; height: number } | null>(null);
+  let pointerAt = { x: 0, y: 0 };
+  let frame = 0;
+
+  /** The body rows, or the table's columns (by their header cells), in order. */
+  const lanes = (axis: Axis): HTMLElement[] =>
+    axis === "row" ? [...(grid.tBodies[0]?.rows ?? [])] : [...grid.querySelectorAll<HTMLElement>('th[data-row="0"]:not(.ox-tabletab-depth)')];
+
+  const gapAt = (axis: Axis, x: number, y: number) => {
+    const mids = lanes(axis).map((el) => {
+      const r = el.getBoundingClientRect();
+      return axis === "row" ? (r.top + r.bottom) / 2 : (r.left + r.right) / 2;
+    });
+    return dropGap(mids, axis === "row" ? y : x, axis === "row" ? 1 : 0);
+  };
+
+  /** Draw the line at the gap: across the table between two rows, or down it between columns. */
+  const showDrop = (axis: Axis, from: number, gap: number) => {
+    const head = cellBox(0, 0)?.parentElement;
+    const els = lanes(axis);
+    if (dropTo(from, gap) == null || !head || !els.length) return setDropLine(null);
+    const corner = head.getBoundingClientRect();
+    const box = scroller.getBoundingClientRect();
+    const dx = scroller.scrollLeft - box.left;
+    const dy = scroller.scrollTop - box.top;
+    const i = gap - (axis === "row" ? 1 : 0);
+    const r = els[Math.min(i, els.length - 1)].getBoundingClientRect();
+    if (axis === "row") {
+      const right = head.parentElement!.lastElementChild!.getBoundingClientRect().right;
+      const y = i < els.length ? r.top : r.bottom;
+      return setDropLine({ left: corner.left + dx, top: y - 1 + dy, width: right - corner.left, height: 2 });
+    }
+    const last = grid.tBodies[0]?.rows[grid.tBodies[0].rows.length - 1] ?? head.parentElement!;
+    const x = i < els.length ? r.left : r.right;
+    setDropLine({ left: x - 1 + dx, top: corner.top + dy, width: 2, height: last.getBoundingClientRect().bottom - corner.top });
+  };
+
+  /** Follow the pointer: the gap under it, and the grid scrolled while it is near an edge. */
+  const track = () => {
+    const h = hold;
+    if (!h || h.gap == null) return;
+    h.gap = gapAt(h.axis, pointerAt.x, pointerAt.y);
+    showDrop(h.axis, h.from, h.gap);
+    const box = scroller.getBoundingClientRect();
+    const v = h.axis === "row" ? edgeScroll(pointerAt.y, box.top, box.bottom) : edgeScroll(pointerAt.x, box.left, box.right);
+    if (v && !frame) {
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!hold) return;
+        const was = h.axis === "row" ? scroller.scrollTop : scroller.scrollLeft;
+        if (h.axis === "row") scroller.scrollTop += v;
+        else scroller.scrollLeft += v;
+        if ((h.axis === "row" ? scroller.scrollTop : scroller.scrollLeft) !== was) track();
+      });
+    }
+  };
+
+  const endDrag = () => {
+    const h = hold;
+    hold = null;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    try {
+      if (h?.el.hasPointerCapture(h.pointer)) h.el.releasePointerCapture(h.pointer);
+    } catch {
+      // The handle is gone.
+    }
+    batch(() => {
+      setDragged(null);
+      setDropLine(null);
+    });
+  };
+
+  /** The handle an event is on: whose row or column it is. */
+  const handleOf = (e: Event) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>(".ox-tabletab-handle");
+    if (!el || !grid.contains(el)) return null;
+    const axis: Axis = el.dataset.handleRow != null ? "row" : "col";
+    return { el, axis, i: Number(axis === "row" ? el.dataset.handleRow : el.dataset.handleCol) };
+  };
+
+  const onPointerDown = (e: PointerEvent) => {
+    const at = handleOf(e);
+    if (!at || !e.isPrimary || e.button !== 0 || !table()) return;
+    e.preventDefault();
+    if (hold) endDrag();
+    const { el, axis, i: from } = at;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // Followed through the grid, then.
+    }
+    hold = { axis, from, pointer: e.pointerId, x: e.clientX, y: e.clientY, el, gap: null };
+  };
+
+  const onPointerMove = (e: PointerEvent) => {
+    const h = hold;
+    if (!h || e.pointerId !== h.pointer) return;
+    pointerAt = { x: e.clientX, y: e.clientY };
+    if (h.gap == null) {
+      if (Math.hypot(e.clientX - h.x, e.clientY - h.y) < 5) return;
+      h.gap = h.from;
+      setDragged({ axis: h.axis, from: h.from });
+    }
+    track();
+  };
+
+  const onPointerUp = (e: PointerEvent) => {
+    const h = hold;
+    if (!h || e.pointerId !== h.pointer) return;
+    endDrag();
+    if (h.gap == null) return handleMenu(h.axis, h.from, h.el);
+    const to = dropTo(h.from, h.gap);
+    if (to != null) moveTo(h.axis, h.from, to);
+  };
+
+  /** Move a row or column to its new place, in one change to undo; it is then the current one. */
+  const moveTo = (axis: Axis, from: number, to: number) => {
+    if (editing()) commitDepth();
+    const t = table();
+    if (!t) return;
+    write(axis === "row" ? M.moveRowTo(t, from, to) : M.moveColumnTo(t, from, to));
+    const c = cur();
+    go(axis === "row" ? to : c.row, axis === "row" ? c.col : to);
+  };
+
+  /** A handle clicked (or tapped): the menu for its row or column. */
+  const handleMenu = (axis: Axis, i: number, el: HTMLElement) => {
+    if (!table()) return;
+    if (editing()) commitDepth();
+    const c = cur();
+    const at = axis === "row" ? { row: i, col: c.col } : { row: c.row, col: i };
+    batch(() => {
+      setEditing(false);
+      setCur(at);
+    });
+    root.focus({ preventScroll: true });
+    const r = el.getBoundingClientRect();
+    showMenu(at.row, at.col, { x: r.left, y: r.bottom });
+  };
+
   const controller: Controller = {
     active: () => props.vctx.isActive() && !!table(),
     command: (o) => {
@@ -285,6 +451,10 @@ function TableTab(props: { vctx: ViewContext }) {
       e.stopPropagation();
     };
     const c = cur();
+    if (e.key === "Escape" && dragged()) {
+      handled();
+      return endDrag();
+    }
     if (mod && !e.altKey && (e.key === "z" || e.key === "Z" || e.key === "y")) {
       handled();
       return undoHere(e.key === "y" || e.shiftKey);
@@ -327,6 +497,11 @@ function TableTab(props: { vctx: ViewContext }) {
       return;
     }
     if (e.altKey || (mod && e.key !== "r")) return;
+    const move = e.shiftKey ? MOVE_KEYS[e.key.length === 1 ? e.key.toUpperCase() : e.key] : undefined;
+    if (move) {
+      handled();
+      return op(move);
+    }
     switch (e.key) {
       case "ArrowUp":
       case "k":
@@ -400,6 +575,7 @@ function TableTab(props: { vctx: ViewContext }) {
   };
 
   const onMouseDown = (e: MouseEvent) => {
+    if ((e.target as HTMLElement).closest(".ox-tabletab-handle, .ox-tabletab-corner")) return void e.preventDefault();
     const at = cellOf(e);
     if (!at) return;
     const c = cur();
@@ -412,6 +588,14 @@ function TableTab(props: { vctx: ViewContext }) {
   };
 
   const onContextMenu = (e: MouseEvent) => {
+    // A handle's menu, as a click on it gives (a finger held on it, on a phone).
+    const handle = handleOf(e);
+    if (handle) {
+      e.preventDefault();
+      if (dragged()) return;
+      if (hold) endDrag();
+      return handleMenu(handle.axis, handle.i, handle.el);
+    }
     const at = cellOf(e);
     if (!at || (e.target as HTMLElement).closest("a")) return;
     e.preventDefault();
@@ -440,6 +624,10 @@ function TableTab(props: { vctx: ViewContext }) {
     let box!: HTMLDivElement;
     const isCur = () => cur().row === p.row && cur().col === p.col;
     const isEdit = () => isCur() && editing();
+    const isDragged = () => {
+      const d = dragged();
+      return !!d && (d.axis === "row" ? d.from === p.row : !p.depth && d.from === p.col);
+    };
     /** The text the cell had when last shown: a depth typed is not in the note until the cell
      * is left, so a change to it meanwhile came from elsewhere. */
     let was: string | null = null;
@@ -479,7 +667,7 @@ function TableTab(props: { vctx: ViewContext }) {
         data-col={p.col}
         style={!p.depth && p.align() ? { "text-align": p.align()! } : undefined}
         title={p.depth ? (p.head ? "A depth tag after the row (3DMD): the row shows from that depth on" : "The row's depth: a number, or nothing for every depth") : undefined}
-        classList={{ "ox-cell-active": isCur(), "ox-cell-editing": isEdit(), "ox-tabletab-depth": p.depth }}
+        classList={{ "ox-cell-active": isCur(), "ox-cell-editing": isEdit(), "ox-tabletab-depth": p.depth, "ox-tabletab-dragged": isDragged() }}
       >
         <div ref={box} class="ox-cell" classList={{ "ox-cell-edit": isEdit() }} />
       </Dynamic>
@@ -489,7 +677,19 @@ function TableTab(props: { vctx: ViewContext }) {
   const rows = () => table()?.rows ?? [];
 
   return (
-    <div class="ox-tabletab" ref={root} tabindex="0" data-autofocus onKeyDown={onKey} onInput={onInput}>
+    <div
+      class="ox-tabletab"
+      classList={{ "ox-tabletab-dragging": !!dragged() }}
+      ref={root}
+      tabindex="0"
+      data-autofocus
+      onKeyDown={onKey}
+      onInput={onInput}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={endDrag}
+    >
       <div class="ox-tabletab-bar">
         <a
           class="ox-tabletab-note"
@@ -551,7 +751,7 @@ function TableTab(props: { vctx: ViewContext }) {
           </a>
         </div>
       </Show>
-      <div class="ox-tabletab-scroll">
+      <div class="ox-tabletab-scroll" ref={scroller}>
         <table
           class="ox-table ox-tabletab-grid"
           ref={(el) => {
@@ -564,7 +764,26 @@ function TableTab(props: { vctx: ViewContext }) {
         >
           <Show when={table()}>
             <thead>
+              <tr class="ox-tabletab-handles">
+                <th class="ox-tabletab-corner" />
+                <Index each={rows()[0]}>
+                  {(_, c) => (
+                    <th
+                      class="ox-tabletab-handle"
+                      classList={{ "ox-tabletab-handle-current": cur().col === c }}
+                      data-handle-col={c}
+                      title="Drag to move the column (or Shift+← →, H L); click for its menu"
+                    >
+                      <span class="ox-tabletab-grip" />
+                    </th>
+                  )}
+                </Index>
+                <Show when={depthColumn()}>
+                  <th class="ox-tabletab-corner" />
+                </Show>
+              </tr>
               <tr>
+                <th class="ox-tabletab-corner" />
                 <Index each={rows()[0]}>{(raw, c) => <Cell row={0} col={c} raw={raw} depth={false} head align={() => table()?.align[c] ?? null} />}</Index>
                 <Show when={depthColumn()}>
                   <Cell row={0} col={table()!.align.length} raw={() => table()?.tags?.[0] ?? ""} depth head align={() => null} />
@@ -575,6 +794,14 @@ function TableTab(props: { vctx: ViewContext }) {
               <Index each={rows().slice(1)}>
                 {(row, i) => (
                   <tr>
+                    <td
+                      class="ox-tabletab-handle"
+                      classList={{ "ox-tabletab-handle-current": cur().row === i + 1 }}
+                      data-handle-row={i + 1}
+                      title="Drag to move the row (or Shift+↑ ↓, K J); click for its menu"
+                    >
+                      <span class="ox-tabletab-grip" />
+                    </td>
                     <Index each={row()}>{(raw, c) => <Cell row={i + 1} col={c} raw={raw} depth={false} head={false} align={() => table()?.align[c] ?? null} />}</Index>
                     <Show when={depthColumn()}>
                       <Cell row={i + 1} col={table()!.align.length} raw={() => table()?.tags?.[i + 1] ?? ""} depth head={false} align={() => null} />
@@ -585,9 +812,12 @@ function TableTab(props: { vctx: ViewContext }) {
             </tbody>
           </Show>
         </table>
+        <Show when={dropLine()}>
+          {(l) => <div class="ox-tabletab-drop" style={{ left: `${l().left}px`, top: `${l().top}px`, width: `${l().width}px`, height: `${l().height}px` }} />}
+        </Show>
       </div>
       <div class="ox-tabletab-hint">
-        Enter or a click edits a cell · Tab, Enter and the arrows move · right-click (or m) for rows and columns · o opens the note
+        Enter or a click edits a cell · Tab, Enter and the arrows move · Shift+arrows, or a handle dragged, move the row or column · right-click (or m) for rows and columns · o opens the note
         <Show when={depthColumn()}> · Depth: the row shows from that depth on (3DMD); empty for every depth</Show>
       </div>
     </div>

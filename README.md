@@ -14,7 +14,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | --- | --- | --- |
 | Editing | CodeMirror 6 with full Vim mode; a vimrc with `map`/`nmap`/`imap`/`vmap`/`noremap`, `exmap` to Ox commands; folding by heading and list; `[[` completion for notes, aliases, `#headings` and `#^blocks`; a pasted image is saved where Obsidian would put it (`Pasted image …png`, in the attachment folder) and embedded at the cursor | OX-1, OX-2, OX-4, OX-5 |
 | Live preview | Formatting, links, tags, callouts, KaTeX math, Mermaid, tables, images, embeds and checkboxes render in place; the lines or blocks under the cursor show source. Source view and reading view are one key away | OX-3 |
-| Tables | Wide tables scroll sideways instead of squeezing their columns. In live preview a cell is edited where it is (click it, or `table:edit`), with Tab, Enter and the arrow keys moving between cells; the table's text is lined up underneath as Obsidian's table editor writes it, rewriting only the lines that change. Commands and a right-click menu insert, delete, move and align rows and columns. A table can also be edited in a tab of its own (▦, `table:tab`), every row and depth tag as written, with a Depth column for the tags after rows | OX-82–84, OX-109 |
+| Tables | Wide tables scroll sideways instead of squeezing their columns. In live preview a cell is edited where it is (click it, or `table:edit`), with Tab, Enter and the arrow keys moving between cells; the table's text is lined up underneath as Obsidian's table editor writes it, rewriting only the lines that change. Commands and a right-click menu insert, delete, move and align rows and columns. A table can also be edited in a tab of its own (▦, `table:tab`), every row and depth tag as written, with a Depth column for the tags after rows; there rows and columns are dragged by their handles, or moved with Shift and an arrow | OX-82–84, OX-109, OX-132 |
 | Code-block renderers | `tasks`, `query`, `timeline`, `mermaid` and `math` blocks render; other languages show as highlighted code (`dataviewjs` as JavaScript) | OX-6 |
 | HTML | HTML blocks in Markdown and `.html` notes render in sandboxed iframes, mounted only near the viewport, with heights cached by content hash; scripts only after opt-in. `![[report.html]]` embeds one | OX-8, OX-9, OX-10 |
 | Links | Rename and move update wikilinks and Markdown links across the vault; follow links by clicking them, or with Alt+Enter or `gf`; an embedded image opens in a tab with a middle-click or Ctrl+click, and its right-click menu opens it in a split, the default app or the file tree | OX-4, OX-21 |
@@ -123,7 +123,7 @@ Ox only writes notes you edit, task lines you change from a query, notes whose l
 
 Markdown notes open in **live preview**: markup is hidden and the result shows, except on the lines your selection touches (and only while the editor has focus), so you edit the source exactly where you are. Clicking a rendered link follows it (middle-click or Ctrl+click opens a new tab, as it does for notes in the file tree, search, backlinks, the graph, databases, the calendar and the timeline); clicking a tag searches for it; clicking a checkbox completes the task. Rendered blocks (diagrams, task lists, queries, tables, HTML, embeds) show an `</>` button on hover that moves the cursor into their source.
 
-**Tables** keep their columns readable and scroll sideways when they are wider than the note. Click a cell to edit it in place: it shows its Markdown, Tab, Enter and the arrow keys move between cells, and the table's text is lined up underneath as you type. Only the lines that change are rewritten. `table:edit` does the same from the keyboard, and the `table:` commands (and a cell's right-click menu) insert, delete, move and align rows and columns. The **▦** button on a rendered table (or `table:tab`) opens it in a tab of its own, a grid of every row as written: a table with depth tags, drawn at the note's depth and not edited in place, is edited there cell by cell, its tags kept ([docs/src/tables.md](docs/src/tables.md)).
+**Tables** keep their columns readable and scroll sideways when they are wider than the note. Click a cell to edit it in place: it shows its Markdown, Tab, Enter and the arrow keys move between cells, and the table's text is lined up underneath as you type. Only the lines that change are rewritten. `table:edit` does the same from the keyboard, and the `table:` commands (and a cell's right-click menu) insert, delete, move and align rows and columns. The **▦** button on a rendered table (or `table:tab`) opens it in a tab of its own, a grid of every row as written: a table with depth tags, drawn at the note's depth and not edited in place, is edited there cell by cell, its tags kept. In the tab, a row or column is dragged to another place by its handle, or moved with Shift and an arrow key ([docs/src/tables.md](docs/src/tables.md)).
 
 `view:toggle-source` (Ctrl+E) switches between live preview and plain Markdown; `view:toggle-reading` switches to **reading view**, where everything renders and the note is read-only. Your Obsidian hotkeys for "Toggle reading view" and "Toggle source mode" are imported for these.
 
@@ -491,7 +491,7 @@ cargo test             # core (262 tests, and one with a real kernel: see kernel
                        # outputs in exports, embeds by label, converting notebooks and notes,
                        # the Banners plugin's settings from Obsidian, pasted
                        # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (142 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (144 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,
                        # sidebar panels (and panels in tabs), moving tabs and drop zones, pane zoom, closed tabs reopened, the calendar, templates (and a
@@ -507,14 +507,15 @@ cd ui && npm test      # UI (142 tests): chords, fuzzy matching, links, outline,
                        # and conflict markers, banners (the frontmatter read and written a line at a
                        # time, the crop dragged), pasted images (which are saved, the embeds), pipe
                        # tables (lined up as Obsidian writes them, wide characters, escaped pipes,
-                       # cells under the cursor, rows and columns, only changed lines rewritten, depth tags after rows),
-                       # the table tab (a note's tables found and found again, the Depth column),
+                       # cells under the cursor, rows and columns moved and swapped, only changed lines rewritten, depth tags after rows),
+                       # the table tab (a note's tables found and found again, the Depth column,
+                       # where a dragged row or column lands, scrolling at the edges),
                        # the review (a selection's place, where things go, dates typed, the status item),
                        # comments (read as the core reads them; at the cursor, next and previous; whose
                        # remarks are yours, times, the vault's list, a notebook's cells),
                        # Send to's notices, Quarto's syntax (fences, attributes, divs, labels,
                        # shortcodes, includes) and plugin (render output, variables, tabsets)
-cd ui && npm run e2e   # 158 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 159 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

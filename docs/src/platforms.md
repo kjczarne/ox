@@ -23,7 +23,7 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Links to web pages, mail and Zotero ([Links](links.md#links-out-of-the-vault)) | Yes, in a new browser tab | Yes, in the default browser, mail app or Zotero | Web pages and mail, in the phone's apps; not yet from inside HTML notes and query views |
 | Wide tables scroll sideways ([Tables](tables.md#wide-tables)) | Yes | Yes | Yes, with a sideways swipe |
 | Editing table cells in place ([Tables](tables.md#editing-cells-in-place)) | Yes | Yes | Yes: tap a cell, and press and hold for the menu. Tab and the arrow keys need a keyboard; Enter moves down |
-| A table in a tab of its own, depth tags and all ([Tables](tables.md#a-table-in-a-tab-of-its-own)) | Yes | Yes | Yes: the ▦ button shows without hovering; tap a cell to edit it, and use the buttons above the grid to add and delete rows and columns |
+| A table in a tab of its own, depth tags and all ([Tables](tables.md#a-table-in-a-tab-of-its-own)) | Yes | Yes | Yes: the ▦ button shows without hovering; tap a cell to edit it, use the buttons above the grid to add and delete rows and columns, and drag a row or column by its handle with a finger (a tap on a handle opens its menu) |
 | Pasting images into a note ([Pasting images](editing.md#pasting-images)) | Yes | Yes | Not checked yet: the same code, if the keyboard's clipboard hands Ox the image |
 | Panes, tabs and sidebars | Yes | Yes | One pane with its tabs, and the sidebars as drawers |
 | Zooming a pane ([Panes](panes.md#zooming-a-pane)) | Yes | Yes | No: the one pane fills the screen already |

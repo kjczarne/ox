@@ -289,6 +289,26 @@ export function moveColumn(t: Table, col: number, delta: number): Table {
   return out;
 }
 
+/** Move a body row, with its depth tag, so that it ends up at row `to`; the rows between close
+ * up. The header does not move, and nothing goes above it. */
+export function moveRowTo(t: Table, from: number, to: number): Table {
+  const out = copy(t);
+  if (from < 1 || to < 1 || from >= out.rows.length || to >= out.rows.length || from === to) return out;
+  out.rows.splice(to, 0, ...out.rows.splice(from, 1));
+  if (out.tags) out.tags.splice(to, 0, ...out.tags.splice(from, 1));
+  return out;
+}
+
+/** Move a column, with its alignment, so that it ends up at column `to`. */
+export function moveColumnTo(t: Table, from: number, to: number): Table {
+  const out = copy(t);
+  const n = out.align.length;
+  if (from < 0 || to < 0 || from >= n || to >= n || from === to) return out;
+  for (const r of out.rows) r.splice(to, 0, ...r.splice(from, 1));
+  out.align.splice(to, 0, ...out.align.splice(from, 1));
+  return out;
+}
+
 export function setAlign(t: Table, col: number, align: Align): Table {
   const out = copy(t);
   if (col >= 0 && col < out.align.length) out.align[col] = align;

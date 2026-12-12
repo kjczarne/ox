@@ -1759,6 +1759,83 @@ mark {
 .ox-tabletab-grid a {
   cursor: pointer;
 }
+/* Handles to drag a body row (left of it) or a column (above it) to another place; a click on
+   one opens the menu for its row or column. */
+.ox-tabletab-scroll {
+  position: relative;
+}
+.ox-tabletab-grid .ox-tabletab-handle,
+.ox-tabletab-grid .ox-tabletab-corner {
+  border: none;
+  background: none;
+  padding: 0;
+}
+.ox-tabletab-grid .ox-tabletab-handle {
+  color: var(--muted);
+  opacity: 0.3;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  text-align: center;
+  vertical-align: middle;
+  line-height: 0;
+}
+.ox-tabletab-grid td.ox-tabletab-handle {
+  min-width: 14px;
+  padding-right: 4px;
+}
+.ox-tabletab-grid th.ox-tabletab-handle {
+  height: 12px;
+  padding-bottom: 3px;
+}
+.ox-tabletab-grid tr:hover > td.ox-tabletab-handle,
+.ox-tabletab-grid .ox-tabletab-handle:hover,
+.ox-tabletab-grid .ox-tabletab-handle-current {
+  opacity: 1;
+}
+.ox-tabletab-grid .ox-tabletab-handle:hover {
+  color: var(--accent);
+}
+/* Six dots, drawn rather than a character, as no font is needed. */
+.ox-tabletab-grip {
+  display: inline-block;
+  background-image: radial-gradient(circle, currentColor 1.1px, transparent 1.5px);
+  background-size: 4px 4px;
+}
+td > .ox-tabletab-grip {
+  width: 8px;
+  height: 12px;
+}
+th > .ox-tabletab-grip {
+  width: 12px;
+  height: 8px;
+}
+.ox-tabletab-dragging,
+.ox-tabletab-dragging * {
+  cursor: grabbing !important;
+}
+.ox-tabletab-grid .ox-tabletab-dragged {
+  opacity: 0.45;
+}
+.ox-tabletab-drop {
+  position: absolute;
+  z-index: 1;
+  background: var(--accent);
+  border-radius: 1px;
+  pointer-events: none;
+}
+@media (hover: none) {
+  .ox-tabletab-grid .ox-tabletab-handle {
+    opacity: 0.6;
+  }
+  .ox-tabletab-grid td.ox-tabletab-handle {
+    min-width: 22px;
+  }
+  .ox-tabletab-grid th.ox-tabletab-handle {
+    height: 20px;
+  }
+}
 .ox-tabletab:focus .ox-cell-active,
 .ox-tabletab:focus-within .ox-cell-active {
   box-shadow: inset 0 0 0 2px var(--accent);

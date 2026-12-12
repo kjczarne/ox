@@ -62,10 +62,16 @@ Click a cell, or press Enter, to edit it. What you type goes into the note as yo
 | Enter, `i`, `a`, F2 | Edit the cell (`i` with the caret at its start) |
 | Tab, Shift+Tab | The next or previous cell; editing, Tab in the last cell adds a row |
 | `g`, `G` | The first or last row |
+| Shift+↑ ↓, `K` `J` | Move the row up or down. The header row stays at the top |
+| Shift+← →, `H` `L` | Move the column, with its alignment, left or right |
 | While editing: Enter, Shift+Enter, ↑ ↓ ← →, Escape | As in place; Escape stops editing and stays on the cell |
 | Ctrl+Z or `u`; Ctrl+Shift+Z, Ctrl+Y or Ctrl+R | Undo or redo what was done in this tab |
 | `m`, the Menu key or right-click | Insert, delete or move rows and columns, and align a column |
 | `o` | Open the note at the table, beside the tab (Ctrl+click on the note's name: in a new tab) |
+
+To move a row or a column further, drag it by its handle: the dots to the left of a row, or above a column. A line shows where it will go; Escape, before you let go, leaves it where it was. However far it goes, the move is one change to undo. A click or right-click on a handle (on a phone, a tap, or a finger held on it) opens the menu for that row or column.
+
+The header row has no handle, as it stays the header. The Depth column has none either: it is the tag after each row, not one of the table's columns, so it always comes last.
 
 The buttons above the table add and delete rows and columns, and undo and redo. The table commands below also work in the tab while it is the active one, at its current cell.
 

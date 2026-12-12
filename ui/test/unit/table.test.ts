@@ -10,6 +10,8 @@ import {
   emptyTable,
   formatTable,
   lineDiff,
+  moveColumnTo,
+  moveRowTo,
   parseTable,
   rowTag,
   setRowTag,
@@ -96,6 +98,27 @@ test("rows and columns are inserted, deleted and moved; the header and the last 
   assert.deepEqual(at("align-center", 0, 1).table.align, ["left", "center"]);
   assert.deepEqual(at("align-none", 0, 0).table.align, [null, null]);
   assert.equal(formatTable(emptyTable(2)), "|     |     |\n| --- | --- |\n|     |     |");
+});
+
+test("a row or a column moved to any place: the rest close up, tags and alignment go with it", () => {
+  const t: Table = { rows: [["h1", "h2", "h3"], ["a", "b", "c"], ["d", "e", "f"], ["g", "h", "i"]], align: ["left", null, "right"], tags: ["", " {d2}", "", "{d3}"] };
+  // Down past two rows, and back up to the first.
+  assert.deepEqual(moveRowTo(t, 1, 3), { ...t, rows: [["h1", "h2", "h3"], ["d", "e", "f"], ["g", "h", "i"], ["a", "b", "c"]], tags: ["", "", "{d3}", " {d2}"] });
+  assert.deepEqual(moveRowTo(t, 3, 1).rows.map((r) => r[0]), ["h1", "g", "a", "d"]);
+  assert.deepEqual(moveRowTo(t, 3, 1).tags, ["", "{d3}", " {d2}", ""]);
+  // The header neither moves nor is moved past; out of range or in place, nothing changes.
+  for (const [from, to] of [[0, 2], [2, 0], [1, 4], [5, 1], [2, 2]]) assert.deepEqual(moveRowTo(t, from, to), t, `${from} → ${to}`);
+  // A column from the first place to the last, and back; its alignment goes with it.
+  assert.deepEqual(moveColumnTo(t, 0, 2), { ...t, rows: [["h2", "h3", "h1"], ["b", "c", "a"], ["e", "f", "d"], ["h", "i", "g"]], align: [null, "right", "left"] });
+  assert.deepEqual(moveColumnTo(moveColumnTo(t, 0, 2), 2, 0), t);
+  for (const [from, to] of [[-1, 0], [0, 3], [1, 1]]) assert.deepEqual(moveColumnTo(t, from, to), t, `${from} → ${to}`);
+  // The table it came from is not changed.
+  assert.deepEqual(t.rows[1], ["a", "b", "c"]);
+  // Written back, only the moved row's lines change, and the tags stay after their rows.
+  const src = "| Item  | Qty |\n| ----- | --: |\n| figs  |   3 |\n| dates |   2 |{d2}\n| limes |   5 |";
+  const moved = formatTable(moveRowTo(parseTable(src)!, 3, 1));
+  assert.equal(moved, "| Item  | Qty |\n| ----- | --: |\n| limes |   5 |\n| figs  |   3 |\n| dates |   2 |{d2}");
+  assert.deepEqual(lineDiff(src, moved), { from: src.indexOf("| figs"), to: src.length, insert: moved.slice(moved.indexOf("| limes")) });
 });
 
 test("only the lines that change are rewritten", () => {

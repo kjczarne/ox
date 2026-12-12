@@ -60,6 +60,7 @@ put("Checklist.md", "# Checklist\n\nBuy milk\n- bread\n- [ ] eggs\n");
 // A table with rows and text tagged deeper, and one without tags.
 put("Depth/Stock.md", "# Stock\n\nSummary.{d1}\n\n| Fruit | Count |\n|---|---|\n| figs | 3 |\n| dates | 2 |{d2}\n| limes | {sd3}5, bruised{e} |\n\n| Plain | Table |\n|---|---|\n| x | y |\n\nThe end.\n");
 // Tagged only deeper than 1: untagged text, and text at depths 2 and 3.
+put("Depth/Orchard.md", "# Orchard\n\n| Fruit | Count | Note |\n| --- | --: | --- |\n| figs | 3 | ripe |\n| dates | 2 | dry |{d2}\n| limes | 5 | sour |\n\nThe end.\n");
 put("Depth/Ledger.md", "# Ledger\n\nSummary.{d1}\n\n| Item | Qty |\n| --- | --: |\n| figs | 3 |\n| dates | 2 |{d2}\n| limes | 5{d3} |\n\nThe end.\n");
 put("Quick close.md", "# Quick close\n\nFirst line.\n");
 put("Reopen me.md", "# Reopen me\n\nOne.\nTwo.\nThree.\n");
@@ -2917,7 +2918,13 @@ await check("Table tab: a table with depth tags in a tab of its own, every row a
   await page.mouse.down();
   await page.mouse.up();
   await waitTab("Table · Ledger");
-  const grid = () => page.$$eval(".pane.active .ox-tabletab-grid tr", (rs) => rs.map((r) => [...r.children].map((c) => c.textContent.trim()).join("|")).join(" / "));
+  const grid = () =>
+    page.$$eval(".pane.active .ox-tabletab-grid tr", (rs) =>
+      rs
+        .map((r) => [...r.querySelectorAll("[data-row]")].map((c) => c.textContent.trim()).join("|"))
+        .filter(Boolean)
+        .join(" / "),
+    );
   await waitFor(async () => (await grid()) === "Item|Qty|Depth / figs|3| / dates|2|2 / limes|5{d3}|", `every row, the tags as written (${await grid()})`);
   assert(await page.$(".pane.active .ox-tabletab-grid .ox-depth-tag"), "the cell's tag drawn dimmed");
   await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("ox-tabletab")), "the grid has the focus");
@@ -2968,6 +2975,134 @@ await check("Table tab: a table with depth tags in a tab of its own, every row a
   await openNote("ledger", "Ledger");
   await palette("depth: show all");
   await waitFor(async () => (await status()) === "Depth: all", "all again");
+});
+
+await check("Table tab: rows and columns moved with Shift and a key, by their handles dragged (mouse and touch), and from a handle's menu", async () => {
+  await openNote("orchard", "Orchard");
+  await editorFocused();
+  await putCursor(disk("Depth/Orchard.md").indexOf("| figs"));
+  await palette("table edit in a tab");
+  await waitTab("Table · Orchard");
+  await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("ox-tabletab")), "the grid has the focus");
+  const note = (...lines) => `# Orchard\n\n${lines.join("\n")}\n\nThe end.\n`;
+  const head = "| Fruit | Count | Note |\n| ----- | ----: | ---- |";
+  const figs = "| figs  |     3 | ripe |";
+  const dates = "| dates |     2 | dry  |{d2}";
+  const limes = "| limes |     5 | sour |";
+  const saved = (want, what) => waitFor(() => disk("Depth/Orchard.md") === want, `${what} (${JSON.stringify(disk("Depth/Orchard.md"))})`);
+  const current = () => page.$eval(".pane.active .ox-tabletab-grid .ox-cell-active", (c) => `${c.dataset.row},${c.dataset.col}`);
+  const box = (sel) =>
+    page.$eval(sel, (e) => {
+      const r = e.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    });
+  const rowHandle = (r) => `.pane.active .ox-tabletab-grid [data-handle-row="${r}"]`;
+  const colHandle = (c) => `.pane.active .ox-tabletab-grid [data-handle-col="${c}"]`;
+  const cellAt = (r, c) => `.pane.active .ox-tabletab-grid [data-row="${r}"][data-col="${c}"]`;
+  assert(!(await page.$('.pane.active .ox-tabletab-grid [data-handle-row="0"]')), "the header row has no handle");
+
+  // Shift+J moves the row down, the current cell with it; Shift+↑ moves it back up.
+  await chord(["Shift"], "J");
+  await saved(note(head, dates, figs, limes), "figs moved down a row");
+  assert((await current()) === "2,0", `the current cell went with the row: ${await current()}`);
+  await chord(["Shift"], "ArrowUp");
+  await saved(note(head, figs, dates, limes), "and back up");
+  // Shift+H moves a column left, with its alignment; u takes it back.
+  await press("l");
+  await chord(["Shift"], "H");
+  await saved(note("| Count | Fruit | Note |\n| ----: | ----- | ---- |", "|     3 | figs  | ripe |", "|     2 | dates | dry  |{d2}", "|     5 | limes | sour |"), "Count moved to the left, right-aligned still");
+  assert((await current()) === "1,0", `the current cell went with the column: ${await current()}`);
+  await press("u");
+  await saved(note(head, figs, dates, limes), "the move undone");
+  // The Depth column is the tag after each row: it does not move.
+  await clearNotices();
+  await press("l", "l", "l");
+  await waitFor(async () => (await current()) === "1,3", "on the Depth column");
+  await chord(["Shift"], "H");
+  await waitFor(() => page.$$eval(".notice", (ns) => ns.some((n) => n.textContent.includes("Depth column"))), "a notice that the Depth column stays");
+  assert(disk("Depth/Orchard.md") === note(head, figs, dates, limes), "nothing moved");
+
+  // The limes row dragged by its handle to above figs: a line shows where it goes, the row dimmed.
+  const h3 = await box(rowHandle(3));
+  const r1 = await box(cellAt(1, 0));
+  await page.mouse.move(h3.x + h3.w / 2, h3.y + h3.h / 2);
+  await page.mouse.down();
+  await page.mouse.move(h3.x + h3.w / 2, r1.y + 3, { steps: 6 });
+  const line = await waitFor(() => page.$(".pane.active .ox-tabletab-drop").then((l) => l && box(".pane.active .ox-tabletab-drop")), "the line where it would go");
+  assert(line.h <= 3 && Math.abs(line.y + 1 - r1.y) <= 2, `the line above the first row: ${JSON.stringify({ line, r1 })}`);
+  const dimmed = await page.$$eval(".pane.active .ox-tabletab-dragged", (cs) => cs.map((c) => c.dataset.row).join(","));
+  assert(dimmed === "3,3,3,3", `the dragged row dimmed, its depth too: ${dimmed}`);
+  await page.mouse.up();
+  await saved(note(head, limes, figs, dates), "limes dragged to the top");
+  assert(!(await page.$(".pane.active .ox-tabletab-drop")), "the line gone");
+  assert((await current()).startsWith("1,"), `the moved row is the current one: ${await current()}`);
+  // A drag let go where it started moves nothing; Escape drops a drag.
+  const h2 = await box(rowHandle(2));
+  await page.mouse.move(h2.x + h2.w / 2, h2.y + h2.h / 2);
+  await page.mouse.down();
+  await page.mouse.move(h2.x + h2.w / 2, h2.y + h2.h / 2 + 60, { steps: 4 });
+  await waitFor(() => page.$(".pane.active .ox-tabletab-drop"), "a line below");
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".pane.active .ox-tabletab-drop, .pane.active .ox-tabletab-dragged")), "the drag dropped");
+  await page.mouse.up();
+  await sleep(200);
+  assert(disk("Depth/Orchard.md") === note(head, limes, figs, dates), "nothing moved by a dropped drag");
+
+  // The Fruit column dragged by its handle past the last column.
+  const c0 = await box(colHandle(0));
+  const c2 = await box(cellAt(0, 2));
+  await page.mouse.move(c0.x + c0.w / 2, c0.y + c0.h / 2);
+  await page.mouse.down();
+  await page.mouse.move(c2.x + c2.w - 3, c0.y + c0.h / 2, { steps: 6 });
+  const down = await waitFor(() => page.$(".pane.active .ox-tabletab-drop").then((l) => l && box(".pane.active .ox-tabletab-drop")), "the line where it would go");
+  assert(down.w <= 3 && down.h > 60, `a line down the table: ${JSON.stringify(down)}`);
+  await page.mouse.up();
+  const byCount = (...rows) => note("| Count | Note | Fruit |\n| ----: | ---- | ----- |", ...rows);
+  await saved(byCount("|     5 | sour | limes |", "|     3 | ripe | figs  |", "|     2 | dry  | dates |{d2}"), "Fruit dragged to the end");
+  assert((await current()).endsWith(",2"), `the moved column is the current one: ${await current()}`);
+
+  // A click on a row's handle opens the menu for that row.
+  const m1 = await box(rowHandle(1));
+  await page.mouse.click(m1.x + m1.w / 2, m1.y + m1.h / 2);
+  await waitFor(() => page.$(".ox-table-menu"), "the row's menu");
+  assert((await current()).startsWith("1,"), "its row is the current one");
+  await page.evaluate(() => [...document.querySelectorAll(".ox-table-menu button")].find((b) => b.textContent === "Move row down").click());
+  await saved(byCount("|     3 | ripe | figs  |", "|     5 | sour | limes |", "|     2 | dry  | dates |{d2}"), "limes moved down from the menu");
+  // Each move is one step to undo.
+  await press("u");
+  await saved(byCount("|     5 | sour | limes |", "|     3 | ripe | figs  |", "|     2 | dry  | dates |{d2}"), "the menu's move undone");
+  await press("u");
+  await saved(note(head, limes, figs, dates), "the column's drag undone");
+  // A right-click on a column's handle: the menu for that column, not the browser's.
+  const rc = await box(colHandle(1));
+  await page.mouse.click(rc.x + rc.w / 2, rc.y + rc.h / 2, { button: "right" });
+  await waitFor(() => page.$(".ox-table-menu"), "the column's menu");
+  assert((await current()).endsWith(",1"), `its column is the current one: ${await current()}`);
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".ox-table-menu")), "the menu closed");
+
+  // At phone size, a row dragged by its handle with a finger. (Touch reloads the page, and the
+  // tab comes back with it.)
+  try {
+    await page.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: true });
+    await waitFor(() => page.$(".app.phone"), "the phone layout");
+    await waitTab("Table · Orchard");
+    await page.waitForSelector(rowHandle(3));
+    const t3 = await box(rowHandle(3));
+    const t1 = await box(cellAt(1, 0));
+    await page.touchscreen.touchStart(t3.x + t3.w / 2, t3.y + t3.h / 2);
+    await page.touchscreen.touchMove(t3.x + t3.w / 2, t3.y - 10);
+    await page.touchscreen.touchMove(t3.x + t3.w / 2, t1.y + 3);
+    await page.touchscreen.touchEnd();
+    await saved(note(head, dates, limes, figs), "dates dragged to the top with a finger");
+  } finally {
+    await page.setViewport({ width: 1400, height: 900 });
+    await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+  }
+  await page.waitForSelector(".app:not(.phone) .pane.active");
+  await waitTab("Table · Orchard");
+  await chord(["Control"], "w");
+  await waitFor(async () => (await activeTab()) !== "Table · Orchard", "the table's tab closed");
 });
 
 await check("a note closed right after typing keeps what was typed", async () => {
@@ -3670,6 +3805,9 @@ await check("at phone size, a panel moves into the one pane's tabs and back by c
     await clearNotices();
     await runCommandNamed("Agent: show the chat");
     await waitTab("Agent");
+    // The chat's box takes the focus a frame later: until it has, the palette opened next could
+    // lose it, and its Enter go to the chat.
+    await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("agent-box")), "the chat's box has the focus");
     assert(!(await page.$(".sidebar.right")), "still no drawer");
     await runCommandNamed("Move panel back to the sidebar");
     await waitFor(async () => !(await page.$('.tab[data-panel-tab="agent"]')), "the tab gone");

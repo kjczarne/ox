@@ -137,6 +137,29 @@ export function markTags(html: string): string {
     .join("");
 }
 
+/** Where a row or column dragged by its handle would be dropped: the gap before the first item
+ * whose middle is past the pointer, or after the last. `mids` are the items' middles along the
+ * drag, in order, and `first` the first item's index (1 for rows: the header stays). */
+export function dropGap(mids: readonly number[], at: number, first = 0): number {
+  const i = mids.findIndex((m) => at < m);
+  return first + (i < 0 ? mids.length : i);
+}
+
+/** The place an item dragged from `from` takes when dropped in the gap before item `gap`: null
+ * when that is where it already is. */
+export function dropTo(from: number, gap: number): number | null {
+  const to = gap > from ? gap - 1 : gap;
+  return to === from ? null : to;
+}
+
+/** How far to scroll, per frame, a list a pointer is dragging along: faster the nearer the
+ * pointer is to an end (or past it), 0 away from the ends. */
+export function edgeScroll(at: number, start: number, end: number, edge = 32, max = 16): number {
+  if (at < start + edge) return -Math.ceil((max * Math.min(edge, start + edge - at)) / edge);
+  if (at > end - edge) return Math.ceil((max * Math.min(edge, at - (end - edge))) / edge);
+  return 0;
+}
+
 /** The tab's title: "Table · Note", with its number when the note has more than one. */
 export function tabTitle(note: string, index: number, count: number): string {
   return count > 1 ? `Table ${index + 1} · ${note}` : `Table · ${note}`;

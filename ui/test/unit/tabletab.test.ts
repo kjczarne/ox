@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findAgain, findTables, markTags, rowTagInput, rowTagShown, tableAtLine, tabTitle, usesDepth } from "../../src/plugins/tabletab/model.ts";
+import { dropGap, dropTo, edgeScroll, findAgain, findTables, markTags, rowTagInput, rowTagShown, tableAtLine, tabTitle, usesDepth } from "../../src/plugins/tabletab/model.ts";
 
 const note = [
   "---",
@@ -91,4 +91,31 @@ test("tags in a cell are marked, never inside an element's attributes", () => {
   assert.equal(markTags('<a href="x{d2}">a{sd3}</a>'), '<a href="x{d2}">a<span class="ox-depth-tag">{sd3}</span></a>');
   assert.equal(tabTitle("Report", 0, 1), "Table · Report");
   assert.equal(tabTitle("Report", 1, 3), "Table 2 · Report");
+});
+
+test("a row or column dragged by its handle: the gap under the pointer, where it lands, the grid scrolled at its edges", () => {
+  // Three body rows (rows 1–3) with their middles at 15, 35 and 55.
+  const mids = [15, 35, 55];
+  assert.equal(dropGap(mids, 0, 1), 1, "above the first body row: before it, under the header");
+  assert.equal(dropGap(mids, 20, 1), 2);
+  assert.equal(dropGap(mids, 35, 1), 3, "on a middle: after it");
+  assert.equal(dropGap(mids, 90, 1), 4, "past the last: after it");
+  assert.equal(dropGap([40, 120], 10), 0, "columns count from 0");
+  assert.equal(dropGap([], 10, 1), 1);
+  // Row 1 dropped in each gap: before itself or just after itself is where it is.
+  assert.equal(dropTo(1, 1), null);
+  assert.equal(dropTo(1, 2), null);
+  assert.equal(dropTo(1, 3), 2);
+  assert.equal(dropTo(1, 4), 3);
+  assert.equal(dropTo(3, 1), 1);
+  assert.equal(dropTo(3, 3), null);
+  assert.equal(dropTo(3, 4), null);
+  assert.equal(dropTo(0, 2), 1, "a column");
+  // Scrolling: none in the middle, faster toward an end and past it, as fast as it goes there.
+  assert.equal(edgeScroll(200, 0, 400), 0);
+  assert.equal(edgeScroll(32, 0, 400), 0);
+  assert.ok(edgeScroll(20, 0, 400) < 0 && edgeScroll(20, 0, 400) > edgeScroll(4, 0, 400));
+  assert.equal(edgeScroll(-50, 0, 400), -16);
+  assert.ok(edgeScroll(390, 0, 400) > 0);
+  assert.equal(edgeScroll(450, 0, 400), 16);
 });
