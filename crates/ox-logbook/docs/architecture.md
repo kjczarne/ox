@@ -33,9 +33,10 @@ Ox's leniency (Obsidian's YAML, kinds without versions, schemas by folder) out o
 | `record` | Finding and reading records; their references | 1 |
 | `lib` (`Logbook`) | A logbook: its root, config and kinds; finding the logbook a file belongs to | 1 |
 | `links` | Links in a record's body and frontmatter, for LB209 and LB210 | 2 |
-| `source` | Reading a logbook's files from a folder or from a Git commit (the `git` program) | 2 |
-| `gate` | The checks: one file (Ox's check on save), a tree, a range of commits | 2 |
-| `query` | The `Records` trait; `log`, `lineage` and `matrix` | 3 |
+| `tree` | The `Records` trait, what the gate and the queries ask of a logbook's records; `Tree`, its implementation in memory | 2 |
+| `gate` | The checks: one record, one change, Ox's check on save and delete, a tree | 2 |
+| `source` | Reading files from a folder or a Git commit (the `git` program); every logbook in them; a range of commits | 2 |
+| `query` | `log`, `lineage` and `matrix`, over `Records` | 3 |
 | `blobs` | The blob store; result-table checks | 3 |
 | `describe` | Kinds in prose, for `ox logbook describe` and agents | 6 |
 | `agents` | The Logbook's four MCP tools: names, input schemas, and their calls | 7 |
@@ -48,30 +49,43 @@ Ox's leniency (Obsidian's YAML, kinds without versions, schemas by folder) out o
 The gate checks files against `format-spec.md` and returns `Problem`s, each with a rule, a
 path, and a line where one is known. It runs in three modes, with the same rules:
 
-- **A file,** before Ox writes it (`Vault::commit`'s check): the new text, the text on disk (for
-  sealed entries, locked keys and kind files), and the logbook's other records through
-  `Records` (for references, duplicates and `produces`). A draft or an entity with errors is
-  written anyway, with its problems shown. A change to a sealed entry, a locked key or a used
-  kind file is refused, and so is sealing with errors.
+- **A file,** before Ox writes it (`gate::check_save`, called from `Vault::commit`): the new
+  text, the text on disk (for sealed entries, locked keys and kind files), and the logbook's
+  other records through `Records` (for references, duplicates and `produces`). It returns a
+  `Verdict`: the problems, whether the save is refused, and the canonical text to write
+  instead. A draft or an entity with errors is written anyway, with its problems shown. A change
+  to a sealed entry, a locked key, a used kind file or a timestamp token is refused, and so is
+  sealing with errors. `gate::check_delete` does the same before a delete or a trash. Ordinary
+  notes pass untouched.
 - **A tree:** every record and kind file of a folder or a commit (`ox validate`,
   `ox-gate validate`).
-- **A range** `old..new`: each commit against each of its parents for the rules about changes
-  (LB303, LB401, LB402, LB409, LB501, LB504, LB701), with `git diff-tree`; then the final tree
-  for every other rule. Files are read through the `git` program (`git cat-file --batch`), so
-  hooks and CI need no index and no working tree.
+- **A range** `old..new` (`source::check_range`): each commit against each of its parents for
+  the rules about changes (LB303, LB402, LB409, LB501, LB504, and LB701 in phase B), with
+  `git diff-tree`, following a record that moved by its ID; then the final tree for every
+  other rule. Files are read through the `git` program (`git ls-tree`, `git cat-file
+  --batch`), so hooks and CI need no index and no working tree. A problem from a commit says
+  which commit.
+- **Every logbook:** a folder or a commit may hold several logbooks, and a file belongs to the
+  nearest one above it (`source::roots`, `source::owner`). Problems are reported by path from
+  the folder's or the repository's root.
 
 A schema problem is reported under the rule for where it is (`format-spec.md`, section 13).
 
-## 4. The `Records` trait and the queries (step 3)
+## 4. The `Records` trait and the queries
 
 ```rust
 pub trait Records {
-    fn get(&self, id: &str) -> Option<RecordRow>;            // id, kind, type, status, date, path, label
-    fn referring(&self, id: &str, keys: &[&str]) -> Vec<RefRow>; // who refers to `id`, by key
-    fn results(&self, entry: &str) -> Vec<ResultRow>;
-    fn of_kinds(&self, kinds: &[&str]) -> Vec<RecordRow>;
+    fn get(&self, id: &str) -> Option<Row>;                     // id, path, kind, status, date, label, identity hash, refs
+    fn paths(&self, id: &str) -> Vec<String>;                   // every record with the ID (duplicates)
+    fn referring(&self, id: &str, key: &str) -> Vec<Row>;       // who refers to `id` under `key`
+    fn with_identity(&self, name: &str, hash: &str) -> Vec<Row>; // entities of a kind with one identity
+    fn using_kind(&self, kind: &str) -> Option<Row>;            // whether a kind file is used
+    fn resolves(&self, target: &str, from: &str) -> bool;       // a link's target, as Ox resolves it
 }
 ```
+
+The gate's checks of one record ask only this (step 2); the queries add what they need, such
+as an entry's results and the records of some kinds (step 3).
 
 - **`log(id, depth, kinds)`** (FR-15): the entries whose subjects are the entity, or entities
   derived from it (`derived_from`, `produced_by`) to `depth`, newest first by `date`; drafts

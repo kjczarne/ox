@@ -347,9 +347,11 @@ fn violations(v: &jsonschema::Validator, instance: &Value) -> Vec<Violation> {
                 K::Required { property } => {
                     let key = property.as_str().unwrap_or("").to_string();
                     let p = format!("{pointer}/{}", yaml::pointer_token(&key));
+                    // Placed at the missing key, so it is reported under that key's rule; its
+                    // line is the mapping's.
                     Violation {
                         message: format!("`{}` is required", p.trim_start_matches('/')),
-                        pointer,
+                        pointer: p,
                     }
                 }
                 K::AdditionalProperties { unexpected } => {
@@ -1057,7 +1059,7 @@ produces: []
         let mut missing = good.clone();
         missing.as_object_mut().unwrap().remove("recorded_by");
         let v = vhh.validate(&missing);
-        assert_eq!(v[0].pointer, "");
+        assert_eq!(v[0].pointer, "/recorded_by");
         assert!(v[0].message.contains("`recorded_by` is required"), "{v:?}");
     }
 

@@ -3,8 +3,10 @@
 //! frontmatter has `id` and `kind` is a record, wherever it sits. Other files are ordinary
 //! notes, and the Logbook leaves them alone.
 
+use crate::canon;
 use crate::frontmatter;
 use crate::hash;
+use crate::links::{self, Link};
 use crate::rules::{Problem, Rule};
 use crate::yaml::{self, Places};
 use serde::Serialize;
@@ -45,6 +47,10 @@ pub struct Record {
     pub places: Places,
     /// The SHA-256 of the file's bytes.
     pub hash: String,
+    /// The links in its body and frontmatter (for LB209 and LB210).
+    pub links: Vec<Link>,
+    /// Whether the file is in canonical form (LB109).
+    pub canonical: bool,
 }
 
 /// What a file is, to the Logbook.
@@ -124,8 +130,16 @@ pub fn parse(path: &str, text: &str) -> Parsed {
                 path: path.to_string(),
                 id: s(id),
                 kind: s(kind),
-                places: places.shifted(split.yaml_line),
                 hash: hash::sha256(text.as_bytes()),
+                links: {
+                    let places = places.clone().shifted(split.yaml_line);
+                    let mut l = links::in_frontmatter(&fm, &places);
+                    let body_line = text[..text.len() - split.body.len()].lines().count();
+                    l.extend(links::in_body(split.body, body_line));
+                    l
+                },
+                canonical: canon::document(&fm, split.body) == text,
+                places: places.shifted(split.yaml_line),
                 fm,
             }))
         }

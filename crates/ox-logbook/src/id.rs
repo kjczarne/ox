@@ -56,6 +56,17 @@ pub fn is_prefix(p: &str) -> bool {
     PREFIX.is_match(p)
 }
 
+/// An ID's ULID, which sorts by when it was minted whatever the prefix (or the whole string,
+/// when it is not an ID).
+pub fn ulid_of(s: &str) -> &str {
+    s.split_once('-').map_or(s, |(_, u)| u)
+}
+
+/// Whether `a` was minted before `b`.
+pub fn minted_before(a: &str, b: &str) -> bool {
+    (ulid_of(a), a) < (ulid_of(b), b)
+}
+
 /// The time an ID was minted, in milliseconds since 1970.
 pub fn minted_ms(id: &str) -> Option<u64> {
     let c = ID.captures(id)?;

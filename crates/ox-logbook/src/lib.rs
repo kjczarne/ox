@@ -14,12 +14,18 @@
 pub mod canon;
 pub mod config;
 pub mod frontmatter;
+pub mod gate;
 pub mod hash;
 pub mod id;
 pub mod kinds;
+pub mod links;
 pub mod packs;
 pub mod record;
 pub mod rules;
+pub mod source;
+#[cfg(test)]
+mod testing;
+pub mod tree;
 pub mod yaml;
 
 pub use config::Config;
