@@ -9,6 +9,7 @@ import { searchQuery, setSearchQuery } from "../state";
 import type { GraphData, LineMatch, MentionFile, SearchResult, TagCount } from "../types";
 import { focusActive, notePath } from "../actions";
 import { confirmModal } from "./modals";
+import { groupByType, parseTypes, typeLabel } from "../linktypes";
 
 const name = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/, "");
 const folder = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
@@ -251,7 +252,19 @@ export function BacklinksPane() {
     <div class="backlinks-pane pane-scroll">
       <div class="sidebar-title">Linked mentions · {count(linked())}</div>
       <Show when={linked().length} fallback={<div class="sidebar-empty">{path() ? "No notes link here" : "No note open"}</div>}>
-        <MentionList files={linked()} />
+        {/* Grouped by the links' types: frontmatter keys, and the text's own links. */}
+        <For each={groupByType(linked())}>
+          {(g) => (
+            <>
+              <Show when={g.type !== null}>
+                <div class="backlinks-type" data-type={g.type!}>
+                  {typeLabel(g.type!)} · {g.files.length}
+                </div>
+              </Show>
+              <MentionList files={g.files} />
+            </>
+          )}
+        </For>
       </Show>
       <div class="sidebar-title clickable" onClick={() => setShowUnlinked((s) => !s)}>
         {showUnlinked() ? "▾" : "▸"} Unlinked mentions{unlinked() ? ` · ${count(unlinked()!)}` : ""}
@@ -274,6 +287,9 @@ interface GNode extends SimulationNodeDatum {
 }
 type GLink = SimulationLinkDatum<GNode>;
 
+/** The local graph's link types, typed or set by a plugin (the Logbook's lineage). */
+export const [graphTypes, setGraphTypes] = createSignal("");
+
 export function GraphPane() {
   const [depth, setDepth] = createSignal(1);
   const [tag, setTag] = createSignal("");
@@ -295,7 +311,7 @@ export function GraphPane() {
       setData({ nodes: [], links: [] });
       return;
     }
-    const g: GraphData = await api.graph(p, { depth: depth(), tag: tag() || undefined, folder: dir() || undefined, unresolved: ghosts() }).catch(() => ({ nodes: [], edges: [] }));
+    const g: GraphData = await api.graph(p, { depth: depth(), tag: tag() || undefined, folder: dir() || undefined, unresolved: ghosts(), types: parseTypes(graphTypes()) }).catch(() => ({ nodes: [], edges: [] }));
     const old = new Map(data().nodes.map((n) => [n.id, n]));
     const degree = new Map<string, number>();
     for (const e of g.edges) {
@@ -317,7 +333,7 @@ export function GraphPane() {
       .on("tick", () => setTick((t) => t + 1));
     setData({ nodes, links });
   };
-  createEffect(on([path, depth, tag, dir, ghosts], () => void load()));
+  createEffect(on([path, depth, tag, dir, ghosts, graphTypes], () => void load()));
   // Keep the layout centred when the pane is resized.
   createEffect(
     on(
@@ -419,6 +435,14 @@ export function GraphPane() {
         </label>
         <input placeholder="#tag" value={tag()} onChange={(e) => setTag(e.currentTarget.value)} spellcheck={false} />
         <input placeholder="folder" value={dir()} onChange={(e) => setDir(e.currentTarget.value)} spellcheck={false} />
+        <input
+          class="graph-types"
+          placeholder="link types"
+          title="Only links of these types: frontmatter keys, and body for links in the text"
+          value={graphTypes()}
+          onChange={(e) => setGraphTypes(e.currentTarget.value)}
+          spellcheck={false}
+        />
         <label title="Show links to notes that do not exist">
           <input type="checkbox" checked={ghosts()} onChange={(e) => setGhosts(e.currentTarget.checked)} /> missing
         </label>

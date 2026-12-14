@@ -5,17 +5,50 @@ use crate::index::{FileKind, Index, link_name};
 use crate::links;
 use crate::search::{LineMatch, unlinked_ranges};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
+
+/// One link, seen from one end: the file at the other end, the line it is on in its source,
+/// and its type: the frontmatter key it is under, None in the body.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hop {
+    pub path: String,
+    pub line: u32,
+    pub key: Option<String>,
+}
+
+/// The line of a link by ID under `[links] property_keys`: somewhere in the frontmatter, found
+/// when the source is read (`backlinks`).
+pub const IN_FRONTMATTER: u32 = u32::MAX;
 
 #[derive(Default)]
 pub struct LinkGraph {
-    /// Source → (target, line).
-    pub out: HashMap<String, Vec<(String, u32)>>,
-    /// Target → (source, line).
-    pub inc: HashMap<String, Vec<(String, u32)>>,
+    /// Source → its links.
+    pub out: HashMap<String, Vec<Hop>>,
+    /// Target → the links to it, by source.
+    pub inc: HashMap<String, Vec<Hop>>,
     /// Source → link targets that resolve to no file.
     pub unresolved: HashMap<String, Vec<String>>,
+}
+
+impl LinkGraph {
+    fn add(&mut self, src: &str, target: String, line: u32, key: Option<String>) {
+        self.out.entry(src.to_string()).or_default().push(Hop {
+            path: target.clone(),
+            line,
+            key: key.clone(),
+        });
+        self.inc.entry(target).or_default().push(Hop {
+            path: src.to_string(),
+            line,
+            key,
+        });
+    }
+}
+
+/// Whether a hop's type is among `types` ("" stands for links in the body).
+fn typed(hop: &Hop, types: Option<&[String]>) -> bool {
+    types.is_none_or(|t| t.iter().any(|t| t == hop.key.as_deref().unwrap_or("")))
 }
 
 pub fn build(index: &Index) -> LinkGraph {
@@ -27,13 +60,7 @@ pub fn build(index: &Index) -> LinkGraph {
                 continue;
             }
             match links::resolve_link(index, l, src) {
-                Some(t) => {
-                    g.out
-                        .entry(src.clone())
-                        .or_default()
-                        .push((t.clone(), l.line));
-                    g.inc.entry(t).or_default().push((src.clone(), l.line));
-                }
+                Some(t) => g.add(src, t, l.line, l.key.clone()),
                 None => {
                     let v = g.unresolved.entry(src.clone()).or_default();
                     if !v.contains(&l.target) {
@@ -42,14 +69,16 @@ pub fn build(index: &Index) -> LinkGraph {
                 }
             }
         }
+        // Frontmatter values that are notes' IDs, under `[links] property_keys`.
+        for (key, t) in index.property_links(n, src) {
+            if t != *src {
+                g.add(src, t, IN_FRONTMATTER, Some(key));
+            }
+        }
         // A citation links to its literature note, when there is one.
         for c in &n.cites {
             if let Some(t) = index.resolve_cite(&c.key, src) {
-                g.out
-                    .entry(src.clone())
-                    .or_default()
-                    .push((t.clone(), c.line));
-                g.inc.entry(t).or_default().push((src.clone(), c.line));
+                g.add(src, t, c.line, None);
             }
         }
     }
@@ -70,6 +99,8 @@ pub struct Node {
 pub struct Edge {
     pub source: String,
     pub target: String,
+    /// The types of the links from source to target: frontmatter keys, "" for the body.
+    pub types: Vec<String>,
 }
 
 pub struct LocalOptions<'a> {
@@ -79,6 +110,8 @@ pub struct LocalOptions<'a> {
     pub unresolved: bool,
     pub attachments: bool,
     pub max_nodes: usize,
+    /// Only links of these types: frontmatter keys, "" for links in the body. All when None.
+    pub types: Option<&'a [String]>,
 }
 
 /// The note's neighbourhood: links and backlinks up to `depth` steps away.
@@ -120,17 +153,21 @@ pub fn local(index: &Index, g: &LinkGraph, root: &str, o: &LocalOptions) -> (Vec
     depth_of.insert(root.to_string(), 0);
     order.push(root.to_string());
     q.push_back(root.to_string());
-    let mut edges: HashSet<Edge> = HashSet::new();
+    let mut edges: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     while let Some(p) = q.pop_front() {
         let d = depth_of[&p];
-        let mut neighbours: Vec<(String, bool)> = Vec::new();
-        for (t, _) in g.out.get(&p).into_iter().flatten() {
-            neighbours.push((t.clone(), true));
+        let mut neighbours: Vec<(String, bool, String)> = Vec::new();
+        for h in g.out.get(&p).into_iter().flatten() {
+            if typed(h, o.types) {
+                neighbours.push((h.path.clone(), true, h.key.clone().unwrap_or_default()));
+            }
         }
-        for (s, _) in g.inc.get(&p).into_iter().flatten() {
-            neighbours.push((s.clone(), false));
+        for h in g.inc.get(&p).into_iter().flatten() {
+            if typed(h, o.types) {
+                neighbours.push((h.path.clone(), false, h.key.clone().unwrap_or_default()));
+            }
         }
-        for (n, outgoing) in neighbours {
+        for (n, outgoing, ty) in neighbours {
             if n == p || !keep(&n) {
                 continue;
             }
@@ -143,30 +180,34 @@ pub fn local(index: &Index, g: &LinkGraph, root: &str, o: &LocalOptions) -> (Vec
                 order.push(n.clone());
                 q.push_back(n.clone());
             }
-            let e = if outgoing {
-                Edge {
-                    source: p.clone(),
-                    target: n.clone(),
-                }
+            let pair = if outgoing {
+                (p.clone(), n.clone())
             } else {
-                Edge {
-                    source: n.clone(),
-                    target: p.clone(),
-                }
+                (n.clone(), p.clone())
             };
-            edges.insert(e);
+            edges.entry(pair).or_default().insert(ty);
         }
-        if o.unresolved && d < o.depth {
+        if o.unresolved
+            && d < o.depth
+            && typed(
+                &Hop {
+                    path: String::new(),
+                    line: 0,
+                    key: None,
+                },
+                o.types,
+            )
+        {
             for t in g.unresolved.get(&p).into_iter().flatten() {
                 let id = format!("?{t}");
                 if !depth_of.contains_key(&id) && order.len() < o.max_nodes {
                     depth_of.insert(id.clone(), d + 1);
                     order.push(id.clone());
                 }
-                edges.insert(Edge {
-                    source: p.clone(),
-                    target: id,
-                });
+                edges
+                    .entry((p.clone(), id))
+                    .or_default()
+                    .insert(String::new());
             }
         }
     }
@@ -192,8 +233,15 @@ pub fn local(index: &Index, g: &LinkGraph, root: &str, o: &LocalOptions) -> (Vec
             }
         })
         .collect();
-    let mut edges: Vec<Edge> = edges.into_iter().collect();
-    edges.sort_by(|a, b| (&a.source, &a.target).cmp(&(&b.source, &b.target)));
+    let edges = edges
+        .into_iter()
+        .filter(|((s, t), _)| depth_of.contains_key(s) && depth_of.contains_key(t))
+        .map(|((source, target), types)| Edge {
+            source,
+            target,
+            types: types.into_iter().collect(),
+        })
+        .collect();
     (nodes, edges)
 }
 
@@ -201,6 +249,9 @@ pub fn local(index: &Index, g: &LinkGraph, root: &str, o: &LocalOptions) -> (Vec
 pub struct MentionFile {
     pub path: String,
     pub items: Vec<LineMatch>,
+    /// For backlinks: the types of its links to the note, frontmatter keys, "" for the body.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
 }
 
 fn utf16(s: &str) -> usize {
@@ -209,20 +260,36 @@ fn utf16(s: &str) -> usize {
 
 /// Notes linking to `path`, with the lines that hold the links.
 pub fn backlinks(root: &Path, index: &Index, g: &LinkGraph, path: &str) -> Vec<MentionFile> {
-    let mut by_src: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-    for (src, line) in g.inc.get(path).into_iter().flatten() {
-        if src != path {
-            by_src.entry(src.clone()).or_default().push(*line);
+    let mut by_src: BTreeMap<String, (Vec<u32>, BTreeSet<String>)> = BTreeMap::new();
+    for h in g.inc.get(path).into_iter().flatten() {
+        if h.path != path {
+            let e = by_src.entry(h.path.clone()).or_default();
+            e.0.push(h.line);
+            e.1.insert(h.key.clone().unwrap_or_default());
         }
     }
+    let id = index.id_of(path);
     let mut out = Vec::new();
-    for (src, mut lines) in by_src {
-        lines.sort();
-        lines.dedup();
+    for (src, (mut lines, types)) in by_src {
         let Ok(text) = std::fs::read_to_string(root.join(&src)) else {
             continue;
         };
         let text = crate::notebook::note_text(src.as_str(), &text);
+        // A link by ID in the frontmatter: the first line there that holds the ID.
+        let mut id_line = None;
+        if lines.contains(&IN_FRONTMATTER) {
+            lines.retain(|l| *l != IN_FRONTMATTER);
+            let fm_end = crate::parse::find_frontmatter(&text).map_or(0, |(_, _, _, n)| n);
+            id_line = id.as_deref().and_then(|id| {
+                text.split('\n')
+                    .take(fm_end as usize)
+                    .position(|l| l.contains(id))
+                    .map(|l| l as u32)
+            });
+            lines.extend(id_line);
+        }
+        lines.sort();
+        lines.dedup();
         let note = index.get(&src).and_then(|e| e.note.clone());
         let line_starts: Vec<usize> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(i, _)| i + 1))
@@ -257,6 +324,13 @@ pub fn backlinks(root: &Path, index: &Index, g: &LinkGraph, path: &str) -> Vec<M
                     }
                 }
             }
+            if id_line == Some(l)
+                && let Some(id) = &id
+                && let Some(at) = raw.find(id.as_str())
+            {
+                ranges.push((utf16(&raw[..at]), utf16(&raw[..at + id.len()])));
+            }
+            ranges.sort();
             items.push(LineMatch {
                 line: l,
                 text: raw.chars().take(400).collect(),
@@ -264,7 +338,11 @@ pub fn backlinks(root: &Path, index: &Index, g: &LinkGraph, path: &str) -> Vec<M
                 output: false,
             });
         }
-        out.push(MentionFile { path: src, items });
+        out.push(MentionFile {
+            path: src,
+            items,
+            types: types.into_iter().collect(),
+        });
     }
     out
 }
@@ -315,6 +393,7 @@ pub fn unlinked(root: &Path, index: &Index, path: &str, candidates: &[String]) -
             out.push(MentionFile {
                 path: src.clone(),
                 items,
+                types: Vec::new(),
             });
         }
     }
@@ -391,6 +470,7 @@ mod tests {
             unresolved: false,
             attachments: false,
             max_nodes: 100,
+            types: None,
         };
         let (nodes, edges) = local(&i, &g, "A.md", &o(1));
         let ids: Vec<_> = nodes.iter().map(|n| n.id.as_str()).collect();
@@ -421,6 +501,69 @@ mod tests {
             },
         );
         assert!(nodes.iter().any(|n| n.id == "?Ghost" && !n.exists));
+    }
+
+    #[test]
+    fn ox_140_typed_links_in_backlinks_and_the_local_graph() {
+        let d = tempfile::tempdir().unwrap();
+        let files = [
+            (
+                "lots/b1.md",
+                "---\nid: LOT-1\nderived_from: [VHH-1]\nsource: \"[[Supplier]]\"\n---\nSee [[a1]].\n",
+            ),
+            ("vhh/a1.md", "---\nid: VHH-1\n---\n# Clone A1\n"),
+            (
+                "runs/r1.md",
+                "---\nsubjects:\n  - {ref: LOT-1, role: sample}\n---\nAbout [[b1]].\n",
+            ),
+            ("Supplier.md", "# Supplier\n"),
+        ];
+        let mut i = Index::default();
+        i.set_links(&crate::config::LinksConfig {
+            id_key: "id".into(),
+            property_keys: vec!["derived_from".into(), "subjects".into()],
+        });
+        for (p, t) in files {
+            std::fs::create_dir_all(d.path().join(p).parent().unwrap()).unwrap();
+            std::fs::write(d.path().join(p), t).unwrap();
+            i.insert(FileEntry::new(p.into(), 0, 0, None, parse_file(p, t)));
+        }
+        let g = build(&i);
+        // The clone: linked from the lot's frontmatter by ID, and from its body by name.
+        let bl = backlinks(d.path(), &i, &g, "vhh/a1.md");
+        assert_eq!(bl.len(), 1);
+        assert_eq!(bl[0].types, ["", "derived_from"]);
+        let lines: Vec<u32> = bl[0].items.iter().map(|m| m.line).collect();
+        assert_eq!(
+            lines,
+            [2, 5],
+            "the ID's line in the frontmatter, then the body's"
+        );
+        assert_eq!(bl[0].items[0].ranges, [(15, 20)]);
+        // The lot: from the run, by ID under `subjects` and by name in the body.
+        let bl = backlinks(d.path(), &i, &g, "lots/b1.md");
+        assert_eq!(bl[0].types, ["", "subjects"]);
+        assert_eq!(bl[0].items[0].line, 2);
+        let o = |types: Option<&'static [String]>| LocalOptions {
+            depth: 2,
+            tag: None,
+            folder: None,
+            unresolved: false,
+            attachments: false,
+            max_nodes: 100,
+            types,
+        };
+        let (nodes, edges) = local(&i, &g, "lots/b1.md", &o(None));
+        assert_eq!(nodes.len(), 4);
+        let e = edges.iter().find(|e| e.target == "vhh/a1.md").unwrap();
+        assert_eq!(e.types, ["", "derived_from"]);
+        // Lineage only: the frontmatter keys, not the body or `source`.
+        static LINEAGE: std::sync::LazyLock<Vec<String>> =
+            std::sync::LazyLock::new(|| vec!["derived_from".into(), "subjects".into()]);
+        let (nodes, edges) = local(&i, &g, "lots/b1.md", &o(Some(LINEAGE.as_slice())));
+        let ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["lots/b1.md", "vhh/a1.md", "runs/r1.md"]);
+        assert!(edges.iter().all(|e| e.types.iter().all(|t| !t.is_empty())));
     }
 
     #[test]

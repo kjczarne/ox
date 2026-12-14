@@ -232,6 +232,17 @@ export class Doc {
     this.inflight = (async () => {
       try {
         const r = await api.write(this.path, content, this.hash, force, this.notebook?.paired ? undefined : cells);
+        if (r.content !== undefined && !this.notebook) {
+          // A check on save wrote other text (a logbook's canonical form): take it as a change
+          // on disk, unless there are newer edits, which the next save formats too.
+          if (this.text() === content) this.applyDisk(r.content, r.hash);
+          else {
+            this.hash = r.hash;
+            this.saved = r.content;
+          }
+          emitSaved(this.path);
+          return;
+        }
         this.hash = r.hash;
         this.saved = content;
         if (this.notebook && r.notebook) this.savedNotebook(content, r.notebook);

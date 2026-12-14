@@ -469,6 +469,28 @@ mark {
 .banner span {
   flex: 1;
 }
+/* Backlinks grouped by the links' types (OX-140). */
+.backlinks-type {
+  margin: 8px 10px 2px;
+  font-size: 0.8em;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.graph-controls .graph-types {
+  width: 9em;
+}
+.banner.sealed {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.banner.sealed span::before {
+  content: "🔒 ";
+}
+/* A locked frontmatter key (OX-142): it cannot be edited. */
+.cm-ox-locked {
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+}
 
 .empty-view {
   flex: 1;

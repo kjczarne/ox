@@ -225,6 +225,29 @@ pub struct Index {
     pub version: u64,
     /// A literature note's name for a citation key (`@{{citekey}}`; empty means that).
     pub cite_name: String,
+    /// `[links]`: the frontmatter key holding a note's ID, and the keys whose values are IDs.
+    links: crate::config::LinksConfig,
+    /// ID → the notes with it (more than one is a duplicate).
+    ids: HashMap<String, Vec<String>>,
+}
+
+/// A frontmatter value as an ID: a string, or a number (`id: 202612141030`).
+fn id_value(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// Every string and number in a frontmatter value, in order.
+fn scalars<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+    match v {
+        serde_json::Value::Array(a) => a.iter().for_each(|x| scalars(x, out)),
+        serde_json::Value::Object(m) => m.values().for_each(|x| scalars(x, out)),
+        serde_json::Value::String(_) | serde_json::Value::Number(_) => out.push(v),
+        _ => {}
+    }
 }
 
 impl Index {
@@ -246,7 +269,101 @@ impl Index {
             .or_default()
             .push(path.clone());
         self.lower_paths.insert(path.to_lowercase(), path.clone());
+        if let Some(id) = self.id_in(&entry) {
+            self.ids.entry(id).or_default().push(path.clone());
+        }
         self.files.insert(path, entry);
+    }
+
+    /// The ID a file's frontmatter gives it under `[links] id_key`.
+    fn id_in(&self, entry: &FileEntry) -> Option<String> {
+        if self.links.id_key.is_empty() {
+            return None;
+        }
+        let fm = entry.note.as_ref()?.frontmatter.as_ref()?;
+        id_value(fm.get(&self.links.id_key)?)
+    }
+
+    /// The index as it would be after `moves` (old path → new path), for resolving links
+    /// before anything moves. Notes are shared, not parsed again.
+    pub fn with_moves(&self, moves: &HashMap<String, String>) -> Index {
+        let mut idx = Index {
+            cite_name: self.cite_name.clone(),
+            ..Default::default()
+        };
+        idx.set_links(&self.links);
+        for e in self.files.values() {
+            let path = moves
+                .get(&e.path)
+                .cloned()
+                .unwrap_or_else(|| e.path.clone());
+            idx.insert(FileEntry::with_note(
+                path,
+                e.size,
+                e.mtime_ms,
+                e.hash.clone(),
+                e.note.clone(),
+            ));
+        }
+        idx
+    }
+
+    /// Apply `[links]`: the ID map is built again when the key changes.
+    pub fn set_links(&mut self, links: &crate::config::LinksConfig) {
+        if &self.links == links {
+            return;
+        }
+        self.links = links.clone();
+        self.version += 1;
+        self.ids.clear();
+        let found: Vec<(String, String)> = self
+            .files
+            .values()
+            .filter_map(|e| Some((self.id_in(e)?, e.path.clone())))
+            .collect();
+        for (id, path) in found {
+            self.ids.entry(id).or_default().push(path);
+        }
+    }
+
+    pub fn links_config(&self) -> &crate::config::LinksConfig {
+        &self.links
+    }
+
+    /// The note with ID `id` (with duplicates, the nearest to `from`, as for names).
+    pub fn by_id(&self, id: &str, from: &str) -> Option<String> {
+        self.choose(self.ids.get(id.trim())?, from)
+    }
+
+    /// Every note with ID `id`.
+    pub fn paths_with_id(&self, id: &str) -> &[String] {
+        self.ids.get(id).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// A note's ID, under `[links] id_key`.
+    pub fn id_of(&self, path: &str) -> Option<String> {
+        self.id_in(self.files.get(path)?)
+    }
+
+    /// The notes a note's frontmatter names by ID under `[links] property_keys`: (key, path),
+    /// in the order of the keys. Values that are no note's ID are left out.
+    pub fn property_links(&self, note: &ParsedNote, from: &str) -> Vec<(String, String)> {
+        let Some(fm) = note.frontmatter.as_ref().filter(|_| !self.ids.is_empty()) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for key in &self.links.property_keys {
+            let mut vals = Vec::new();
+            if let Some(v) = fm.get(key) {
+                scalars(v, &mut vals);
+            }
+            for v in vals {
+                if let Some(path) = id_value(v).and_then(|id| self.by_id(&id, from)) {
+                    out.push((key.clone(), path));
+                }
+            }
+        }
+        out
     }
 
     pub fn remove(&mut self, path: &str) -> Option<FileEntry> {
@@ -260,6 +377,14 @@ impl Index {
             }
         }
         self.lower_paths.remove(&path.to_lowercase());
+        if let Some(id) = self.id_in(&entry)
+            && let Some(v) = self.ids.get_mut(&id)
+        {
+            v.retain(|p| p != path);
+            if v.is_empty() {
+                self.ids.remove(&id);
+            }
+        }
         Some(entry)
     }
 
@@ -346,11 +471,15 @@ impl Index {
     }
 
     /// Resolve a link target written in note `from`, Obsidian style: exact vault path, then path
-    /// relative to the note, then by name (closest folder, then shortest path).
+    /// relative to the note, then by name (closest folder, then shortest path). With
+    /// `[links] id_key` set, a note's ID comes before all of these.
     pub fn resolve(&self, target: &str, from: &str) -> Option<String> {
         let t = target.trim();
         if t.is_empty() {
             return self.files.contains_key(from).then(|| from.to_string());
+        }
+        if let Some(p) = self.by_id(t, from) {
+            return Some(p);
         }
         let abs = t.trim_start_matches('/');
         if let Some(p) = join_normalize("", abs).and_then(|p| self.exact(&p)) {

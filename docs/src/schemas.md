@@ -25,7 +25,7 @@ properties:
     default: 0
 ```
 
-`project.yaml` is the schema `project`; `sample@1.2.yaml` is version 1.2 of the schema `sample`. To keep schemas elsewhere, list the folders in the [configuration](config.md#schemas):
+`project.yaml` is the schema `project`; `sample@1.2.yaml` is version 1.2 of the schema `sample`. A schema's versions can also live in a folder of their own, one level down: `lot/1.yaml` and `lot/2.yaml` are `lot@1` and `lot@2`. To keep schemas elsewhere, list the folders in the [configuration](config.md#schemas):
 
 ```toml
 [schemas]

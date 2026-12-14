@@ -306,8 +306,18 @@ exit $found
 chmodSync(fakeLint, 0o755);
 put(
   ".ox/config.toml",
-  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[plugins.sendto]\nallowed = "pandoc\\nfake"\n\n[plugins.sendto.programs.fake]\ncommand = "sh"\nargs = ["-c", "printf '%s\\\\n' \\"$@\\" > sent-args.txt; echo made > made.txt; echo sent", "sh"]\n\n[plugins.quarto]\ncommand = "${fakeQuarto}"\n\n[plugins.lint]\ncommand = "${fakeLint}"\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n`,
+  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[plugins.sendto]\nallowed = "pandoc\\nfake"\n\n[plugins.sendto.programs.fake]\ncommand = "sh"\nargs = ["-c", "printf '%s\\\\n' \\"$@\\" > sent-args.txt; echo made > made.txt; echo sent", "sh"]\n\n[plugins.quarto]\ncommand = "${fakeQuarto}"\n\n[plugins.lint]\ncommand = "${fakeLint}"\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n\n[links]\nid_key = "id"\nproperty_keys = ["derived_from", "subjects"]\n`,
 );
+// Links by ID and typed links in the frontmatter (OX-139, OX-140): invented samples and a run.
+put("Samples/Sample B7.md", "---\nid: SMP-01JD7\ntitle: Sample B7 of the trial\nderived_from: [SMP-01JD6]\n---\n# Sample B7\n");
+put("Samples/Sample B6.md", '---\nid: SMP-01JD6\nrelated: "[[Linked from front]]"\n---\n# Sample B6\n');
+put("Linked from front.md", "# Linked from front\n");
+put("Assays/Run one.md", "---\nsubjects:\n  - {ref: SMP-01JD7, role: sample}\n---\n# Run one\n\nMeasured [[SMP-01JD7]] and [[SMP-01JD6|the parent]].\n");
+// Schemas one folder down (OX-144): `lot/1.yaml` and `lot/2.yaml` are `lot@1` and `lot@2`.
+put(".ox/schemas/lot/1.yaml", "type: object\nrequired: [batch]\n");
+put(".ox/schemas/lot/2.yaml", "type: object\nrequired: [batch, site]\n");
+put("Lots/Lot eight.md", "---\nkind: lot@1\nbatch: B8\n---\n# Lot eight\n\nSee #nonsense/lot here.\n");
+put("Lots/Lot nine.md", "---\nkind: lot@2\nbatch: B9\n---\n# Lot nine\n");
 // Send to: options for a fake program (sh, which writes down its arguments).
 put("Send/Send Me.md", '---\nfake:\n  to: revealjs\n  V: {theme: white}\n  title: "${this.stem}"\n  o: made.txt\n---\n# Slides to send\n');
 // A note that leaves out Quarto and the linter (offered for every note): nothing to send it to.
@@ -4690,6 +4700,78 @@ await check("Lint: on save when asked; a starting config written once; a folder'
   );
   await waitFor(async () => (await cursorLine()) === "#no-space heading", "at the line");
   assert((await state()).panes.length === before + 1, "the terminal stays");
+});
+
+// ---------------------------------------------------------------------------------------------
+// Proposal 15, step 4: links by ID, typed links, schemas one folder down
+
+await check("a link by ID shows its note's title, opens it, and completion writes [[ID|name]]", async () => {
+  // The check before leaves a terminal focused, which would take Ctrl+O.
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await openNote("run one", "Run one");
+  const link = await waitFor(
+    () => page.$eval(".pane.active .cm-ox-id-link", (e) => [e.textContent, e.title]).catch(() => null),
+    "the link by ID drawn",
+  );
+  assert(link[0] === "Sample B7 of the trial" && link[1] === "SMP-01JD7", `shown as ${link}`);
+  assert((await editorText()).includes("the parent"), "a link with its own text keeps it");
+  await page.click(".pane.active .cm-ox-id-link");
+  await waitTab("Sample B7");
+  await openNote("run one", "Run one");
+  await editorFocused();
+  await press("Escape", "G", "o");
+  await type("Also [[smp-01jd6");
+  await page.waitForSelector(".cm-tooltip-autocomplete");
+  await sleep(150); // completions ignore Enter for 75 ms after they appear
+  await press("Enter", "Escape");
+  await waitFor(() => disk("Assays/Run one.md").includes("Also [[SMP-01JD6|Sample B6]]"), "linked by ID, with the name", 5000);
+  // The switcher finds a note by its ID.
+  await chord(["Control"], "o");
+  await type("smp-01jd7");
+  await waitFor(async () => (await pickerRows())[0] === "SMP-01JD7", "the ID first");
+  await press("Enter");
+  await waitTab("Sample B7");
+});
+
+await check("backlinks are grouped by the links' types, and the graph keeps to the types asked for", async () => {
+  await openNote("sample b7", "Sample B7");
+  await rightTab("Backlinks");
+  await waitFor(
+    async () => JSON.stringify(await page.$$eval(".backlinks-pane .backlinks-type", (els) => els.map((e) => e.textContent))) === '["In the text · 1","subjects · 1"]',
+    "a group for the text and one for subjects",
+  );
+  await rightTab("Graph");
+  const nodes = () => page.$$eval(".graph-node text", (els) => els.map((e) => e.textContent).sort().join(","));
+  await waitFor(async () => (await nodes()).includes("Sample B6"), "derived_from in the whole graph");
+  await page.click(".graph-types");
+  await type("subjects");
+  await press("Enter");
+  await waitFor(async () => (await nodes()) === "Run one,Sample B7", "only the run, by subjects");
+  await page.$eval(".graph-types", (e) => e.select());
+  await press("Backspace", "Enter");
+  await waitFor(async () => (await nodes()).includes("Sample B6"), "every type again");
+  await rightTab("Outline");
+});
+
+await check("a link in the frontmatter is a backlink, and a rename rewrites it", async () => {
+  await openNote("linked from front", "Linked from front");
+  await rightTab("Backlinks");
+  await waitFor(async () => (await page.$$eval(".backlinks-pane .backlinks-type", (els) => els.map((e) => e.textContent))).includes("related · 1"), "typed by its key");
+  await rightTab("Outline");
+  await palette("rename note");
+  await page.waitForSelector(".prompt .picker-input");
+  await type("Linked from the front");
+  await press("Enter");
+  await waitTab("Linked from the front");
+  await waitFor(() => disk("Samples/Sample B6.md").includes('related: "[[Linked from the front]]"'), "the frontmatter link rewritten");
+});
+
+await check("schemas one folder down are a kind's versions", async () => {
+  await openNote("lot nine", "Lot nine");
+  await waitFor(async () => (await lintMarks("error")).length > 0, "lot@2 wants a site");
+  await openNote("lot eight", "Lot eight");
+  await waitFor(async () => (await lintMarks("warning")).some((t) => t.includes("#nonsense/lot")), "checked");
+  assert((await lintMarks("error")).length === 0, `lot@1 is found and satisfied: ${await lintMarks("error")}`);
 });
 
 await check("no errors in the page", async () => {

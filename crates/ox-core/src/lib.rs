@@ -13,6 +13,7 @@ pub mod depth;
 pub mod export;
 pub mod git;
 pub mod graph;
+pub mod guard;
 pub mod hotkeys;
 pub mod inbox;
 pub mod index;

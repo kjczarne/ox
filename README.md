@@ -457,7 +457,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (269 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (279 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -494,8 +494,13 @@ cargo test             # core (269 tests, and one with a real kernel: see kernel
                        # HTML and Markdown exports, quarto through Send to, .qmd kernels), notebook
                        # outputs in exports, embeds by label, converting notebooks and notes,
                        # the Banners plugin's settings from Obsidian, pasted
-                       # images (the attachment folder, names that do not clash, the link)
-cd ui && npm test      # UI (156 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # images (the attachment folder, names that do not clash, the link),
+                       # links by ID and in the frontmatter, typed in backlinks and the graph,
+                       # checks on save, sealed notes, locked keys and the rules for renames,
+                       # moves and trashing, schemas one folder down;
+                       # and the Logbook's rules in crates/ox-logbook (70 tests): strict YAML,
+                       # the canonical writer, kinds, the gate, Git ranges, queries, blobs
+cd ui && npm test      # UI (162 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,
                        # sidebar panels (and panels in tabs), moving tabs and drop zones, pane zoom, closed tabs reopened, the calendar, templates (and a
@@ -520,8 +525,9 @@ cd ui && npm test      # UI (156 tests): chords, fuzzy matching, links, outline,
                        # Send to's notices and when it asks which program, the Lint plugin (markdownlint-cli2's
                        # and rumdl's lines, a pattern of one's own, marks kept with their lines through edits),
                        # links to notes in a terminal, Quarto's syntax (fences, attributes, divs, labels,
-                       # shortcodes, includes) and plugin (render output, variables, tabsets)
-cd ui && npm run e2e   # 163 end-to-end tests in headless Chrome against a throwaway vault
+                       # shortcodes, includes) and plugin (render output, variables, tabsets),
+                       # locked frontmatter keys, backlinks grouped by link type
+cd ui && npm run e2e   # 167 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

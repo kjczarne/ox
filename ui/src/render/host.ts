@@ -16,6 +16,8 @@ export interface Host {
   notify(text: string, kind?: "info" | "warn" | "error"): void;
   /** Note names that exist (lowercase link names), to style unresolved links. */
   exists(name: string): boolean;
+  /** The note with an ID (`[links] id_key`): its path and frontmatter title. */
+  byId(id: string): { path: string; title?: string | null } | undefined;
   /** Open the task editor for a task line, optionally with a date field focused. */
   editTask(task: EditableTask, focus?: "start" | "scheduled" | "due"): void;
   /** Run a command by its ID, if there is one (a plugin's may be switched off). */
@@ -46,6 +48,7 @@ export const host: Host = {
   prompt: async () => null,
   notify: () => {},
   exists: () => true,
+  byId: () => undefined,
   editTask: () => {},
   command: () => {},
 };

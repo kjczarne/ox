@@ -27,6 +27,7 @@ impl From<Error> for RpcError {
     fn from(e: Error) -> Self {
         let data = match &e {
             Error::Conflict { disk_hash, .. } => Some(json!({ "disk_hash": disk_hash })),
+            Error::Refused(r) if !r.data.is_null() => Some(r.data.clone()),
             _ => None,
         };
         RpcError {
@@ -390,6 +391,8 @@ struct GraphP {
     unresolved: bool,
     #[serde(default)]
     attachments: bool,
+    /// Only links of these types: frontmatter keys, "" for the body.
+    types: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -622,7 +625,8 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                         let fm = idx.get(&note)?.note.as_ref()?.frontmatter.clone();
                         crate::notebook::note_kernel(&note, fm.as_ref(), None).map(|_| note)
                     });
-                    json!({ "path": e.path, "kind": e.kind, "size": e.size, "mtime": e.mtime_ms, "title": title, "view": view, "paired_with": paired_with })
+                    let id = idx.id_of(&e.path);
+                    json!({ "path": e.path, "kind": e.kind, "size": e.size, "mtime": e.mtime_ms, "title": title, "view": view, "paired_with": paired_with, "id": id })
                 })
                 .collect();
             Ok(json!({ "files": files, "folders": idx.folders }))
@@ -773,8 +777,24 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 if v.cite_key_of(&h.name).is_some_and(|k| keys.contains(&k)) {
                     continue;
                 }
-                let link = idx.link_text(&h.path, &c.from);
-                out.push(json!({ "path": h.path, "name": h.name, "kind": h.kind, "file_kind": h.file_kind, "alias": if h.kind == "alias" { h.detail.clone() } else { None }, "link": link, "indices": h.indices }));
+                // A note with an ID is linked by it, with its name to read: `[[SMP-01J…|sample B7]]`.
+                let (link, alias) = match idx.id_of(&h.path) {
+                    Some(id) => (
+                        id,
+                        Some(match h.kind {
+                            "alias" | "title" => h.detail.clone().unwrap_or_else(|| h.name.clone()),
+                            _ => idx
+                                .get(&h.path)
+                                .and_then(|e| e.note.as_ref()?.title.clone())
+                                .unwrap_or_else(|| h.name.clone()),
+                        }),
+                    ),
+                    None => (
+                        idx.link_text(&h.path, &c.from),
+                        (h.kind == "alias").then(|| h.detail.clone()).flatten(),
+                    ),
+                };
+                out.push(json!({ "path": h.path, "name": h.name, "kind": h.kind, "file_kind": h.file_kind, "alias": alias, "link": link, "indices": h.indices }));
             }
             out.truncate(opts.limit);
             Ok(json!(out))
@@ -925,6 +945,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 unresolved: g.unresolved,
                 attachments: g.attachments,
                 max_nodes: 400,
+                types: g.types.as_deref(),
             };
             let (nodes, edges) = crate::graph::local(&idx, &graph, &g.path, &o);
             Ok(json!({ "nodes": nodes, "edges": edges }))

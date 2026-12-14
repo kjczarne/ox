@@ -11,6 +11,7 @@ import { createSignal } from "solid-js";
 import { api } from "../api";
 import type { LintResult, TagCount, TagRegistryInfo } from "../types";
 import type { PathOf } from "./complete";
+import { applyProtection, protection } from "./protect";
 
 // ---------------------------------------------------------------------------------------------
 // Shared state: the last check of each note, schemas, tags
@@ -69,7 +70,8 @@ function toCm(state: EditorState, r: LintResult): CmDiagnostic[] {
     const from = pos(d.line, d.col);
     let to = pos(d.end_line, d.end_col);
     if (to <= from) to = Math.min(doc.lineAt(from).to, from + 1);
-    return { from, to, severity: d.severity, message: d.message, source: d.source === "schema" && r.schema ? `schema ${r.schema.id}` : d.source };
+    const source = d.source === "schema" && r.schema ? `schema ${r.schema.id}` : d.code ? `${d.source} ${d.code}` : d.source;
+    return { from, to, severity: d.severity, message: d.message, source };
   });
 }
 
@@ -82,6 +84,7 @@ function lintSource(pathOf: PathOf) {
       const r = await api.lint(path, text);
       if (view.state.doc.toString() !== text) return []; // a newer check follows
       lastLint.set(path, r);
+      applyProtection(view, path, r);
       const errors = r.diagnostics.filter((d) => d.severity === "error").length;
       setProblemCounts((c) => ({ ...c, [path]: { errors, warnings: r.diagnostics.length - errors } }));
       return toCm(view.state, r);
@@ -380,5 +383,5 @@ const tracker = ViewPlugin.define((view) => {
 });
 
 export function noteChecks(pathOf: PathOf): Extension {
-  return [linter(lintSource(pathOf), { delay: 400 }), keyHover(pathOf), tracker];
+  return [linter(lintSource(pathOf), { delay: 400 }), keyHover(pathOf), tracker, protection];
 }

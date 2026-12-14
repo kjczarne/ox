@@ -1,6 +1,7 @@
 //! Frontmatter schemas (OX-33): JSON Schema 2020-12, written in YAML (or JSON), in the folders
 //! named by `[schemas] dirs` (default `.ox/schemas/`). `name.yaml` or `name@version.yaml` is the
-//! schema for notes with `kind: name` or `kind: name@version` (the Hydrox convention). Notes
+//! schema for notes with `kind: name` or `kind: name@version` (the Logbook's convention), and so
+//! is `name/version.yaml` one folder down (OX-144), as a logbook lays out its kinds. Notes
 //! without `kind` get the schema of the first `[[schemas.rules]]` entry whose folder glob or tag
 //! matches; other notes are open-ended and only get the base checks in `lint`.
 
@@ -116,35 +117,95 @@ fn rule_matches(rule: &SchemaRule, path: &str, tags: &[String]) -> Option<String
     None
 }
 
+/// Schema files in a folder: `name.yaml`, `name@version.yaml`, and `name/version.yaml` one
+/// folder down (as a logbook lays out its kinds). Each with its vault path, name and version.
+fn schema_files(
+    root: &Path,
+    rel_dir: &str,
+) -> Vec<(String, std::path::PathBuf, String, Option<String>)> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root.join(rel_dir)) else {
+        return out;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    let split = |fname: &str| -> Option<String> {
+        let (stem, ext) = fname.rsplit_once('.')?;
+        (matches!(ext, "yaml" | "yml" | "json") && !stem.starts_with('.')).then(|| stem.to_string())
+    };
+    for p in paths {
+        let Some(fname) = p.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+            continue;
+        };
+        if p.is_dir() {
+            if fname.starts_with('.') {
+                continue;
+            }
+            let Ok(inner) = std::fs::read_dir(&p) else {
+                continue;
+            };
+            let mut files: Vec<_> = inner
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file())
+                .collect();
+            files.sort();
+            for f in files {
+                let Some(vname) = f.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if let Some(version) = split(vname) {
+                    let file = format!("{rel_dir}/{fname}/{vname}");
+                    out.push((file, f.clone(), fname.clone(), Some(version)));
+                }
+            }
+        } else if let Some(stem) = split(&fname) {
+            let (name, version) = match stem.split_once('@') {
+                Some((n, v)) => (n.to_string(), Some(v.to_string())),
+                None => (stem.clone(), None),
+            };
+            out.push((format!("{rel_dir}/{fname}"), p, name, version));
+        }
+    }
+    out
+}
+
+impl Schema {
+    /// A schema from its JSON, compiled (`error` says why it could not be).
+    pub fn new(name: String, version: Option<String>, file: String, json: Value) -> Schema {
+        let compiled = jsonschema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .should_validate_formats(true)
+            .build(&json);
+        let (validator, error) = match compiled {
+            Ok(v) => (Some(v), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+        Schema {
+            name,
+            version,
+            file,
+            json,
+            validator,
+            error,
+        }
+    }
+}
+
 impl Schemas {
     pub fn load(root: &Path, cfg: &SchemasConfig) -> Schemas {
         let mut out = Schemas::default();
         for dir in &cfg.dirs {
             let rel_dir = dir.trim_matches('/');
-            let Ok(entries) = std::fs::read_dir(root.join(rel_dir)) else {
-                continue;
-            };
-            let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-            files.sort();
-            for p in files {
-                let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                let Some((stem, ext)) = fname.rsplit_once('.') else {
-                    continue;
-                };
-                if !matches!(ext, "yaml" | "yml" | "json") || stem.starts_with('.') {
-                    continue;
-                }
-                let file = format!("{rel_dir}/{fname}");
-                let text = match std::fs::read_to_string(&p) {
+            for (file, abs, name, version) in schema_files(root, rel_dir) {
+                let text = match std::fs::read_to_string(&abs) {
                     Ok(t) => t,
                     Err(e) => {
                         out.errors.push(format!("{file}: {e}"));
                         continue;
                     }
                 };
-                let json = if ext == "json" {
+                let json = if file.ends_with(".json") {
                     serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())
                 } else {
                     crate::parse::parse_yaml(&text)
@@ -161,32 +222,18 @@ impl Schemas {
                         continue;
                     }
                 };
-                let (name, version) = match stem.split_once('@') {
-                    Some((n, v)) => (n.to_string(), Some(v.to_string())),
-                    None => (stem.to_string(), None),
-                };
-                let compiled = jsonschema::options()
-                    .with_draft(jsonschema::Draft::Draft202012)
-                    .should_validate_formats(true)
-                    .build(&json);
-                let (validator, error) = match compiled {
-                    Ok(v) => (Some(v), None),
-                    Err(e) => {
-                        out.errors.push(format!("{file}: {e}"));
-                        (None, Some(e.to_string()))
-                    }
-                };
-                out.list.push(Schema {
-                    name,
-                    version,
-                    file,
-                    json,
-                    validator,
-                    error,
-                });
+                out.add(Schema::new(name, version, file, json));
             }
         }
         out
+    }
+
+    /// Add a schema, read from a file or made by a core module (a logbook's kinds).
+    pub fn add(&mut self, schema: Schema) {
+        if let Some(e) = &schema.error {
+            self.errors.push(format!("{}: {e}", schema.file));
+        }
+        self.list.push(schema);
     }
 
     /// The schema for `kind`: `name@version` exactly, or for `name` the unversioned file, else
@@ -371,6 +418,31 @@ mod tests {
         assert_eq!(s.get("sample@1.0").unwrap().id(), "sample@1.0");
         assert!(s.get("sample@9").is_none());
         assert_eq!(s.get("project").unwrap().file, ".ox/schemas/project.yaml");
+    }
+
+    #[test]
+    fn ox_144_schemas_one_folder_down_are_name_and_version() {
+        let (d, _, cfg) = setup();
+        let lot = d.path().join(".ox/schemas/lot");
+        std::fs::create_dir_all(&lot).unwrap();
+        std::fs::write(lot.join("1.yaml"), "type: object\nrequired: [batch]\n").unwrap();
+        std::fs::write(
+            lot.join("2.yaml"),
+            "type: object\nrequired: [batch, site]\n",
+        )
+        .unwrap();
+        std::fs::write(lot.join("notes.txt"), "not a schema\n").unwrap();
+        let s = Schemas::load(d.path(), &cfg);
+        assert_eq!(s.get("lot").unwrap().id(), "lot@2", "the highest version");
+        assert_eq!(s.get("lot@1").unwrap().file, ".ox/schemas/lot/1.yaml");
+        let fm = serde_json::json!({"kind": "lot@2", "batch": "B1"});
+        let (schema, _) = s
+            .select(&cfg, "lots/b1.md", Some(&fm), &[])
+            .unwrap()
+            .unwrap();
+        let problems = validate(schema, &fm);
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].key.as_deref(), Some("site"));
     }
 
     #[test]

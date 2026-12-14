@@ -49,6 +49,8 @@ export interface FileInfo {
   view?: string | null;
   /** A sidecar: the note whose outputs this notebook holds. */
   paired_with?: string | null;
+  /** Its ID, under `[links] id_key`: `[[ID]]` links to it wherever it is. */
+  id?: string | null;
 }
 
 /** One view of a database (an Obsidian base). */
@@ -141,7 +143,8 @@ export interface Features {
 }
 
 export interface Hit {
-  kind: "file" | "alias" | "heading";
+  /** "title": the frontmatter's; "id": the note's ID (`[links] id_key`), its first characters. */
+  kind: "file" | "alias" | "heading" | "title" | "id";
   path: string;
   file_kind: FileKind;
   name: string;
@@ -200,8 +203,11 @@ export interface Diagnostic {
   end_col: number;
   severity: "error" | "warning";
   message: string;
-  source: "yaml" | "frontmatter" | "schema" | "tags";
+  /** Ox's own checks, or a guard's (the Logbook's). */
+  source: "yaml" | "frontmatter" | "schema" | "tags" | string;
   key?: string;
+  /** A guard's rule code (`LB204`). */
+  code?: string;
 }
 
 export interface LintResult {
@@ -209,6 +215,11 @@ export interface LintResult {
   schema: { id: string; file: string; reason: string } | null;
   frontmatter: Record<string, unknown> | null;
   frontmatter_lines: [number, number] | null;
+  /** The note is read-only (a sealed entry): why. */
+  sealed?: string;
+  /** Frontmatter keys that may not change, and what to say on them. */
+  locked?: string[];
+  locked_hint?: string;
 }
 
 export interface TagRegistryInfo {
@@ -306,11 +317,14 @@ export interface SearchResult {
 export interface MentionFile {
   path: string;
   items: LineMatch[];
+  /** For backlinks: the types of its links to the note, frontmatter keys, "" for the body. */
+  types?: string[];
 }
 
 export interface GraphData {
   nodes: { id: string; name: string; depth: number; exists: boolean; kind: FileKind | null }[];
-  edges: { source: string; target: string }[];
+  /** `types`: the links' types, frontmatter keys, "" for the body. */
+  edges: { source: string; target: string; types?: string[] }[];
 }
 
 export interface TagCount {

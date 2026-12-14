@@ -53,6 +53,10 @@ pub struct Link {
     /// For Markdown links: the target was wrapped in `<…>`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub angle: bool,
+    /// For a link in the frontmatter: the top-level key it is under, which is its type
+    /// (`related: "[[Note]]"`). None in the body.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -276,6 +280,47 @@ fn apply_frontmatter(note: &mut ParsedNote, yaml: &str) {
             note.frontmatter = Some(fm);
         }
         Err(e) => note.frontmatter_error = Some(e),
+    }
+}
+
+/// The top-level key a frontmatter line starts, if it starts one: `related:` → `related`.
+fn top_key(line: &str) -> Option<String> {
+    if line.starts_with([' ', '\t', '-', '#']) {
+        return None;
+    }
+    let (k, _) = line.split_once(':')?;
+    let k = k.trim().trim_matches(['"', '\'']);
+    (!k.is_empty()).then(|| k.to_string())
+}
+
+/// Wikilinks in the frontmatter (`text[ys..ye]`), as Obsidian counts them: `key: "[[Note]]"`
+/// and lists of them. Each carries the top-level key it is under as its `key`.
+fn frontmatter_links(note: &mut ParsedNote, text: &str, ys: usize, ye: usize) {
+    let first = text[..ys].matches('\n').count() as u32;
+    let mut key: Option<String> = None;
+    for (n, off, line) in lines_with_offsets(&text[ys..ye]) {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        if let Some(k) = top_key(line) {
+            key = Some(k);
+        }
+        let Some(k) = &key else { continue };
+        let mut i = 0;
+        while let Some(p) = line[i..].find("[[") {
+            let at = i + p;
+            let embed = at > 0 && line.as_bytes()[at - 1] == b'!';
+            let start = if embed { at - 1 } else { at };
+            match scan_wikilink(note, line, ys + off, first + n, start, at, embed) {
+                Some(next) => {
+                    if let Some(l) = note.links.last_mut() {
+                        l.key = Some(k.clone());
+                    }
+                    i = next;
+                }
+                None => i = at + 2,
+            }
+        }
     }
 }
 
@@ -530,6 +575,7 @@ fn scan_inline(note: &mut ParsedNote, line: &str, base: usize, line_no: u32, st:
                                 target_end: base + i + sc.arg_end,
                                 angle: sc.arg_start > 0
                                     && matches!(b.get(i + sc.arg_start - 1), Some(b'"' | b'\'')),
+                                key: None,
                             });
                         }
                         i += sc.end;
@@ -655,6 +701,7 @@ fn scan_wikilink(
         target_start,
         target_end: target_start + target_raw.len(),
         angle: false,
+        key: None,
     });
     Some(close + 2)
 }
@@ -748,6 +795,7 @@ fn scan_mdlink(
         target_start: base + raw_off,
         target_end: base + raw_off + path_raw.len(),
         angle,
+        key: None,
     });
     Some(end)
 }
@@ -796,6 +844,7 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
     if let Some((ys, ye, _body, consumed)) = find_frontmatter(text) {
         note.frontmatter_range = Some((ys, ye));
         apply_frontmatter(&mut note, &text[ys..ye]);
+        frontmatter_links(&mut note, text, ys, ye);
         skip_lines = consumed;
     }
     let mut fence: Option<(u8, usize)> = None;
@@ -1085,6 +1134,7 @@ pub fn parse_html(text: &str) -> ParsedNote {
             let body = cap.get(2).unwrap();
             note.frontmatter_range = Some((body.start(), body.end()));
             apply_frontmatter(&mut note, body.as_str());
+            frontmatter_links(&mut note, text, body.start(), body.end());
             break;
         }
     }
@@ -1133,6 +1183,42 @@ pub fn parse_html(text: &str) -> ParsedNote {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ox_140_wikilinks_in_the_frontmatter_carry_their_key() {
+        let text = "---\ntitle: \"[[Not a key]]\" is a title\nrelated: \"[[Alpha]]\"\n# a comment [[Skipped]]\nsources:\n  - \"[[Beta|the beta]]\"\n  - \"![[Gamma#Part]]\"\n---\nBody [[Delta]]\n";
+        let n = parse_markdown(text);
+        let got: Vec<(&str, Option<&str>, u32, bool)> = n
+            .links
+            .iter()
+            .map(|l| (l.target.as_str(), l.key.as_deref(), l.line, l.embed))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Not a key", Some("title"), 1, false),
+                ("Alpha", Some("related"), 2, false),
+                ("Beta", Some("sources"), 5, false),
+                ("Gamma", Some("sources"), 6, true),
+                ("Delta", None, 8, false),
+            ]
+        );
+        let beta = &n.links[2];
+        assert_eq!(&text[beta.target_start..beta.target_end], "Beta");
+        assert_eq!(beta.alias.as_deref(), Some("the beta"));
+        // HTML notes keep theirs in a script block.
+        let html = "<html><head><script type=\"application/yaml\" id=\"frontmatter\">\nup: \"[[Index]]\"\n</script></head><body></body></html>";
+        let h = parse_html(html);
+        assert_eq!(h.links.len(), 1);
+        assert_eq!(
+            (
+                h.links[0].target.as_str(),
+                h.links[0].key.as_deref(),
+                h.links[0].line
+            ),
+            ("Index", Some("up"), 1)
+        );
+    }
 
     #[test]
     fn frontmatter_and_tags() {

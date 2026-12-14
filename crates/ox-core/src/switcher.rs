@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Hit {
-    /// "file", "alias" or "heading".
+    /// "file", "alias", "heading", "title" (the frontmatter's) or "id" (`[links] id_key`).
     pub kind: &'static str,
     pub path: String,
     pub file_kind: FileKind,
@@ -59,6 +59,8 @@ struct Scored<'a> {
     sub: usize,
     score: u32,
     by_path: bool,
+    /// For an "id" hit: the ID.
+    id: Option<String>,
 }
 
 fn pattern(q: &str) -> Pattern {
@@ -75,6 +77,17 @@ fn hit(s: &Scored, pat: &Pattern, m: &mut Matcher) -> Hit {
             let a = &e.alias_u32[s.sub];
             pat.indices(a.slice(..), m, &mut indices);
             (note.map(|n| n.aliases[s.sub].clone()), None, None)
+        }
+        "title" => {
+            let t = note.and_then(|n| n.title.clone()).unwrap_or_default();
+            let mut buf = Vec::new();
+            pat.indices(Utf32Str::new(&t, &mut buf), m, &mut indices);
+            (Some(t), None, None)
+        }
+        "id" => {
+            // A prefix of the ID: its first characters.
+            indices.extend(0..s.sub as u32);
+            (s.id.clone(), None, None)
         }
         "heading" => {
             let h = note.map(|n| &n.headings[s.sub]);
@@ -216,6 +229,7 @@ pub fn query(index: &Index, q: &str, opts: &Options) -> Vec<Hit> {
                         sub: i,
                         score: base + hs,
                         by_path: false,
+                        id: None,
                     });
                 }
             }
@@ -228,6 +242,11 @@ pub fn query(index: &Index, q: &str, opts: &Options) -> Vec<Hit> {
     let mut scored = Vec::new();
     let mut headings = Vec::new();
     let long_enough = q.chars().count() >= 3;
+    let id_q = if index.links_config().id_key.is_empty() {
+        String::new()
+    } else {
+        q.trim().to_lowercase()
+    };
     for e in index.files.values().filter(eligible) {
         if let Some((s, by_path)) = score_name(e, &pat, &mut m, &mut path_m) {
             // Attachments rank below notes.
@@ -238,6 +257,7 @@ pub fn query(index: &Index, q: &str, opts: &Options) -> Vec<Hit> {
                 sub: 0,
                 score: s,
                 by_path,
+                id: None,
             });
         }
         if opts.aliases {
@@ -249,9 +269,39 @@ pub fn query(index: &Index, q: &str, opts: &Options) -> Vec<Hit> {
                         sub: i,
                         score: s + s / 4,
                         by_path: false,
+                        id: None,
                     });
                 }
             }
+        }
+        if let Some(t) = e.note.as_ref().and_then(|n| n.title.as_deref())
+            && t != e.name()
+        {
+            let mut buf = Vec::new();
+            if let Some(s) = pat.score(Utf32Str::new(t, &mut buf), &mut m) {
+                scored.push(Scored {
+                    entry: e,
+                    kind: "title",
+                    sub: 0,
+                    score: s + s / 4,
+                    by_path: false,
+                    id: None,
+                });
+            }
+        }
+        // An ID by its first characters, before anything fuzzy.
+        if id_q.len() >= 2
+            && let Some(id) = index.id_of(&e.path)
+            && id.to_lowercase().starts_with(&id_q)
+        {
+            scored.push(Scored {
+                entry: e,
+                kind: "id",
+                sub: id_q.chars().count(),
+                score: u32::MAX / 2 - id.len() as u32,
+                by_path: false,
+                id: Some(id),
+            });
         }
         if opts.headings && long_enough {
             for (i, h) in e.heading_u32.iter().enumerate() {
@@ -262,6 +312,7 @@ pub fn query(index: &Index, q: &str, opts: &Options) -> Vec<Hit> {
                         sub: i,
                         score: s / 2,
                         by_path: false,
+                        id: None,
                     });
                 }
             }
@@ -332,6 +383,39 @@ mod tests {
             },
         );
         assert!(hits.iter().all(|h| h.file_kind != FileKind::Image));
+    }
+
+    #[test]
+    fn ox_139_notes_are_found_by_id_and_by_title() {
+        let mut idx = Index::default();
+        idx.set_links(&crate::config::LinksConfig {
+            id_key: "id".into(),
+            property_keys: vec![],
+        });
+        for (p, t) in [
+            (
+                "samples/b7.md",
+                "---\nid: SMP-01JD7\ntitle: Sample B7\n---\n",
+            ),
+            ("samples/b8.md", "---\nid: SMP-01JD8\n---\n"),
+            ("Smp notes.md", "# Notes\n"),
+        ] {
+            idx.insert(FileEntry::new(p.into(), 0, 0, None, parse_file(p, t)));
+        }
+        let hits = query(&idx, "smp-01jd7", &Options::default());
+        assert_eq!(
+            (hits[0].kind, hits[0].path.as_str()),
+            ("id", "samples/b7.md")
+        );
+        assert_eq!(hits[0].detail.as_deref(), Some("SMP-01JD7"));
+        assert_eq!(hits[0].indices.len(), 9);
+        let hits = query(&idx, "smp-01", &Options::default());
+        assert_eq!(hits.iter().filter(|h| h.kind == "id").count(), 2);
+        let hits = query(&idx, "sample b7", &Options::default());
+        assert_eq!(
+            (hits[0].kind, hits[0].detail.as_deref()),
+            ("title", Some("Sample B7"))
+        );
     }
 
     #[test]

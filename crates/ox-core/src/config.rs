@@ -17,6 +17,7 @@ pub struct Config {
     pub schemas: SchemasConfig,
     pub appearance: AppearanceConfig,
     pub citations: CitationsConfig,
+    pub links: LinksConfig,
     /// Plugin switches and settings: `[plugins.<id>]` with `enabled` and the plugin's keys.
     pub plugins: std::collections::BTreeMap<String, Value>,
     /// People by the name Git (and `.mailmap`) gives them: `[people."Jane Doe"]`.
@@ -340,6 +341,18 @@ impl Default for DailyConfig {
             open_on_startup: true,
         }
     }
+}
+
+/// How links name notes besides by their file names (`[links]`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct LinksConfig {
+    /// A frontmatter key whose value is a note's ID: `[[ID]]` then finds the note wherever it
+    /// is, before any name. Empty: off.
+    pub id_key: String,
+    /// Frontmatter keys whose bare values are IDs (`subjects: [SMP-01J…]`): each counts as a
+    /// link of that key's type, in backlinks and the graph.
+    pub property_keys: Vec<String>,
 }
 
 /// The reference library and how citations look (`[citations]`).

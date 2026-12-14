@@ -15,6 +15,7 @@ import { openMergeDialog } from "./MergeDialog";
 import { keepScroll } from "../viewscroll";
 import { narrow } from "../screen";
 import { destroyEditor } from "../editor/tabeditor";
+import { sealedReason } from "../editor/protect";
 
 function navKey(id: string): string {
   const b = bindingsFor(id)[0];
@@ -129,6 +130,11 @@ function EditorHost(props: { tab: Tab }) {
       <Show when={doc()?.deleted()}>
         <div class="banner warn">
           <span>This note was deleted on disk. Saving recreates it.</span>
+        </div>
+      </Show>
+      <Show when={sealedReason(props.tab.path)}>
+        <div class="banner sealed" title="Read-only: a sealed note does not change">
+          <span>{sealedReason(props.tab.path)}</span>
         </div>
       </Show>
       <div class="editor-host" ref={host} />

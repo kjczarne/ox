@@ -34,10 +34,13 @@ pub struct Diagnostic {
     pub end_col: u32,
     pub severity: Severity,
     pub message: String,
-    /// "yaml", "frontmatter", "schema" or "tags".
+    /// "yaml", "frontmatter", "schema" or "tags"; or a guard's ("logbook", guard.rs).
     pub source: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// The rule's code, for a guard's problems (`LB204`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 #[derive(Serialize, Debug, Default)]
@@ -49,6 +52,9 @@ pub struct LintResult {
     pub frontmatter: Option<Value>,
     /// Lines of the frontmatter, `---` to `---` inclusive, if there is one.
     pub frontmatter_lines: Option<(u32, u32)>,
+    /// What the editor protects: a sealed note, locked keys (guard.rs).
+    #[serde(flatten)]
+    pub protection: crate::guard::Protection,
 }
 
 const DATE_KEYS: [&str; 10] = [
@@ -200,6 +206,7 @@ fn diag(
         message,
         source,
         key,
+        code: None,
     }
 }
 

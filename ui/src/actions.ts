@@ -66,6 +66,7 @@ import {
   currentWorkspace,
   expanded,
   linkNames,
+  filesById,
   namedWorkspaces,
   setCurrentWorkspace,
   setNamedWorkspaces,
@@ -411,10 +412,34 @@ export async function newFolder(parent = "") {
   await refreshFiles();
 }
 
+/** Add `alias` to a note's `aliases`, through the property writer. */
+export async function addAlias(path: string, alias: string) {
+  const meta = await api.meta(path);
+  const aliases = meta.aliases ?? [];
+  if (!aliases.includes(alias)) await api.setProperty(path, "aliases", [...aliases, alias]);
+  notify(`"${alias}" is now an alias of ${basename(path).replace(/\.md$/i, "")}.`);
+}
+
+/** A rename, move or trash a check refused (a link in a sealed entry would change): an error
+ * notice that stays, with a button to add the name asked for as an alias where that helps.
+ * True when `e` was such a refusal. */
+export function refusalNotice(e: unknown): boolean {
+  if (!(e instanceof RpcError) || !e.data || typeof e.data.path !== "string" || !Array.isArray(e.data.sealed)) return false;
+  const { path, alias } = e.data as { path: string; alias?: string };
+  notify(e.message, "error", 0, alias ? { label: `Add "${alias}" as an alias`, run: () => void addAlias(path, alias) } : undefined);
+  return true;
+}
+
 export async function renamePath(path: string, to: string) {
   if (path === to) return;
   await flushAll();
-  const r = await api.rename(path, to);
+  let r;
+  try {
+    r = await api.rename(path, to);
+  } catch (e) {
+    if (refusalNotice(e)) return;
+    throw e;
+  }
   applyMoves(r.moves);
   moveDocs(r.moves);
   setRecent((rs) => rs.map((p) => r.moves.find(([a]) => a === p)?.[1] ?? p));
@@ -450,10 +475,17 @@ export async function trashPath(path: string) {
   const isFolder = !fileMap().has(path);
   if (isFolder && !(await confirmModal(`Move the folder ${path} and everything in it to .trash?`))) return;
   const under = (p: string | null) => !!p && (p === path || p.startsWith(path + "/"));
+  await flushAll();
+  let r;
+  try {
+    r = await api.trash(path);
+  } catch (e) {
+    if (refusalNotice(e)) return;
+    throw e;
+  }
   for (const leaf of leaves()) {
     for (const t of [...leaf.tabs]) if (under(t.path)) destroyTabs(closeTab(leaf.id, t.id));
   }
-  const r = await api.trash(path);
   await refreshFiles();
   notify(`Moved to ${r.trashed_to}`);
 }
@@ -825,6 +857,7 @@ host.prompt = (title, value) => promptModal({ title, value });
 host.notify = (text, kind) => void notify(text, kind);
 host.command = (id, arg) => void runCommand(id, arg);
 host.exists = (name) => linkNameResolves(name, linkNames());
+host.byId = (id) => filesById().get(id);
 host.editTask = (t, focus) => openTaskEditor(t, { focus });
 
 /** Follow a link given as text (from rendered previews, task lists, query results). */

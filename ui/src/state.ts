@@ -17,6 +17,8 @@ export const [folders, setFolders] = createSignal<string[]>([]);
 export const fileMap = createMemo(() => new Map(files().map((f) => [f.path, f])));
 /** Lowercase link names (basename, without .md) of every file. */
 export const linkNames = createMemo(() => new Set(files().map((f) => linkNameOf(f.path))));
+/** Notes by their IDs (`[links] id_key`). */
+export const filesById = createMemo(() => new Map(files().flatMap((f) => (f.id ? [[f.id, f] as const] : []))));
 
 export const [searchQuery, setSearchQuery] = createSignal("");
 /** Named workspaces (layouts) saved in .ox/workspace.json. */

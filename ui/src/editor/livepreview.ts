@@ -140,6 +140,35 @@ class TextWidget extends WidgetType {
   }
 }
 
+/** A link by ID without its own text: the note's title, the ID on hover. */
+class IdLinkWidget extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly target: string,
+  ) {
+    super();
+  }
+  eq(o: IdLinkWidget) {
+    return o.label === this.label && o.target === this.target;
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-ox-link cm-ox-id-link";
+    s.textContent = this.label;
+    s.title = this.target;
+    s.dataset.link = this.target;
+    return s;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+/** A note's name: its file name without the folder, and without `.md`. */
+function stemOf(path: string): string {
+  return path.replace(/^.*\//, "").replace(/\.md$/i, "");
+}
+
 /** An ordinary footnote's reference (`[^1]`, `^[inline]`): a superscript, its text on hover. */
 class FootnoteWidget extends WidgetType {
   constructor(
@@ -895,9 +924,16 @@ function buildInline(view: EditorView): { deco: DecorationSet; atomic: Decoratio
             const inner = slice(n.from + 2, n.to - 2);
             const pipe = inner.search(/\\?\|/);
             const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
-            const ok = !target || host.exists(linkName(target));
+            // A link by ID (`[links] id_key`) finds its note wherever it is.
+            const byId = target ? host.byId(target.split("#")[0]) : undefined;
+            const ok = !target || !!byId || host.exists(linkName(target));
             const cls = ok ? "cm-ox-link" : "cm-ox-link cm-ox-unresolved";
             const attrs = { "data-link": target, title: target };
+            if (byId && pipe < 0) {
+              // Without its own text, it shows the note's title, and the ID on hover.
+              replace(n.from, n.to, new IdLinkWidget(byId.title || stemOf(byId.path), target));
+              return false;
+            }
             if (pipe >= 0) {
               const sep = pipe + (inner[pipe] === "\\" ? 2 : 1);
               hide(n.from, n.from + 2 + sep);

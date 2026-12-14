@@ -199,6 +199,10 @@ fn collect_note_with(
         if link.target.is_empty() || (!src_moved && !could_target(link, names)) {
             continue; // [[#heading]] points at the note itself
         }
+        // A link by ID finds its note wherever it moves: it never changes.
+        if link.kind == LinkKind::Wiki && old.by_id(&link.target, src_old).is_some() {
+            continue;
+        }
         let Some(target_old) = resolve_link(old, link, src_old) else {
             continue;
         };
@@ -304,7 +308,12 @@ mod tests {
     use crate::index::{FileEntry, parse_file};
 
     fn build(files: &[(&str, &str)]) -> Index {
+        build_with(&Default::default(), files)
+    }
+
+    fn build_with(links: &crate::config::LinksConfig, files: &[(&str, &str)]) -> Index {
         let mut idx = Index::default();
+        idx.set_links(links);
         for (p, t) in files {
             idx.insert(FileEntry::new(p.to_string(), 0, 0, None, parse_file(p, t)));
         }
@@ -312,7 +321,15 @@ mod tests {
     }
 
     fn run(files: &[(&str, &str)], moves: &[(&str, &str)]) -> HashMap<String, String> {
-        let old = build(files);
+        run_with(&Default::default(), files, moves)
+    }
+
+    fn run_with(
+        links: &crate::config::LinksConfig,
+        files: &[(&str, &str)],
+        moves: &[(&str, &str)],
+    ) -> HashMap<String, String> {
+        let old = build_with(links, files);
         let moves: HashMap<String, String> = moves
             .iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
@@ -326,7 +343,8 @@ mod tests {
                 )
             })
             .collect();
-        let new = build(
+        let new = build_with(
+            links,
             &moved
                 .iter()
                 .map(|(p, t)| (p.as_str(), t.as_str()))
@@ -401,6 +419,39 @@ mod tests {
         assert_eq!(
             out["Old/Talks/Talk.qmd"],
             "{{< include ../../Talks/_intro.qmd >}}\n{{< include /shared/_refs.md >}}\n{{< embed \"../../Talks/nb.ipynb#fig-a\" >}}\n"
+        );
+    }
+
+    #[test]
+    fn ox_139_links_by_id_never_change_on_a_move() {
+        let links = crate::config::LinksConfig {
+            id_key: "id".into(),
+            property_keys: vec![],
+        };
+        let files = [
+            ("A.md", "[[SMP-1]] [[SMP-1|sample B7]] [[Old]]"),
+            ("Old.md", "---\nid: SMP-1\n---\n# Sample\n"),
+        ];
+        let out = run_with(&links, &files, &[("Old.md", "elsewhere/New.md")]);
+        assert_eq!(out["A.md"], "[[SMP-1]] [[SMP-1|sample B7]] [[New]]");
+        let idx = build_with(&links, &files);
+        assert_eq!(idx.resolve("SMP-1", "A.md").as_deref(), Some("Old.md"));
+        assert_eq!(idx.id_of("Old.md").as_deref(), Some("SMP-1"));
+    }
+
+    #[test]
+    fn ox_140_frontmatter_links_follow_a_rename() {
+        let files = [
+            (
+                "A.md",
+                "---\nrelated: \"[[Old]]\"\nsources:\n  - \"[[Old|first]]\"\n---\n[[Old]]\n",
+            ),
+            ("Old.md", "# Old"),
+        ];
+        let out = run(&files, &[("Old.md", "New.md")]);
+        assert_eq!(
+            out["A.md"],
+            "---\nrelated: \"[[New]]\"\nsources:\n  - \"[[New|first]]\"\n---\n[[New]]\n"
         );
     }
 

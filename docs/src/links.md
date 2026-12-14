@@ -21,6 +21,43 @@ In live preview, click a link to follow it, middle-click or Ctrl+click to open i
 
 A link to a note that does not exist is shown differently; following it creates the note, in the folder of the note you came from.
 
+### Links by ID
+
+A note can carry an ID in its frontmatter, as a Zettelkasten note or a logbook's record does. Name the key in the [configuration](config.md#links), and `[[ID]]` goes to the note with that ID wherever it is, before any note of that name:
+
+```toml
+[links]
+id_key = "id"
+```
+
+```markdown
+---
+id: SMP-01JD7
+title: Sample B7
+---
+```
+
+With that set:
+
+- **The switcher** (Ctrl+O) finds the note by its ID as well as by its name, aliases and title.
+- **`[[` completion** writes `[[SMP-01JD7|Sample B7]]`, so the link reads well and keeps working whatever the note is called later.
+- **Live preview** shows a link by ID by its own text, or, without one, by the note's title (or name); the ID shows on hover.
+- **A rename or move never rewrites a link by ID.**
+
+### Links in the frontmatter
+
+As in Obsidian, a wikilink in a frontmatter value is a link: `up: "[[Projects]]"`, or a list of them. It counts for backlinks, the graph and unresolved links, and a rename rewrites it. Write it in quotes, as YAML needs.
+
+A frontmatter key can also hold IDs without brackets (`derived_from: [SMP-01JD6]`). List such keys in the configuration, and each value that is a note's ID is a link to that note:
+
+```toml
+[links]
+id_key = "id"
+property_keys = ["derived_from", "subjects"]
+```
+
+A link in the frontmatter has its key as its type. The backlinks panel groups links by type, and the local graph can be limited to some types; see [Backlinks, graph and tags](connections.md).
+
 ### Links out of the vault
 
 A link to a web page (`[text](https://…)`, or an address written out) opens in your browser, and so does one in an HTML note or a query view. A `mailto:` link opens your mail app, and a `zotero://` link opens the item in Zotero. Ox stays as it was.
@@ -53,6 +90,19 @@ An embedded image opens in a tab of its own with a middle-click or Ctrl+click, o
 Rename a note with `file:rename` (F2) or `r` in the file tree; move it with `file:move`, `m` in the file tree, or by dragging it onto a folder. Ox rewrites every wikilink and Markdown link to it across the vault, so each still points where it did, keeping any heading, block or alias part. A bare `[[talk]]` that found `talk.qmd`, `talk.html` or a notebook stays bare. Quarto's `{{< include … >}}` paths are rewritten too. A note that changes on disk during the rename is left alone and reported. In the rename box only the name is selected, without its extension (other than `.md`), so typing a new name keeps it.
 
 Renaming a folder moves everything in it and updates links the same way.
+
+### Sealed notes
+
+Some notes are sealed: a logbook's sealed entries, for instance, which keep what was recorded as it was. A sealed note opens read-only, with a line at the top saying why, and Ox refuses any save that would change it, whichever way it comes: the editor, a database cell, an agent or the command line. Some notes also have locked frontmatter keys: those lines are shaded and cannot be edited.
+
+Because a rename rewrites links, Ox refuses one that would change a link in a sealed note, and leaves everything as it was:
+
+- **Renaming** a note that a sealed note links to by name is refused. The notice offers to add the new name to the note's `aliases` instead: the switcher and `[[` completion then find the note by that name too, and new links can read `[[Old name|New name]]`.
+- **Moving** a note to another folder goes ahead, since a link by name still finds it. The rare move that would make such a link find another note of the same name is refused, and the notice names that note.
+- **Moving to the trash** is refused while a sealed note links to the note, by name or by ID, since the link would point at nothing. Move it to another folder instead.
+- **Links by ID** never change, so they never stand in the way of a rename or a move.
+
+A folder is renamed or trashed only if every note in it could be.
 
 ## The file tree
 

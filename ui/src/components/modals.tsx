@@ -185,7 +185,7 @@ function kindIcon(k: string): string {
 export function showSwitcher(initial = "") {
   openModal(() => (
     <Picker<Hit>
-      placeholder="Find a note by name, alias or heading (note#heading, #heading)"
+      placeholder="Find a note by name, alias, title, ID or heading (note#heading, #heading)"
       initial={initial}
       allowNone
       source={async (q) => (await api.switcher(q, { recent: recent(), limit: 60 })).hits}
@@ -193,6 +193,9 @@ export function showSwitcher(initial = "") {
         const folder = h.path.includes("/") ? h.path.slice(0, h.path.lastIndexOf("/")) : "";
         if (h.kind === "heading") return { label: h.detail ?? "", labelIdx: h.indices, detail: `${h.name} ${"#".repeat(h.level ?? 1)}`, icon: "#" };
         if (h.kind === "alias") return { label: h.detail ?? "", labelIdx: h.indices, detail: `→ ${h.name}`, icon: "↪" };
+        // A note's frontmatter title, or its ID (`[links] id_key`).
+        if (h.kind === "title") return { label: h.detail ?? "", labelIdx: h.indices, detail: `→ ${h.name}`, icon: kindIcon(h.file_kind) };
+        if (h.kind === "id") return { label: h.detail ?? "", labelIdx: h.indices, detail: `ID → ${h.name}`, icon: "№" };
         if (h.path_indices?.length) {
           const shown = h.path.replace(/\.md$/, "");
           return { label: shown, labelIdx: h.path_indices, icon: kindIcon(h.file_kind) };

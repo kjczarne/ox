@@ -41,6 +41,10 @@ pub enum Error {
     /// `sidecar_changed`, `no_kernel`, `kernel_missing`).
     #[error("{1}")]
     Ask(&'static str, String),
+    /// A guard refused a write, rename, move or trash (guard.rs); `sealed` for the rules on
+    /// sealed notes.
+    #[error("{}", .0.message)]
+    Refused(crate::guard::Refusal),
 }
 
 impl Error {
@@ -53,6 +57,7 @@ impl Error {
             Error::NotText(_) => "not_text",
             Error::Io(_) => "io",
             Error::Ask(code, _) => code,
+            Error::Refused(r) => r.code,
         }
     }
 }
@@ -161,6 +166,9 @@ pub struct WriteResult {
     /// For a notebook: the cell map as saved (`notebook::saved_payload`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notebook: Option<Value>,
+    /// The text written, when a guard gave other text than was sent (a formatter's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
 
 /// Where `Vault::attach` saved a file, and the link to it from the note.
@@ -253,6 +261,8 @@ pub struct Vault {
     library: Mutex<LibraryState>,
     /// The citation style, with the settings it was loaded for.
     cite_style: Mutex<Option<(String, String, Arc<crate::library::CiteStyle>)>>,
+    /// What core modules check writes, renames and trashing with (guard.rs).
+    guards: RwLock<Vec<Arc<dyn crate::guard::Guard>>>,
 }
 
 #[derive(Default)]
@@ -423,6 +433,7 @@ impl Vault {
             .filter_map(|(rel, abs)| load_entry(rel, abs))
             .collect();
         let mut index = Index::default();
+        index.set_links(&config.links);
         for f in &folders {
             index.add_folder(f);
         }
@@ -466,6 +477,7 @@ impl Vault {
             ui_windows: std::sync::atomic::AtomicIsize::new(0),
             library: Mutex::new(LibraryState::default()),
             cite_style: Mutex::new(None),
+            guards: RwLock::new(Vec::new()),
             root,
         });
         vault.index.write().cite_name = vault.config.read().citations.note_name.clone();
@@ -551,6 +563,9 @@ impl Vault {
             let mut idx = self.index.write();
             idx.cite_name = c.citations.note_name.clone();
             idx.version += 1;
+        }
+        if &c.links != self.index.read().links_config() {
+            self.index.write().set_links(&c.links);
         }
         *self.config.write() = c;
         if citations_changed {
@@ -676,13 +691,29 @@ impl Vault {
         };
         let cfg = self.config.read().clone();
         let tags = self.tag_registry();
-        Ok(crate::lint::lint(
-            path,
-            text,
-            &cfg,
-            &self.schemas(),
-            tags.as_deref(),
-        ))
+        let mut r = crate::lint::lint(path, text, &cfg, &self.schemas(), tags.as_deref());
+        self.guard_lint(path, text, &mut r);
+        Ok(r)
+    }
+
+    /// The guards' problems and protection for a note (guard.rs).
+    fn guard_lint(&self, path: &str, text: &str, r: &mut crate::lint::LintResult) {
+        let guards = self.guards_for(path);
+        if guards.is_empty() {
+            return;
+        }
+        for g in guards {
+            r.diagnostics.extend(g.problems(self, path, text));
+            let p = g.protection(self, path, text);
+            if p.sealed.is_some() {
+                r.protection.sealed = p.sealed;
+            }
+            r.protection.locked.extend(p.locked);
+            if p.locked_hint.is_some() {
+                r.protection.locked_hint = p.locked_hint;
+            }
+        }
+        r.diagnostics.sort_by_key(|d| (d.line, d.col));
     }
 
     /// Diagnostics for every note that has any, sorted by path.
@@ -702,7 +733,8 @@ impl Vault {
             .par_iter()
             .filter_map(|p| {
                 let text = fs::read_to_string(self.root.join(p)).ok()?;
-                let r = crate::lint::lint(p, &text, &cfg, &schemas, tags.as_deref());
+                let mut r = crate::lint::lint(p, &text, &cfg, &schemas, tags.as_deref());
+                self.guard_lint(p, &text, &mut r);
                 (!r.diagnostics.is_empty()).then(|| (p.clone(), r.diagnostics))
             })
             .collect();
@@ -1541,8 +1573,39 @@ impl Vault {
         self.commit(rel, &abs, Some(bytes), &json, None, true, None)
     }
 
-    /// The second half of a write: refuse on a conflict, skip identical content, write, index
-    /// and tell the editors. The caller holds `op_lock`.
+    /// Register a guard (guard.rs): it is asked about every write, rename and trash of the
+    /// files it covers.
+    pub fn add_guard(&self, g: Arc<dyn crate::guard::Guard>) {
+        self.guards.write().push(g);
+    }
+
+    /// The guards that cover `rel`.
+    pub fn guards_for(&self, rel: &str) -> Vec<Arc<dyn crate::guard::Guard>> {
+        self.guards
+            .read()
+            .iter()
+            .filter(|g| g.covers(self, rel))
+            .cloned()
+            .collect()
+    }
+
+    /// Ask the guards about writing `new` over `old`: the text to write, or why not.
+    fn guarded(&self, rel: &str, old: Option<&str>, new: &str) -> Result<Option<String>> {
+        let mut text: Option<String> = None;
+        for g in self.guards_for(rel) {
+            let v = g.check_write(self, rel, old, text.as_deref().unwrap_or(new));
+            if let Some(r) = v.refused {
+                return Err(Error::Refused(r));
+            }
+            if v.text.is_some() {
+                text = v.text;
+            }
+        }
+        Ok(text.filter(|t| t != new))
+    }
+
+    /// The second half of a write: refuse on a conflict, ask the guards, skip identical
+    /// content, write, index and tell the editors. The caller holds `op_lock`.
     #[allow(clippy::too_many_arguments)]
     fn commit(
         &self,
@@ -1566,6 +1629,12 @@ impl Vault {
                     disk_hash,
                 });
             }
+        }
+        let old = existing.as_deref().map(String::from_utf8_lossy);
+        let formatted = self.guarded(rel, old.as_deref(), content)?;
+        let content = formatted.as_deref().unwrap_or(content);
+        if let Some(b) = &existing {
+            let disk_hash = hash_bytes(b);
             if b == content.as_bytes() {
                 return Ok(WriteResult {
                     path: rel.to_string(),
@@ -1573,6 +1642,7 @@ impl Vault {
                     written: false,
                     created: false,
                     notebook: saved_nb,
+                    content: formatted,
                 });
             }
         }
@@ -1607,6 +1677,7 @@ impl Vault {
             written: true,
             created,
             notebook: saved_nb,
+            content: formatted,
         })
     }
 
@@ -1784,6 +1855,7 @@ impl Vault {
                 .collect();
             (moves, pending, old_folders)
         };
+        self.check_moves(from, to, is_dir, &moves, &pending)?;
 
         if let Some(p) = to_abs.parent() {
             fs::create_dir_all(p)?;
@@ -1870,6 +1942,14 @@ impl Vault {
                     Some(n) => n.with_view(&edited, None).to_json(),
                     None => edited,
                 };
+                // Through the guards, as every write is (checked before the move, too).
+                let updated = match self.guarded(&path, Some(&text), &updated) {
+                    Ok(t) => t.unwrap_or(updated),
+                    Err(_) => {
+                        result.skipped.push(path);
+                        continue;
+                    }
+                };
                 atomic_write(&abs, updated.as_bytes())?;
                 let hash = hash_bytes(updated.as_bytes());
                 self.reindex_text(&path, &abs, &updated, hash);
@@ -1902,8 +1982,191 @@ impl Vault {
         Ok(result)
     }
 
+    /// Whether a guard calls the indexed note at `rel` sealed: the word for it ("entry").
+    fn sealed_noun(&self, rel: &str) -> Option<&'static str> {
+        let note = self.index.read().get(rel)?.note.clone()?;
+        self.guards_for(rel)
+            .iter()
+            .find_map(|g| g.sealed(self, rel, &note))
+    }
+
+    /// The rule for renames and moves (OX-143), before anything moves: refused when a link in a
+    /// sealed note would change, what it says or what it points at, or when a guard refuses the
+    /// rewritten text of a note it covers. `pending` are the links a move could change.
+    fn check_moves(
+        &self,
+        from: &str,
+        to: &str,
+        is_dir: bool,
+        moves: &HashMap<String, String>,
+        pending: &[links::Pending],
+    ) -> Result<()> {
+        if self.guards.read().is_empty() {
+            return Ok(());
+        }
+        let guarded: Vec<links::Pending> = pending
+            .iter()
+            .filter(|p| !self.guards_for(&p.src_old).is_empty())
+            .cloned()
+            .collect();
+        if guarded.is_empty() {
+            return Ok(());
+        }
+        let sim = self.index.read().with_moves(moves);
+        let edits = links::finish(&sim, moves, &guarded);
+        let src_of = |src_new: &str| {
+            guarded
+                .iter()
+                .find(|p| p.src_new == src_new)
+                .map(|p| p.src_old.clone())
+                .unwrap_or_default()
+        };
+        let what = if is_dir {
+            format!("\"{from}\"")
+        } else {
+            format!("\"{}\"", link_name(from))
+        };
+        let renamed = link_name(from).to_lowercase() != link_name(to).to_lowercase();
+        let verb = if renamed { "renamed" } else { "moved" };
+        let mut sealed: Vec<String> = Vec::new();
+        let mut noun = "note";
+        for (src_new, e) in &edits {
+            let src = src_of(src_new);
+            if let Some(n) = self.sealed_noun(&src) {
+                noun = n;
+                sealed.push(src);
+                continue;
+            }
+            // Otherwise the guards judge the note as the rename would leave it.
+            let Ok(text) = fs::read_to_string(self.root.join(&src)) else {
+                continue;
+            };
+            let after = links::apply_edits(&text, e);
+            for g in self.guards_for(src_new) {
+                if let Some(r) = g.check_write(self, src_new, Some(&text), &after).refused {
+                    return Err(Error::Refused(crate::guard::Refusal {
+                        message: format!("{what} can't be {verb}: {}", r.message),
+                        ..r
+                    }));
+                }
+            }
+        }
+        if sealed.is_empty() {
+            return Ok(());
+        }
+        let list = crate::guard::sealed_list(self, noun, &sealed);
+        let moved_sealed = self.sealed_noun(from).is_some();
+        let message = if sealed.iter().all(|s| moves.contains_key(s)) {
+            format!(
+                "{what} can't be {verb}: it is a sealed {noun}, and its links by path would change."
+            )
+        } else if is_dir {
+            let file = guarded
+                .iter()
+                .find(|p| sealed.contains(&p.src_old) && moves.contains_key(&p.target_old))
+                .map(|p| link_name(&p.target_old).to_string())
+                .unwrap_or_default();
+            let verb = if link_name(from) != link_name(to) {
+                "renamed"
+            } else {
+                "moved"
+            };
+            format!("{what} can't be {verb}: \"{file}\" in it is linked to in {list}.")
+        } else if renamed {
+            format!(
+                "{what} can't be renamed: it is linked to in {list}. To give it another name, add the name to its aliases."
+            )
+        } else {
+            // A move that keeps the name: a nearer file with the same name, or a link by path.
+            let other = guarded
+                .iter()
+                .filter(|p| sealed.contains(&p.src_old))
+                .find_map(|p| sim.resolve(&p.link.target, &p.src_new))
+                .filter(|o| o != to);
+            match other {
+                Some(o) => format!(
+                    "{what} can't be moved there: it is linked to by name in {list}, and the link would then find \"{o}\" instead."
+                ),
+                None => format!("{what} can't be moved: it is linked to by its path in {list}."),
+            }
+        };
+        let mut data = serde_json::json!({ "sealed": sealed, "path": from });
+        if renamed && !is_dir && !moved_sealed {
+            data["alias"] = Value::String(link_name(to).to_string());
+        }
+        Err(Error::Refused(crate::guard::Refusal {
+            code: "sealed",
+            message,
+            data,
+        }))
+    }
+
+    /// The rule for trashing (OX-143): refused when a sealed note links to the file, or to a
+    /// file in the folder, since the link would point at nothing; and when a guard refuses to
+    /// let one of its files go.
+    fn check_trash(&self, rel: &str) -> Result<()> {
+        if self.guards.read().is_empty() {
+            return Ok(());
+        }
+        let gone: Vec<String> = {
+            let idx = self.index.read();
+            if idx.files.contains_key(rel) {
+                vec![rel.to_string()]
+            } else {
+                idx.files_under(rel).map(|e| e.path.clone()).collect()
+            }
+        };
+        for p in &gone {
+            for g in self.guards_for(p) {
+                let text = fs::read_to_string(self.root.join(p)).unwrap_or_default();
+                if let Some(r) = g.check_delete(self, p, &text) {
+                    return Err(Error::Refused(r));
+                }
+            }
+        }
+        let graph = self.link_graph();
+        let mut sealed: Vec<String> = Vec::new();
+        let mut noun = "note";
+        let mut linked = String::new();
+        for p in &gone {
+            for h in graph.inc.get(p).into_iter().flatten() {
+                if gone.contains(&h.path) || sealed.contains(&h.path) {
+                    continue;
+                }
+                if let Some(n) = self.sealed_noun(&h.path) {
+                    noun = n;
+                    sealed.push(h.path.clone());
+                    if linked.is_empty() {
+                        linked = link_name(p).to_string();
+                    }
+                }
+            }
+        }
+        if sealed.is_empty() {
+            return Ok(());
+        }
+        sealed.sort();
+        let list = crate::guard::sealed_list(self, noun, &sealed);
+        let message = if gone.len() == 1 && gone[0] == rel {
+            format!(
+                "\"{}\" can't be moved to the trash: it is linked to in {list}. Move it to another folder instead.",
+                link_name(rel)
+            )
+        } else {
+            format!(
+                "\"{rel}\" can't be moved to the trash: \"{linked}\" in it is linked to in {list}. Move it to another folder instead."
+            )
+        };
+        Err(Error::Refused(crate::guard::Refusal {
+            code: "sealed",
+            message,
+            data: serde_json::json!({ "sealed": sealed, "path": rel }),
+        }))
+    }
+
     /// Move a file or folder to the vault's `.trash/` folder. Links to it are left as they are.
     pub fn trash(&self, rel: &str) -> Result<String> {
+        self.check_trash(rel)?;
         let side = crate::notebook::sidecar_path(rel);
         let with_sidecar = FileKind::from_path(rel) == FileKind::Markdown
             && side != rel

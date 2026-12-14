@@ -135,6 +135,21 @@ schema = "meeting"
 
 See [Frontmatter schemas](schemas.md).
 
+## links
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `id_key` | none | A frontmatter key holding a note's ID: `[[ID]]` then finds the note wherever it is |
+| `property_keys` | none | Frontmatter keys whose values are IDs; each is a link of that key's type |
+
+```toml
+[links]
+id_key = "id"
+property_keys = ["derived_from", "subjects"]
+```
+
+See [Links by ID](links.md#links-by-id) and [Links in the frontmatter](links.md#links-in-the-frontmatter).
+
 ## plugins
 
 Each plugin has a table with `enabled` and its options.

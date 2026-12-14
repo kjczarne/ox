@@ -245,6 +245,8 @@ export interface WriteResult {
   created: boolean;
   /** For a notebook: the cells as saved, and the text view when the save changed it. */
   notebook?: { cells: CellSpan[]; text?: string };
+  /** The text written, when a check on save gave other text than was sent (a formatter's). */
+  content?: string;
 }
 export interface RenameResult {
   moves: [string, string][];
@@ -369,7 +371,7 @@ export const api = {
     call("search.replace", { q, find, replace, regex, case_sensitive, dry_run }),
   backlinks: (path: string): Promise<MentionFile[]> => call("links.backlinks", { path }),
   unlinked: (path: string): Promise<MentionFile[]> => call("links.unlinked", { path }),
-  graph: (path: string, opts: { depth: number; tag?: string; folder?: string; unresolved?: boolean }): Promise<GraphData> => call("graph.local", { path, ...opts }),
+  graph: (path: string, opts: { depth: number; tag?: string; folder?: string; unresolved?: boolean; types?: string[] }): Promise<GraphData> => call("graph.local", { path, ...opts }),
   tags: (): Promise<TagCount[]> => call("tags.list"),
   tagRegistry: (): Promise<TagRegistryInfo> => call("tags.registry"),
   initTagRegistry: (): Promise<{ path: string; created: boolean }> => call("tags.init_registry"),
