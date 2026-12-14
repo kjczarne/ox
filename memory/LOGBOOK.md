@@ -10,12 +10,12 @@ tags:
   - hydrox
 created: 2026-12-09
 updated: 2026-12-14
-status: proposed
+status: agreed
 ---
 
 # Logbook: Hydrox's Ledger, Built into Ox
 
-Proposal 15. Proposed on 2026-12-09 as "Ox and Hydrox", from the user's request: "Prepare another proposal on how to build and integrate Hydrox into the tool." Revised on 2026-12-11 and 2026-12-14. On 2026-12-14 the user took all but one of its decisions, then dropped the border between the two: Hydrox's ideas are built into Ox as the **Logbook**, with no product of their own. The source is Hydrox's own design document, kept outside this repository and here called *Hydrox's design*. Its requirement IDs (FR, CR, NFR) are quoted where they apply.
+Proposal 15. Proposed on 2026-12-09 as "Ox and Hydrox", from the user's request: "Prepare another proposal on how to build and integrate Hydrox into the tool." Revised on 2026-12-11 and 2026-12-14. On 2026-12-14 the user took all its decisions and dropped the border between the two: Hydrox's ideas are built into Ox as the **Logbook**, with no product of their own. The source is Hydrox's own design document, kept outside this repository and here called *Hydrox's design*. Its requirement IDs (FR, CR, NFR) are quoted where they apply.
 
 A logbook is a folder of auditable records:
 - **entities:** things with permanent IDs;
@@ -34,10 +34,10 @@ Hydrox's design makes this a Python product of its own, with Ox as one client am
 
 The work comes in three phases:
 - **A, a logbook in a folder:** the format, the gate's rules, the shared index, the commands, Ox's new general features, and the plugin.
-- **B, a logbook shared through Git:** the gate before every push and on the remote, an audit trail, blobs, and plate import. How the audit trail is kept is the one open decision (1.2).
+- **B, a logbook shared through Git:** the gate before every push and on the remote, an audit trail of signed commits and trusted timestamps with no central service, blobs, and plate import.
 - **C, people and signatures:** accounts and access control built on Git alone, with no other authentication layer; e-signatures. It is documented here (3.8), and gets a proposal of its own once B is built.
 
-Nothing is built until the user says to start. One question is open: the ingest log (1.2).
+Every decision is taken (1.1), and the proposal is agreed. Nothing is built until the user says to start.
 
 ## 1. Decisions
 
@@ -56,6 +56,7 @@ Nothing is built until the user says to start. One question is open: the ingest 
 | Where a logbook sits in the vault | **As flexible as Git.** By default the whole vault is one (`ox logbook init` at the vault's root). A vault with a more complex set of repositories (proposal 11) can make any folder one instead. A file belongs to the nearest `.logbook/` above it, as a file belongs to the nearest `.git`. IDs resolve across the whole vault, so a daily note outside a logbook can link `[[SMP-01J…]]` and embed an entity's log. | 2026-12-14 |
 | Scope of this proposal | **Phases A and B are built.** Phase C is documented here (3.8) for a later proposal. Its accounts and access control are to be built on Git alone, with no other authentication layer. | 2026-12-14 |
 | Which refs the index covers (Hydrox's open decision) | **The active branch only,** as in Hydrox's design. | 2026-12-14 |
+| The ingest log (Hydrox's open decision) | **Signed commits and trusted timestamps, on Git alone,** with no central service to reach every time. Commits are signed with their authors' SSH keys. Sealing an entry gets a timestamp token over its hash from an RFC 3161 timestamp authority, queued while offline. A protected branch keeps the history append-only, and the gate runs before every push and as a required CI check. The options weighed are in 1.2, and how this meets Hydrox's CR-1 to CR-4 in 3.7. | 2026-12-14 |
 | The index | **One index, Ox's.** `.ox/index.sqlite` gains the Logbook's tables (records, references and result values) beside its full text. The editor and `ox` both use it, through `ox-core`. | 2026-12-14 |
 | How Ox writes records | **With the Logbook's own canonical writer,** for every frontmatter writer in Ox: Bases' property cells, `note.set_property`, templates and MCP. Text typed in the editor is put in canonical form by the check on save. | 2026-12-14 |
 | Trashing a file that a sealed entry links to | **Refused like a rename.** Moving a file within the vault is allowed (3.5). | 2026-12-14 |
@@ -89,9 +90,7 @@ Hydrox's other names stay: `id`, `kind`, `identity`, `properties`, `subjects`, `
 - **Validation:** once Part 11 work starts, what is validated is the gate (`ox-gate`) and the process around it, versioned apart from Ox's frequent releases, with about ten dependencies rather than `ox-core`'s 30.
 - **Splitting later,** if a product of its own is ever wanted again: a crate moves to a repository of its own with `git mv`. Modules pulled out of `ox-core` would first need every `crate::` import found and cut.
 
-### 1.2 Open
-
-#### The ingest log (Hydrox's open decision)
+### 1.2 The ingest log: the options weighed
 
 The user would rather not depend on a central service that has to be reached every time. Hydrox's design keeps a hash-chained log on its server, written by the gate at each push (CR-1, CR-4). That gives a time the client cannot set, and a record no one can rewrite, but it needs a server reached on every push. The options:
 
@@ -101,7 +100,7 @@ The user would rather not depend on a central service that has to be reached eve
 | Git alone | Signed commits | The commit's time, which the client sets | A protected branch on the Git remote: no force pushes, no deletions | The Git remote, when pushing |
 | Git with trusted timestamps | Signed commits | A timestamp token from an RFC 3161 timestamp authority, covering the entry's hash | The protected branch, and tokens that no one can backdate | The Git remote when pushing, and the timestamp authority when online |
 
-**Recommendation: Git with trusted timestamps.**
+**Chosen on 2026-12-14: Git with trusted timestamps.**
 - **Who:** every commit is signed with its author's SSH key (phase C's keys; until then, Git's own signing).
 - **When:** sealing an entry asks a timestamp authority for a token over its hash, and stores the token beside the entry (`EXP-01J….tsr`). Sealed offline, the entry waits for the next connection, and the record bar says "sealed, not yet timestamped".
 - **Append-only:** a protected branch, which any Git host offers.
@@ -110,7 +109,7 @@ The user would rather not depend on a central service that has to be reached eve
 
 Nothing needs reaching but the Git remote, on a push, and the timestamp authority now and then. A server stays possible later, for an organisation whose QA wants a server's time on every push. Whether signed commits and timestamp tokens meet an organisation's reading of Part 11 is that organisation's QA's call.
 
-Taken, it shapes phase B (3.7): timestamps, a protected branch and a CI check, rather than a server's hooks and log. Blobs go to Git LFS or a synced folder. A REST API (Hydrox's FR-21) waits until a client other than Ox, `ox` and scripts needs one.
+It shapes phase B (3.7): timestamps, a protected branch and a CI check, rather than a server's hooks and log. Blobs go to Git LFS or a synced folder. A REST API (Hydrox's FR-21) waits until a client other than Ox, `ox` and scripts needs one.
 
 ## 2. Today
 
@@ -187,8 +186,8 @@ Where each part of Hydrox's design goes:
 | The index (SQLite) | Ox's index: the Logbook's tables in `.ox/index.sqlite`, updated from Ox's file events, rebuilt by `ox index --rebuild` | A |
 | Search (FR-17) | Ox's search | A |
 | Blob store | `ox-logbook::blobs`, `.logbook/blobs/sha256/…` (git-ignored) | A; shared in B |
-| Pre-receive and post-receive hooks | The gate before a commit and a push, and as a CI check on the remote; or hooks on a server (1.2) | B |
-| Ingest log | Signed commits and timestamp tokens, or a log on a server (1.2) | B |
+| Pre-receive and post-receive hooks | The gate before a commit and a push, and as a required CI check on the remote | B |
+| Ingest log | Signed commits and timestamp tokens (1.2) | B |
 | REST API, MCP server | MCP is Ox's (`ox serve`, `ox mcp`). A REST API waits for a client that needs it | Later |
 | Plate import | `ox-logbook::import`, `ox logbook import`, and a wizard in Ox | B |
 | Accounts, signatures, web UI | Keys and roles in the repository, signatures by SSH key, Ox's own UI (3.8) | C |
@@ -354,7 +353,7 @@ Light: a core module that turns the Logbook's operations into RPC methods, and a
 
 ### 3.7 A logbook shared through Git (phase B)
 
-Phase B depends on the ingest log's decision (1.2). In either case:
+A logbook is shared through any Git remote, with its audit trail kept on Git alone (1.2).
 
 - **Before a commit and a push:** the Git plugin runs `ox logbook fmt` on staged records, and `ox validate --range` before a push, so a push the gate would refuse is caught in Ox. `ox logbook hook pre-commit` and `pre-push` (or `ox-gate hook …`) do the same for the `git` program.
 - **A refused push or a failed check** shows its rule codes in the Git panel, through both Git backends.
@@ -364,7 +363,7 @@ Phase B depends on the ingest log's decision (1.2). In either case:
   - it writes one entry and a normalised result table.
   - Ox gets a wizard tab for it.
 
-**With Git and trusted timestamps** (the recommendation):
+**The audit trail:**
 
 - **The remote:** any Git host with a protected branch (no force pushes, no deletions). Setting it up is in the guide, for Forgejo and GitHub.
 - **The gate on the remote:** a CI job that runs `ox-gate validate --range` as a required check before a merge. The job's definition is part of the work.
@@ -372,11 +371,16 @@ Phase B depends on the ingest log's decision (1.2). In either case:
 - **Timestamps:** `ox logbook seal` and `logbook:seal` ask the logbook's timestamp authority (RFC 3161, its address in `.logbook/config.toml`) for a token over the sealed entry's hash, and store it beside the entry. Offline, the request waits in a queue that the Git plugin and `ox logbook` empty at the next connection. `ox logbook verify` checks tokens, signatures and the gate's rules over the history, offline.
 - **Blobs:** through Git LFS on the remote (with the `git` program and `git-lfs`), or a folder synced some other way. The store is content-addressed, so any sync that copies files works.
 
-**With a server** (Hydrox's design), instead:
+**How this meets Hydrox's audit requirements,** which the design doc's section for the Logbook rewrites to match:
 
-- **The canonical repository:** a bare repository over SSH, refusing non-fast-forwards and deletions (CR-2). `ox-gate hook pre-receive` runs the gate over each ref update, merges included (CR-3), and `post-receive` updates the server's copy of the index.
-- **The ingest log:** one entry per accepted push: server UTC time, actor, commit, and each changed file's SHA-256, chained by hash (CR-1), outside the refs and appended only by the gate's account. `ox logbook verify` replays it (CR-4).
-- **Blobs** uploaded to the server when a push is accepted, and fetched when opened. **Deployment** with `docker compose up` on one Linux host (NFR-1).
+| Hydrox's design | The Logbook |
+| --- | --- |
+| CR-1: a hash-chained ingest log, with server time, for every accepted write | Signed commits (who), Git's own hash chain (what, in order), and a timestamp token for every sealed entry (when) |
+| CR-2: no force pushes or deletions on the canonical repository | A protected branch on the Git remote |
+| CR-3: the gate over every ref update, merges included | `ox-gate validate --range` as a required CI check, and before every push |
+| CR-4: `verify` replays the log | `ox logbook verify` checks signatures, tokens and the gate's rules over the history, offline |
+
+**Not built: a server.** Hydrox's design keeps a bare repository with a pre-receive hook and a log outside the refs, so that every push gets the server's time. It is left for an organisation whose QA asks for it; `ox-gate hook pre-receive` would serve it, so nothing here closes the door.
 
 ### 3.8 Phase C: people and signatures (documented for later)
 
@@ -418,12 +422,12 @@ This is the outline a later proposal starts from, so that phases A and B leave r
 | 7 | The Logbook in Ox: logbooks and their protection from `.logbook/config.toml`; the Logbook's writer for records' property edits; RPC and MCP tools with agents' identity (3.5, 3.6) | 2 days |
 | 8 | The plugin: commands, record bar, the log (on any note too), matrix tab, code blocks, blob links (3.6) | 3 days |
 | 9 | Docs: the Logbook's OX- requirements in `memory/DESIGN_DOC.md` with the table from Hydrox's IDs, `crates/ox-logbook/README.md`, the guide page `docs/src/logbook.md` and its command-line section, and guide sections for the general features; commands, schemas, README | 1.5 days |
-| **Phase B, with Git and trusted timestamps** | | |
+| **Phase B** | | |
 | 10 | The gate before a commit and a push, in the Git plugin and as hooks; the CI job; the protected branch in the guide; refusals in the Git panel (3.7) | 2 days |
 | 11 | Signed commits in a logbook; timestamp tokens on sealing, queued offline; `verify` over signatures, tokens and rules; blobs through Git LFS or a synced folder (3.7) | 3 days |
 | 12 | Plate import in `ox-logbook`, `ox logbook import`, and Ox's wizard (3.7) | 2 days |
 
-**Phase A** is about 23 days, and gives a working logbook in a folder, edited in Ox or kept with `ox` alone. **Phase B** is about 7 more with Git and trusted timestamps, or about 9.5 with a server (hooks and the log, 3 days; the server, 4.5; plate import, 2). **Phase C** is a proposal of its own.
+**Phase A** is about 23 days, and gives a working logbook in a folder, edited in Ox or kept with `ox` alone. **Phase B** is about 7 more. **Phase C** is a proposal of its own.
 - **Against the plan with a `hydrox` command line** (23.5 days for A): half a day less, with one command line instead of two. `ox-gate` stays, and the log on any note adds a little.
 - **Against Hydrox's design** (2–3 weeks for M0–M4): this plan is longer because the editor's half is included, and because the editor replaces most of a separate web UI.
 
@@ -457,7 +461,7 @@ This is the outline a later proposal starts from, so that phases A and B leave r
 - **Obsidian and other editors.** They write frontmatter in their own style. The Git plugin runs `ox logbook fmt` on staged records before it commits, so a draft edited elsewhere is committed in canonical form. A sealed file edited elsewhere is refused before the push, and by the remote's check.
 - **Renames outside Ox.** The rules hold in Ox and `ox`, but a file manager, another editor or a `git pull` can still rename or delete a file a sealed entry links to by name. The link then dangles for good; `ox validate` warns about it. The guide says to link records by ID, and to rename in Ox. Moves elsewhere are harmless, as links in records carry no folder.
 - **A refusal from an entry the user never opened.** A rename can fail because of a sealed entry far from the file. The notice names the entries, and the guide explains the rule and the alias.
-- **What a local check is worth.** Ox's checks on save are a convenience. The control is what the remote enforces: the protected branch and the CI check, or a server's gate. The guide must not suggest that a folder on its own is Part 11-ready.
+- **What a local check is worth.** Ox's checks on save are a convenience. The control is what the remote enforces, the protected branch and the required CI check, with signed commits and timestamp tokens as the record. The guide must not suggest that a folder on its own is Part 11-ready.
 - **Timestamps.** A timestamp authority can close. Its tokens stay verifiable with its certificate, which is stored beside them, and a logbook can name a second authority.
 - **Git LFS and Ox's own Git.** libgit2 has no LFS. Blobs through LFS need the `git` program with `git-lfs`; where it is missing, the blob store is synced as a folder.
 - **Two Git backends.** A refused push or a failed check must reach the Git panel through libgit2 as well as through the `git` program.
@@ -482,3 +486,6 @@ This is the outline a later proposal starts from, so that phases A and B leave r
 - **The Logbook (2026-12-14):**
   - the border between Hydrox and Ox dropped: one product, one command line, the rules in `ox-logbook`, strictness from the folder;
   - renamed: the plugin, folder, commands and file (`LOGBOOK.md`), with the vocabulary in 1.1; the question of a desktop build of Hydrox's own is gone.
+- **Agreed (2026-12-14):**
+  - the ingest log decided: signed commits and trusted timestamps on Git alone (1.1, 1.2), with how they meet Hydrox's CR-1 to CR-4 (3.7); the server route not built;
+  - `status: agreed`, and the parity rows *Planned*.
