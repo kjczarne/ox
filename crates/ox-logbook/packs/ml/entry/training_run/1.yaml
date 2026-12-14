@@ -1,0 +1,35 @@
+title: Training run
+description: >-
+  Training or fine-tuning a model on datasets. It produces the trained model.
+subjects:
+  kinds: [ml_model, dataset]
+  roles: [base_model, train, validation]
+  min: 1
+params:
+  type: object
+  properties:
+    epochs:
+      type: integer
+      minimum: 1
+    learning_rate:
+      type: number
+      exclusiveMinimum: 0
+    batch_size:
+      type: integer
+      minimum: 1
+    seed:
+      type: integer
+    code:
+      type: string
+      description: The training code's commit.
+measures:
+  train_loss:
+    unit: "1"
+    min: 0
+  val_loss:
+    unit: "1"
+    min: 0
+  wall_time:
+    unit: h
+    min: 0
+produces: [ml_model]

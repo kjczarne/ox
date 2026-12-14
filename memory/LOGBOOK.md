@@ -10,7 +10,7 @@ tags:
   - hydrox
 created: 2026-12-09
 updated: 2026-12-14
-status: agreed
+status: in progress
 ---
 
 # Logbook: Hydrox's Ledger, Built into Ox
@@ -37,7 +37,7 @@ The work comes in three phases:
 - **B, a logbook shared through Git:** the gate before every push and on the remote, an audit trail of signed commits and trusted timestamps with no central service, blobs, and plate import.
 - **C, people and signatures:** accounts and access control built on Git alone, with no other authentication layer; e-signatures. It is documented here (3.8), and gets a proposal of its own once B is built.
 
-Every decision is taken (1.1), and the proposal is agreed. Nothing is built until the user says to start.
+Every decision is taken (1.1), and the proposal is agreed. The user said to start on 2026-12-14; it is being built on the branch `proposal-15-logbook`, a commit for each step (section 6).
 
 ## 1. Decisions
 
@@ -489,3 +489,13 @@ This is the outline a later proposal starts from, so that phases A and B leave r
 - **Agreed (2026-12-14):**
   - the ingest log decided: signed commits and trusted timestamps on Git alone (1.1, 1.2), with how they meet Hydrox's CR-1 to CR-4 (3.7); the server route not built;
   - `status: agreed`, and the parity rows *Planned*.
+- **Building (from 2026-12-14),** on the branch `proposal-15-logbook`, a commit for each step. The OX- IDs are planned as OX-139 to OX-165, in the table of `crates/ox-logbook/docs/architecture.md` (section 8), and go into the design doc in step 9.
+  - **Step 1, the format:** `crates/ox-logbook` with `docs/format-spec.md` and `docs/architecture.md` written first, then the rules' codes, the strict loader, the canonical writer, IDs, hashes, the config, kinds and their generated schemas, the starter packs and records. 38 unit tests.
+  - **Different from the plan** (listed in `architecture.md`, section 9):
+    - the strict loader builds values from `yaml-rust2`'s events itself, with each value's line, rather than checking events before a second YAML library;
+    - no `ulid` or `thiserror` crates;
+    - kind files are a small format of the Logbook's own around JSON Schemas, and the schema of a record's whole frontmatter is generated from them;
+    - path templates live in the config only;
+    - timestamp tokens live in `.logbook/timestamps/<ID>.tsr`, not beside the entry;
+    - `produces` and `produced_by` must agree in every tree the gate checks, rather than be added in one commit;
+    - an entry is superseded by at most one sealed entry.

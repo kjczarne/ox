@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ox-core", "crates/ox-cli"]
+members = ["crates/ox-core", "crates/ox-cli", "crates/ox-logbook"]
 exclude = ["desktop"]
 
 [workspace.package]

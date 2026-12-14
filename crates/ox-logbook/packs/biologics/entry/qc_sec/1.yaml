@@ -1,0 +1,34 @@
+title: Size-exclusion QC
+description: A lot's size distribution by size-exclusion chromatography.
+subjects:
+  kinds: [lot]
+  roles: [sample, reference]
+  min: 1
+protocol:
+  kinds: [protocol]
+params:
+  type: object
+  properties:
+    column:
+      type: string
+    flow_mL_min:
+      type: number
+      exclusiveMinimum: 0
+measures:
+  monomer:
+    unit: "%"
+    min: 0
+    max: 100
+  hmw:
+    unit: "%"
+    min: 0
+    max: 100
+    description: High-molecular-weight species.
+  lmw:
+    unit: "%"
+    min: 0
+    max: 100
+    description: Low-molecular-weight species.
+  retention_time:
+    unit: min
+    min: 0

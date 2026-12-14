@@ -1,0 +1,27 @@
+title: Purification
+description: Purifying a lot. It produces the purified lot.
+subjects:
+  kinds: [lot]
+  roles: [input]
+  min: 1
+protocol:
+  kinds: [protocol]
+params:
+  type: object
+  properties:
+    method:
+      enum: [protein_a, imac, sec, iex, other]
+    buffer:
+      type: string
+measures:
+  yield:
+    unit: mg
+    min: 0
+  concentration:
+    unit: mg/mL
+    min: 0
+  purity:
+    unit: "%"
+    min: 0
+    max: 100
+produces: [lot]

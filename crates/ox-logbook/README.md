@@ -1,0 +1,47 @@
+# ox-logbook
+
+The Logbook's rules, for Ox. A logbook is a folder of auditable records in a Git repository:
+entities, things with permanent IDs, and entries, what happened to them, which never change once
+sealed. Each record is a Markdown note with YAML frontmatter.
+
+This crate is the format, the strict YAML loader, the canonical writer, the kinds, the gate's
+rules and the queries. It depends on nothing else in Ox. Ox links it in-process, so a save is
+checked by the same rules as a push. It also builds alone as `ox-gate`, for Git hooks and CI.
+
+- [`docs/format-spec.md`](docs/format-spec.md): the file format, normative.
+- [`docs/architecture.md`](docs/architecture.md): modules, the gate's modes, the index, hooks,
+  agents' tools, and where each requirement is built and tested.
+- Ox's guide, `docs/src/logbook.md`: the Logbook for its users.
+- Ox's proposal 15, `memory/LOGBOOK.md`: the plan and its decisions.
+
+## Invariants
+
+No change may break these. They come from Hydrox's design, rewritten for a logbook kept on Git
+alone.
+
+1. **The files are the truth.** Ox's index is disposable: nothing exists only in it, and a
+   rebuild from the files gives the same rows.
+2. **One set of rules.** Every write goes through this crate: Ox's save path, `ox logbook`, the
+   MCP tools and `ox-gate` alike. No client has a shortcut.
+3. **What is sealed stays sealed.** Sealed entries, entities' locked keys, kind files that
+   records use, and timestamp tokens never change. Corrections are new files: an entry that
+   `supersedes`, an entity `derived_from` the old one, a kind's next version.
+4. **Audit time is the timestamp token's.** Not Git's author or committer dates, which the
+   client sets, and not the entry's `date`, which says when the work was done.
+5. **Records' frontmatter is written only by the canonical writer** (`canon`).
+6. **Bulk data and binaries go to the blob store** by SHA-256, never into Git.
+7. **Agents never sign,** and every agent's record names the person it acts for
+   (`recorded_by.on_behalf_of`).
+8. **Every test name carries the OX- requirement it covers,** and no dependency is added
+   without its reason in `Cargo.toml`.
+9. **Strictness stays in logbooks.** An ordinary note, inside a logbook's folder or not, never
+   meets the Logbook's rules.
+
+## Tests
+
+```sh
+cargo test -p ox-logbook          # every test
+cargo test -p ox-logbook ox_148   # the tests of one requirement
+```
+
+Fixtures are invented: no sequences, names or data from any real lab or company.

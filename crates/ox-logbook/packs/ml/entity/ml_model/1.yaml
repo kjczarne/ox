@@ -1,0 +1,31 @@
+title: Model
+description: >-
+  A trained model, known by the hash of its weights. Training or fine-tuning makes a new model,
+  derived from the data it was trained on and the model it started from.
+prefix: MDL
+relations: [fine_tuned_from, trained_on, distilled_from, quantized_from]
+identity:
+  type: object
+  required: [weights]
+  additionalProperties: false
+  properties:
+    weights:
+      type: string
+      pattern: "^sha256:[0-9a-f]{64}$"
+      description: The SHA-256 of the weights file, as the blob store addresses it.
+properties:
+  type: object
+  properties:
+    name:
+      type: string
+    architecture:
+      type: string
+    parameters:
+      type: integer
+      minimum: 0
+    framework:
+      type: string
+    license:
+      type: string
+    notes:
+      type: string

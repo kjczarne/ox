@@ -1,0 +1,29 @@
+title: Evaluation
+description: A model's scores on a test dataset.
+subjects:
+  kinds: [ml_model, dataset]
+  roles: [model, test]
+  min: 1
+params:
+  type: object
+  properties:
+    suite:
+      type: string
+    seed:
+      type: integer
+measures:
+  accuracy:
+    unit: "1"
+    min: 0
+    max: 1
+  f1:
+    unit: "1"
+    min: 0
+    max: 1
+  auroc:
+    unit: "1"
+    min: 0
+    max: 1
+  loss:
+    unit: "1"
+    min: 0

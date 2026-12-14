@@ -1,0 +1,23 @@
+title: Protocol
+description: >-
+  A written method, by title and version. Entries name the protocol they followed; a revised
+  method is a new protocol, derived from the old one.
+prefix: PROT
+relations: [revised_from]
+identity:
+  type: object
+  required: [title, version]
+  additionalProperties: false
+  properties:
+    title:
+      type: string
+    version:
+      type: string
+properties:
+  type: object
+  properties:
+    summary:
+      type: string
+    document:
+      type: string
+      description: The method's file in the vault, by name.

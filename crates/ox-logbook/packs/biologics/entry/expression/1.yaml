@@ -1,0 +1,27 @@
+title: Expression
+description: Making a protein in a host. It produces lots.
+subjects:
+  kinds: [vhh, antibody, antigen, cell_line]
+  roles: [construct, host]
+  min: 1
+protocol:
+  kinds: [protocol]
+params:
+  type: object
+  properties:
+    host:
+      type: string
+    scale_mL:
+      type: number
+      exclusiveMinimum: 0
+    temperature_C:
+      type: number
+    duration_h:
+      type: number
+      minimum: 0
+measures:
+  titer:
+    unit: mg/L
+    min: 0
+    description: Protein per litre of culture.
+produces: [lot]

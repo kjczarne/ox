@@ -1,0 +1,29 @@
+title: Lot
+description: >-
+  A physical batch of material: what an expression or a purification produces. It is derived
+  from what it is a lot of, or from the lot it was made from.
+prefix: LOT
+relations: [expressed_from, purified_from, aliquoted_from, pooled_from, formulated_from]
+identity:
+  type: object
+  required: [batch]
+  additionalProperties: false
+  properties:
+    batch:
+      type: string
+      description: The batch's name or number, unique among lots.
+properties:
+  type: object
+  properties:
+    concentration_mg_mL:
+      type: number
+      minimum: 0
+    volume_uL:
+      type: number
+      minimum: 0
+    buffer:
+      type: string
+    location:
+      type: string
+    notes:
+      type: string

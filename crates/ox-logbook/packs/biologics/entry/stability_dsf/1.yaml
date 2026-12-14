@@ -1,0 +1,29 @@
+title: Stability by DSF
+description: Thermal stability by differential scanning fluorimetry.
+subjects:
+  kinds: [lot]
+  roles: [sample, reference]
+  min: 1
+protocol:
+  kinds: [protocol]
+params:
+  type: object
+  properties:
+    buffer:
+      type: string
+    ramp_C_per_min:
+      type: number
+      exclusiveMinimum: 0
+    dye:
+      type: string
+measures:
+  Tm1:
+    unit: Cel
+    description: The first melting temperature, in degrees Celsius.
+  Tm2:
+    unit: Cel
+  Tonset:
+    unit: Cel
+  Tagg:
+    unit: Cel
+    description: The aggregation onset temperature.

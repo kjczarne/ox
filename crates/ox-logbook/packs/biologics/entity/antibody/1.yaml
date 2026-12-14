@@ -1,0 +1,36 @@
+title: Antibody
+description: >-
+  An antibody of one or more chains, known by its format and their sequences.
+prefix: AB
+relations: [humanized_from, matured_from, mutated_from, reformatted_from, assembled_from]
+identity:
+  type: object
+  required: [format, chains]
+  additionalProperties: false
+  properties:
+    format:
+      enum: [IgG1, IgG2, IgG4, Fab, scFv, VHH-Fc, bispecific, other]
+    chains:
+      type: array
+      minItems: 1
+      items:
+        $ref: "#/$defs/chain"
+properties:
+  type: object
+  properties:
+    target:
+      type: string
+      description: The antigen it binds, by ID or by name.
+    notes:
+      type: string
+$defs:
+  chain:
+    type: object
+    required: [role, aa]
+    additionalProperties: false
+    properties:
+      role:
+        enum: [heavy, light, VHH, scFv]
+      aa:
+        type: string
+        pattern: "^[ACDEFGHIKLMNPQRSTVWY]+$"

@@ -1,0 +1,27 @@
+title: Dataset
+description: >-
+  A dataset, known by the hash of its content (its file, or a manifest of its files).
+prefix: DS
+relations: [subset_of, filtered_from, split_from, augmented_from, merged_from]
+identity:
+  type: object
+  required: [content]
+  additionalProperties: false
+  properties:
+    content:
+      type: string
+      pattern: "^sha256:[0-9a-f]{64}$"
+properties:
+  type: object
+  properties:
+    name:
+      type: string
+    rows:
+      type: integer
+      minimum: 0
+    source:
+      type: string
+    license:
+      type: string
+    notes:
+      type: string

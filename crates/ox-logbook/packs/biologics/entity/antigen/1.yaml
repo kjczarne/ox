@@ -1,0 +1,26 @@
+title: Antigen
+description: A target protein, by name, species and construct.
+prefix: AG
+relations: [mutated_from, truncated_from]
+identity:
+  type: object
+  required: [name, species]
+  additionalProperties: false
+  properties:
+    name:
+      type: string
+    species:
+      type: string
+    construct:
+      type: string
+      description: Domains and tags, such as "ECD-His".
+    aa:
+      type: string
+      pattern: "^[ACDEFGHIKLMNPQRSTVWY]+$"
+properties:
+  type: object
+  properties:
+    supplier:
+      type: string
+    notes:
+      type: string

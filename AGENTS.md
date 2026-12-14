@@ -13,6 +13,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 | `README.md` | Status, features, commands, architecture, development |
 | `crates/ox-core/` | The core: vault and save path, parsers, index, tasks, queries, search, export, MCP, and `rpc.rs`, the one method table every client uses |
 | `crates/ox-cli/` | The `ox` binary and `ox serve` (WebSocket JSON-RPC plus the UI) |
+| `crates/ox-logbook/` | The Logbook's rules (proposal 15): record format, strict YAML, canonical writer, kinds, the gate. Depends on nothing else in Ox. Its `README.md` lists the invariants no change may break; `docs/` has the format spec and the architecture |
 | `ui/` | SolidJS + CodeMirror 6 + Vim. Commands in `src/actions.ts`, default hotkeys in `src/keymap.ts`, help texts in `src/help.ts`, the plugin API in `src/plugins.ts`, built-in plugins in `src/plugins/` |
 | `ui/test/unit/`, `ui/test/e2e.mjs` | UI unit tests (node, no DOM) and end-to-end tests (headless Chrome against a throwaway vault) |
 | `desktop/` | The Tauri 2 shell: the same UI, with the core in-process. The desktop app (WebKitGTK on Linux), and the Android app: its project is `desktop/gen/android`, built with `make android`, with the core's `desktop` feature off |

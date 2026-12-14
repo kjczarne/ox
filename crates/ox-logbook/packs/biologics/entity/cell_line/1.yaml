@@ -1,0 +1,25 @@
+title: Cell line
+description: A cell line, known by its parental line, species and modifications.
+prefix: CL
+relations: [subcloned_from, transfected_from, adapted_from]
+identity:
+  type: object
+  required: [parental, species]
+  additionalProperties: false
+  properties:
+    parental:
+      type: string
+    species:
+      type: string
+    modifications:
+      type: array
+      items:
+        type: string
+properties:
+  type: object
+  properties:
+    passage:
+      type: integer
+      minimum: 0
+    notes:
+      type: string

@@ -1,0 +1,51 @@
+title: Binding by BLI
+description: >-
+  Binding kinetics by bio-layer interferometry. Fitted constants go in `results`; the
+  per-well table goes in `results_table`.
+subjects:
+  kinds: [lot, vhh, antibody, antigen]
+  roles: [sample, reference, ligand, control]
+  min: 1
+protocol:
+  kinds: [protocol]
+params:
+  type: object
+  properties:
+    instrument:
+      type: string
+    temperature_C:
+      type: number
+    biosensor:
+      type: string
+measures:
+  KD:
+    unit: nM
+    min: 0
+    description: The equilibrium dissociation constant.
+  kon:
+    unit: 1/(M.s)
+    min: 0
+  koff:
+    unit: 1/s
+    min: 0
+results_row:
+  type: object
+  required: [subject, measure, value, unit]
+  additionalProperties: false
+  properties:
+    subject:
+      type: string
+    measure:
+      enum: [KD, kon, koff]
+    value:
+      type: number
+    unit:
+      type: string
+    qualifier:
+      enum: ["=", "<", ">", "<=", ">=", "~"]
+    well:
+      type: string
+      pattern: "^[A-P][0-9]{1,2}$"
+    concentration_nM:
+      type: number
+      minimum: 0

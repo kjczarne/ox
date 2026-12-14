@@ -1,0 +1,28 @@
+[package]
+name = "ox-logbook"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Logbook's rules: record format, strict YAML, canonical form, kinds, the gate and its queries. Depends on nothing else in Ox."
+
+# Every dependency has a stated reason (Hydrox's NFR-7, OX-148). Keep this list short.
+[dependencies]
+# Frontmatter is JSON-shaped data; schemas validate it.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# JSON Schema 2020-12 for kinds' identity, properties, params and result rows (Ox uses the same).
+# No network or file fetching: a kind's schemas refer only to themselves.
+jsonschema = { version = "0.63.2", default-features = false }
+# The strict loader reads YAML event by event, to refuse anchors, tags and unquoted timestamps.
+yaml-rust2 = "0.13.2"
+# Record hashes, identity hashes and the blob store's addresses.
+sha2 = "0.11.2"
+# `.logbook/config.toml`, in the format of Ox's own settings.
+toml = "1.2.3"
+# The random half of a ULID.
+getrandom = "0.4.3"
+# Patterns for scalars, IDs and links.
+regex = "1.13.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"

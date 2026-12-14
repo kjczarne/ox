@@ -1,0 +1,39 @@
+title: VHH
+description: >-
+  A single-domain antibody clone, known by its amino-acid sequence. The sequence is its
+  identity: a changed sequence is a new VHH, derived from this one.
+prefix: VHH
+relations: [humanized_from, matured_from, mutated_from, reformatted_from]
+identity:
+  type: object
+  required: [chains]
+  additionalProperties: false
+  properties:
+    chains:
+      type: array
+      minItems: 1
+      maxItems: 1
+      items:
+        $ref: "#/$defs/chain"
+properties:
+  type: object
+  properties:
+    target:
+      type: string
+      description: The antigen it was raised against, by ID or by name.
+    campaign:
+      type: string
+    notes:
+      type: string
+$defs:
+  chain:
+    type: object
+    required: [role, aa]
+    additionalProperties: false
+    properties:
+      role:
+        enum: [VHH]
+      aa:
+        type: string
+        pattern: "^[ACDEFGHIKLMNPQRSTVWY]+$"
+        description: The amino-acid sequence, one letter per residue.
