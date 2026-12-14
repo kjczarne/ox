@@ -240,12 +240,35 @@ pub(crate) struct Creds {
 /// own.
 pub fn machine_file(path: &str) -> bool {
     let at = |p: &str| {
-        p == ".ox/workspace.json"
-            || p == crate::agent_changes::FILE
-            || p == crate::sendto::FILE
-            || p.starts_with(".ox/index.sqlite")
+        MACHINE_FILES.iter().any(|f| match f.strip_suffix('*') {
+            Some(prefix) => p.starts_with(prefix),
+            None => p == *f,
+        })
     };
     at(path) || path.match_indices('/').any(|(i, _)| at(&path[i + 1..]))
+}
+
+/// The machine's own files, from the vault's root; `*` ends a prefix.
+const MACHINE_FILES: [&str; 4] = [
+    ".ox/workspace.json",
+    crate::agent_changes::FILE,
+    crate::sendto::FILE,
+    ".ox/index.sqlite*",
+];
+
+/// `.ox/.gitignore` for the machine's own files, so the `git` program leaves them out as Ox's
+/// Git panel does (written by `ox logbook init`, for logbooks kept with Git hooks and CI).
+pub fn machine_gitignore() -> String {
+    let mut out = String::from(
+        "# This machine's own files: Ox's index, layout and records. Ox's Git panel never\n\
+         # commits them; with this file, neither does the git program.\n",
+    );
+    for f in MACHINE_FILES {
+        out.push('/');
+        out.push_str(f.trim_start_matches(".ox/"));
+        out.push('\n');
+    }
+    out
 }
 
 /// The branch a rebase under way is for (HEAD is detached meanwhile).

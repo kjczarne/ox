@@ -15,7 +15,7 @@ use std::path::Path;
 
 const BLIT: &str = "EXP-01JDA000000000000000000020";
 
-fn write(root: &Path, rel: &str, text: &str) {
+pub(super) fn write(root: &Path, rel: &str, text: &str) {
     assert!(!rel.starts_with('/'), "{rel} is in the vault");
     let f = root.join(rel);
     std::fs::create_dir_all(f.parent().unwrap()).unwrap();
@@ -23,7 +23,7 @@ fn write(root: &Path, rel: &str, text: &str) {
 }
 
 /// A logbook's own files (config and kinds) in `dir` of the vault.
-fn init(root: &Path, dir: &str) {
+pub(super) fn init(root: &Path, dir: &str) {
     for (p, t) in packs::init_files(&["biologics"]).unwrap() {
         let rel = if dir.is_empty() {
             p
@@ -49,7 +49,7 @@ const TABLE: &str = "subject,measure,value,unit\nLOT-01JDA000000000000000000004,
 
 /// A vault with the invented logbook in `Lab/`, a result table in its store, a note outside
 /// it, and a second logbook nested in `Lab/Team/`.
-fn vault() -> (tempfile::TempDir, Arc<Vault>, Vec<(String, String)>) {
+pub(super) fn vault() -> (tempfile::TempDir, Arc<Vault>, Vec<(String, String)>) {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
     init(root, "Lab");

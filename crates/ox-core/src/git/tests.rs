@@ -1016,6 +1016,38 @@ fn machine_files_at_any_depth() {
 }
 
 #[test]
+fn the_git_program_leaves_out_the_machine_files() {
+    let d = tempfile::tempdir().unwrap();
+    let ox = d.path().join(".ox");
+    std::fs::create_dir_all(&ox).unwrap();
+    std::fs::write(ox.join(".gitignore"), machine_gitignore()).unwrap();
+    for f in [
+        "index.sqlite",
+        "index.sqlite-wal",
+        "workspace.json",
+        "agents.json",
+        "sendto.json",
+        "config.toml",
+    ] {
+        std::fs::write(ox.join(f), "x").unwrap();
+    }
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git")
+            .args(args)
+            .current_dir(d.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    git(&["init", "-q"]);
+    let status = git(&["status", "--porcelain", "--untracked-files=all"]);
+    let mut listed: Vec<&str> = status.lines().map(|l| &l[3..]).collect();
+    listed.sort();
+    assert_eq!(listed, [".ox/.gitignore", ".ox/config.toml"]);
+}
+
+#[test]
 fn each_repository_with_its_own_token_over_http() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path().canonicalize().unwrap();

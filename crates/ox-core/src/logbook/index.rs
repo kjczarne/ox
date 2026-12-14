@@ -196,6 +196,15 @@ impl LbIndex {
         tx.commit()
     }
 
+    /// Where the records with `id` are, in any logbook: (logbook, vault path), by path.
+    pub fn locate(&self, id: &str) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT logbook, path FROM lb_records WHERE id = ?1 ORDER BY path")?;
+        stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    }
+
     /// The entries whose result table is the blob `addr`.
     pub fn naming_blob(&self, addr: &str) -> rusqlite::Result<Vec<String>> {
         let mut stmt = self
@@ -242,7 +251,7 @@ impl LbIndex {
     }
 
     /// The records of one logbook, as the gate and the queries ask for them.
-    pub fn view<'a>(&'a self, book: &'a Book, index: &'a Index) -> View<'a> {
+    pub fn view<'a>(&'a self, book: &'a Book, index: Option<&'a Index>) -> View<'a> {
         View {
             conn: &self.conn,
             book,
@@ -329,7 +338,9 @@ fn put(c: &Connection, path: &str, logbook: &str, hash: &str, i: &Indexed) -> ru
 pub struct View<'a> {
     conn: &'a Connection,
     book: &'a Book,
-    index: &'a Index,
+    /// Ox's index, for links; none when the tables are read without the vault, for questions
+    /// that never ask whether a link resolves.
+    index: Option<&'a Index>,
 }
 
 const COLS: &str = "path, id, kind, status, date, label, identity_hash, hash, tags";
@@ -339,8 +350,15 @@ const RESULT_COLS: &str = "s.entry, s.subject, s.measure, s.value, s.unit, s.qua
 impl View<'_> {
     /// The records matching `cond` (on `lb_records`, with `?1` the logbook), by path.
     fn rows(&self, cond: &str, args: &[&dyn ToSql]) -> Vec<Row> {
-        let sql =
-            format!("SELECT {COLS} FROM lb_records WHERE logbook = ?1 AND ({cond}) ORDER BY path");
+        self.select(
+            &format!("FROM lb_records WHERE logbook = ?1 AND ({cond})"),
+            args,
+        )
+    }
+
+    /// The records a `FROM … WHERE …` clause gives (`?1` the logbook), by path.
+    fn select(&self, from_where: &str, args: &[&dyn ToSql]) -> Vec<Row> {
+        let sql = format!("SELECT {COLS} {from_where} ORDER BY path");
         let mut all: Vec<&dyn ToSql> = vec![&self.book.dir];
         all.extend_from_slice(args);
         let found = (|| -> rusqlite::Result<Vec<Row>> {
@@ -448,8 +466,12 @@ impl Records for View<'_> {
     }
 
     fn referring(&self, id: &str, key: &str) -> Vec<Row> {
-        self.rows(
-            "path IN (SELECT src FROM lb_refs WHERE dst = ?2 AND key = ?3)",
+        // From the references to the records: SQLite would otherwise read every record of the
+        // logbook (by the index that starts with it) for each call, which the log and the
+        // matrix make once an entry.
+        self.select(
+            "FROM lb_refs CROSS JOIN lb_records ON path = src
+             WHERE dst = ?2 AND key = ?3 AND logbook = ?1",
             &[&id, &key],
         )
     }
@@ -464,8 +486,7 @@ impl Records for View<'_> {
 
     fn resolves(&self, target: &str, from: &str) -> bool {
         self.index
-            .resolve(target, &self.book.vault_path(from))
-            .is_some()
+            .is_none_or(|i| i.resolve(target, &self.book.vault_path(from)).is_some())
     }
 
     fn results(&self, entry: &str) -> Vec<ResultValue> {

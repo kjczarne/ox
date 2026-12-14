@@ -1,0 +1,306 @@
+//! `ox-gate`, the Logbook's checks for Git hooks and CI (OX-163), against throwaway Git
+//! repositories holding an invented logbook. Records are made with `ox-logbook`'s own writer,
+//! as `ox logbook` makes them.
+
+use ox_logbook::Logbook;
+use ox_logbook::blobs::Store;
+use ox_logbook::make::{self, Fields, parse_value};
+use ox_logbook::packs;
+use ox_logbook::record::{self, Parsed, Record};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const NOW: &str = "2026-11-25T10:00:00Z";
+
+struct Repo {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Repo {
+    /// A Git repository whose root is a logbook with the biologics pack.
+    fn new() -> Repo {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("lab");
+        std::fs::create_dir_all(&root).unwrap();
+        let r = Repo { _dir: dir, root };
+        r.git(&["init", "-q"]);
+        r.git(&["config", "user.name", "Ana Tester"]);
+        r.git(&["config", "user.email", "ana@example.com"]);
+        for (path, text) in packs::init_files(&["biologics"]).unwrap() {
+            r.write(&path, &text);
+        }
+        r
+    }
+
+    fn write(&self, rel: &str, text: &str) {
+        let f = self.root.join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    }
+
+    fn read(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.root.join(rel)).unwrap()
+    }
+
+    fn lb(&self) -> Logbook {
+        Logbook::open(&self.root).unwrap()
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&self.root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn commit(&self, message: &str) {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", message]);
+    }
+
+    /// Make a record, write it, and give its ID and path.
+    fn make(&self, kind: &str, set: &[(&str, &str)]) -> (String, String) {
+        let mut f = Fields {
+            kind: kind.into(),
+            ..Default::default()
+        };
+        for (k, v) in set {
+            make::set(&mut f.set, k, parse_value(v));
+        }
+        let m = make::new_record(&self.lb(), &f, make::person("ana"), NOW).unwrap();
+        self.write(&m.path, &m.text);
+        (m.id, m.path)
+    }
+
+    fn record(&self, rel: &str) -> Record {
+        match record::parse(rel, &self.read(rel)) {
+            Parsed::Record(r) => *r,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn seal(&self, rel: &str) {
+        let text = make::seal(&self.lb(), &self.record(rel), &self.read(rel)).unwrap();
+        self.write(rel, &text);
+    }
+
+    /// A VHH, and a sealed expression entry about it.
+    fn world(&self) -> (String, String) {
+        let (vhh, _) = self.make(
+            "vhh",
+            &[("identity.chains", "[{role: VHH, aa: QVQLQESGGGLVQAGG}]")],
+        );
+        let subjects = format!("[{{ref: {vhh}, role: construct}}]");
+        let (_, expr) = self.make(
+            "expression",
+            &[
+                ("subjects", subjects.as_str()),
+                (
+                    "results",
+                    &format!("[{{subject: {vhh}, measure: titer, value: 120, unit: mg/L}}]"),
+                ),
+            ],
+        );
+        self.seal(&expr);
+        (vhh, expr)
+    }
+
+    fn gate(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ox-gate"))
+            .args(args)
+            .current_dir(&self.root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    }
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn code(o: &Output) -> i32 {
+    o.status.code().unwrap()
+}
+
+#[test]
+fn ox_163_ox_gate_checks_a_logbook_and_a_range_of_commits() {
+    let r = Repo::new();
+    let (_, expr) = r.world();
+    r.commit("an expression");
+    let o = r.gate(&["validate"]);
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), stderr(&o));
+    assert_eq!(stdout(&o), "");
+    assert!(
+        stderr(&o).contains("validate: no problems"),
+        "{}",
+        stderr(&o)
+    );
+
+    // A sealed entry moved, its bytes unchanged: accepted.
+    let moved = format!("archive/2026/{}", expr.rsplit('/').next().unwrap());
+    std::fs::create_dir_all(r.root.join("archive/2026")).unwrap();
+    r.git(&["mv", &expr, &moved]);
+    r.commit("move");
+    let o = r.gate(&["validate", "--range", "HEAD~1..HEAD"]);
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), stderr(&o));
+
+    // Moved again with one byte changed: refused, with the file and the rule named.
+    let again = format!("old/{}", expr.rsplit('/').next().unwrap());
+    std::fs::create_dir_all(r.root.join("old")).unwrap();
+    r.git(&["mv", &moved, &again]);
+    r.write(&again, &r.read(&again).replace("value: 120", "value: 121"));
+    r.commit("move and change");
+    let o = r.gate(&["validate", "--range", "HEAD~1..HEAD"]);
+    assert_eq!(code(&o), 1);
+    let out = stdout(&o);
+    assert!(out.starts_with(&format!("{again}:")), "{out}");
+    assert!(out.contains("error LB402 sealed-changed"), "{out}");
+    assert!(stderr(&o).contains("validate: 1 error"), "{}", stderr(&o));
+    // As JSON, for tools.
+    let o = r.gate(&["validate", "--range=HEAD~1..HEAD", "--json"]);
+    assert_eq!(code(&o), 1);
+    let j: Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(j["errors"], 1);
+    assert_eq!(j["problems"][0]["rule"], "LB402");
+    assert_eq!(j["problems"][0]["path"], again.as_str());
+    // The working tree alone: the changed file is a sealed entry like any other.
+    assert_eq!(code(&r.gate(&["validate"])), 0);
+
+    // Usage errors.
+    let o = r.gate(&["frobnicate"]);
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("unknown command frobnicate"));
+    let o = r.gate(&["validate", "--nope"]);
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("Usage:"));
+    assert_eq!(code(&r.gate(&["--version"])), 0);
+}
+
+#[test]
+fn ox_163_ox_gate_formats_drafts_and_never_a_sealed_entry() {
+    let r = Repo::new();
+    let (_, expr) = r.world();
+    let (_, vhh2) = r.make(
+        "vhh",
+        &[("identity.chains", "[{role: VHH, aa: EVQLVESGGGLVQPGG}]")],
+    );
+    // Edited elsewhere, in another editor's style.
+    let canonical = r.read(&vhh2);
+    let messy = canonical
+        .replace("kind: vhh@1\n", "")
+        .replacen("---\n", "---\nkind: 'vhh@1'\n", 1);
+    r.write(&vhh2, &messy);
+    let sealed = r.read(&expr);
+    let o = r.gate(&["fmt", "--check"]);
+    assert_eq!(code(&o), 1, "{}{}", stdout(&o), stderr(&o));
+    assert!(
+        stdout(&o).contains(&format!("{vhh2}: not in canonical form")),
+        "{}",
+        stdout(&o)
+    );
+    assert_eq!(r.read(&vhh2), messy, "--check changes nothing");
+    let o = r.gate(&["fmt"]);
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), stderr(&o));
+    assert_eq!(r.read(&vhh2), canonical);
+    assert_eq!(r.read(&expr), sealed);
+    assert_eq!(code(&r.gate(&["fmt", "--check"])), 0);
+    // One file, by its path.
+    r.write(&vhh2, &messy);
+    let o = r.gate(&["fmt", &vhh2]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert_eq!(r.read(&vhh2), canonical);
+}
+
+#[test]
+fn ox_162_ox_gate_verify_finds_an_altered_blob() {
+    let r = Repo::new();
+    let (vhh, _) = r.world();
+    let subjects = format!("[{{ref: {vhh}, role: construct}}]");
+    let (_, draft) = r.make("expression", &[("subjects", subjects.as_str())]);
+    let bytes = b"time_h,od600\n0,0.1\n24,1.9\n";
+    let store = Store::of(&r.lb());
+    let addr = store.put(bytes).unwrap();
+    let text = make::attach(
+        &r.lb(),
+        &r.record(&draft),
+        &r.read(&draft),
+        &addr,
+        "growth.csv",
+        false,
+    )
+    .unwrap();
+    r.write(&draft, &text);
+    r.seal(&draft);
+    let o = r.gate(&["verify"]);
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), stderr(&o));
+    assert!(stderr(&o).contains("verify: no problems"));
+
+    // A clone without the store validates; with the store copied, it verifies.
+    r.commit("records");
+    let clone = r.root.parent().unwrap().join("clone");
+    let o = Command::new("git")
+        .args(["clone", "-q"])
+        .arg(&r.root)
+        .arg(&clone)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    let gate_in = |dir: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ox-gate"))
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(code(&gate_in(&clone, &["validate"])), 0);
+    let o = gate_in(&clone, &["verify"]);
+    assert_eq!(code(&o), 1, "the store is not in Git");
+    assert!(stdout(&o).contains("LB601"), "{}", stdout(&o));
+    let from = store.path(&addr).unwrap();
+    let rel = from.strip_prefix(&r.root).unwrap();
+    std::fs::create_dir_all(clone.join(rel).parent().unwrap()).unwrap();
+    std::fs::copy(&from, clone.join(rel)).unwrap();
+    let o = gate_in(&clone, &["verify"]);
+    assert_eq!(code(&o), 0, "{}{}", stdout(&o), stderr(&o));
+
+    // One byte of the blob altered on disk.
+    let mut perms = std::fs::metadata(&from).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    std::fs::set_permissions(&from, perms).unwrap();
+    std::fs::write(&from, b"time_h,od600\n0,0.1\n24,2.9\n").unwrap();
+    let o = r.gate(&["verify", "--json"]);
+    assert_eq!(code(&o), 1);
+    let j: Value = serde_json::from_str(&stdout(&o)).unwrap();
+    let rules: Vec<&str> = j["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["rule"].as_str().unwrap())
+        .collect();
+    assert_eq!(rules, ["LB602"], "{j}");
+    assert!(
+        j["problems"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains(&addr)
+    );
+}

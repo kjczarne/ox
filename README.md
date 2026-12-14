@@ -418,7 +418,11 @@ ox search QUERY [-v VAULT]     full-text search with filters, with timing
 ox find QUERY [-v VAULT]       search like the quick switcher, with timing
 ox init [VAULT] [--force]      write .ox/config.toml and .ox/keymap.toml
 ox rpc METHOD [JSON] [-v VAULT]  call one core method, e.g. ox rpc tasks.query '{"query":"not done"}'
-ox validate [NOTE] [-v VAULT]  frontmatter, schema and tag problems (exit 1 if any)
+ox validate [NOTE] [-v VAULT] [--json] [--range OLD..NEW]   frontmatter, schema, tag and logbook problems
+                               (exit 1 if any); --range runs the Logbook's gate over Git commits
+ox logbook init|list|describe|new|derive|attach|seal|supersede|log|lineage|matrix|fmt|verify …
+                               the Logbook: records of entities and entries (ox logbook --help)
+ox-gate validate|fmt|verify    the Logbook's checks alone, for Git hooks and CI
 ox capture [TEXT…] [-v VAULT] [--file FILE]   text, stdin or a picture into the inbox
 ox export NOTE [-f gfm|commonmark|html|pdf] [-o FILE|-] [-v VAULT]   export a note
 ox send-to PROGRAM NOTE [-v VAULT] [--dry-run] [-- EXTRA…]   run a program with the note's options for it
@@ -457,7 +461,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (286 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (291 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -498,8 +502,11 @@ cargo test             # core (286 tests, and one with a real kernel: see kernel
                        # links by ID and in the frontmatter, typed in backlinks and the graph,
                        # checks on save, sealed notes, locked keys and the rules for renames,
                        # moves and trashing, schemas one folder down;
-                       # and the Logbook's rules in crates/ox-logbook (70 tests): strict YAML,
-                       # the canonical writer, kinds, the gate, Git ranges, queries, blobs
+                       # the Logbook's rules in crates/ox-logbook (77 tests): strict YAML,
+                       # the canonical writer, kinds, the gate, Git ranges, queries, blobs,
+                       # making records, kinds described; ox-gate (3 tests) against throwaway
+                       # Git repositories; and Hydrox's acceptance list through ox logbook and
+                       # ox validate (12 tests in crates/ox-cli/tests), Ox running and not
 cd ui && npm test      # UI (162 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,

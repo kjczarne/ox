@@ -319,6 +319,22 @@ pub fn check(src: &dyn Source) -> Result<Vec<Problem>, String> {
     Ok(out)
 }
 
+/// `ox logbook verify` and `ox-gate verify`: every rule, and every blob a record names in the
+/// store and hashing to its name, with every result table valid. A missing or altered blob is
+/// an error here, where checking on save only warns.
+pub fn verify(src: &dyn Source) -> Result<Vec<Problem>, String> {
+    let mut out = Vec::new();
+    for l in load(src)? {
+        let store = crate::blobs::Store::of(&l.logbook);
+        let mut found = gate::check_tree(&l.logbook, &l.tree);
+        found.extend(crate::blobs::verify(&l.logbook, &store, &l.tree));
+        out.extend(rebase(found, &l.prefix));
+    }
+    gate::sort(&mut out);
+    out.dedup();
+    Ok(out)
+}
+
 /// One file's change between two commits.
 struct Change {
     path: String,

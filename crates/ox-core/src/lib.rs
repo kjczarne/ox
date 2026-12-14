@@ -57,3 +57,6 @@ pub mod widgets;
 pub mod yamlw;
 
 pub use vault::{Event, Vault};
+
+/// The Logbook's rules, for Ox's command line.
+pub use ox_logbook;

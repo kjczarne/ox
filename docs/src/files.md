@@ -34,6 +34,8 @@ If the vault is a Git repository, a `.gitignore` with these lines keeps the mach
 .ox/sendto.json
 ```
 
+Ox's [Git plugin](git.md) leaves them out without one. `ox logbook init` writes `.ox/.gitignore` with these files, unless there is one already, because a logbook is often kept with the `git` program, its hooks and CI as well.
+
 `.mailmap` at the vault's root (Git's own file) joins one person's several names and addresses; see [Who wrote what](authorship.md#one-person-several-names).
 
 ## Outside the vault

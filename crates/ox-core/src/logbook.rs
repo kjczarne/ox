@@ -7,7 +7,9 @@
 //! files whenever they are missing, damaged or of an older layout, and a rebuild gives the same
 //! rows as the updates that led to them.
 
+pub mod guard;
 mod index;
+pub mod ops;
 #[cfg(test)]
 mod tests;
 
@@ -19,7 +21,9 @@ use ox_logbook::blobs::{self, Store};
 use ox_logbook::record::{self, Parsed};
 use ox_logbook::tree::{Records, ResultValue, Row};
 use parking_lot::{Mutex, RwLock};
+use rayon::prelude::*;
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -59,6 +63,157 @@ fn owner<'a>(books: &'a [Book], path: &str) -> Option<&'a Book> {
         .iter()
         .filter(|b| b.rel(path).is_some())
         .max_by_key(|b| b.dir.len())
+}
+
+/// The one place of the record with `id`, from the tables' (logbook, vault path) for it.
+fn place(books: &[Book], found: Vec<(String, String)>, id: &str) -> Result<(Book, String)> {
+    let mut places = found.into_iter().filter_map(|(dir, path)| {
+        books
+            .iter()
+            .find(|b| b.dir == dir)
+            .map(|b| (b.clone(), path))
+    });
+    match (places.next(), places.next()) {
+        (Some(one), None) => Ok(one),
+        (Some((_, a)), Some((_, b))) => Err(Error::Invalid(format!(
+            "{id} is the ID of more than one record ({a}, {b}): fix the copy first"
+        ))),
+        (None, _) => Err(Error::NotFound(format!("no record has the ID {id}"))),
+    }
+}
+
+/// What the Logbook's questions (the log, lineage, matrix, description and verification) need:
+/// the logbooks, the place of a record by ID, and a logbook's records. An open vault answers
+/// them, and so do the tables alone ([`Tables`]), opened without the vault.
+pub trait Reader {
+    fn root(&self) -> &Path;
+    fn books(&self) -> Arc<Vec<Book>>;
+    fn find(&self, id: &str) -> Result<(Book, String)>;
+    fn records<R>(&self, book: &Book, f: impl FnOnce(&dyn Records) -> R) -> Result<R>;
+}
+
+impl Reader for Vault {
+    fn root(&self) -> &Path {
+        Vault::root(self)
+    }
+
+    fn books(&self) -> Arc<Vec<Book>> {
+        self.logbooks()
+    }
+
+    fn find(&self, id: &str) -> Result<(Book, String)> {
+        self.logbook_find(id)
+    }
+
+    fn records<R>(&self, book: &Book, f: impl FnOnce(&dyn Records) -> R) -> Result<R> {
+        self.with_records(book, f)
+    }
+}
+
+/// The logbooks' tables, opened without opening the vault: `ox logbook`'s questions when no
+/// Ox is running (OX-158). The logbooks are found and their files listed and hashed as the
+/// vault's scan does, and only the files changed since the tables last saw them are read, so a
+/// question does not parse every note. Links are not resolved: no question asks.
+pub struct Tables {
+    root: PathBuf,
+    books: Arc<Vec<Book>>,
+    idx: LbIndex,
+}
+
+impl Tables {
+    pub fn open(root: &Path) -> Result<Tables> {
+        let root = std::fs::canonicalize(root)
+            .map_err(|e| Error::Invalid(format!("{}: {e}", root.display())))?;
+        let started = Instant::now();
+        let (folders, files) = crate::vault::listing_unopened(&root);
+        let mut books: Vec<Book> = std::iter::once(String::new())
+            .chain(folders)
+            .filter(|d| Logbook::is_root(&root.join(d)))
+            .filter_map(|dir| match Logbook::open(&root.join(&dir)) {
+                Ok(lb) => Some(Book {
+                    dir,
+                    lb: Arc::new(lb),
+                }),
+                Err(e) => {
+                    eprintln!("ox: logbook: {e}");
+                    None
+                }
+            })
+            .collect();
+        books.sort_by(|a, b| a.dir.cmp(&b.dir));
+        let listed: Vec<Listed> = files
+            .par_iter()
+            .filter(|(rel, _)| rel.ends_with(".md"))
+            .filter_map(|(rel, abs)| {
+                let b = owner(&books, rel)?;
+                if !record::is_record_path(b.rel(rel)?) {
+                    return None;
+                }
+                let bytes = std::fs::read(abs).ok()?;
+                Some(Listed {
+                    path: rel.clone(),
+                    logbook: b.dir.clone(),
+                    hash: crate::index::hash_bytes(&bytes),
+                })
+            })
+            .collect();
+        let read = |path: &str| {
+            let b = owner(&books, path)?;
+            let rel = b.rel(path)?;
+            let text = std::fs::read_to_string(root.join(path)).ok()?;
+            Some(read_file(b, &Store::of(&b.lb), rel, &text))
+        };
+        let has_blob = |addr: &str, dir: &str| {
+            books
+                .iter()
+                .find(|b| b.dir == dir)
+                .is_some_and(|b| Store::of(&b.lb).has(addr))
+        };
+        let sync = |idx: rusqlite::Result<LbIndex>| -> rusqlite::Result<(LbIndex, usize)> {
+            let mut idx = idx?;
+            let n = idx.sync(&listed, read, has_blob)?;
+            Ok((idx, n))
+        };
+        let path = root.join(".ox/index.sqlite");
+        std::fs::create_dir_all(root.join(".ox"))?;
+        let (idx, n) = sync(LbIndex::open(&path))
+            .or_else(|_| sync(LbIndex::open_fresh(&path)))
+            .or_else(|_| sync(LbIndex::in_memory()))
+            .map_err(|e| Error::Invalid(format!("the Logbook's index is unavailable: {e}")))?;
+        if n > 0 {
+            eprintln!(
+                "ox: the Logbook's tables: {n} files read in {} ms",
+                started.elapsed().as_millis()
+            );
+        }
+        Ok(Tables {
+            root,
+            books: Arc::new(books),
+            idx,
+        })
+    }
+}
+
+impl Reader for Tables {
+    fn root(&self) -> &Path {
+        &self.root
+    }
+
+    fn books(&self) -> Arc<Vec<Book>> {
+        self.books.clone()
+    }
+
+    fn find(&self, id: &str) -> Result<(Book, String)> {
+        let found = self
+            .idx
+            .locate(id)
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        place(&self.books, found, id)
+    }
+
+    fn records<R>(&self, book: &Book, f: impl FnOnce(&dyn Records) -> R) -> Result<R> {
+        Ok(f(&self.idx.view(book, None)))
+    }
 }
 
 /// What a file adds to the tables: its record's row and results, if it is a record.
@@ -393,8 +548,21 @@ impl Vault {
             ));
         };
         let index = self.index();
-        let view = idx.view(book, &index);
+        let view = idx.view(book, Some(&index));
         Ok(f(&view))
+    }
+
+    /// The logbook and vault path of the record with `id`, in any logbook.
+    pub fn logbook_find(&self, id: &str) -> Result<(Book, String)> {
+        let found = {
+            let mut slot = self.logbook.index.lock();
+            self.ensure_logbook_index(&mut slot);
+            match &slot.index {
+                Some(idx) => idx.locate(id).map_err(|e| Error::Invalid(e.to_string()))?,
+                None => return Err(Error::Invalid(slot.error.clone().unwrap_or_default())),
+            }
+        };
+        place(&self.logbooks(), found, id)
     }
 
     /// The tables' rows, sorted, as text: for tests of rebuild determinism and for diagnosis.

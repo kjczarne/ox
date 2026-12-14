@@ -300,6 +300,32 @@ impl std::fmt::Display for Problem {
     }
 }
 
+/// How many errors and warnings, in a line: "2 errors, 1 warning", or "no problems".
+pub fn summary(problems: &[Problem]) -> String {
+    let errors = problems.iter().filter(|p| p.is_error()).count();
+    let warnings = problems.len() - errors;
+    let n = |k: usize, one: &str| match k {
+        1 => format!("1 {one}"),
+        k => format!("{k} {one}s"),
+    };
+    match (errors, warnings) {
+        (0, 0) => "no problems".to_string(),
+        (e, 0) => n(e, "error"),
+        (0, w) => n(w, "warning"),
+        (e, w) => format!("{}, {}", n(e, "error"), n(w, "warning")),
+    }
+}
+
+/// Problems as `ox-gate` and `ox` give them with `--json`.
+pub fn to_json(problems: &[Problem]) -> serde_json::Value {
+    let errors = problems.iter().filter(|p| p.is_error()).count();
+    serde_json::json!({
+        "problems": problems,
+        "errors": errors,
+        "warnings": problems.len() - errors,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

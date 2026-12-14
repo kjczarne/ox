@@ -358,6 +358,37 @@ fn rel_of(root: &Path, abs: &Path) -> Option<String> {
     })
 }
 
+/// The vault's folders and the files Ox indexes, and Syncthing's conflict copies, which are
+/// left out of the files when `hide_conflicts`.
+#[allow(clippy::type_complexity)]
+pub(crate) fn listing(
+    root: &Path,
+    hide_conflicts: bool,
+) -> (Vec<String>, Vec<(String, PathBuf)>, BTreeSet<String>) {
+    let (folders, mut files) = walk(root, root);
+    let conflicts: BTreeSet<String> = files
+        .iter()
+        .filter(|(rel, _)| crate::syncthing::is_conflict(rel))
+        .map(|(rel, _)| rel.clone())
+        .collect();
+    if hide_conflicts {
+        files.retain(|(rel, _)| !conflicts.contains(rel));
+    }
+    (folders, files, conflicts)
+}
+
+/// The files `listing` gives, for a vault not opened: its settings say whether conflict copies
+/// are left out.
+pub(crate) fn listing_unopened(root: &Path) -> (Vec<String>, Vec<(String, PathBuf)>) {
+    let local = config::Local {
+        device_dir: None,
+        computer_dir: config::computer_dir(),
+    };
+    let (config, _) = config::load(root, &local);
+    let (folders, files, _) = listing(root, crate::syncthing::hides_conflicts(&config));
+    (folders, files)
+}
+
 /// Walk a folder, skipping hidden entries. Returns (folders, files) as vault-relative paths.
 fn walk(root: &Path, start: &Path) -> (Vec<String>, Vec<(String, PathBuf)>) {
     let mut folders = Vec::new();
@@ -421,15 +452,7 @@ impl Vault {
         };
         let (config, warnings) = config::load(&root, &local);
         let hide = crate::syncthing::hides_conflicts(&config);
-        let (folders, mut files) = walk(&root, &root);
-        let conflicts: BTreeSet<String> = files
-            .iter()
-            .filter(|(rel, _)| crate::syncthing::is_conflict(rel))
-            .map(|(rel, _)| rel.clone())
-            .collect();
-        if hide {
-            files.retain(|(rel, _)| !conflicts.contains(rel));
-        }
+        let (folders, files, conflicts) = listing(&root, hide);
         let entries: Vec<FileEntry> = files
             .par_iter()
             .filter_map(|(rel, abs)| load_entry(rel, abs))
@@ -483,8 +506,9 @@ impl Vault {
             logbook: crate::logbook::State::default(),
             root,
         });
-        // Their records are read when first asked for.
+        // Their records are read when first asked for; their guard is always there.
         vault.find_logbooks(true);
+        vault.add_guard(Arc::new(crate::logbook::guard::LogbookGuard));
         vault.index.write().cite_name = vault.config.read().citations.note_name.clone();
         // The library is read in the background, so it is ready when a note first needs it.
         let v = vault.clone();
@@ -708,6 +732,10 @@ impl Vault {
             return;
         }
         for g in guards {
+            if g.owns_frontmatter(self, path, text) {
+                r.diagnostics.retain(|d| d.source != "schema");
+                r.schema = None;
+            }
             r.diagnostics.extend(g.problems(self, path, text));
             let p = g.protection(self, path, text);
             if p.sealed.is_some() {
@@ -2023,6 +2051,21 @@ impl Vault {
     ) -> Result<()> {
         if self.guards.read().is_empty() {
             return Ok(());
+        }
+        // A guard may keep a file where it is (a sealed entry in its logbook).
+        for (src, dst) in moves {
+            let guards = self.guards_for(src);
+            if guards.is_empty() {
+                continue;
+            }
+            let Ok(old) = fs::read_to_string(self.root.join(src)) else {
+                continue;
+            };
+            for g in guards {
+                if let Some(r) = g.check_move(self, src, dst, &old) {
+                    return Err(Error::Refused(r));
+                }
+            }
         }
         let guarded: Vec<links::Pending> = pending
             .iter()

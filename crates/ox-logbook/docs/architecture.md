@@ -39,11 +39,12 @@ Ox's leniency (Obsidian's YAML, kinds without versions, schemas by folder) out o
 | `date` | RFC 3339 dates and the instants they name, for ordering across offsets | 3 |
 | `query` | `log`, `lineage` and `matrix`, over `Records`; the matrix as CSV | 3 |
 | `blobs` | The blob store; result tables read and checked against their kind | 3 |
+| `make` | Making records: new, derived, sealed, superseding, with a blob attached; values from a command line | 6 |
 | `describe` | Kinds in prose, for `ox logbook describe` and agents | 6 |
 | `agents` | The Logbook's four MCP tools: names, input schemas, and their calls | 7 |
 | `timestamps` | RFC 3161 requests and tokens; the offline queue | 11 |
 | `import` | Plate import from CSV and XLSX (behind a feature, so `ox-gate` stays small) | 12 |
-| `bin/ox-gate` | `validate`, `fmt`, `verify` and `hook` | 6 |
+| `bin/ox-gate` | `validate`, `fmt` and `verify` (6); `hook` (10) | 6 |
 
 ## 3. The gate
 
@@ -171,6 +172,12 @@ CREATE TABLE lb_results(
   repair of its full text) rebuilds them.
 - **`Records`** for one logbook is a `View` over the tables, with paths relative to the
   logbook, in the order `Tree` gives. `resolves` asks Ox's own link resolver.
+- **Without the vault** (step 6): `ox logbook`'s questions (list, log, lineage, matrix,
+  describe, verify), when no Ox is running, open the tables alone (`Tables`): the vault's
+  files are listed as Ox's scan lists them, those in a logbook hashed, and only the changed
+  ones read. Every note is not parsed, and no link is resolved, which no question asks. Both
+  an open vault and `Tables` are a `Reader`, and the questions are written once over it
+  (`crates/ox-core/src/logbook/ops.rs`).
 - **Tests:** the tables answer every `Records` question, and the log, lineage and matrix, as a
   `Tree` read from the same files does; after edits, a new record, a rename, a file to the
   trash, changes from outside and a late blob, a rebuild gives the same rows (NFR-4).
@@ -178,6 +185,26 @@ CREATE TABLE lb_results(
   vault of 100,000 records in 0.3 s, builds the tables in 1.0 s and opens them again in 0.06 s
   (`cargo test --release -p ox-core --lib ox_158_timing -- --ignored --nocapture`, with
   `OX_LB_RECORDS`).
+- **Measured at Hydrox's targets** (step 6; release build; 20,000 VHHs, 80,000 lots derived
+  from them and 250,000 sealed BLI entries, 350,000 files):
+
+  | What | Time | Memory |
+  | --- | --- | --- |
+  | `ox index`, first: Ox's scan, the full text and the Logbook's tables | 8.2 s (tables 3.7 s) | 2.7 GB |
+  | `ox index` again | 2.3 s (tables 0.3 s) | 2.3 GB |
+  | `ox logbook log`, `lineage` or `list`, no Ox running | 0.67 s | 0.27 GB |
+  | The same through a running Ox | 0.03–0.04 s (0.37 s the first time) | |
+  | `ox logbook matrix` of 80,000 lots | 10.3 s | 0.95 GB |
+  | `ox serve` opening the vault | 1.0 s | 3.0 GB held |
+  | `ox-gate validate`, the working tree | 10.7 s | 3.1 GB |
+  | `ox-gate validate --range` over a commit of 100 entries | 12.7 s | 3.2 GB |
+
+  An entity's log meets Hydrox's NFR-3 (under 500 ms) and the rebuild its NFR-4 (under 10
+  minutes). Three numbers need work later: the gate over a range checks every file of the
+  last tree, so a 100-file push takes over NFR-3's 10 s (step 10 checks the changed files
+  against the tree's records instead); the matrix asks the tables once per entity and entry,
+  and needs whole-table queries before the matrix tab (step 8); and Ox holds 3 GB for 350,000
+  notes, which a lighter index of records would reduce (section 5 of the proposal's risks).
 
 ## 6. Hooks and CI (phase B)
 
@@ -285,3 +312,34 @@ Where the code settles what the proposal left open, or departs from it:
   difference.
 - **The test fixtures** (`testing.rs`, an invented `biologics` logbook) are public behind the
   `testing` feature, so Ox's tests of its index use the same logbook.
+- **The guard came with the command line** (step 6), not with step 7: `ox logbook` writes
+  through Ox's save path, so its writes are checked by the same rules as the editor's from the
+  first. The guard is registered for every vault, and covers files in a logbook only
+  (`crates/ox-core/src/logbook/guard.rs`).
+- **A sealed entry may move within its logbook, not out of it:** a move out would lose it
+  from the logbook as trashing would, so guards gained `check_move`.
+- **Who recorded it** is the person's name in Git (`user.name`, through `.mailmap`), as in
+  Ox's authorship, or `--user`. There is no list of a logbook's users.
+- **`ox logbook` reaches a running Ox through its MCP endpoint,** with one method,
+  `ox/logbook`, that carries any `logbook.*` RPC method and answers as the RPC does. Without a
+  running Ox it opens the vault and calls the same functions.
+- **The Logbook's own files are not written through Ox's save path:** `.logbook/` is hidden,
+  and Ox writes no hidden file but its own. `init` writes them directly, and the gate checks
+  them when they are committed. `init` also writes `.ox/.gitignore`, so the `git` program
+  leaves out Ox's index as Ox's Git panel does; two clones would otherwise conflict over it.
+- **A duplicate identity is refused by `new` and `derive`,** naming the entity that has it, as
+  Hydrox's acceptance list asks. The editor still saves a draft with that problem, shown as an
+  error, so typing is never lost.
+- **`derive` refuses a relation its kind does not list,** rather than writing a record with
+  the problem.
+- **`attach` came in step 6,** not with step 7's RPC methods, so the blob store's acceptance
+  tests go through the command line. A file comes as its bytes or as a path in the vault,
+  never as a path outside it, so an agent reaches no file it could not read already.
+- **A record's frontmatter follows its kind, not Ox's schemas:** a guard that owns a note's
+  frontmatter (`Guard::owns_frontmatter`) turns off Ox's schema check for it, so a record's
+  `kind` does not ask `.ox/schemas/` for a schema.
+- **`ox-gate`'s tests are in `crates/ox-logbook/tests/`,** beside the program; the acceptance
+  tests through `ox` are in `crates/ox-cli/tests/logbook.rs`.
+- **`referring` goes from the references to the records:** SQLite chose to read every record
+  of the logbook for it, by the index that starts with the logbook, and the matrix asks it once
+  an entry: the matrix of 80,000 lots took over ten minutes. A `CROSS JOIN` fixes the order.

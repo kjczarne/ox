@@ -1224,6 +1224,22 @@ pub fn handle_as(v: &Vault, msg: &Value, agent: Option<&str>) -> Option<Value> {
                 json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }),
             )
         }
+        // Not MCP: how `ox logbook` reaches this Ox, so its writes go through the open
+        // editor's save path. Only the `logbook.*` methods, which check every write.
+        "ox/logbook" => {
+            let m = params.get("method").and_then(Value::as_str).unwrap_or("");
+            if !m.starts_with("logbook.") {
+                return Some(error(id, -32601, format!("method not found: {m}")));
+            }
+            let p = params.get("params").cloned().unwrap_or(Value::Null);
+            match crate::rpc::dispatch(v, m, p) {
+                Ok(r) => response(id, r),
+                Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": {
+                    "code": -32000, "message": e.message,
+                    "data": { "code": e.code, "data": e.data },
+                } }),
+            }
+        }
         _ => error(id, -32601, format!("method not found: {method}")),
     })
 }

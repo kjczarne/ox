@@ -54,8 +54,18 @@ pub trait Guard: Send + Sync {
     fn check_write(&self, v: &Vault, rel: &str, old: Option<&str>, new: &str) -> Verdict;
     /// Moving `rel`, whose text is `old`, to the trash.
     fn check_delete(&self, v: &Vault, rel: &str, old: &str) -> Option<Refusal>;
+    /// Moving `from`, whose text is `old`, to `to`, when the move rewrites no link the guard
+    /// cares about: a logbook refuses to let a sealed entry leave it.
+    fn check_move(&self, _v: &Vault, _from: &str, _to: &str, _old: &str) -> Option<Refusal> {
+        None
+    }
     /// Problems to show with the note's lint, each with its code.
     fn problems(&self, v: &Vault, rel: &str, text: &str) -> Vec<Diagnostic>;
+    /// Whether the guard checks the note's frontmatter against schemas of its own, so Ox's
+    /// (`.ox/schemas`) do not apply: a logbook's records follow its kinds.
+    fn owns_frontmatter(&self, _v: &Vault, _rel: &str, _text: &str) -> bool {
+        false
+    }
     /// What the editor should protect.
     fn protection(&self, v: &Vault, rel: &str, text: &str) -> Protection;
     /// Whether the indexed note is sealed, for the rules on renames: the word for such a note

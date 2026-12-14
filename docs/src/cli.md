@@ -17,14 +17,14 @@ ox serve [VAULT] [--port 7700] [--open] [--token TOKEN] [--ui-dir DIR]
 ox index [VAULT] [--rebuild] [--json] [--unresolved]
 ox search QUERY [-v VAULT] [--limit 20]
 ox find QUERY [-v VAULT] [--limit 20]
-ox validate [NOTE] [-v VAULT]
+ox validate [NOTE] [-v VAULT] [--json] [--range OLD..NEW]
 ox capture [TEXT…] [-v VAULT] [--file FILE] [--source NAME]
 ```
 
 - `ox index` indexes the vault and prints counts and timings. `--rebuild` deletes and rebuilds the full-text index (`.ox/index.sqlite`), and with it the tables of any logbooks in the vault; `--unresolved` lists links that point to no file; `--json` prints the statistics as JSON.
 - `ox search` searches note text, with the [search filters](search.md).
 - `ox find` searches note names, aliases and headings, like the quick switcher.
-- `ox validate` prints [problems](schemas.md#problems) as `path:line:column: severity: message`, for one note or every note, and exits with status 1 if there are any.
+- `ox validate` prints [problems](schemas.md#problems) as `path:line:column: severity: message`, for one note or every note, and exits with status 1 if there are any. In a [logbook](#logbooks), a record's problems carry their rule's code (`error LB302: …`), and the logbook's config and kind files are checked too. `--json` prints them as JSON. `--range OLD..NEW` runs the Logbook's gate over the vault's Git commits instead, as a CI job does: each commit against its parents for what changed in sealed entries and frozen identities, then every rule in `NEW`. `--range NEW` checks every commit up to `NEW`.
 - `ox capture` puts text (or stdin, when no text is given and stdin is not a terminal) and a picture or other file into the vault's inbox, a note of its own, for the next [review](inbox.md). It writes the files directly, without opening the vault, and prints the new note's path. `--source` is kept as the capture's `source:` (default `cli`).
 
 ## Exporting
@@ -54,6 +54,56 @@ ox send-to pandoc "Quarterly review" -v ~/notes
 ox send-to pandoc Talks/Talk.md --dry-run
 ox send-to pandoc Talk -- --slide-level=3
 ```
+
+## Logbooks
+
+```text
+ox logbook init [FOLDER] [--pack biologics|ml]…
+ox logbook list
+ox logbook describe [KIND]
+ox logbook new KIND [FIELDS] [--produced-by ENTRY]
+ox logbook derive PARENT [--relation R] [--kind KIND] [FIELDS] [--produced-by ENTRY]
+ox logbook attach ENTRY FILE [--table] [--name NAME]
+ox logbook seal ENTRY
+ox logbook supersede ENTRY --reason TEXT [FIELDS]
+ox logbook log ENTITY [--depth 0|N|all] [--kind KIND]… [--drafts]
+ox logbook lineage ENTITY [--depth 0|N|all]
+ox logbook matrix [--kind KIND]… [--entry-kind KIND]… [--measure M]… [--tag TAG]
+ox logbook fmt [--check]
+ox logbook verify
+```
+
+Every `ox logbook` command also takes `-v VAULT`, `--in FOLDER` (the logbook holding that folder, where the vault has more than one) and `--json`. FIELDS are:
+
+```text
+--label TEXT  --date RFC3339  --body MARKDOWN  --user NAME  --set KEY=VALUE…
+```
+
+`--set` takes a key of the frontmatter, dotted for one inside another, and a value in YAML: `--set identity.batch=B2`, `--set 'subjects=[{ref: LOT-01JDA9R2K7M4Q8V1T5N3W6X0PC, role: sample}]'`. `--user` names who recorded it; by default it is your name in Git (`user.name`, through `.mailmap`).
+
+- `init` makes the vault, or one of its folders, a logbook: `.logbook/config.toml`, the kinds of the starter packs, and a `.gitignore` for the blob store. It also writes `.ox/.gitignore`, so Git leaves out Ox's index and this machine's other files, as Ox's Git panel does.
+- `new` makes a record of a kind (`vhh`, or `vhh@1` for one version), at the path the logbook's config gives, and prints its ID. An entry is made as a draft, dated now unless `--date` says otherwise. An entity whose identity is another's is refused, and the message names the other.
+- `derive` makes an entity from another: the parent's identity, with `--set` over it, and `derived_from` with the relation. `--kind` makes another kind, such as a lot of a VHH. `--produced-by` names the draft entry that made it, and adds it to that entry's `produces`.
+- `attach` puts a file in the blob store and lists it in a draft entry's `attachments`; with `--table`, it is the entry's result table, a CSV under its kind's row schema.
+- `seal` seals a draft entry. It is refused while the entry has errors, and a sealed entry never changes again: `supersede` makes a draft that corrects it, with its subjects, results and text to edit, and `--reason` saying why.
+- `log` is an entity's log: the entries about it and about what was made from it, newest first, each with its results, the superseded ones flagged. `--depth` is how many generations of what was made from it count; the logbook's `[log] depth` by default.
+- `lineage` lists what an entity was made from and what was made from it, with the links between them.
+- `matrix` prints entities by measures as CSV: each cell the latest value from a sealed entry that nothing supersedes.
+- `describe` explains the logbook's kinds in prose, for people and agents.
+- `fmt` rewrites drafts and entities into canonical form, as Ox writes them; never a sealed entry. `--check` lists what it would rewrite, and exits with status 1 if there is any.
+- `verify` checks every rule, and every blob the records name: in the store, hashing to its name, and every result table valid.
+
+`ox logbook` talks to the running Ox for the vault, if there is one, so what it writes goes through the editor's save path and appears at once; otherwise it opens the vault itself. The answers are the same either way. A refused command exits with status 1, and a usage error with status 2.
+
+### `ox-gate`
+
+```text
+ox-gate validate [DIR] [--range OLD..NEW] [--json]
+ox-gate fmt [--check] [PATH…]
+ox-gate verify [DIR] [--json]
+```
+
+The Logbook's checks alone, in a small program with none of Ox's other parts, for Git hooks and CI. It prints what `ox validate`, `ox logbook fmt` and `ox logbook verify` print, and exits with status 0 without errors, 1 with errors, and 2 for a usage error. Build it with `cargo build --release -p ox-logbook`.
 
 ## Setting up a vault
 

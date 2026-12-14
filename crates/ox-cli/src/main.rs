@@ -1,3 +1,4 @@
+mod logbook;
 mod serve;
 
 use anyhow::{Context, Result, bail};
@@ -110,12 +111,33 @@ enum Cmd {
         #[arg(long, default_value = "cli")]
         source: String,
     },
-    /// Check notes' frontmatter, schemas and tags, like the MCP `validate` tool
+    /// Check notes' frontmatter, schemas and tags, like the MCP `validate` tool, and the
+    /// records and settings of the vault's logbooks
     Validate {
         /// A note (default: every note)
         path: Option<String>,
         #[arg(long, short)]
         vault: Option<PathBuf>,
+        /// The Logbook's gate over Git commits, `OLD..NEW` (or every commit up to one), as CI
+        /// runs it: what changed in sealed entries and locked keys, and every rule at NEW
+        #[arg(long, value_name = "OLD..NEW")]
+        range: Option<String>,
+        /// The problems as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// The Logbook: records of entities and entries, sealed when done (`ox logbook --help`)
+    Logbook {
+        #[command(subcommand)]
+        cmd: logbook::LogbookCmd,
+        #[arg(long, short, global = true)]
+        vault: Option<PathBuf>,
+        /// The logbook holding this folder of the vault, when there is more than one
+        #[arg(long = "in", value_name = "FOLDER", global = true)]
+        inside: Option<String>,
+        /// The answer as JSON
+        #[arg(long, global = true)]
+        json: bool,
     },
     /// Export a note as GitHub-flavored Markdown, CommonMark, HTML or PDF
     ///
@@ -647,37 +669,18 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Validate { path, vault } => {
-            let v = open_vault(vault)?;
-            let show = |p: &str, ds: &[ox_core::lint::Diagnostic]| {
-                for d in ds {
-                    let sev = if d.severity == ox_core::lint::Severity::Error {
-                        "error"
-                    } else {
-                        "warning"
-                    };
-                    println!("{p}:{}:{}: {sev}: {}", d.line + 1, d.col + 1, d.message);
-                }
-            };
-            let count = match path {
-                Some(p) => {
-                    let r = v.lint(&p, None)?;
-                    show(&p, &r.diagnostics);
-                    r.diagnostics.len()
-                }
-                None => {
-                    let all = v.lint_all();
-                    for (p, ds) in &all {
-                        show(p, ds);
-                    }
-                    all.iter().map(|(_, d)| d.len()).sum()
-                }
-            };
-            if count > 0 {
-                std::process::exit(1);
-            }
-            Ok(())
-        }
+        Cmd::Logbook {
+            cmd,
+            vault,
+            inside,
+            json,
+        } => logbook::run(cmd, vault, inside, json),
+        Cmd::Validate {
+            path,
+            vault,
+            range,
+            json,
+        } => validate(vault, path, range, json),
         Cmd::Rpc {
             method,
             params,
@@ -700,6 +703,99 @@ fn main() -> Result<()> {
             }
         }
     }
+}
+
+/// `ox validate`: Ox's checks of notes, with the Logbook's among them (each with its rule's
+/// code), and the logbooks' own settings; or, with a range, the Logbook's gate over commits.
+fn validate(
+    vault: Option<PathBuf>,
+    path: Option<String>,
+    range: Option<String>,
+    json: bool,
+) -> Result<()> {
+    use ox_core::lint::{Diagnostic, Severity};
+    use ox_core::ox_logbook::rules;
+    if let Some(range) = range {
+        let root = std::fs::canonicalize(vault_path(vault))?;
+        let problems = ox_core::ox_logbook::source::check_range(&root, &range)
+            .map_err(|e| anyhow::anyhow!(e))?;
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rules::to_json(&problems))?
+            );
+        } else {
+            for p in &problems {
+                println!("{p}");
+            }
+            eprintln!("validate: {}", rules::summary(&problems));
+        }
+        if problems.iter().any(rules::Problem::is_error) {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    let v = open_vault(vault)?;
+    let mut all: Vec<(String, Vec<Diagnostic>)> = match &path {
+        Some(p) => vec![(p.clone(), v.lint(p, None)?.diagnostics)],
+        None => v.lint_all(),
+    };
+    if path.is_none() {
+        // A logbook's config and kinds are not notes: their problems come from the logbook.
+        for p in v.logbook_setting_problems() {
+            let path = p.path.clone();
+            let d = ox_core::logbook::guard::diagnostic(&p);
+            match all.iter_mut().find(|(q, _)| *q == path) {
+                Some((_, ds)) => ds.push(d),
+                None => all.push((path, vec![d])),
+            }
+        }
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    all.retain(|(_, ds)| !ds.is_empty());
+    let errors = all
+        .iter()
+        .flat_map(|(_, ds)| ds)
+        .filter(|d| d.severity == Severity::Error)
+        .count();
+    let count: usize = all.iter().map(|(_, ds)| ds.len()).sum();
+    if json {
+        let files: Vec<_> = all
+            .iter()
+            .map(|(p, ds)| serde_json::json!({ "path": p, "diagnostics": ds }))
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "files": files, "errors": errors, "warnings": count - errors,
+            }))?
+        );
+    } else {
+        for (p, ds) in &all {
+            for d in ds {
+                let sev = if d.severity == Severity::Error {
+                    "error"
+                } else {
+                    "warning"
+                };
+                let code = d
+                    .code
+                    .as_deref()
+                    .map(|c| format!(" {c}"))
+                    .unwrap_or_default();
+                println!(
+                    "{p}:{}:{}: {sev}{code}: {}",
+                    d.line + 1,
+                    d.col + 1,
+                    d.message
+                );
+            }
+        }
+    }
+    if count > 0 {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 /// `ox test-kernel`: jupyter-zmq-client's test kernel, with the answers Ox's tests expect.

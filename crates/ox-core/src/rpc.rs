@@ -527,6 +527,9 @@ pub fn config_payload(v: &Vault) -> Value {
 }
 
 pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
+    if method.starts_with("logbook.") {
+        return crate::logbook::ops::dispatch(v, method, p);
+    }
     match method {
         "vault.info" => {
             let mut info = config_payload(v);
