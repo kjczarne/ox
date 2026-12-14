@@ -113,7 +113,7 @@ Ox's own files live in `.ox/`, which is hidden from the file tree and the switch
 | `.ox/keymap.toml` | Hotkeys: `"command:id" = ["Chord", …]` |
 | `.ox/vimrc` | Vim mappings |
 | `.ox/workspace.json` | Pane layout, open tabs, sidebars, theme, named workspaces |
-| `.ox/index.sqlite` | Full-text index. A cache: delete it any time, or run `ox index --rebuild`. Exclude it from sync. |
+| `.ox/index.sqlite` | Full-text index, and the records of any logbooks. A cache: delete it any time, or run `ox index --rebuild`. Exclude it from sync. |
 | `.ox/templates/` | Extra templates, in addition to the configured templates folder |
 
 `ox init VAULT` writes `config.toml` and `keymap.toml` from the current settings, so you can edit them. The palette commands "Edit configuration", "Edit hotkeys" and "Edit vimrc" create and open the same files. Changes take effect when you save.
@@ -449,7 +449,7 @@ desktop/         Tauri 2 shell: the same UI in a native window, ox-core in-proce
 
 The UI talks to the core through one method table ([crates/ox-core/src/rpc.rs](crates/ox-core/src/rpc.rs)). In the desktop app the transport is a Tauri command; with `ox serve` it is a WebSocket. Either way the editor, the CLI and (later) the MCP server share one save path and one index. Saves carry the hash of the version they were based on, so a file changed on disk is never silently overwritten; task edits from query results also check that the line still reads what was shown.
 
-The metadata index is held in memory and rebuilt on start (about 30 ms for several thousand notes). The full-text index in `.ox/index.sqlite` is a cache kept in step with saves and file-system events; it rebuilds itself if it is missing or damaged, so deleting it changes no results.
+The metadata index is held in memory and rebuilt on start (about 30 ms for several thousand notes). The full-text index in `.ox/index.sqlite` is a cache kept in step with saves and file-system events; it rebuilds itself if it is missing or damaged, so deleting it changes no results. A logbook's records have tables of their own in the same file, kept the same way (about a second to build for 100,000 records, a tenth of that to open again).
 
 `ox serve` listens on 127.0.0.1 only. A random token in the URL fragment is required to open the WebSocket, and connections from other origins are refused. See [Views](#views) for how HTML and query views are sandboxed.
 
@@ -457,7 +457,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (279 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (286 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,

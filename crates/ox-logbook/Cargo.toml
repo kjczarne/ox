@@ -26,5 +26,9 @@ regex = "1.13.2"
 # Result tables (RFC 4180 CSV).
 csv = "1.4.0"
 
+[features]
+# The invented logbook of the tests (`testing.rs`), for Ox's tests of its index.
+testing = []
+
 [dev-dependencies]
 tempfile = "3.27.0"

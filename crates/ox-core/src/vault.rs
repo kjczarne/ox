@@ -263,6 +263,8 @@ pub struct Vault {
     cite_style: Mutex<Option<(String, String, Arc<crate::library::CiteStyle>)>>,
     /// What core modules check writes, renames and trashing with (guard.rs).
     guards: RwLock<Vec<Arc<dyn crate::guard::Guard>>>,
+    /// The logbooks in the vault and their tables in the index (logbook.rs).
+    pub(crate) logbook: crate::logbook::State,
 }
 
 #[derive(Default)]
@@ -478,8 +480,11 @@ impl Vault {
             library: Mutex::new(LibraryState::default()),
             cite_style: Mutex::new(None),
             guards: RwLock::new(Vec::new()),
+            logbook: crate::logbook::State::default(),
             root,
         });
+        // Their records are read when first asked for.
+        vault.find_logbooks(true);
         vault.index.write().cite_name = vault.config.read().citations.note_name.clone();
         // The library is read in the background, so it is ready when a note first needs it.
         let v = vault.clone();
@@ -806,14 +811,24 @@ impl Vault {
         match &e {
             Event::File { path, .. } => {
                 self.search_dirty.lock().insert(path.clone());
+                self.logbook_files_changed([path.as_str()]);
             }
             Event::Renamed { moves } => {
-                let mut d = self.search_dirty.lock();
-                for (a, b) in moves {
-                    d.insert(a.clone());
-                    d.insert(b.clone());
+                // A logbook's folder may have moved.
+                self.find_logbooks(false);
+                {
+                    let mut d = self.search_dirty.lock();
+                    for (a, b) in moves {
+                        d.insert(a.clone());
+                        d.insert(b.clone());
+                    }
                 }
+                self.logbook_files_changed(
+                    moves.iter().flat_map(|(a, b)| [a.as_str(), b.as_str()]),
+                );
             }
+            // Folders came or went: a logbook may be among them.
+            Event::Tree => self.find_logbooks(false),
             _ => {}
         }
         for l in self.listeners.read().iter() {
@@ -876,6 +891,8 @@ impl Vault {
         for suffix in ["", "-wal", "-shm"] {
             let _ = fs::remove_file(format!("{}{suffix}", self.search_index_path().display()));
         }
+        // The Logbook's tables were in the same file.
+        self.logbook.mark_stale();
     }
 
     /// Build or refresh the full-text index in the background.
@@ -893,6 +910,9 @@ impl Vault {
                 v.build_search(&mut st);
             }
             v.flush_search();
+            if let Err(e) = v.ensure_logbook_tables() {
+                eprintln!("ox: {e}");
+            }
         });
     }
 
@@ -2315,6 +2335,9 @@ impl Vault {
                 configs.insert("schemas");
             }
             if is_hidden(&rel) {
+                if rel.contains(".logbook/") {
+                    self.logbook_hidden_changed(&rel);
+                }
                 match rel.as_str() {
                     ".ox/config.toml"
                     | ".obsidian/daily-notes.json"

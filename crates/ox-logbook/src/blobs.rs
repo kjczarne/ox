@@ -343,7 +343,7 @@ pub fn check_table(kind: &Kind, rec: &Record, t: &Table) -> Vec<Problem> {
 }
 
 /// The blob of an entry's result table.
-fn table_blob(rec: &Record) -> Option<&str> {
+pub fn table_blob(rec: &Record) -> Option<&str> {
     rec.fm.get("results_table")?.get("blob")?.as_str()
 }
 
@@ -435,24 +435,23 @@ pub fn check_entry(
     out
 }
 
+/// The rows of an entry's result table as results, when the table is in the store and can be
+/// read (`None` otherwise, and for an entry without a table).
+pub fn table_results(lb: &Logbook, store: &Store, rec: &Record) -> Option<Vec<ResultValue>> {
+    let addr = table_blob(rec)?;
+    let kind = lb.kinds.resolve(&rec.kind).ok()?;
+    let bytes = store.get(addr).ok()?;
+    let t = read_table(kind, &bytes).ok()?;
+    Some(table_values(&rec.id, &t))
+}
+
 /// Add the rows of every result table in the store to a tree's results, for the queries.
 pub fn load_tables(lb: &Logbook, store: &Store, tree: &mut Tree) {
-    let mut found = Vec::new();
-    for rec in &tree.records {
-        let Some(addr) = table_blob(rec) else {
-            continue;
-        };
-        let Ok(kind) = lb.kinds.resolve(&rec.kind) else {
-            continue;
-        };
-        if let Ok(t) = store
-            .get(addr)
-            .map_err(|e| e.to_string())
-            .and_then(|b| read_table(kind, &b))
-        {
-            found.push((rec.id.clone(), table_values(&rec.id, &t)));
-        }
-    }
+    let found: Vec<(String, Vec<ResultValue>)> = tree
+        .records
+        .iter()
+        .filter_map(|rec| Some((rec.id.clone(), table_results(lb, store, rec)?)))
+        .collect();
     for (id, values) in found {
         tree.add_results(&id, values);
     }

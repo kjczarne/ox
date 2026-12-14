@@ -2038,6 +2038,7 @@ dependencies = [
  "notify-debouncer-full",
  "nucleo-matcher",
  "open",
+ "ox-logbook",
  "parking_lot 0.13.0",
  "portable-pty",
  "pulldown-cmark",

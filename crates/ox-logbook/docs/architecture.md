@@ -125,25 +125,59 @@ store exists, so a fresh clone without blobs still validates:
 
 ## 5. The Logbook's tables in Ox's index (step 5)
 
-In `.ox/index.sqlite`, beside Ox's full text, rebuilt by `ox index --rebuild`, and kept current
-from Ox's file events:
+`crates/ox-core/src/logbook.rs` finds the logbooks and keeps their tables;
+`logbook/index.rs` holds the tables and answers `Records` from them.
+
+- **Logbooks** are the vault's root and every indexed folder that holds `.logbook/config.toml`,
+  looked for when the vault opens, in new folders when folders come, go or are renamed, and
+  in every folder again when a logbook's config or kinds change. A file belongs to the
+  nearest one above it (`Vault::logbook_of`).
+- **The tables** are in `.ox/index.sqlite`, beside Ox's full text, on a connection of their
+  own, with their layout's version under its own key in `meta`. Paths are the vault's;
+  `logbook` is the logbook's folder ("" for the vault's root).
 
 ```sql
+CREATE TABLE lb_files(path TEXT PRIMARY KEY, logbook TEXT NOT NULL, hash TEXT NOT NULL);
 CREATE TABLE lb_records(
-  id TEXT PRIMARY KEY, logbook TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL,
-  type TEXT NOT NULL,                 -- entity | entry
-  status TEXT, date TEXT, label TEXT, identity_hash TEXT, hash TEXT NOT NULL);
+  path TEXT PRIMARY KEY, logbook TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL,
+  kind_name TEXT NOT NULL, status TEXT, date TEXT, label TEXT, identity_hash TEXT,
+  hash TEXT NOT NULL, tags TEXT NOT NULL,              -- tags as JSON
+  results_table TEXT, table_read INTEGER NOT NULL);    -- the table's blob, and whether it was read
 CREATE TABLE lb_refs(
-  src TEXT NOT NULL, key TEXT NOT NULL, dst TEXT NOT NULL, qualifier TEXT, ord INTEGER NOT NULL);
+  src TEXT NOT NULL, ord INTEGER NOT NULL, key TEXT NOT NULL, dst TEXT NOT NULL,
+  qualifier TEXT, pointer TEXT NOT NULL, PRIMARY KEY (src, ord));
 CREATE TABLE lb_results(
-  entry TEXT NOT NULL, subject TEXT NOT NULL, measure TEXT NOT NULL, value TEXT NOT NULL,
-  unit TEXT, qualifier TEXT, source TEXT NOT NULL,   -- inline | table
-  ord INTEGER NOT NULL);
-CREATE INDEX lb_refs_dst ON lb_refs(dst, key);
-CREATE INDEX lb_results_subject ON lb_results(subject, measure);
+  entry_path TEXT NOT NULL, ord INTEGER NOT NULL, entry TEXT NOT NULL, subject TEXT NOT NULL,
+  measure TEXT NOT NULL, value TEXT NOT NULL,          -- value as JSON
+  unit TEXT, qualifier TEXT, source TEXT NOT NULL,     -- inline | table
+  PRIMARY KEY (entry_path, ord));
+-- and indexes on (logbook, id), (logbook, kind_name, identity_hash), (dst, key), (entry),
+-- (subject, measure) and the tables' blobs
 ```
 
-A rebuild gives the same rows, sorted, as the updates that led to them (NFR-4).
+- **Kept current** as the full text is: every file event in a logbook marks its path, and the
+  marks are applied before the listeners hear of the event, or, when the tables are busy,
+  before their next answer. A file is read again only when Ox's hash of it, or its logbook,
+  changed. `lb_files` holds every Markdown file in a logbook, records or not, so a note is not
+  parsed again on every open.
+- **Built** the first time something asks (the gate, a query, `ox index`), and in the
+  background when `ox serve` or the desktop app starts. Opening compares each file's hash with
+  `lb_files`, reads the changed files in parallel and writes them in one transaction.
+- **A result table** is read when its entry is, if its blob is in the store. A blob that
+  arrives later (a watched file under `.logbook/`, or found at the next open through
+  `table_read`) brings its entries' rows in.
+- **A cache:** damaged tables, or a layout of another version, are made anew; tables the
+  file can't hold are kept in memory; deleting the file (`ox index --rebuild`, or Ox's own
+  repair of its full text) rebuilds them.
+- **`Records`** for one logbook is a `View` over the tables, with paths relative to the
+  logbook, in the order `Tree` gives. `resolves` asks Ox's own link resolver.
+- **Tests:** the tables answer every `Records` question, and the log, lineage and matrix, as a
+  `Tree` read from the same files does; after edits, a new record, a rename, a file to the
+  trash, changes from outside and a late blob, a rebuild gives the same rows (NFR-4).
+- **Measured** (release build, a logbook of small entity records, one machine): Ox opens a
+  vault of 100,000 records in 0.3 s, builds the tables in 1.0 s and opens them again in 0.06 s
+  (`cargo test --release -p ox-core --lib ox_158_timing -- --ignored --nocapture`, with
+  `OX_LB_RECORDS`).
 
 ## 6. Hooks and CI (phase B)
 
@@ -242,3 +276,12 @@ Where the code settles what the proposal left open, or departs from it:
   values were superseded makes no empty column.
 - **Blobs are checked where a store exists**, and strictly only when sealing: blobs are not in
   Git, so a clone without them must still validate (section 4a).
+- **The index's tables are keyed by path,** not by ID as first drawn: a file is what changes,
+  and two records with one ID (which the gate refuses) must still both be held until one is
+  fixed. `kind_name` is stored beside `kind` for the questions by kind; the drawn `type`
+  column is left out, since the kind says it.
+- **Links that climb (`../`) are read from the linking file's folder,** in `Tree` as in Ox.
+  `Tree` read them from the logbook's root before; comparing it with Ox's index found the
+  difference.
+- **The test fixtures** (`testing.rs`, an invented `biologics` logbook) are public behind the
+  `testing` feature, so Ox's tests of its index use the same logbook.

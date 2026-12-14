@@ -26,8 +26,9 @@ pub mod query;
 pub mod record;
 pub mod rules;
 pub mod source;
-#[cfg(test)]
-mod testing;
+/// The invented logbook the tests use, for Ox's tests too (the `testing` feature).
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod tree;
 pub mod yaml;
 

@@ -21,7 +21,7 @@ ox validate [NOTE] [-v VAULT]
 ox capture [TEXT…] [-v VAULT] [--file FILE] [--source NAME]
 ```
 
-- `ox index` indexes the vault and prints counts and timings. `--rebuild` deletes and rebuilds the full-text index (`.ox/index.sqlite`); `--unresolved` lists links that point to no file; `--json` prints the statistics as JSON.
+- `ox index` indexes the vault and prints counts and timings. `--rebuild` deletes and rebuilds the full-text index (`.ox/index.sqlite`), and with it the tables of any logbooks in the vault; `--unresolved` lists links that point to no file; `--json` prints the statistics as JSON.
 - `ox search` searches note text, with the [search filters](search.md).
 - `ox find` searches note names, aliases and headings, like the quick switcher.
 - `ox validate` prints [problems](schemas.md#problems) as `path:line:column: severity: message`, for one note or every note, and exits with status 1 if there are any.

@@ -184,19 +184,20 @@ fn lower_forms(p: &str) -> [String; 2] {
     [l, bare]
 }
 
-/// `a/b/../c` → `a/c`; `None` when it climbs above the root.
-fn normalize(p: &str) -> Option<String> {
+/// `a/b/../c` → `a/c`, and `a/../../c` → `../c`: a path that climbs above the logbook keeps
+/// its `../`, as the paths of files above it are written.
+fn normalize(p: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
     for c in p.split('/') {
         match c {
             "" | "." => {}
-            ".." => {
-                out.pop()?;
+            ".." if out.last().is_some_and(|l| *l != "..") => {
+                out.pop();
             }
             c => out.push(c),
         }
     }
-    Some(out.join("/"))
+    out.join("/")
 }
 
 impl Tree {
@@ -360,14 +361,14 @@ impl Records for Tree {
         if !t.contains('/') {
             return lower_forms(t).iter().any(|f| self.names.contains(f));
         }
-        // From the root, then from the linking file's folder, then as the end of a path.
-        if lower_forms(t).iter().any(|f| self.paths.contains(f)) {
+        // From the root, then from the linking file's folder, then as the end of a path. A
+        // path that starts by climbing (`../`) is read from the linking file's folder only.
+        if !t.starts_with("../") && lower_forms(t).iter().any(|f| self.paths.contains(f)) {
             return true;
         }
         let dir = from.rsplit_once('/').map_or("", |(d, _)| d);
-        if let Some(rel) = normalize(&format!("{dir}/{target}"))
-            && lower_forms(&rel).iter().any(|f| self.paths.contains(f))
-        {
+        let rel = normalize(&format!("{dir}/{target}"));
+        if lower_forms(&rel).iter().any(|f| self.paths.contains(f)) {
             return true;
         }
         let tail = lower_forms(t);

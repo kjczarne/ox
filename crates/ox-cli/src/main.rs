@@ -253,6 +253,15 @@ fn main() -> Result<()> {
             }
             let fts_ms = fts_started.elapsed().as_millis() as u64;
             let (fts_ready, fts_docs, fts_error) = v.search_status();
+            // The Logbook's tables, in the same file (rebuilt with it: the file was deleted).
+            let logbooks = v.logbooks().len();
+            let lb_started = Instant::now();
+            let lb_records = if list_unresolved {
+                Ok(0)
+            } else {
+                v.ensure_logbook_tables()
+            };
+            let lb_ms = lb_started.elapsed().as_millis() as u64;
             let idx = v.index();
             let (mut links, mut headings, mut tags, mut fm_errors, mut tasks) =
                 (0, 0, std::collections::BTreeSet::new(), Vec::new(), 0);
@@ -289,6 +298,8 @@ fn main() -> Result<()> {
                 "links": links, "unresolved_links": unresolved, "headings": headings, "tags": tags.len(),
                 "frontmatter_errors": fm_errors.len(), "scan_ms": v.scan_ms, "total_ms": started.elapsed().as_millis() as u64,
                 "tasks": tasks, "fts_ready": fts_ready, "fts_docs": fts_docs, "fts_ms": fts_ms, "fts_error": fts_error,
+                "logbooks": logbooks, "logbook_records": lb_records.as_ref().ok(), "logbook_ms": lb_ms,
+                "logbook_error": lb_records.as_ref().err().map(|e| e.to_string()),
             });
             if json {
                 println!("{}", serde_json::to_string_pretty(&stats)?);
@@ -317,6 +328,14 @@ fn main() -> Result<()> {
                             "not ready"
                         }
                     ),
+                }
+                if logbooks > 0 {
+                    match &lb_records {
+                        Ok(n) => println!(
+                            "logbooks    {logbooks}, {n} records in .ox/index.sqlite ({lb_ms} ms)"
+                        ),
+                        Err(e) => println!("logbooks    {logbooks}: {e}"),
+                    }
                 }
                 for e in fm_errors.iter().take(10) {
                     println!("frontmatter error: {e}");

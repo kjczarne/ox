@@ -27,6 +27,7 @@ fn noisy(vault_root: &std::path::Path, p: &std::path::Path) -> bool {
                 || first == ".trash"
                 || (first.starts_with('.')
                     && first != ".ox"
+                    && first != ".logbook"
                     && first != ".obsidian"
                     && first != ".obsidian.vimrc")
         }
@@ -75,6 +76,7 @@ mod tests {
         assert!(noisy(root, Path::new("/v/.trash/a.md")));
         assert!(!noisy(root, Path::new("/v/Team/a.md")));
         assert!(!noisy(root, Path::new("/v/.ox/config.toml")));
+        assert!(!noisy(root, Path::new("/v/.logbook/config.toml")));
         assert!(!noisy(root, Path::new("/v/Team/.gitignore")));
     }
 }
