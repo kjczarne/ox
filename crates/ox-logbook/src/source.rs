@@ -303,11 +303,17 @@ fn rebase(mut problems: Vec<Problem>, prefix: &str) -> Vec<Problem> {
     problems
 }
 
-/// Every problem in every logbook of a source, by path from the source's root.
+/// Every problem in every logbook of a source, by path from the source's root. Where a
+/// logbook's blob store is on disk, blobs it lacks are reported too.
 pub fn check(src: &dyn Source) -> Result<Vec<Problem>, String> {
     let mut out = Vec::new();
     for l in load(src)? {
-        out.extend(rebase(gate::check_tree(&l.logbook, &l.tree), &l.prefix));
+        let store = crate::blobs::Store::of(&l.logbook);
+        let store = store.exists().then_some(&store);
+        out.extend(rebase(
+            gate::check_tree_with(&l.logbook, &l.tree, store),
+            &l.prefix,
+        ));
     }
     gate::sort(&mut out);
     Ok(out)

@@ -36,8 +36,9 @@ Ox's leniency (Obsidian's YAML, kinds without versions, schemas by folder) out o
 | `tree` | The `Records` trait, what the gate and the queries ask of a logbook's records; `Tree`, its implementation in memory | 2 |
 | `gate` | The checks: one record, one change, Ox's check on save and delete, a tree | 2 |
 | `source` | Reading files from a folder or a Git commit (the `git` program); every logbook in them; a range of commits | 2 |
-| `query` | `log`, `lineage` and `matrix`, over `Records` | 3 |
-| `blobs` | The blob store; result-table checks | 3 |
+| `date` | RFC 3339 dates and the instants they name, for ordering across offsets | 3 |
+| `query` | `log`, `lineage` and `matrix`, over `Records`; the matrix as CSV | 3 |
+| `blobs` | The blob store; result tables read and checked against their kind | 3 |
 | `describe` | Kinds in prose, for `ox logbook describe` and agents | 6 |
 | `agents` | The Logbook's four MCP tools: names, input schemas, and their calls | 7 |
 | `timestamps` | RFC 3161 requests and tokens; the offline queue | 11 |
@@ -75,27 +76,52 @@ A schema problem is reported under the rule for where it is (`format-spec.md`, s
 
 ```rust
 pub trait Records {
-    fn get(&self, id: &str) -> Option<Row>;                     // id, path, kind, status, date, label, identity hash, refs
+    fn get(&self, id: &str) -> Option<Row>;                     // id, path, kind, status, date, label, identity hash, tags, refs
     fn paths(&self, id: &str) -> Vec<String>;                   // every record with the ID (duplicates)
     fn referring(&self, id: &str, key: &str) -> Vec<Row>;       // who refers to `id` under `key`
     fn with_identity(&self, name: &str, hash: &str) -> Vec<Row>; // entities of a kind with one identity
     fn using_kind(&self, kind: &str) -> Option<Row>;            // whether a kind file is used
     fn resolves(&self, target: &str, from: &str) -> bool;       // a link's target, as Ox resolves it
+    fn results(&self, entry: &str) -> Vec<ResultValue>;         // `results`, then the table's rows
+    fn results_about(&self, subject: &str) -> Vec<ResultValue>; // every result about a subject
+    fn of_kinds(&self, names: &[String]) -> Vec<Row>;           // the records of some kinds
 }
 ```
 
-The gate's checks of one record ask only this (step 2); the queries add what they need, such
-as an entry's results and the records of some kinds (step 3).
+The gate's checks ask only the first six (step 2); the queries add the last three (step 3).
+A result table's rows reach `results` once something has read the table: `Tree::add_results`
+in memory, the index in Ox (step 5).
 
-- **`log(id, depth, kinds)`** (FR-15): the entries whose subjects are the entity, or entities
-  derived from it (`derived_from`, `produced_by`) to `depth`, newest first by `date`; drafts
-  left out unless asked; superseded entries flagged.
-- **`lineage(id, depth)`** (FR-6, FR-18): ancestors and descendants over `derived_from` and
-  `produced_by`.
-- **`matrix(kinds, measures, filter)`** (FR-16): entities by measures, each cell the latest
-  value from a sealed entry that is not superseded.
+- **`log(id, {depth, kinds, drafts})`** (FR-15): the entries about the entity and, to `depth`
+  generations, about what came from it: entities `derived_from` it, and entities an entry
+  about it `produces`. Newest first by the instant `date` names, whatever its offset; each
+  item says which entity it is about (`via`), at which generation, what supersedes it, and
+  its results. Drafts are left out unless asked; superseded entries are flagged, not hidden.
+  Asked of an entry, it is an error.
+- **`lineage(id, depth)`** (FR-6, FR-18): ancestors (negative generations) and descendants
+  (positive), over `derived_from` and `produced_by`, with the entries that produced them and
+  each reference as an edge (`from`, `to`, `key`, the relation as `qualifier`).
+- **`matrix({entity_kinds, entry_kinds, measures, tag})`** (FR-16): entities by measures,
+  each cell the latest value from a sealed entry that nothing supersedes, with its unit,
+  qualifier, entry and date. Columns are the measures asked for, or else every measure with a
+  value; entities without a value are left out. `Matrix::to_csv` writes it with units in the
+  header and qualifiers before values (`<0.1`).
 
 Ox's index implements `Records`; so does a tree read by `source`, for `ox-gate` and tests.
+
+## 4a. The blob store and result tables
+
+`.logbook/blobs/sha256/aa/bb/<hex>`, git-ignored, files named by the SHA-256 of their bytes
+(CR-6, FR-26). `Store::put` and `put_file` (streamed) write a file once, read-only: a temporary
+file is hard-linked into place (never over an existing file), so a blob already there is kept. An entry's `results_table`
+names a CSV blob; the table is read with the `csv` crate and each row checked against the
+kind's `results_row` (LB408, at most 20 rows reported). The gate checks blobs only where a
+store exists, so a fresh clone without blobs still validates:
+
+- **A draft:** a missing blob is a warning (LB601); a table that is there is checked.
+- **Sealing:** the blob must be there (LB601 as an error), match its hash (LB602), and the
+  table must be valid; otherwise the seal is refused.
+- **`check_tree_with(store)`** and `ox logbook verify`: every blob a record names is re-hashed.
 
 ## 5. The Logbook's tables in Ox's index (step 5)
 
@@ -206,3 +232,13 @@ Where the code settles what the proposal left open, or departs from it:
   edited by hand too.
 - **A superseded entry** is superseded by at most one sealed entry: corrections form a chain,
   so the matrix's latest value is never ambiguous.
+- **Dates are ordered by the instant they name** (`date`), not as text: `2026-11-20T14:30:00-05:00`
+  comes after `2026-11-20T09:00:00Z`. Entries at the same instant are ordered by their ID's
+  ULID. No date crate: the arithmetic is a dozen lines.
+- **An entity's log and lineage reach entities an entry produced** (`produces`), as well as
+  those derived from it: `derived_from` and `produced_by` say the same thing from two sides,
+  and either is enough to follow.
+- **The matrix's columns** are the measures with a value that counts: a measure whose only
+  values were superseded makes no empty column.
+- **Blobs are checked where a store exists**, and strictly only when sealing: blobs are not in
+  Git, so a clone without them must still validate (section 4a).

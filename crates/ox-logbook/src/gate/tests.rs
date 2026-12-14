@@ -40,29 +40,6 @@ fn ox_146_a_valid_logbook_has_no_problems() {
 }
 
 #[test]
-fn ox_151_dates_are_rfc_3339_with_an_offset() {
-    for ok in [
-        "2026-11-20T14:30:00-05:00",
-        "2026-11-20T14:30:00.123Z",
-        "2024-02-29T00:00:00+00:00",
-        "2026-12-31T23:59:60+14:00",
-    ] {
-        assert!(is_date(ok), "{ok}");
-    }
-    for bad in [
-        "2026-11-20",
-        "2026-11-20T14:30-05:00",
-        "2025-02-29T00:00:00Z",
-        "2026-11-20 14:30:00Z",
-        "2026-13-01T00:00:00Z",
-        "2026-11-20T24:00:00Z",
-        "2026-11-20T14:30:00",
-    ] {
-        assert!(!is_date(bad), "{bad}");
-    }
-}
-
-#[test]
 fn ox_146_kinds_ids_and_schemas() {
     let lb = lb();
     let p = one(&lb, "x.md", &format!("id: {VHH2}\nkind: plasmid@1\n{ANA}"));

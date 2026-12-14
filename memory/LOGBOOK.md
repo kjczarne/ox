@@ -492,6 +492,7 @@ This is the outline a later proposal starts from, so that phases A and B leave r
 - **Building (from 2026-12-14),** on the branch `proposal-15-logbook`, a commit for each step. The OX- IDs are planned as OX-139 to OX-165, in the table of `crates/ox-logbook/docs/architecture.md` (section 8), and go into the design doc in step 9.
   - **Step 1, the format:** `crates/ox-logbook` with `docs/format-spec.md` and `docs/architecture.md` written first, then the rules' codes, the strict loader, the canonical writer, IDs, hashes, the config, kinds and their generated schemas, the starter packs and records. 38 unit tests.
   - **Step 2, the gate:** every rule of the format spec for a record, a change, Ox's check on save and delete (`Verdict`: problems, refusal, and the canonical text to write), a tree, and a range of commits read through the `git` program, with several logbooks in one vault; the `Records` trait, and `Tree` in memory. 63 unit tests, the range tests against throwaway Git repositories.
+  - **Step 3, queries and blobs:** an entity's log, lineage and the results matrix (with CSV) over `Records`, on Hydrox's acceptance scenario of an expression, a purification and a corrected binding assay; the blob store, written once by hash; result tables read and checked against their kind, strictly when sealing; dates ordered by the instant they name. 70 unit tests.
   - **Different from the plan** (listed in `architecture.md`, section 9):
     - the strict loader builds values from `yaml-rust2`'s events itself, with each value's line, rather than checking events before a second YAML library;
     - no `ulid` or `thiserror` crates;
@@ -500,3 +501,6 @@ This is the outline a later proposal starts from, so that phases A and B leave r
     - timestamp tokens live in `.logbook/timestamps/<ID>.tsr`, not beside the entry;
     - `produces` and `produced_by` must agree in every tree the gate checks, rather than be added in one commit;
     - an entry is superseded by at most one sealed entry.
+    - dates are ordered by the instant they name, entries at one instant by their ULID;
+    - the log and the lineage follow `produces` as well as `derived_from`;
+    - blobs are checked only where a store exists, and strictly only when sealing, so a clone without blobs validates.

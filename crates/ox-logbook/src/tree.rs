@@ -6,6 +6,7 @@ use crate::hash;
 use crate::record::{self, Parsed, Record, Ref};
 use crate::rules::Problem;
 use serde::Serialize;
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// One record, as an index keeps it.
@@ -26,7 +27,56 @@ pub struct Row {
     pub identity_hash: Option<String>,
     /// The SHA-256 of the file's bytes.
     pub hash: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub refs: Vec<Ref>,
+}
+
+/// One result: one value of one measure for one subject, from an entry's `results` or its
+/// result table.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ResultValue {
+    pub entry: String,
+    pub subject: String,
+    pub measure: String,
+    pub value: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualifier: Option<String>,
+    /// From the result table, rather than `results`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub table: bool,
+}
+
+impl ResultValue {
+    /// A result from a mapping with `subject`, `measure` and `value` (and perhaps `unit` and
+    /// `qualifier`), as `results` and the default result table hold them.
+    pub fn from_map(entry: &str, m: &Map<String, Value>, table: bool) -> Option<ResultValue> {
+        let s = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_string);
+        Some(ResultValue {
+            entry: entry.to_string(),
+            subject: s("subject")?,
+            measure: s("measure")?,
+            value: m.get("value")?.clone(),
+            unit: s("unit"),
+            qualifier: s("qualifier"),
+            table,
+        })
+    }
+
+    /// An entry's `results`.
+    pub fn inline(r: &Record) -> Vec<ResultValue> {
+        r.fm.get("results")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_object)
+                    .filter_map(|m| ResultValue::from_map(&r.id, m, false))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 }
 
 impl Row {
@@ -44,6 +94,17 @@ impl Row {
                 .filter(|v| v.is_object())
                 .map(hash::identity_hash),
             hash: r.hash.clone(),
+            tags: r
+                .fm
+                .get("tags")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
             refs: r.refs(),
         }
     }
@@ -80,6 +141,12 @@ pub trait Records {
     /// Whether a link's target names a file, for a link in the file at `from` (both relative to
     /// the logbook's root): by path, relative to `from`, or by name, as Ox resolves links.
     fn resolves(&self, target: &str, from: &str) -> bool;
+    /// An entry's results: `results`, then its result table's rows where the index has them.
+    fn results(&self, entry: &str) -> Vec<ResultValue>;
+    /// Every result about `subject`, from any entry.
+    fn results_about(&self, subject: &str) -> Vec<ResultValue>;
+    /// The records of the kinds named (any version), by ID.
+    fn of_kinds(&self, names: &[String]) -> Vec<Row>;
 }
 
 /// A record that could not be read.
@@ -101,6 +168,9 @@ pub struct Tree {
     by_ref: HashMap<(String, String), Vec<usize>>,
     by_identity: HashMap<(String, String), Vec<usize>>,
     by_kind: HashMap<String, usize>,
+    by_kind_name: HashMap<String, Vec<usize>>,
+    results: HashMap<String, Vec<ResultValue>>,
+    by_subject: HashMap<String, Vec<(String, usize)>>,
     /// Every file's path, lower-cased, relative to the logbook's root (`../` for files above
     /// it), with and without `.md`.
     paths: HashSet<String>,
@@ -186,6 +256,14 @@ impl Tree {
                 .push(i);
         }
         self.by_kind.entry(row.kind.clone()).or_insert(i);
+        self.by_kind_name
+            .entry(row.kind_name().to_string())
+            .or_default()
+            .push(i);
+        let inline = ResultValue::inline(&r);
+        if !inline.is_empty() {
+            self.add_results(&row.id, inline);
+        }
         self.rows.push(row);
         self.records.push(r);
     }
@@ -200,6 +278,18 @@ impl Tree {
         &self.rows
     }
 
+    /// Add results to an entry, such as its result table's rows.
+    pub fn add_results(&mut self, entry: &str, values: Vec<ResultValue>) {
+        let list = self.results.entry(entry.to_string()).or_default();
+        for v in values {
+            self.by_subject
+                .entry(v.subject.clone())
+                .or_default()
+                .push((entry.to_string(), list.len()));
+            list.push(v);
+        }
+    }
+
     /// An empty tree that resolves the given file paths, for tests and single files.
     pub fn with_files<'a>(paths: impl IntoIterator<Item = &'a str>) -> Tree {
         let mut t = Tree::default();
@@ -211,6 +301,28 @@ impl Tree {
 }
 
 impl Records for Tree {
+    fn results(&self, entry: &str) -> Vec<ResultValue> {
+        self.results.get(entry).cloned().unwrap_or_default()
+    }
+
+    fn results_about(&self, subject: &str) -> Vec<ResultValue> {
+        self.by_subject
+            .get(subject)
+            .map(|v| v.iter().map(|(e, i)| self.results[e][*i].clone()).collect())
+            .unwrap_or_default()
+    }
+
+    fn of_kinds(&self, names: &[String]) -> Vec<Row> {
+        let mut out: Vec<Row> = names
+            .iter()
+            .flat_map(|n| self.by_kind_name.get(n).into_iter().flatten())
+            .map(|i| self.rows[*i].clone())
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out.dedup_by(|a, b| a.id == b.id);
+        out
+    }
+
     fn get(&self, id: &str) -> Option<Row> {
         self.by_id.get(id).map(|v| self.rows[v[0]].clone())
     }

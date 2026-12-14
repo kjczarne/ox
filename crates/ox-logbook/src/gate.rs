@@ -11,10 +11,8 @@ use crate::kinds::{self, ENTITY_LOCKED, Kind, RecordType, ValueType};
 use crate::record::{self, Parsed, Record};
 use crate::rules::{Problem, Rule, Severity};
 use crate::tree::{Records, Row, Tree};
-use regex::Regex;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
-use std::sync::LazyLock;
 
 /// Where timestamp tokens are kept, under a logbook's root.
 pub const TIMESTAMPS: &str = ".logbook/timestamps";
@@ -28,33 +26,7 @@ pub const REFUSING: &[Rule] = &[
     Rule::TimestampChanged,
 ];
 
-static DATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|[+-]([0-9]{2}):([0-9]{2}))$",
-    )
-    .unwrap()
-});
-
-/// Whether `s` is an entry's `date`: an RFC 3339 date and time, with seconds and an offset.
-pub fn is_date(s: &str) -> bool {
-    let Some(c) = DATE.captures(s) else {
-        return false;
-    };
-    let n = |i: usize| {
-        c.get(i)
-            .map_or(0, |m| m.as_str().parse::<u32>().unwrap_or(u32::MAX))
-    };
-    let (y, mo, d) = (n(1), n(2), n(3));
-    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    let days = match mo {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=days).contains(&d) && n(4) <= 23 && n(5) <= 59 && n(6) <= 60 && n(9) <= 23 && n(10) <= 59
-}
+pub use crate::date::is_date;
 
 /// The rule for a schema problem, by where it is.
 fn rule_for(pointer: &str) -> Rule {
@@ -508,65 +480,11 @@ impl Check<'_> {
         }
         // Results.
         for (i, r) in self.items("results").iter().enumerate() {
-            let ptr = format!("/results/{i}");
-            if let Some(s) = r.get("subject").and_then(Value::as_str)
-                && !subjects.contains(s)
-            {
-                self.at(
-                    Rule::Results,
-                    &format!("{ptr}/subject"),
-                    format!("`{s}` is not a subject of this entry"),
-                );
-            }
-            let Some((name, m)) = r
-                .get("measure")
-                .and_then(Value::as_str)
-                .and_then(|n| kind.measures.get_key_value(n))
-            else {
+            let Some(m) = r.as_object() else {
                 continue;
             };
-            if let Some(u) = r.get("unit").and_then(Value::as_str)
-                && u != m.unit
-            {
-                self.at(
-                    Rule::Results,
-                    &format!("{ptr}/unit"),
-                    format!("`{name}` is in `{}`, not `{u}`", m.unit),
-                );
-            }
-            let v = r.get("value").cloned().unwrap_or(Value::Null);
-            let ok_type = match m.value_type {
-                ValueType::Number => v.is_number(),
-                ValueType::String => v.is_string(),
-                ValueType::Boolean => v.is_boolean(),
-            };
-            let vp = format!("{ptr}/value");
-            if !ok_type {
-                let want = match m.value_type {
-                    ValueType::Number => "a number",
-                    ValueType::String => "text",
-                    ValueType::Boolean => "true or false",
-                };
-                self.at(Rule::Results, &vp, format!("`{name}` is {want}"));
-            } else if let Some(x) = v.as_f64() {
-                if let Some(min) = m.min
-                    && x < min
-                {
-                    self.at(
-                        Rule::Results,
-                        &vp,
-                        format!("`{name}` is at least {min}, not {x}"),
-                    );
-                }
-                if let Some(max) = m.max
-                    && x > max
-                {
-                    self.at(
-                        Rule::Results,
-                        &vp,
-                        format!("`{name}` is at most {max}, not {x}"),
-                    );
-                }
+            for (field, msg) in result_problems(kind, &subjects, m) {
+                self.at(Rule::Results, &format!("/results/{i}/{field}"), msg);
             }
         }
         if self.fm().contains_key("results_table") && kind.results_row.is_none() {
@@ -698,6 +616,60 @@ pub fn check_record(lb: &Logbook, recs: &dyn Records, rec: &Record) -> Vec<Probl
     }
     c.links(kind.record_type == RecordType::Entry);
     c.out
+}
+
+/// The problems of one result (a mapping with `subject`, `measure`, `value` and `unit`, from
+/// `results` or a result table's row), against the entry's subjects and its kind's measures: the
+/// field, and what is wrong.
+pub fn result_problems(
+    kind: &Kind,
+    subjects: &HashSet<String>,
+    r: &Map<String, Value>,
+) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if let Some(s) = r.get("subject").and_then(Value::as_str)
+        && !subjects.contains(s)
+    {
+        out.push(("subject", format!("`{s}` is not a subject of this entry")));
+    }
+    let Some((name, m)) = r
+        .get("measure")
+        .and_then(Value::as_str)
+        .and_then(|n| kind.measures.get_key_value(n))
+    else {
+        return out;
+    };
+    if let Some(u) = r.get("unit").and_then(Value::as_str)
+        && u != m.unit
+    {
+        out.push(("unit", format!("`{name}` is in `{}`, not `{u}`", m.unit)));
+    }
+    let v = r.get("value").cloned().unwrap_or(Value::Null);
+    let ok_type = match m.value_type {
+        ValueType::Number => v.is_number(),
+        ValueType::String => v.is_string(),
+        ValueType::Boolean => v.is_boolean(),
+    };
+    if !ok_type {
+        let want = match m.value_type {
+            ValueType::Number => "a number",
+            ValueType::String => "text",
+            ValueType::Boolean => "true or false",
+        };
+        out.push(("value", format!("`{name}` is {want}")));
+    } else if let Some(x) = v.as_f64() {
+        if let Some(min) = m.min
+            && x < min
+        {
+            out.push(("value", format!("`{name}` is at least {min}, not {x}")));
+        }
+        if let Some(max) = m.max
+            && x > max
+        {
+            out.push(("value", format!("`{name}` is at most {max}, not {x}")));
+        }
+    }
+    out
 }
 
 fn is_sealed_entry(lb: &Logbook, r: &Record) -> bool {
@@ -887,6 +859,18 @@ pub fn check_save(
                 v.text = Some(text);
             }
             let sealing = is_sealed_entry(lb, &r) && !was_sealed;
+            // Blobs: a draft's are looked for; an entry being sealed must have them, intact,
+            // and a valid result table.
+            if !was_sealed {
+                let store = crate::blobs::Store::of(lb);
+                let missing = if sealing {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                };
+                v.problems
+                    .extend(crate::blobs::check_entry(lb, &store, &r, sealing, missing));
+            }
             v.decide(sealing)
         }
         Parsed::Broken { problem, .. } => {
@@ -953,10 +937,29 @@ pub fn check_delete(lb: &Logbook, recs: &dyn Records, path: &str, old: &str) -> 
 /// Every problem in a logbook's files, read into a tree: the config and kinds, records that
 /// can't be read, and every record's rules.
 pub fn check_tree(lb: &Logbook, tree: &Tree) -> Vec<Problem> {
+    check_tree_with(lb, tree, None)
+}
+
+/// [`check_tree`], and with a blob store, a warning for each blob a record names that the store
+/// lacks (LB601).
+pub fn check_tree_with(
+    lb: &Logbook,
+    tree: &Tree,
+    store: Option<&crate::blobs::Store>,
+) -> Vec<Problem> {
     let mut out = lb.problems.clone();
     out.extend(tree.broken.iter().map(|b| b.problem.clone()));
     for r in &tree.records {
         out.extend(check_record(lb, tree, r));
+        if let Some(s) = store {
+            out.extend(crate::blobs::check_entry(
+                lb,
+                s,
+                r,
+                false,
+                Severity::Warning,
+            ));
+        }
     }
     sort(&mut out);
     out

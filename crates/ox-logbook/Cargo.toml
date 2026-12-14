@@ -23,6 +23,8 @@ toml = "1.2.3"
 getrandom = "0.4.3"
 # Patterns for scalars, IDs and links.
 regex = "1.13.2"
+# Result tables (RFC 4180 CSV).
+csv = "1.4.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"
