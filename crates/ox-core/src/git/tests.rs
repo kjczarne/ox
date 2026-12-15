@@ -1284,3 +1284,244 @@ fn who_you_are_without_git() {
     );
     NO_MACHINE_IDENTITY.with(|c| c.set(false));
 }
+
+// ---------------------------------------------------------------------------------------------
+// The Logbook's gate (OX-163)
+
+const SEALED: &str = "Lab/entries/expression.md";
+
+/// A repository with a logbook in `Lab/` (the fixtures' records) and a remote, committed and
+/// pushed; the vault is the repository's folder `inner` ("" for its top).
+fn logbook_repo(root: &Path, inner: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let remote = root.join("remote.git");
+    let dir = root.join("a");
+    let at = |p: &str| {
+        if inner.is_empty() {
+            format!("Lab/{p}")
+        } else {
+            format!("{inner}/Lab/{p}")
+        }
+    };
+    let mut files: Vec<(String, String)> = ox_logbook::packs::init_files(&["biologics"])
+        .unwrap()
+        .into_iter()
+        .map(|(p, t)| (at(&p), t))
+        .collect();
+    let lb = ox_logbook::testing::lb();
+    files.extend(
+        ox_logbook::testing::world(&lb)
+            .into_iter()
+            .map(|(p, t)| (at(&p), t)),
+    );
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    repo_with_remote(&remote, &dir, &refs);
+    let vault = if inner.is_empty() {
+        dir.clone()
+    } else {
+        dir.join(inner)
+    };
+    (remote, vault)
+}
+
+/// The gate's problems in an RPC error: (rule, path) each.
+fn gate_problems(e: &crate::rpc::RpcError) -> Vec<(String, String)> {
+    e.data.as_ref().unwrap()["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["rule"].as_str().unwrap().to_string(),
+                p["path"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn head(dir: &Path) -> String {
+    git_cmd(dir, &["rev-parse", "HEAD"]).trim().to_string()
+}
+
+fn the_gate_before_a_commit(backend: &str) {
+    let d = tempfile::tempdir().unwrap();
+    let (_, a) = logbook_repo(&d.path().canonicalize().unwrap(), "");
+    let v = vault_at(&a, backend);
+    git_cmd(&a, &["add", "-A"]);
+    git_cmd(&a, &["commit", "-q", "-m", "settings"]);
+    let start = head(&a);
+    let sealed = read(&a.join(SEALED));
+    // A sealed entry changed by another program: the commit is refused, and nothing is.
+    std::fs::write(a.join(SEALED), sealed.replace("value: 12.5", "value: 12.6")).unwrap();
+    let e = call(&v, "git.commit", json!({})).unwrap_err();
+    assert_eq!(e.code, "gate", "{}", e.message);
+    assert!(
+        e.message.starts_with(&format!(
+            "The Logbook's gate refuses the commit: LB402 {SEALED}: "
+        )),
+        "{}",
+        e.message
+    );
+    assert_eq!(gate_problems(&e), [("LB402".into(), SEALED.into())]);
+    assert_eq!(head(&a), start);
+    // The panel keeps the refusal, with its problems, until the next operation.
+    let st = call(&v, "git.status", json!({})).unwrap()["repos"][0].clone();
+    assert_eq!(st["last"]["ok"], false);
+    assert_eq!(st["last"]["problems"][0]["rule"], "LB402");
+    // Deleted, it is refused too; moved, it goes.
+    std::fs::write(a.join(SEALED), &sealed).unwrap();
+    std::fs::remove_file(a.join(SEALED)).unwrap();
+    let e = call(&v, "git.commit", json!({})).unwrap_err();
+    assert_eq!(gate_problems(&e), [("LB409".into(), SEALED.into())]);
+    std::fs::create_dir_all(a.join("Lab/2026")).unwrap();
+    std::fs::write(a.join("Lab/2026/expression.md"), &sealed).unwrap();
+    let c = call(&v, "git.commit", json!({})).unwrap();
+    assert_eq!(c["committed"], 2, "{c}");
+    // A draft another program wrote out of canonical form is committed in it.
+    let (vhh_path, vhh_text) = ox_logbook::testing::vhh1(&ox_logbook::testing::lb());
+    let draft = format!("Lab/drafts/{}", vhh_path.rsplit('/').next().unwrap());
+    let messy = vhh_text
+        .replace("kind: vhh@1\n", "")
+        .replacen("---\n", "---\nkind: 'vhh@1'\n", 1)
+        .replace(ox_logbook::testing::VHH1, "VHH-01JDA0000000000000000000A9")
+        .replace("QVQLVESGGGLVQAGG", "EVQLVESGGGLVQPGG");
+    std::fs::create_dir_all(a.join("Lab/drafts")).unwrap();
+    std::fs::write(a.join(&draft), &messy).unwrap();
+    let c = call(&v, "git.commit", json!({})).unwrap();
+    assert_eq!(c["committed"], 1, "{c}");
+    let committed = git_cmd(&a, &["show", &format!("HEAD:{draft}")]);
+    assert_ne!(committed, messy);
+    assert_eq!(
+        committed,
+        ox_logbook::gate::format(&ox_logbook::testing::lb(), "drafts/x.md", &messy).unwrap()
+    );
+    assert_eq!(read(&a.join(&draft)), committed);
+}
+
+#[test]
+fn ox_163_the_gate_before_a_commit_with_the_git_program() {
+    the_gate_before_a_commit("git");
+}
+
+#[test]
+fn ox_163_the_gate_before_a_commit_with_the_library() {
+    the_gate_before_a_commit("library");
+}
+
+fn the_gate_before_a_push(backend: &str) {
+    let d = tempfile::tempdir().unwrap();
+    let (remote, a) = logbook_repo(&d.path().canonicalize().unwrap(), "");
+    let v = vault_at(&a, backend);
+    git_cmd(&a, &["add", "-A"]);
+    git_cmd(&a, &["commit", "-q", "-m", "settings"]);
+    assert_eq!(call(&v, "git.push", json!({})).unwrap()["pushed"], 1);
+    let pushed = git_cmd(&remote, &["rev-parse", "main"]);
+    // A commit made outside Ox, changing a sealed entry: the push is refused, naming it.
+    let sealed = read(&a.join(SEALED));
+    std::fs::write(a.join(SEALED), sealed.replace("value: 12.5", "value: 12.6")).unwrap();
+    git_cmd(&a, &["commit", "-q", "-am", "elsewhere"]);
+    let bad = head(&a);
+    for m in ["git.push", "git.sync"] {
+        let e = call(&v, m, json!({})).unwrap_err();
+        assert_eq!(e.code, "gate", "{m}: {}", e.message);
+        assert!(
+            e.message.starts_with(&format!(
+                "The Logbook's gate refuses the push: LB402 {SEALED}: in commit {}",
+                &bad[..10]
+            )),
+            "{m}: {}",
+            e.message
+        );
+        assert_eq!(gate_problems(&e), [("LB402".into(), SEALED.into())]);
+        assert_eq!(git_cmd(&remote, &["rev-parse", "main"]), pushed);
+    }
+    // Undone by a commit that puts it back, the history still holds the change: still refused.
+    std::fs::write(a.join(SEALED), &sealed).unwrap();
+    git_cmd(&a, &["commit", "-q", "-am", "put back"]);
+    assert_eq!(call(&v, "git.push", json!({})).unwrap_err().code, "gate");
+    // Without the commit, the push goes.
+    git_cmd(&a, &["reset", "-q", "--hard", "HEAD~2"]);
+    std::fs::write(a.join("Plain.md"), "An ordinary note.\n").unwrap();
+    git_cmd(&a, &["add", "-A"]);
+    git_cmd(&a, &["commit", "-q", "-m", "a note"]);
+    assert_eq!(call(&v, "git.push", json!({})).unwrap()["pushed"], 1);
+}
+
+#[test]
+fn ox_163_the_gate_before_a_push_with_the_git_program() {
+    the_gate_before_a_push("git");
+}
+
+#[test]
+fn ox_163_the_gate_before_a_push_with_the_library() {
+    the_gate_before_a_push("library");
+}
+
+/// A server whose gate refuses every push, as `ox-gate hook pre-receive` says it.
+fn refusing_server(remote: &Path, path: &str) {
+    let hook = remote.join("hooks/pre-receive");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\necho '{path}:9: error LB402 sealed-changed: in commit 0123456789: {} is sealed and never changes' >&2\necho \"the Logbook's gate: 1 error: the push is refused by the remote's gate\" >&2\nexit 1\n",
+            ox_logbook::testing::EXPR
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+fn a_remote_gate_refusal(backend: &str) {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    // The vault is a folder of the repository: the remote names paths from the top.
+    let (remote, vault) = logbook_repo(&root, "notes");
+    refusing_server(&remote, &format!("notes/{SEALED}"));
+    let a = root.join("a");
+    if backend == "library" {
+        let base = http_server(root.clone());
+        git_cmd(
+            &a,
+            &["remote", "set-url", "origin", &format!("{base}/remote.git")],
+        );
+    }
+    let v = vault_at(&vault, backend);
+    if backend == "library" {
+        call(
+            &v,
+            "config.set",
+            json!({ "values": { "plugins.git.username": "me", "plugins.git.token": "secret" } }),
+        )
+        .unwrap();
+    }
+    v.write("Plain.md", "An ordinary note.\n", None, false)
+        .unwrap();
+    let e = call(&v, "git.sync", json!({})).unwrap_err();
+    assert_eq!(e.code, "gate", "{}", e.message);
+    assert!(
+        e.message.starts_with(&format!(
+            "The remote's Logbook gate refuses the push: LB402 {SEALED}: in commit 0123456789"
+        )),
+        "{}",
+        e.message
+    );
+    assert_eq!(gate_problems(&e), [("LB402".into(), SEALED.into())]);
+    let st = call(&v, "git.status", json!({})).unwrap()["repos"][0].clone();
+    assert_eq!(st["last"]["problems"][0]["path"], SEALED);
+}
+
+#[test]
+fn ox_163_a_remote_gate_refusal_with_the_git_program() {
+    a_remote_gate_refusal("git");
+}
+
+#[test]
+fn ox_163_a_remote_gate_refusal_with_the_library() {
+    a_remote_gate_refusal("library");
+}

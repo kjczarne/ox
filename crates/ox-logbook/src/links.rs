@@ -4,10 +4,10 @@
 //! only references (`record::REF_KEYS`) are data.
 
 use crate::id;
+use crate::pattern::Pattern;
 use crate::yaml::{self, Places};
 use regex::Regex;
 use serde_json::{Map, Value};
-use std::sync::LazyLock;
 
 /// A link: its target as written (without `#heading`, `^block` or `|text`), and its 0-based
 /// line in the file.
@@ -29,11 +29,11 @@ impl Link {
     }
 }
 
-static WIKI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!?\[\[([^\[\]]+?)\]\]").unwrap());
-static MD: LazyLock<Regex> = LazyLock::new(|| {
+static WIKI: Pattern = Pattern::new(|| Regex::new(r"!?\[\[([^\[\]]+?)\]\]").unwrap());
+static MD: Pattern = Pattern::new(|| {
     Regex::new(r#"!?\[[^\[\]]*\]\(\s*(<[^>]*>|[^)\s]+)(\s+"[^"]*")?\s*\)"#).unwrap()
 });
-static CODE_SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(`+)[^`].*?(`+)").unwrap());
+static CODE_SPAN: Pattern = Pattern::new(|| Regex::new(r"(`+)[^`].*?(`+)").unwrap());
 
 fn wiki_target(inner: &str) -> Option<String> {
     let t = inner.split('|').next().unwrap_or("");
@@ -94,7 +94,7 @@ pub fn in_body(body: &str, first_line: usize) -> Vec<Link> {
         }
         let line = CODE_SPAN.replace_all(line, "");
         let at = first_line + i;
-        for c in WIKI.captures_iter(&line) {
+        for c in WIKI.captures_all(&line) {
             if let Some(t) = wiki_target(&c[1]) {
                 out.push(Link {
                     target: t,
@@ -102,7 +102,7 @@ pub fn in_body(body: &str, first_line: usize) -> Vec<Link> {
                 });
             }
         }
-        for c in MD.captures_iter(&line) {
+        for c in MD.captures_all(&line) {
             if let Some(t) = md_target(&c[1]) {
                 out.push(Link {
                     target: t,
@@ -120,7 +120,7 @@ pub fn in_frontmatter(fm: &Map<String, Value>, places: &Places) -> Vec<Link> {
     fn walk(v: &Value, ptr: String, places: &Places, out: &mut Vec<Link>) {
         match v {
             Value::String(s) => {
-                for c in WIKI.captures_iter(s) {
+                for c in WIKI.captures_all(s) {
                     if let Some(t) = wiki_target(&c[1]) {
                         let line = places.find(&ptr).map_or(0, |(l, _)| l);
                         out.push(Link { target: t, line });

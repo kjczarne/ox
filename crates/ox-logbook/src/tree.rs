@@ -232,6 +232,26 @@ fn normalize(p: &str) -> String {
     out.join("/")
 }
 
+/// `f` over `items` on every core, in order. Small lists stay on this thread.
+pub fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if threads < 2 || items.len() < 256 {
+        return items.iter().map(f).collect();
+    }
+    let size = items.len().div_ceil(threads);
+    let f = &f;
+    std::thread::scope(|s| {
+        let parts: Vec<_> = items
+            .chunks(size)
+            .map(|c| s.spawn(move || c.iter().map(f).collect::<Vec<R>>()))
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|h| h.join().expect("a thread of in_parallel panicked"))
+            .collect()
+    })
+}
+
 impl Tree {
     /// Read a logbook's files: `(path, text)` for every Markdown file under it outside hidden
     /// folders, and the paths of every other file a link may name (with `../` for files above
@@ -241,19 +261,32 @@ impl Tree {
         others: impl IntoIterator<Item = String>,
     ) -> Tree {
         let mut t = Tree::default();
-        let mut parsed: BTreeMap<String, Parsed> = BTreeMap::new();
-        for (path, text) in files {
-            t.add_name(&path);
-            parsed.insert(path.clone(), record::parse(&path, &text));
+        let files: Vec<(String, String)> = files.into_iter().collect();
+        for (path, _) in &files {
+            t.add_name(path);
         }
+        // Reading the records is most of the time a large logbook takes: on every core, with
+        // their rows.
+        type Read = (Parsed, Option<(Row, Vec<ResultValue>)>);
+        let parsed: BTreeMap<String, Read> = in_parallel(&files, |(path, text)| {
+            let p = record::parse(path, text);
+            let row = match &p {
+                Parsed::Record(r) => Some((Row::from_record(r), ResultValue::inline(r))),
+                _ => None,
+            };
+            (path.clone(), (p, row))
+        })
+        .into_iter()
+        .collect();
+        drop(files);
         for p in others {
             t.add_name(&p);
         }
-        for (path, p) in parsed {
-            match p {
-                Parsed::Record(r) => t.push(*r),
-                Parsed::Broken { id, problem } => t.broken.push(Broken { path, id, problem }),
-                Parsed::NotRecord => {}
+        for (path, (p, row)) in parsed {
+            match (p, row) {
+                (Parsed::Record(r), Some((row, inline))) => t.push_row(*r, row, inline),
+                (Parsed::Broken { id, problem }, _) => t.broken.push(Broken { path, id, problem }),
+                _ => {}
             }
         }
         t
@@ -269,9 +302,8 @@ impl Tree {
         }
     }
 
-    fn push(&mut self, r: Record) {
+    fn push_row(&mut self, r: Record, row: Row, inline: Vec<ResultValue>) {
         let i = self.rows.len();
-        let row = Row::from_record(&r);
         self.by_id.entry(row.id.clone()).or_default().push(i);
         for rf in &row.refs {
             let e = self
@@ -293,7 +325,6 @@ impl Tree {
             .entry(row.kind_name().to_string())
             .or_default()
             .push(i);
-        let inline = ResultValue::inline(&r);
         if !inline.is_empty() {
             self.add_results(&row.id, inline);
         }

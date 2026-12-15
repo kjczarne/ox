@@ -127,6 +127,28 @@ impl Repo {
     }
 }
 
+/// `PATH` with `ox-gate`'s folder first, as where it is installed.
+fn path_with_gate() -> String {
+    let bin = Path::new(env!("CARGO_BIN_EXE_ox-gate")).parent().unwrap();
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+/// `git` in `dir`, as a person runs it with `ox-gate` installed: its hooks run.
+fn git_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("PATH", path_with_gate())
+        .output()
+        .unwrap()
+}
+
 fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
@@ -303,4 +325,92 @@ fn ox_162_ox_gate_verify_finds_an_altered_blob() {
             .unwrap()
             .contains(&addr)
     );
+}
+
+#[test]
+fn ox_163_git_runs_the_gate_as_hooks_and_a_server_refuses_with_rule_codes() {
+    let r = Repo::new();
+    let (_, expr) = r.world();
+    r.commit("an expression");
+    // A server: a bare repository that refuses force pushes and deletions, with the gate.
+    let server = r.root.parent().unwrap().join("server.git");
+    let o = git_in(
+        r.root.parent().unwrap(),
+        &["init", "-q", "--bare", "-b", "main", "server.git"],
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    for (k, v) in [
+        ("receive.denyNonFastForwards", "true"),
+        ("receive.denyDeletes", "true"),
+    ] {
+        assert!(git_in(&server, &["config", k, v]).status.success());
+    }
+    let hook = server.join("hooks/pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\nexec ox-gate hook pre-receive\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    r.git(&["remote", "add", "origin", server.to_str().unwrap()]);
+    let o = git_in(&r.root, &["push", "-q", "origin", "HEAD:main"]);
+    assert!(o.status.success(), "a good push goes: {}", stderr(&o));
+
+    // The hooks, put in place.
+    let o = r.gate(&["hook", "install"]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(stdout(&o).contains("pre-commit"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("pre-push"), "{}", stdout(&o));
+
+    // A sealed entry changed: the commit is refused, with the file and the rule named.
+    r.write(&expr, &r.read(&expr).replace("value: 120", "value: 121"));
+    r.git(&["add", "-A"]);
+    let o = git_in(&r.root, &["commit", "-q", "-m", "change a sealed entry"]);
+    assert!(!o.status.success());
+    let err = stderr(&o);
+    assert!(
+        err.contains(&format!("{expr}:")) && err.contains("error LB402 sealed-changed"),
+        "{err}"
+    );
+    assert!(err.contains("the commit is refused"), "{err}");
+
+    // Committed without the hook, the push is refused before it leaves.
+    let o = git_in(
+        &r.root,
+        &["commit", "-q", "--no-verify", "-m", "change a sealed entry"],
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    let o = git_in(&r.root, &["push", "-q", "origin", "HEAD:main"]);
+    assert!(!o.status.success());
+    let err = stderr(&o);
+    assert!(
+        err.contains("error LB402 sealed-changed: in commit"),
+        "{err}"
+    );
+    assert!(err.contains("the push is refused"), "{err}");
+
+    // Pushed without the hook, the server refuses it, and says why in lines Ox reads back.
+    let o = git_in(
+        &r.root,
+        &["push", "-q", "--no-verify", "origin", "HEAD:main"],
+    );
+    assert!(!o.status.success());
+    let err = stderr(&o);
+    assert!(err.contains("pre-receive hook declined"), "{err}");
+    let found: Vec<ox_logbook::Problem> = err
+        .lines()
+        .filter_map(ox_logbook::Problem::from_line)
+        .collect();
+    assert_eq!(found.len(), 1, "{err}");
+    assert_eq!(
+        (found[0].rule.code(), found[0].path.as_str()),
+        ("LB402", expr.as_str())
+    );
+    assert!(
+        err.contains("the push is refused by the remote's gate"),
+        "{err}"
+    );
+    let theirs = git_in(&server, &["rev-parse", "main"]);
+    let ours = r.git(&["rev-parse", "HEAD~1"]);
+    assert_eq!(stdout(&theirs), ours, "the server kept its branch");
 }

@@ -3,8 +3,8 @@
 //! Crockford's base 32, so IDs minted offline on different clones never collide, and sort by
 //! when they were made.
 
+use crate::pattern::Pattern;
 use regex::Regex;
-use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -12,8 +12,8 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// An ID, as a regular expression (also used in schemas): a prefix, `-`, and a ULID.
 pub const PATTERN: &str = r"^([A-Z][A-Z0-9]{0,15})-([0-9A-HJKMNP-TV-Z]{26})$";
 
-static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(PATTERN).unwrap());
-static PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z][A-Z0-9]{0,15}$").unwrap());
+static ID: Pattern = Pattern::new(|| Regex::new(PATTERN).unwrap());
+static PREFIX: Pattern = Pattern::new(|| Regex::new(r"^[A-Z][A-Z0-9]{0,15}$").unwrap());
 
 /// A ULID from a time in milliseconds and 80 random bits.
 pub fn ulid_from(ms: u64, random: [u8; 10]) -> String {

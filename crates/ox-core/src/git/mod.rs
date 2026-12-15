@@ -19,6 +19,7 @@
 //! repository's folder, which this module turns into vault paths and back.
 
 mod cli;
+mod gate;
 mod http;
 mod libgit;
 pub mod repos;
@@ -100,9 +101,12 @@ pub fn settings(cfg: &Config) -> Settings {
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Problem {
     /// no_repo, not_installed, busy, conflicts, dirty, no_remote, no_upstream, rejected, auth,
-    /// network, timeout or git.
+    /// network, timeout, gate (the Logbook's gate refused it) or git.
     pub code: &'static str,
     pub message: String,
+    /// The Logbook's gate's problems, by vault path, when it refused a commit or a push.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<ox_logbook::Problem>,
 }
 
 impl Problem {
@@ -110,6 +114,7 @@ impl Problem {
         Problem {
             code,
             message: message.into(),
+            problems: Vec::new(),
         }
     }
 }
@@ -213,6 +218,10 @@ pub(crate) trait Backend {
     fn blame(&self, path: &str) -> Result<Blame, Problem>;
     /// Who commits here, by the repository's Git settings (its own, then this machine's).
     fn identity(&self) -> Option<(String, String)>;
+    /// The repository's history, for the Logbook's gate.
+    fn history(&self) -> Box<dyn ox_logbook::source::History + '_>;
+    /// The commits the remote-tracking branches point at.
+    fn remote_heads(&self) -> Result<Vec<String>, Problem>;
 }
 
 /// A commit id as the editor sends it back: hexadecimal, so never taken for an option.
@@ -316,6 +325,9 @@ pub struct Report {
     pub action: &'static str,
     pub ok: bool,
     pub message: String,
+    /// The Logbook's gate's problems, when it refused the operation.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<ox_logbook::Problem>,
 }
 
 /// One repository's state: one operation at a time, the last one's report, a waiting push.
@@ -376,15 +388,16 @@ impl RepoState {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let message = match r {
-            Ok(v) => v["summary"].as_str().unwrap_or("").to_string(),
-            Err(p) => p.message.clone(),
+        let (message, problems) = match r {
+            Ok(v) => (v["summary"].as_str().unwrap_or("").to_string(), Vec::new()),
+            Err(p) => (p.message.clone(), p.problems.clone()),
         };
         *self.last.lock() = Some(Report {
             at,
             action,
             ok: r.is_ok(),
             message,
+            problems,
         });
     }
 }
@@ -774,7 +787,9 @@ fn commit_changes(
         .unwrap_or(0);
     let agents = crate::agent_changes::for_paths(v, &notes);
     let text = crate::agent_changes::with_agents(&text, &agents);
-    b.commit(&paths, &text, &author(s))?;
+    gate::before_commit(v, b, sc, st)?;
+    b.commit(&paths, &text, &author(s))
+        .map_err(|p| gate::in_vault(p, b, sc))?;
     if !agents.is_empty() {
         crate::agent_changes::forget(v, &notes, started);
     }
@@ -834,7 +849,9 @@ pub fn push(v: &Vault, repo: Repo) -> Result<Value, Problem> {
         if !st.has_remote {
             return Err(no_remote());
         }
-        b.push(&creds(&sc.repo.settings))?;
+        gate::before_push(v, b, sc, &st)?;
+        b.push(&creds(&sc.repo.settings))
+            .map_err(|p| gate::in_vault(p, b, sc))?;
         rs.pending_push.store(false, Ordering::SeqCst);
         Ok(json!({ "pushed": st.ahead, "summary": format!("Pushed {}", commits(st.ahead)) }))
     })
@@ -867,7 +884,8 @@ pub fn sync(v: &Vault, repo: Repo) -> Result<Value, Problem> {
         let now = b.status()?;
         let pushed = now.ahead > 0 || now.upstream.is_none();
         if pushed {
-            b.push(&creds(s))?;
+            gate::before_push(v, b, sc, &now)?;
+            b.push(&creds(s)).map_err(|p| gate::in_vault(p, b, sc))?;
         }
         let mut parts = vec![];
         if committed > 0 {
@@ -937,9 +955,12 @@ pub fn resolve(v: &Vault, path: &str, content: Option<&str>) -> Result<Value, Pr
                 "summary": format!("The next commit has {} in conflict", files(again.len())) }),
             );
         }
-        let pushed = rs.pending_push.swap(false, Ordering::SeqCst);
+        let pushed = rs.pending_push.load(Ordering::SeqCst);
         if pushed {
-            b.push(&creds(&sc.repo.settings))?;
+            gate::before_push(v, b, sc, &b.status()?)?;
+            rs.pending_push.store(false, Ordering::SeqCst);
+            b.push(&creds(&sc.repo.settings))
+                .map_err(|p| gate::in_vault(p, b, sc))?;
         }
         Ok(json!({ "remaining": [], "finished": true, "pushed": pushed,
             "summary": if pushed { "Conflicts resolved, and pushed" } else { "Conflicts resolved" } }))

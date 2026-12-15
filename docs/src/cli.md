@@ -71,6 +71,8 @@ ox logbook lineage ENTITY [--depth 0|N|all]
 ox logbook matrix [--kind KIND]… [--entry-kind KIND]… [--measure M]… [--tag TAG]
 ox logbook fmt [--check]
 ox logbook verify
+ox logbook hook install [DIR]
+ox logbook hook pre-commit | pre-push | pre-receive
 ```
 
 Every `ox logbook` command also takes `-v VAULT`, `--in FOLDER` (the logbook holding that folder, where the vault has more than one) and `--json`. FIELDS are:
@@ -101,9 +103,13 @@ Every `ox logbook` command also takes `-v VAULT`, `--in FOLDER` (the logbook hol
 ox-gate validate [DIR] [--range OLD..NEW] [--json]
 ox-gate fmt [--check] [PATH…]
 ox-gate verify [DIR] [--json]
+ox-gate hook install [DIR]
+ox-gate hook pre-commit | pre-push | pre-receive
 ```
 
-The Logbook's checks alone, in a small program with none of Ox's other parts, for Git hooks and CI. It prints what `ox validate`, `ox logbook fmt` and `ox logbook verify` print, and exits with status 0 without errors, 1 with errors, and 2 for a usage error. Build it with `cargo build --release -p ox-logbook`.
+The Logbook's checks alone, in a small program with none of Ox's other parts, for Git hooks and CI. It prints what `ox validate`, `ox logbook fmt` and `ox logbook verify` print, and exits with status 0 without errors, 1 with errors, and 2 for a usage error. Build it with `cargo build --release -p ox-logbook`, or install it with `cargo install --locked --git https://github.com/kjczarne/ox ox-logbook --bin ox-gate`.
+
+`hook install` puts a `pre-commit` and a `pre-push` hook in the repository (where `core.hooksPath` says, if it is set); a hook already there that is not the gate's is kept, and nothing is written. `hook pre-commit`, `pre-push` and `pre-receive` are what the hooks run, as Git calls them: the gate over what is staged, over the commits a push sends that the remote lacks, and on a server over the commits it receives. `ox logbook hook` is the same, for where `ox` is installed and `ox-gate` is not. See [Sharing a logbook through Git](logbook.md#sharing-a-logbook-through-git).
 
 ## Setting up a vault
 

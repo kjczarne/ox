@@ -6,7 +6,7 @@ A logbook is a folder of the vault whose notes are records, kept under rules so 
 - An **entry** is a record of something done, about one or more entities (its **subjects**), with its **results**. It starts as a draft. When it is **sealed** it never changes again; a correction is a new entry that **supersedes** it.
 - A record's **kind** (`vhh@1`, `binding_bli@1`) says what it holds. Kinds are YAML files in the logbook's `.logbook/schemas/`; a logbook starts with a starter pack's (`biologics`, `ml`), or none.
 
-Each record is a Markdown note named by its ID (`VHH-01J…`, `EXP-01J…`), with its fields in the frontmatter. Link to one by its ID (`[[VHH-01J…]]`), from any note: such a link never breaks, whatever the record's file is called, and shows the record's label. The keys by which records refer to each other (`subjects`, `derived_from` and the rest) are links too, so an entity's backlinks list its entries by key. Neither needs any setting (see [Links by ID](links.md#links-by-id)). Ox checks records as you type and as they are saved, and refuses what would break the rules: an edit to a sealed entry or to an entity's identity, a rename that would change a link in a sealed entry, a sealed entry moved to the trash. These rules are the logbook's own: they hold with the plugin off, and `ox-gate` holds them in Git. The command line has every operation too: see [`ox logbook`](cli.md#logbooks).
+Each record is a Markdown note named by its ID (`VHH-01J…`, `EXP-01J…`), with its fields in the frontmatter. Link to one by its ID (`[[VHH-01J…]]`), from any note: such a link never breaks, whatever the record's file is called, and shows the record's label. The keys by which records refer to each other (`subjects`, `derived_from` and the rest) are links too, so an entity's backlinks list its entries by key. Neither needs any setting (see [Links by ID](links.md#links-by-id)). Ox checks records as you type and as they are saved, and refuses what would break the rules: an edit to a sealed entry or to an entity's identity, a rename that would change a link in a sealed entry, a sealed entry moved to the trash. These rules are the logbook's own: they hold with the plugin off, and in Git (below). The command line has every operation too: see [`ox logbook`](cli.md#logbooks).
 
 ## In the editor
 
@@ -48,6 +48,34 @@ tag: campaign-a
 `id` names a record by its ID, or any note by its name (the log of a note, as in the panel). Every key but `id` is optional.
 
 **Files.** A file attached to an entry is kept in the logbook's blob store and named by its contents' SHA-256, so a sealed entry's files cannot change either. The record bar lists them; a link to one in any note, `[the plate](sha256:…)`, opens it too. A CSV file, or an entry's result table, shows as a table. A clone without the blob store has the records but not their files, and says so.
+
+## Sharing a logbook through Git
+
+A logbook is shared through any Git remote, and its history is its audit trail. The same rules hold at each step, so a change that would break them is caught before it leaves your computer, and again where it arrives. On every step a problem names its rule by code (`LB402 sealed-changed`) and its file and line.
+
+**In Ox.** The [Git plugin](git.md) checks every commit and push in a repository that holds a logbook, with either of its backends:
+
+- **Before a commit,** it puts changed drafts and entities in canonical form (as `ox logbook fmt` does; a sealed entry never), then checks each changed file against its last commit and the logbook's other records. A commit is refused if it would change or delete a sealed entry, change an entity's identity, change a kind in use or a timestamp token, or leave an error in a record. This catches what another program changed, which the editor never saw. A sealed entry may still be moved or renamed.
+- **Before a push,** it checks each commit the remote lacks against its parents, and the tree pushed, as `ox validate --range` does. A commit made outside Ox, even one put right by a later commit, is refused: the remote would keep it in its history.
+
+A refusal says why in a notice, and the Git panel lists every reason under **Refused by the Logbook's gate**; Enter on one (or a click) opens the file at the line. When the remote refuses a push with the gate's reasons, they are listed the same way.
+
+**With `git`.** In each clone, `ox-gate hook install` (or `ox logbook hook install`) puts the same checks in Git's `pre-commit` and `pre-push` hooks, so `git commit` and `git push` refuse what Ox would:
+
+```text
+$ git commit -m "Fix a typo"
+entries/EXP-01JDA9R2K7M4Q8V1T5N3W6X0PD.md:1: error LB402 sealed-changed: EXP-01JDA9R2K7M4Q8V1T5N3W6X0PD is sealed and never changes: to correct it, supersede it with a new entry
+the Logbook's gate: 1 error: the commit is refused
+```
+
+A hook already there is kept: add the line the install names to it. `git commit --no-verify` skips the hooks, which is why the remote checks too.
+
+**On the remote.** The remote holds the shared history: protect the branch everyone pushes to, so it never loses a commit, and make the gate a check that must pass before anything is merged into it.
+
+- **The check:** a CI job that runs `ox-gate validate --range "$BASE..$HEAD"` over the commits of each push and pull request. Copy the job for your host from Ox's repository: [`github-actions.yml`](https://github.com/kjczarne/ox/blob/main/crates/ox-logbook/ci/github-actions.yml) into the logbook repository's `.github/workflows/`, or [`forgejo-actions.yml`](https://github.com/kjczarne/ox/blob/main/crates/ox-logbook/ci/forgejo-actions.yml) into `.forgejo/workflows/`. The job is called `logbook-gate`.
+- **On GitHub:** in the repository's **Settings**, add a ruleset (or a branch protection rule) for the main branch that restricts deletions, blocks force pushes, requires a pull request before merging, and requires the `logbook-gate` status check to pass.
+- **On Forgejo:** in the repository's **Settings → Branches**, add a protection rule for the main branch: leave force pushes off, allow pushes only by merging pull requests (or by the people who may), and enable the status check with `logbook-gate` as its pattern. A protected branch cannot be deleted.
+- **A server of your own:** a bare repository over SSH refuses force pushes and deletions with `git config receive.denyNonFastForwards true` and `git config receive.denyDeletes true`, and checks every push as it arrives with a `hooks/pre-receive` that runs `exec ox-gate hook pre-receive`. Ox and `git push` show what it refuses, with the rules' codes.
 
 ## Commands
 

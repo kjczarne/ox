@@ -416,6 +416,9 @@ impl Backend for Cli {
                 "Git does not know who you are: set user.name and user.email (git config --global), or the author in the Git plugin's options",
             ));
         }
+        if let Some(p) = super::gate::refusal_in("commit", &out.stderr) {
+            return Err(p);
+        }
         Err(Problem::new(
             "git",
             format!("git commit failed: {}", out.stderr),
@@ -482,7 +485,9 @@ impl Backend for Cli {
         if out.ok {
             Ok(())
         } else {
-            Err(network_problem("push", &out.stderr))
+            // A hook's or the remote's gate says why, in lines of its own.
+            Err(super::gate::refusal_in("push", &out.stderr)
+                .unwrap_or_else(|| network_problem("push", &out.stderr)))
         }
     }
 
@@ -625,6 +630,15 @@ impl Backend for Cli {
             }
         }
         Ok(b)
+    }
+
+    fn history(&self) -> Box<dyn ox_logbook::source::History + '_> {
+        Box::new(ox_logbook::source::GitProgram(self.top.clone()))
+    }
+
+    fn remote_heads(&self) -> Result<Vec<String>, Problem> {
+        let out = self.git(&["for-each-ref", "--format=%(objectname)", "refs/remotes/"])?;
+        Ok(out.text().lines().map(str::to_string).collect())
     }
 
     fn identity(&self) -> Option<(String, String)> {

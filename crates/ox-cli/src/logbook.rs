@@ -115,6 +115,48 @@ pub enum LogbookCmd {
     Verify,
     /// The vault's logbooks and their kinds
     List,
+    /// Git hooks running the Logbook's gate: `install` puts pre-commit and pre-push in this
+    /// folder's repository; `pre-commit`, `pre-push` and `pre-receive` are what they run
+    Hook {
+        /// install, pre-commit, pre-push or pre-receive
+        name: String,
+        /// Git's arguments to the hook (for install, the repository's folder)
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+/// `ox logbook hook …`, as `ox-gate hook …`: in the current folder's repository, without a
+/// vault.
+fn hook(name: &str, args: &[String]) -> Result<()> {
+    use ox_core::ox_logbook::hooks;
+    if name == "install" {
+        let dir = args
+            .first()
+            .map_or_else(|| PathBuf::from("."), PathBuf::from);
+        for p in hooks::install(&dir, "ox logbook").map_err(anyhow::Error::msg)? {
+            println!("wrote {}", p.display());
+        }
+        return Ok(());
+    }
+    let mut input = String::new();
+    if name != "pre-commit" {
+        use std::io::Read;
+        std::io::stdin().read_to_string(&mut input)?;
+    }
+    let problems =
+        hooks::run(name, std::path::Path::new("."), args, &input).map_err(anyhow::Error::msg)?;
+    let (lines, last) = hooks::report(name, &problems);
+    for l in lines {
+        eprintln!("{l}");
+    }
+    if !problems.is_empty() {
+        eprintln!("{last}");
+    }
+    if problems.iter().any(ox_core::ox_logbook::Problem::is_error) {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 /// What a new record holds.
@@ -398,6 +440,7 @@ fn request(cmd: LogbookCmd, describe_json: bool) -> Result<(&'static str, Value)
         ),
         LogbookCmd::Verify => ("logbook.verify", json!({})),
         LogbookCmd::List => ("logbook.list", json!({})),
+        LogbookCmd::Hook { .. } => unreachable!("run handles hooks itself"),
     })
 }
 
@@ -409,6 +452,9 @@ pub fn run(
     inside: Option<String>,
     json_out: bool,
 ) -> Result<()> {
+    if let LogbookCmd::Hook { name, args } = &cmd {
+        return hook(name, args);
+    }
     let root = vault.unwrap_or_else(|| PathBuf::from("."));
     let check = matches!(cmd, LogbookCmd::Fmt { check: true });
     let (method, mut params) = request(cmd, json_out)?;

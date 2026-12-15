@@ -1,10 +1,10 @@
 //! Entries' dates (OX-151): RFC 3339 dates and times, with seconds and an offset, such as
 //! `2026-11-20T14:30:00-05:00`, and the instants they name, to put entries in order.
 
+use crate::pattern::Pattern;
 use regex::Regex;
-use std::sync::LazyLock;
 
-static DATE: LazyLock<Regex> = LazyLock::new(|| {
+static DATE: Pattern = Pattern::new(|| {
     Regex::new(
         r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.([0-9]+))?(Z|([+-])([0-9]{2}):([0-9]{2}))$",
     )

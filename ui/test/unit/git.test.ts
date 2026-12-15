@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ago, changeLetter, changeRow, describe, describeAll, pollDelay, repoFor, sides, splitConflicts, syncAllSummary, type GitStatus } from "../../src/plugins/git/model.ts";
+import { ago, changeLetter, changeRow, describe, describeAll, gateRows, pollDelay, repoFor, sides, splitConflicts, syncAllSummary, type GitStatus } from "../../src/plugins/git/model.ts";
 
 const clean: GitStatus = {
   folder: "",
@@ -139,4 +139,23 @@ test("git: letters, times and the sum of a sync", () => {
     ]),
     { text: "b: Committed 2 files, pushed 1 commit; c: Could not reach the remote", ok: false },
   );
+});
+
+test("git: the Logbook's gate's problems, as the panel lists them (OX-163)", () => {
+  const rows = gateRows([
+    { rule: "LB109", name: "not-canonical", severity: "warning", path: "Lab/vhh/a.md", message: "not in canonical form" },
+    { rule: "LB402", name: "sealed-changed", severity: "error", path: "Lab/entries/x.md", line: 4, message: "in commit 0123456789: EXP-1 is sealed" },
+    { rule: "LB409", name: "sealed-deleted", severity: "error", path: "Lab/entries/a.md", message: "EXP-2 is sealed: never deleted" },
+  ]);
+  assert.deepEqual(
+    rows.map((r) => [r.rule, r.place, r.error]),
+    [
+      ["LB409", "Lab/entries/a.md", true],
+      ["LB402", "Lab/entries/x.md:5", true],
+      ["LB109", "Lab/vhh/a.md", false],
+    ],
+  );
+  assert.equal(rows[1].line, 4, "zero-based, to open the file at it");
+  assert.equal(rows[1].title, "Lab/entries/x.md:5: error LB402 sealed-changed: in commit 0123456789: EXP-1 is sealed");
+  assert.deepEqual(gateRows(undefined), []);
 });

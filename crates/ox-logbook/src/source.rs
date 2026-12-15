@@ -1,6 +1,7 @@
-//! Reading logbooks' files, from a folder or from a Git commit through the `git` program (no
-//! library, index or working tree, so hooks and CI need nothing else), and the gate over every
-//! logbook in them: a tree, or a range of commits (OX-163).
+//! Reading logbooks' files, from a folder or from a Git commit (through a [`History`]: the `git`
+//! program, with no library, index or working tree, so hooks and CI need nothing else; or
+//! libgit2 in Ox), and the gate over every logbook in them: a tree, a range of commits, what is
+//! staged, a push and a server's receiving end (OX-163).
 
 use crate::Logbook;
 use crate::config;
@@ -133,16 +134,65 @@ pub fn read_objects(repo: &Path, oids: &[String]) -> Result<Vec<Vec<u8>>, String
     Ok(res)
 }
 
-/// A commit's tree, read through `git`.
-pub struct Commit {
-    repo: PathBuf,
-    entries: BTreeMap<String, String>,
+/// One file's change between two trees: its object before and after (`None`: not there).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub path: String,
+    pub old: Option<String>,
+    pub new: Option<String>,
 }
 
-impl Commit {
-    /// The tree of `rev` in the repository at `repo`.
-    pub fn open(repo: &Path, rev: &str) -> Result<Commit, String> {
-        let out = git(repo, &["ls-tree", "-r", "-z", "--full-tree", rev], None)?;
+/// A commit of a range, with its parents.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub id: String,
+    pub parents: Vec<String>,
+}
+
+/// What the gate reads of a Git repository: through the `git` program ([`GitProgram`]), or
+/// through a library where there is none (Ox implements it with libgit2).
+pub trait History {
+    /// The repository's folder.
+    fn root(&self) -> PathBuf;
+    /// Every file of a commit or a tree: its path, and its object's ID.
+    fn files(&self, rev: &str) -> Result<BTreeMap<String, String>, String>;
+    /// Objects' contents, by ID, in order.
+    fn objects(&self, oids: &[String]) -> Result<Vec<Vec<u8>>, String>;
+    /// The files that differ between two commits or trees (`old` `None`: an empty tree).
+    fn diff(&self, old: Option<&str>, new: &str) -> Result<Vec<Change>, String>;
+    /// The commits reachable from `tip` and from none of `hide`, oldest first, and the
+    /// boundary: commits outside them that are parents of commits in them.
+    fn commits(&self, tip: &str, hide: &[String]) -> Result<(Vec<Listed>, Vec<String>), String>;
+}
+
+/// A repository read through the `git` program: no library, index or working tree, so hooks
+/// and CI need nothing else.
+pub struct GitProgram(pub PathBuf);
+
+impl GitProgram {
+    fn git(&self, args: &[&str]) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&git(&self.0, args, None)?).to_string())
+    }
+
+    /// The empty tree's ID, in this repository's hash.
+    fn empty_tree(&self) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&git(
+            &self.0,
+            &["hash-object", "-t", "tree", "--stdin"],
+            Some(b""),
+        )?)
+        .trim()
+        .to_string())
+    }
+}
+
+impl History for GitProgram {
+    fn root(&self) -> PathBuf {
+        self.0.clone()
+    }
+
+    fn files(&self, rev: &str) -> Result<BTreeMap<String, String>, String> {
+        let out = git(&self.0, &["ls-tree", "-r", "-z", "--full-tree", rev], None)?;
         let mut entries = BTreeMap::new();
         for item in out.split(|b| *b == 0).filter(|s| !s.is_empty()) {
             let s = String::from_utf8_lossy(item);
@@ -157,9 +207,82 @@ impl Commit {
                 entries.insert(path.to_string(), oid.to_string());
             }
         }
+        Ok(entries)
+    }
+
+    fn objects(&self, oids: &[String]) -> Result<Vec<Vec<u8>>, String> {
+        read_objects(&self.0, oids)
+    }
+
+    fn diff(&self, old: Option<&str>, new: &str) -> Result<Vec<Change>, String> {
+        let empty;
+        let old = match old {
+            Some(o) => o,
+            None => {
+                empty = self.empty_tree()?;
+                &empty
+            }
+        };
+        let out = git(
+            &self.0,
+            &["diff-tree", "-r", "-z", "--no-renames", "--raw", old, new],
+            None,
+        )?;
+        let mut items = out.split(|b| *b == 0).filter(|s| !s.is_empty());
+        let mut res = Vec::new();
+        while let (Some(meta), Some(path)) = (items.next(), items.next()) {
+            let meta = String::from_utf8_lossy(meta);
+            let f: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+            if f.len() < 5 {
+                continue;
+            }
+            let zero = |o: &str| o.bytes().all(|b| b == b'0');
+            res.push(Change {
+                path: String::from_utf8_lossy(path).to_string(),
+                old: (!zero(f[2])).then(|| f[2].to_string()),
+                new: (!zero(f[3])).then(|| f[3].to_string()),
+            });
+        }
+        Ok(res)
+    }
+
+    fn commits(&self, tip: &str, hide: &[String]) -> Result<(Vec<Listed>, Vec<String>), String> {
+        let mut args = vec!["rev-list", "--reverse", "--parents", "--boundary", tip];
+        if !hide.is_empty() {
+            args.push("--not");
+            args.extend(hide.iter().map(String::as_str));
+        }
+        let mut list = Vec::new();
+        let mut boundary = Vec::new();
+        for line in self.git(&args)?.lines() {
+            if let Some(b) = line.strip_prefix('-') {
+                boundary.extend(b.split_whitespace().next().map(str::to_string));
+                continue;
+            }
+            let mut ids = line.split_whitespace().map(str::to_string);
+            if let Some(id) = ids.next() {
+                list.push(Listed {
+                    id,
+                    parents: ids.collect(),
+                });
+            }
+        }
+        Ok((list, boundary))
+    }
+}
+
+/// A commit's (or a tree's) files, read through a [`History`].
+pub struct Commit<'a> {
+    history: &'a dyn History,
+    entries: BTreeMap<String, String>,
+}
+
+impl<'a> Commit<'a> {
+    /// The tree of `rev`.
+    pub fn open(history: &'a dyn History, rev: &str) -> Result<Commit<'a>, String> {
         Ok(Commit {
-            repo: repo.to_path_buf(),
-            entries,
+            history,
+            entries: history.files(rev)?,
         })
     }
 
@@ -169,7 +292,7 @@ impl Commit {
     }
 }
 
-impl Source for Commit {
+impl Source for Commit<'_> {
     fn paths(&self) -> Result<Vec<String>, String> {
         Ok(self.entries.keys().cloned().collect())
     }
@@ -184,14 +307,16 @@ impl Source for Commit {
                     .ok_or_else(|| format!("{p}: not in the commit"))
             })
             .collect::<Result<_, _>>()?;
-        Ok(read_objects(&self.repo, &oids)?
+        Ok(self
+            .history
+            .objects(&oids)?
             .into_iter()
             .map(|b| String::from_utf8(b).ok())
             .collect())
     }
 
     fn root(&self) -> PathBuf {
-        self.repo.clone()
+        self.history.root()
     }
 }
 
@@ -335,55 +460,32 @@ pub fn verify(src: &dyn Source) -> Result<Vec<Problem>, String> {
     Ok(out)
 }
 
-/// One file's change between two commits.
-struct Change {
-    path: String,
-    old: Option<String>,
-    new: Option<String>,
-}
-
-fn changes(repo: &Path, parent: Option<&str>, commit: &str) -> Result<Vec<Change>, String> {
-    let mut args = vec!["diff-tree", "-r", "-z", "--no-renames", "--raw"];
-    match parent {
-        Some(p) => args.extend([p, commit]),
-        None => args.extend(["--root", commit]),
-    }
-    let out = git(repo, &args, None)?;
-    let mut items = out.split(|b| *b == 0).filter(|s| !s.is_empty());
-    let mut res = Vec::new();
-    while let (Some(meta), Some(path)) = (items.next(), items.next()) {
-        let meta = String::from_utf8_lossy(meta);
-        let f: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
-        if f.len() < 5 {
-            continue;
-        }
-        let zero = |o: &str| o.bytes().all(|b| b == b'0');
-        res.push(Change {
-            path: String::from_utf8_lossy(path).to_string(),
-            old: (!zero(f[2])).then(|| f[2].to_string()),
-            new: (!zero(f[3])).then(|| f[3].to_string()),
-        });
-    }
-    Ok(res)
-}
-
 fn short(c: &str) -> &str {
     &c[..c.len().min(10)]
 }
 
-/// The gate over a range of commits, `old..new` (or every commit up to `new`): each commit
-/// against each of its parents for the rules about changes, then the final tree for the rest.
+/// The gate over a range of commits, `old..new` (or every commit up to `new`), read through the
+/// `git` program.
 pub fn check_range(repo: &Path, range: &str) -> Result<Vec<Problem>, String> {
     let (base, tip) = match range.split_once("..") {
         Some((a, b)) => (Some(a), b),
         None => (None, range),
     };
     let tip = if tip.is_empty() { "HEAD" } else { tip };
-    let final_tree = Commit::open(repo, tip)?;
+    let hide: Vec<String> = base.map(str::to_string).into_iter().collect();
+    check_commits(&GitProgram(repo.to_path_buf()), tip, &hide)
+}
+
+/// The gate over the commits reachable from `tip` and from none of `hide`: each commit against
+/// each of its parents for the rules about changes, then `tip`'s tree for the rest.
+pub fn check_commits(h: &dyn History, tip: &str, hide: &[String]) -> Result<Vec<Problem>, String> {
+    let final_tree = Commit::open(h, tip)?;
     let final_loaded = load(&final_tree)?;
+    let (list, boundary) = h.commits(tip, hide)?;
     let mut all_roots: Vec<String> = final_loaded.iter().map(|l| l.prefix.clone()).collect();
-    if let Some(b) = base {
-        all_roots.extend(roots(&Commit::open(repo, b)?.paths()?));
+    // A logbook the range removed is still one in the commits before it.
+    for b in &boundary {
+        all_roots.extend(roots(&Commit::open(h, b)?.paths()?));
     }
     all_roots.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
     all_roots.dedup();
@@ -391,35 +493,134 @@ pub fn check_range(repo: &Path, range: &str) -> Result<Vec<Problem>, String> {
         .iter()
         .map(|l| (l.prefix.as_str(), &l.logbook))
         .collect();
-    let spec = match base {
-        Some(b) => format!("{b}..{tip}"),
-        None => tip.to_string(),
-    };
-    let list = git(repo, &["rev-list", "--reverse", "--parents", &spec], None)?;
     let mut out = Vec::new();
     let mut used_cache: HashMap<(String, String), Vec<Loaded>> = HashMap::new();
-    for line in String::from_utf8_lossy(&list).lines() {
-        let mut ids = line.split_whitespace();
-        let Some(commit) = ids.next() else {
-            continue;
-        };
-        let parents: Vec<&str> = ids.collect();
-        let pairs: Vec<Option<&str>> = if parents.is_empty() {
+    for c in &list {
+        let pairs: Vec<Option<&str>> = if c.parents.is_empty() {
             vec![None]
         } else {
-            parents.iter().map(|p| Some(*p)).collect()
+            c.parents.iter().map(|p| Some(p.as_str())).collect()
         };
         for parent in pairs {
-            let ch = changes(repo, parent, commit)?;
-            let mut found = check_changes(repo, &all_roots, &lb_of, &ch, parent, &mut used_cache)?;
+            let ch = h.diff(parent, &c.id)?;
+            let mut found = check_changes(h, &all_roots, &lb_of, &ch, parent, &mut used_cache)?;
             for p in &mut found {
-                p.message = format!("in commit {}: {}", short(commit), p.message);
+                p.message = format!("in commit {}: {}", short(&c.id), p.message);
             }
             out.extend(found);
         }
     }
-    for l in &final_loaded {
+    out.extend(check_loaded(&final_loaded));
+    gate::sort(&mut out);
+    out.dedup();
+    Ok(out)
+}
+
+/// Every rule but those about changes, over every logbook read.
+fn check_loaded(loaded: &[Loaded]) -> Vec<Problem> {
+    let mut out = Vec::new();
+    for l in loaded {
         out.extend(rebase(gate::check_tree(&l.logbook, &l.tree), &l.prefix));
+    }
+    out
+}
+
+/// The gate over what is staged in a repository (the `pre-commit` hook): the staged files
+/// against the last commit's, then the staged tree. Needs the `git` program.
+pub fn check_staged(repo: &Path) -> Result<Vec<Problem>, String> {
+    let h = GitProgram(repo.to_path_buf());
+    let tree = h.git(&["write-tree"])?.trim().to_string();
+    let head = h
+        .git(&["rev-parse", "--verify", "-q", "HEAD^{commit}"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let staged = Commit::open(&h, &tree)?;
+    let loaded = load(&staged)?;
+    let mut all_roots: Vec<String> = loaded.iter().map(|l| l.prefix.clone()).collect();
+    if let Some(head) = &head {
+        all_roots.extend(roots(&Commit::open(&h, head)?.paths()?));
+    }
+    all_roots.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+    all_roots.dedup();
+    let lb_of: HashMap<&str, &Logbook> = loaded
+        .iter()
+        .map(|l| (l.prefix.as_str(), &l.logbook))
+        .collect();
+    let changes = h.diff(head.as_deref(), &tree)?;
+    let mut out = check_changes(
+        &h,
+        &all_roots,
+        &lb_of,
+        &changes,
+        head.as_deref(),
+        &mut HashMap::new(),
+    )?;
+    out.extend(check_loaded(&loaded));
+    gate::sort(&mut out);
+    out.dedup();
+    Ok(out)
+}
+
+/// Git's "no object" ID: all zeros.
+fn is_zero(oid: &str) -> bool {
+    !oid.is_empty() && oid.bytes().all(|b| b == b'0')
+}
+
+/// The gate over a push (the `pre-push` hook): Git gives one line per ref, `<local ref> <local
+/// oid> <remote ref> <remote oid>`. Each pushed commit the remote lacks is checked, against
+/// the remote's commit where this repository has it, else against every commit known to be on
+/// the remote. A deleted ref is the remote's business (its protected branch).
+pub fn check_push(repo: &Path, remote: &str, lines: &str) -> Result<Vec<Problem>, String> {
+    let h = GitProgram(repo.to_path_buf());
+    let mut out = Vec::new();
+    for line in lines.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let [_, local, _, theirs] = f[..] else {
+            continue;
+        };
+        if is_zero(local) {
+            continue;
+        }
+        let known = !is_zero(theirs)
+            && h.git(&["cat-file", "-e", &format!("{theirs}^{{commit}}")])
+                .is_ok();
+        let hide: Vec<String> = if known {
+            vec![theirs.to_string()]
+        } else {
+            h.git(&[
+                "for-each-ref",
+                "--format=%(objectname)",
+                &format!("refs/remotes/{remote}/"),
+            ])?
+            .lines()
+            .map(str::to_string)
+            .collect()
+        };
+        out.extend(check_commits(&h, local, &hide)?);
+    }
+    gate::sort(&mut out);
+    out.dedup();
+    Ok(out)
+}
+
+/// The gate on a server (the `pre-receive` hook of a bare repository): Git gives one line per
+/// ref, `<old oid> <new oid> <ref>`. Each new commit is checked, and each ref's new tree. A
+/// repository refuses force pushes and deletions by its own settings (`receive.denyNonFastForwards`
+/// and `receive.denyDeletes`), or the Git host's protected branch.
+pub fn check_receive(repo: &Path, lines: &str) -> Result<Vec<Problem>, String> {
+    let h = GitProgram(repo.to_path_buf());
+    let mut out = Vec::new();
+    for line in lines.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let [_, new, _] = f[..] else {
+            continue;
+        };
+        if is_zero(new) {
+            continue;
+        }
+        // The refs are not updated yet: what they reach is on the server already.
+        out.extend(check_commits(&h, new, &["--all".to_string()])?);
     }
     gate::sort(&mut out);
     out.dedup();
@@ -434,7 +635,7 @@ fn parse_blob(path: &str, text: &Option<String>) -> Option<Record> {
 }
 
 fn check_changes(
-    repo: &Path,
+    h: &dyn History,
     roots: &[String],
     lb_of: &HashMap<&str, &Logbook>,
     changes: &[Change],
@@ -453,7 +654,7 @@ fn check_changes(
         oids.extend(c.old.iter().cloned());
         oids.extend(c.new.iter().cloned());
     }
-    let blobs = read_objects(repo, &oids)?;
+    let blobs = h.objects(&oids)?;
     let mut text: HashMap<String, Option<String>> = HashMap::new();
     for (o, b) in oids.iter().zip(blobs) {
         text.insert(o.clone(), String::from_utf8(b).ok());
@@ -484,7 +685,7 @@ fn check_changes(
             let key = (parent.unwrap_or("").to_string(), root.to_string());
             if !used_cache.contains_key(&key) {
                 let loaded = match parent {
-                    Some(p) => load(&Commit::open(repo, p)?)?,
+                    Some(p) => load(&Commit::open(h, p)?)?,
                     None => Vec::new(),
                 };
                 used_cache.insert(key.clone(), loaded);

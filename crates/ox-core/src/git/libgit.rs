@@ -14,7 +14,9 @@ use git2::{
     BranchType, ErrorClass, ErrorCode, FetchOptions, PushOptions, Rebase, RebaseOptions,
     RemoteCallbacks, Repository, RepositoryState, ResetType, Signature, Status, StatusOptions,
 };
+use ox_logbook::source::{Change, History, Listed};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -424,6 +426,8 @@ impl Backend for Lib {
         let mut remote = self.repo.find_remote(&remote_name).map_err(ge)?;
         super::http::set_credentials(creds);
         let rejected = RefCell::new(None);
+        // What the remote says while it receives: a gate's refusal is in it, line by line.
+        let said = RefCell::new(Vec::<u8>::new());
         {
             let mut cb = RemoteCallbacks::new();
             cb.push_update_reference(|r, status| {
@@ -432,6 +436,10 @@ impl Backend for Lib {
                 }
                 Ok(())
             });
+            cb.sideband_progress(|bytes| {
+                said.borrow_mut().extend_from_slice(bytes);
+                true
+            });
             let mut po = PushOptions::new();
             po.remote_callbacks(cb);
             remote
@@ -439,6 +447,15 @@ impl Backend for Lib {
                 .map_err(|e| network_problem("push", e))?;
         }
         if let Some(r) = rejected.into_inner() {
+            let said = String::from_utf8_lossy(&said.into_inner()).replace('\r', "\n");
+            let said = said
+                .lines()
+                .map(|l| format!("remote: {l}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if let Some(p) = super::gate::refusal_in("push", &format!("{said}\n{r}")) {
+                return Err(p);
+            }
             return Err(Problem::new(
                 "rejected",
                 format!(
@@ -650,6 +667,25 @@ impl Backend for Lib {
         Ok(out)
     }
 
+    fn history(&self) -> Box<dyn History + '_> {
+        Box::new(LibHistory(&self.repo))
+    }
+
+    fn remote_heads(&self) -> Result<Vec<String>, Problem> {
+        let mut out = Vec::new();
+        for r in self
+            .repo
+            .references_glob("refs/remotes/*")
+            .map_err(ge)?
+            .flatten()
+        {
+            if let Ok(c) = r.peel_to_commit() {
+                out.push(c.id().to_string());
+            }
+        }
+        Ok(out)
+    }
+
     fn identity(&self) -> Option<(String, String)> {
         let cfg = self.repo.config().ok()?;
         let name = cfg
@@ -669,5 +705,115 @@ fn commit_of(c: &git2::Commit<'_>) -> Commit {
         email: String::from_utf8_lossy(a.email_bytes()).into_owned(),
         summary: String::from_utf8_lossy(c.summary_bytes().unwrap_or_default()).into_owned(),
         coauthors: coauthors_in(&String::from_utf8_lossy(c.message_bytes())),
+    }
+}
+
+/// The repository's history through libgit2, for the Logbook's gate where there is no `git`
+/// program.
+struct LibHistory<'a>(&'a Repository);
+
+impl LibHistory<'_> {
+    fn tree(&self, rev: &str) -> Result<git2::Tree<'_>, String> {
+        self.0
+            .revparse_single(rev)
+            .and_then(|o| o.peel_to_tree())
+            .map_err(|e| format!("{rev}: {}", e.message()))
+    }
+
+    fn commit_id(&self, rev: &str) -> Result<git2::Oid, String> {
+        self.0
+            .revparse_single(rev)
+            .and_then(|o| o.peel_to_commit())
+            .map(|c| c.id())
+            .map_err(|e| format!("{rev}: {}", e.message()))
+    }
+}
+
+impl History for LibHistory<'_> {
+    fn root(&self) -> PathBuf {
+        self.0
+            .workdir()
+            .unwrap_or_else(|| self.0.path())
+            .to_path_buf()
+    }
+
+    fn files(&self, rev: &str) -> Result<BTreeMap<String, String>, String> {
+        let tree = self.tree(rev)?;
+        let mut out = BTreeMap::new();
+        tree.walk(git2::TreeWalkMode::PreOrder, |dir, e| {
+            if e.kind() == Some(git2::ObjectType::Blob)
+                && let Ok(name) = e.name()
+            {
+                out.insert(format!("{dir}{name}"), e.id().to_string());
+            }
+            git2::TreeWalkResult::Ok
+        })
+        .map_err(|e| e.message().to_string())?;
+        Ok(out)
+    }
+
+    fn objects(&self, oids: &[String]) -> Result<Vec<Vec<u8>>, String> {
+        oids.iter()
+            .map(|o| {
+                git2::Oid::from_str(o)
+                    .and_then(|id| self.0.find_blob(id))
+                    .map(|b| b.content().to_vec())
+                    .map_err(|e| format!("{o}: {}", e.message()))
+            })
+            .collect()
+    }
+
+    fn diff(&self, old: Option<&str>, new: &str) -> Result<Vec<Change>, String> {
+        let new_tree = self.tree(new)?;
+        let old_tree = old.map(|o| self.tree(o)).transpose()?;
+        let d = self
+            .0
+            .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)
+            .map_err(|e| e.message().to_string())?;
+        let id = |f: git2::DiffFile<'_>| (!f.id().is_zero()).then(|| f.id().to_string());
+        Ok(d.deltas()
+            .filter_map(|delta| {
+                let path = delta
+                    .new_file()
+                    .path()
+                    .or_else(|| delta.old_file().path())?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                Some(Change {
+                    path,
+                    old: id(delta.old_file()),
+                    new: id(delta.new_file()),
+                })
+            })
+            .collect())
+    }
+
+    fn commits(&self, tip: &str, hide: &[String]) -> Result<(Vec<Listed>, Vec<String>), String> {
+        let msg = |e: git2::Error| e.message().to_string();
+        let mut walk = self.0.revwalk().map_err(msg)?;
+        walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::REVERSE)
+            .map_err(msg)?;
+        walk.push(self.commit_id(tip)?).map_err(msg)?;
+        for h in hide {
+            walk.hide(self.commit_id(h)?).map_err(msg)?;
+        }
+        let mut list = Vec::new();
+        for id in walk {
+            let c = self.0.find_commit(id.map_err(msg)?).map_err(msg)?;
+            list.push(Listed {
+                id: c.id().to_string(),
+                parents: c.parent_ids().map(|p| p.to_string()).collect(),
+            });
+        }
+        let inside: std::collections::HashSet<&str> = list.iter().map(|c| c.id.as_str()).collect();
+        let mut boundary: Vec<String> = list
+            .iter()
+            .flat_map(|c| c.parents.iter())
+            .filter(|p| !inside.contains(p.as_str()))
+            .cloned()
+            .collect();
+        boundary.sort();
+        boundary.dedup();
+        Ok((list, boundary))
     }
 }

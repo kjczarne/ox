@@ -90,3 +90,87 @@ pub fn world(lb: &Logbook) -> Vec<(String, String)> {
         ),
     ]
 }
+
+/// A Git repository for tests, in a folder the caller owns: a logbook's files, written and
+/// committed with a fixed author and no signing.
+pub struct Repo {
+    pub root: PathBuf,
+}
+
+impl Repo {
+    /// A new repository at `root`, on `main`.
+    pub fn init(root: &std::path::Path) -> Repo {
+        let r = Repo {
+            root: root.to_path_buf(),
+        };
+        std::fs::create_dir_all(root).unwrap();
+        r.git(&["init", "-q", "-b", "main"]);
+        r
+    }
+
+    /// The biologics pack and the fixtures' records, in the folder `prefix` (`""` or ending `/`).
+    pub fn logbook(&self, prefix: &str) {
+        for (p, t) in packs::init_files(&["biologics"]).unwrap() {
+            self.write(&format!("{prefix}{p}"), &t);
+        }
+        for (p, t) in world(&lb()) {
+            self.write(&format!("{prefix}{p}"), &t);
+        }
+    }
+
+    pub fn write(&self, path: &str, text: &str) {
+        let p = self.root.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    pub fn read(&self, path: &str) -> String {
+        std::fs::read_to_string(self.root.join(path)).unwrap()
+    }
+
+    pub fn mv(&self, from: &str, to: &str) {
+        std::fs::create_dir_all(self.root.join(to).parent().unwrap()).unwrap();
+        std::fs::rename(self.root.join(from), self.root.join(to)).unwrap();
+    }
+
+    /// Run `git` here, with a fixed author, no signing and no hooks of the user's; its output.
+    pub fn git(&self, args: &[&str]) -> String {
+        let out = self.git_out(args);
+        assert!(
+            out.status.success(),
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// `git` here, however it went.
+    pub fn git_out(&self, args: &[&str]) -> std::process::Output {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&self.root)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    }
+
+    /// Stage everything and commit it; the new commit's ID.
+    pub fn commit(&self, msg: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "--allow-empty", "-m", msg]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+}

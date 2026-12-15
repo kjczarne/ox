@@ -1,5 +1,6 @@
 // The Git panel: every repository the plugin syncs, each with its branch, buttons to sync, pull
-// and push, a box for the commit message, its conflicts and changed files, and its last commits.
+// and push, a box for the commit message, what the Logbook's gate refused, its conflicts and
+// changed files, and its last commits.
 // Keys: j/k (or the arrows) move through the rows, Enter opens, Ctrl+Enter opens in a new tab,
 // h/l fold and unfold a repository; in the message box, Ctrl+Enter commits.
 
@@ -10,7 +11,7 @@ import { popupMenu } from "../../render/menu";
 import { colorOf, nameOnly } from "../../people";
 import { config } from "../../state";
 import { showHistory } from "./history";
-import { ago, changeLetter, describe, type Commit, type FileChange, type GitStatus } from "./model";
+import { ago, changeLetter, describe, gateRows, type Commit, type FileChange, type GateRow, type GitStatus } from "./model";
 import {
   abort,
   addRepo,
@@ -278,6 +279,10 @@ function RepoSection(props: { folder: string; single: boolean }) {
               )}
             </For>
           </Show>
+          <Show when={!r()!.last?.ok && r()!.last?.problems?.length}>
+            <div class="git-sub git-gate-head">Refused by the Logbook's gate ({r()!.last!.action})</div>
+            <For each={gateRows(r()!.last!.problems)}>{(g) => <GateRowView g={g} />}</For>
+          </Show>
           <div class="git-sub">{r()!.changes?.length ? `Changes (${r()!.changes!.length})` : "No changes"}</div>
           <For each={r()!.changes ?? []}>{(c) => <ChangeRow c={c} agents={r()!.agents?.[c.path] ?? []} />}</For>
           <Show when={commits()?.length}>
@@ -353,6 +358,29 @@ function ChangeRow(props: { c: FileChange; agents: string[] }) {
       <Show when={props.agents.length}>
         <span class="git-file-agent">{props.agents.join(", ")}</span>
       </Show>
+    </div>
+  );
+}
+
+/** One of the gate's problems: its rule's code, its file and line, and why. Enter or a click
+ * opens the file at the line (in a new tab with Ctrl or the middle button). */
+function GateRowView(props: { g: GateRow }) {
+  const open = (e: MouseEvent) => void openPath(props.g.path, { mode: inNewTab(e) ? "tab" : "current", target: props.g.line == null ? undefined : { line: props.g.line } });
+  return (
+    <div
+      class="git-row git-gate"
+      classList={{ error: props.g.error }}
+      tabindex="-1"
+      title={props.g.title}
+      onClick={open}
+      onAuxClick={(e) => e.button === 1 && open(e)}
+      onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+    >
+      <span class="git-gate-rule">{props.g.rule}</span>
+      <span class="git-gate-text">
+        <span class="git-gate-place">{props.g.place}</span>
+        <span class="git-gate-message">{props.g.message}</span>
+      </span>
     </div>
   );
 }

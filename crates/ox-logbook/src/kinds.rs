@@ -13,6 +13,7 @@
 use crate::config::Config;
 use crate::hash;
 use crate::id;
+use crate::pattern::Pattern;
 use crate::rules::{Problem, Rule};
 use crate::yaml;
 use regex::Regex;
@@ -20,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::LazyLock;
 
 /// Where kind files live, under a logbook's root.
 pub const SCHEMAS: &str = ".logbook/schemas";
@@ -32,8 +32,8 @@ pub const ENTITY_LOCKED: &[&str] = &["id", "kind", "identity", "derived_from", "
 /// The qualifiers a result may carry.
 pub const QUALIFIERS: &[&str] = &["=", "<", ">", "<=", ">=", "~"];
 
-static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_]{0,63}$").unwrap());
-static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[1-9][0-9]{0,5}$").unwrap());
+static NAME: Pattern = Pattern::new(|| Regex::new(r"^[a-z][a-z0-9_]{0,63}$").unwrap());
+static VERSION: Pattern = Pattern::new(|| Regex::new(r"^[1-9][0-9]{0,5}$").unwrap());
 
 /// The two kinds of record.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

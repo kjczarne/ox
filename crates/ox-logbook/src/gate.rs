@@ -949,10 +949,10 @@ pub fn check_tree_with(
 ) -> Vec<Problem> {
     let mut out = lb.problems.clone();
     out.extend(tree.broken.iter().map(|b| b.problem.clone()));
-    for r in &tree.records {
-        out.extend(check_record(lb, tree, r));
+    let each = crate::tree::in_parallel(&tree.records, |r| {
+        let mut found = check_record(lb, tree, r);
         if let Some(s) = store {
-            out.extend(crate::blobs::check_entry(
+            found.extend(crate::blobs::check_entry(
                 lb,
                 s,
                 r,
@@ -960,7 +960,9 @@ pub fn check_tree_with(
                 Severity::Warning,
             ));
         }
-    }
+        found
+    });
+    out.extend(each.into_iter().flatten());
     sort(&mut out);
     out
 }

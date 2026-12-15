@@ -69,63 +69,31 @@ fn ox_145_paths_outside_a_logbook_are_seen_from_it() {
     assert_eq!(relative_to("", "x.md"), "x.md");
 }
 
+/// A throwaway repository, and the folder that holds it.
 struct Repo {
     _dir: tempfile::TempDir,
-    root: PathBuf,
+    r: crate::testing::Repo,
+}
+
+impl std::ops::Deref for Repo {
+    type Target = crate::testing::Repo;
+    fn deref(&self) -> &crate::testing::Repo {
+        &self.r
+    }
 }
 
 impl Repo {
     fn new() -> Repo {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_path_buf();
-        git(&root, &["init", "-q", "-b", "main"], None).unwrap();
-        Repo { _dir: dir, root }
-    }
-
-    fn write(&self, path: &str, text: &str) {
-        write(&self.root, path, text);
-    }
-
-    fn read(&self, path: &str) -> String {
-        std::fs::read_to_string(self.root.join(path)).unwrap()
-    }
-
-    fn commit(&self, msg: &str) -> String {
-        git(&self.root, &["add", "-A"], None).unwrap();
-        git(
-            &self.root,
-            &[
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.org",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                msg,
-            ],
-            None,
-        )
-        .unwrap();
-        String::from_utf8(git(&self.root, &["rev-parse", "HEAD"], None).unwrap())
-            .unwrap()
-            .trim()
-            .to_string()
-    }
-
-    fn mv(&self, from: &str, to: &str) {
-        std::fs::create_dir_all(self.root.join(to).parent().unwrap()).unwrap();
-        std::fs::rename(self.root.join(from), self.root.join(to)).unwrap();
+        let r = crate::testing::Repo::init(dir.path());
+        Repo { _dir: dir, r }
     }
 }
 
 #[test]
 fn ox_163_a_range_accepts_moves_and_refuses_changes_to_what_is_sealed() {
     let r = Repo::new();
-    logbook(&r.root, "");
+    r.logbook("");
     let c1 = r.commit("a logbook");
     assert_eq!(check_range(&r.root, &c1).unwrap(), vec![]);
     // Moving a sealed entry, bytes unchanged, is accepted.
@@ -164,7 +132,7 @@ fn ox_163_a_range_accepts_moves_and_refuses_changes_to_what_is_sealed() {
 #[test]
 fn ox_163_a_range_refuses_deletions_locked_keys_used_kinds_and_tokens() {
     let r = Repo::new();
-    logbook(&r.root, "lab/");
+    r.logbook("lab/");
     r.write(&format!("lab/{}/{BLI}.tsr", gate::TIMESTAMPS), "token");
     let c1 = r.commit("a logbook in a folder");
     std::fs::remove_file(r.root.join("lab/entries/expression.md")).unwrap();

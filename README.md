@@ -49,8 +49,8 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Syncthing | A Syncthing plugin ([docs/src/syncthing.md](docs/src/syncthing.md)): the vault's folder in the status bar (up to date, syncing, offline, paused, or what is wrong), a scan of each note Ox writes so changes leave at once, and Syncthing's conflict copies kept out of the tree and search, each opened beside its note in the compare view. The address and API key stay on each device (read from Syncthing's own settings on a computer) | OX-69 to OX-73 |
 | Git | A Git plugin ([docs/src/git.md](docs/src/git.md)): the vault's root or folders of it, each its own repository (or a folder of a bigger one), listed in the vault's `.ox/config.toml` with their own settings; a Git panel with each one's branch, Sync, Pull and Push, a commit box, conflicts, changed files and last commits; the branch, changes and commits to push or pull in the status bar; sync (commit, pull with rebase, push) of every repository in one command or on a timer; changed files and conflicts in the compare view, the sync finishing when the conflicts are resolved. The `git` program on a computer (your own credentials), and Ox's own Git (libgit2, HTTPS with a token per repository kept on the device) on Android | OX-74 to OX-78, OX-92 to OX-95 |
 | Who wrote what | No accounts: you are your Git identity ([docs/src/authorship.md](docs/src/authorship.md)). A note's history, each commit's change in the compare view; who wrote each line in a gutter, by person's colour and initials, your uncommitted lines as yours; `.mailmap` and `Co-authored-by:` shown; notes agents write through MCP or the agent chat recorded, listed, and named in the next commit's trailer. Nothing written into notes | OX-96 to OX-99 |
-| Logbooks | Folders of records that keep what was recorded ([docs/src/logbook.md](docs/src/logbook.md)): entities with an identity that never changes, and entries about them, sealed when done and corrected by entries that supersede them, checked as you type and on save, with renames and trashing refused where they would change a sealed entry. A bar above each record, a Log panel (also the log of any note, from the notes that link to it in their properties), a results matrix, `logbook` and `logbook-matrix` blocks, files in a blob store by hash, `ox logbook` on the command line and tools for agents; links by ID and typed links in the frontmatter, for any note | OX-139 to OX-162 (proposal 15) |
-| Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); a logbook shared through Git, with signed commits, timestamps and plate import (OX-163 to OX-165, proposal 15's phase B) | |
+| Logbooks | Folders of records that keep what was recorded ([docs/src/logbook.md](docs/src/logbook.md)): entities with an identity that never changes, and entries about them, sealed when done and corrected by entries that supersede them, checked as you type and on save, with renames and trashing refused where they would change a sealed entry. A bar above each record, a Log panel (also the log of any note, from the notes that link to it in their properties), a results matrix, `logbook` and `logbook-matrix` blocks, files in a blob store by hash, `ox logbook` on the command line and tools for agents; links by ID and typed links in the frontmatter, for any note. Shared through Git: the gate before each commit and push in the Git panel, as Git hooks (`ox-gate hook install`) and as a required CI check, with the reasons for a refusal listed by rule | OX-139 to OX-163 (proposal 15) |
+| Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); a logbook's signed commits, trusted timestamps and plate import (OX-164 and OX-165, proposal 15's phase B) | |
 
 Open decisions from the design doc:
 
@@ -424,9 +424,10 @@ ox init [VAULT] [--force]      write .ox/config.toml and .ox/keymap.toml
 ox rpc METHOD [JSON] [-v VAULT]  call one core method, e.g. ox rpc tasks.query '{"query":"not done"}'
 ox validate [NOTE] [-v VAULT] [--json] [--range OLD..NEW]   frontmatter, schema, tag and logbook problems
                                (exit 1 if any); --range runs the Logbook's gate over Git commits
-ox logbook init|list|describe|new|derive|attach|seal|supersede|log|lineage|matrix|fmt|verify …
+ox logbook init|list|describe|new|derive|attach|seal|supersede|log|lineage|matrix|fmt|verify|hook …
                                the Logbook: records of entities and entries (ox logbook --help)
-ox-gate validate|fmt|verify    the Logbook's checks alone, for Git hooks and CI
+ox-gate validate|fmt|verify|hook
+                               the Logbook's checks alone, for Git hooks and CI
 ox capture [TEXT…] [-v VAULT] [--file FILE]   text, stdin or a picture into the inbox
 ox export NOTE [-f gfm|commonmark|html|pdf] [-o FILE|-] [-v VAULT]   export a note
 ox send-to PROGRAM NOTE [-v VAULT] [--dry-run] [-- EXTRA…]   run a program with the note's options for it
@@ -465,7 +466,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (306 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (312 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -508,12 +509,14 @@ cargo test             # core (306 tests, and one with a real kernel: see kernel
                        # moves and trashing, schemas one folder down; property edits on records
                        # by the Logbook's writer, the Logbook's tools for agents and who they record as,
                        # the record bar, the log of any note, blobs shown, entries from the last one;
-                       # the Logbook's rules in crates/ox-logbook (79 tests): strict YAML,
-                       # the canonical writer, kinds, the gate, Git ranges, queries, blobs,
-                       # making records, kinds described, agents' tools; ox-gate (3 tests) against throwaway
-                       # Git repositories; and Hydrox's acceptance list through ox logbook and
-                       # ox validate (12 tests in crates/ox-cli/tests), Ox running and not
-cd ui && npm test      # UI (176 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+                       # the Logbook's gate before commits and pushes in the Git plugin, through both
+                       # backends, and a remote's refusal read back;
+                       # the Logbook's rules in crates/ox-logbook (84 tests): strict YAML,
+                       # the canonical writer, kinds, the gate, Git ranges, the hooks, queries, blobs,
+                       # making records, kinds described, agents' tools; ox-gate (4 tests) against throwaway
+                       # Git repositories, its hooks run by git and a server; and Hydrox's acceptance list
+                       # through ox logbook and ox validate (13 tests in crates/ox-cli/tests), Ox running and not
+cd ui && npm test      # UI (177 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,
                        # sidebar panels (and panels in tabs), moving tabs and drop zones, pane zoom, closed tabs reopened, the calendar, templates (and a
@@ -541,7 +544,7 @@ cd ui && npm test      # UI (176 tests): chords, fuzzy matching, links, outline,
                        # shortcodes, includes) and plugin (render output, variables, tabsets),
                        # locked frontmatter keys, backlinks grouped by link type, the Logbook plugin
                        # (logs, the record bar, blocks, the matrix, blobs, identities to fill in)
-cd ui && npm run e2e   # 176 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 177 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

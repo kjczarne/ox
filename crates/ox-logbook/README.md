@@ -48,6 +48,11 @@ alone.
 - **Records** (`tree::Records`): what the gate and the queries ask of a logbook's records.
   `Tree` holds them in memory; Ox's index answers the same questions from its tables in
   `.ox/index.sqlite`, and tests check that the two agree.
+- **Git** (`source`, `hooks`): a logbook's files from a folder or a commit; the gate over a
+  range of commits (`check_range`, `check_commits`), what is staged (`check_staged`), a push
+  (`check_push`) and a server's receiving end (`check_receive`). History is read through the
+  `History` trait: `GitProgram` runs the `git` program, and Ox implements it with libgit2.
+  `hooks::install` puts the hooks in a repository.
 - **Queries** (`query`): `log`, `lineage` and `matrix`.
 - **Making records** (`make`): `new_record`, `derive`, `seal`, `supersede`, `attach` and
   `set_property`, as `ox logbook` and Ox's editor make them, each returning the canonical
@@ -58,6 +63,8 @@ alone.
   ox-gate validate [DIR] [--range OLD..NEW] [--json]   # every logbook in DIR, or each commit
   ox-gate fmt [--check] [PATH...]                      # canonical form (never a sealed entry)
   ox-gate verify [DIR] [--json]                        # every rule, and every blob present
+  ox-gate hook install [DIR]                           # the pre-commit and pre-push hooks
+  ox-gate hook pre-commit|pre-push|pre-receive         # what the hooks run, as Git calls them
   ```
 
   It exits 0 without errors, 1 with errors and 2 for a usage error.

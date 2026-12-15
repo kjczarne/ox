@@ -5345,6 +5345,35 @@ h5.ox-group {
 .git-last.bad {
   color: var(--danger);
 }
+.git-gate-head {
+  color: var(--danger);
+}
+.git-gate {
+  align-items: flex-start;
+  white-space: normal;
+}
+.git-gate-rule {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--warn);
+}
+.git-gate.error .git-gate-rule {
+  color: var(--danger);
+}
+.git-gate-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.git-gate-place {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.git-gate-message {
+  font-size: 11px;
+  color: var(--muted);
+}
 .git-options {
   width: min(560px, 92vw);
   max-height: 86vh;

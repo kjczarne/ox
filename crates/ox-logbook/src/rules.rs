@@ -2,6 +2,8 @@
 //! Logbook reports names its rule, so the editor, `ox validate`, `ox-gate` and the Git panel all
 //! say the same thing. `docs/format-spec.md` has a line for each.
 
+use crate::pattern::Pattern;
+use regex::Regex;
 use serde::Serialize;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -278,6 +280,32 @@ impl Problem {
     pub fn is_error(&self) -> bool {
         self.severity == Severity::Error
     }
+
+    /// A problem as `ox-gate` and `ox` print it (`path:line: error LB402 sealed-changed:
+    /// message`), read back: from a hook's output, or a remote's, with `remote: ` before it and
+    /// Git's padding after. The column is not printed, so it is not read.
+    pub fn from_line(line: &str) -> Option<Problem> {
+        static LINE: Pattern = Pattern::new(|| {
+            Regex::new(r"^(.*?)(?::([0-9]+))?: (error|warning) (LB[0-9]{3}) [a-z0-9-]+: (.*)$")
+                .unwrap()
+        });
+        let line = line.trim_start();
+        let line = line.strip_prefix("remote:").unwrap_or(line);
+        let line = line.trim().trim_end_matches("\x1b[K").trim_end();
+        let c = LINE.captures(line)?;
+        let rule = Rule::from_code(&c[4])?;
+        let mut p = Problem::new(rule, &c[1], &c[5]);
+        p.severity = if &c[3] == "error" {
+            Severity::Error
+        } else {
+            Severity::Warning
+        };
+        p.line = c
+            .get(2)
+            .and_then(|l| l.as_str().parse::<usize>().ok())
+            .map(|l| l.saturating_sub(1));
+        Some(p)
+    }
 }
 
 impl std::fmt::Display for Problem {
@@ -330,6 +358,49 @@ pub fn to_json(problems: &[Problem]) -> serde_json::Value {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn ox_163_a_printed_problem_is_read_back_from_a_hook_or_a_remote() {
+        let p = Problem::new(
+            Rule::SealedChanged,
+            "lab/entries/x.md",
+            "in commit 0123456789: EXP-1 is sealed: supersede it",
+        )
+        .at(4, 2);
+        let printed = p.to_string();
+        assert_eq!(
+            printed,
+            "lab/entries/x.md:5: error LB402 sealed-changed: in commit 0123456789: EXP-1 is sealed: supersede it"
+        );
+        let back = Problem::from_line(&printed).unwrap();
+        assert_eq!((back.rule, back.line, back.column), (p.rule, Some(4), None));
+        assert_eq!(
+            (back.path.as_str(), back.message.as_str()),
+            (p.path.as_str(), p.message.as_str())
+        );
+        // From a remote, with Git's prefix and its padding or its terminal code.
+        for line in [
+            format!("remote: {printed}        "),
+            format!("remote: {printed}\x1b[K"),
+        ] {
+            assert_eq!(Problem::from_line(&line).unwrap(), back);
+        }
+        // Without a line, and a warning.
+        let w = Problem::from_line("a b/c.md: warning LB109 not-canonical: not in canonical form")
+            .unwrap();
+        assert_eq!(
+            (w.path.as_str(), w.line, w.severity),
+            ("a b/c.md", None, Severity::Warning)
+        );
+        // Anything else is not a problem.
+        for other in [
+            "remote: error: GH006: Protected branch update failed",
+            "x.md:3: error LB999 nothing: no such rule",
+            "validate: 1 error",
+        ] {
+            assert_eq!(Problem::from_line(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn ox_148_every_rule_has_a_unique_code_and_name() {

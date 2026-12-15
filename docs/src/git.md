@@ -51,6 +51,7 @@ The list is kept in the vault root's `.ox/config.toml` (`[[plugins.git.repos]]`)
 - **Its heading:** its name, its branch, and `↑2 ↓1` for commits to push and to pull. Hover it for the details.
 - **Sync**, **Pull** and **Push**, and a **⋯** menu: give up the pull, the repository's options, stop syncing it.
 - **A commit box:** type the message and press Ctrl+Enter (or **Commit**). Left empty, the commit gets the message from the template, shown in the box.
+- **Refused by the Logbook's gate:** when a commit or a push would break a logbook's rules, the reasons, each with its rule's code (`LB402`) and its file and line. Click one (or Enter) to open the file at the line; middle-click or Ctrl+click opens it in a new tab. A refusal by a Git hook or by the remote is listed the same way ([Sharing a logbook through Git](logbook.md#sharing-a-logbook-through-git)).
 - **In conflict:** the files a pull left in conflict. Click one to resolve it.
 - **Changes:** the files changed since the last commit, each with a letter: M changed, ? or A new, D deleted, R renamed, and the name of any agent that changed it ([Agents](authorship.md#agents)). Click one to compare it with its last commit; middle-click or Ctrl+click opens it in a new tab; right-click for a menu, which can take it back to the last commit, restore a deleted file, or show the note's history.
 - **Last commits:** the last ten, with who made each (in their colour, as `.mailmap` names them), with whom, and when.
@@ -90,6 +91,8 @@ Ox's own files for each machine, `.ox/index.sqlite`, `.ox/workspace.json` and `.
 ```
 
 A commit of notes an agent changed names the agent in a `Co-authored-by:` line and lists the notes in its message ([Agents](authorship.md#agents)).
+
+In a repository that holds a [logbook](logbook.md), each commit and push goes through the Logbook's gate first, and one that would break its rules is refused ([Sharing a logbook through Git](logbook.md#sharing-a-logbook-through-git)).
 
 ### Automatically
 

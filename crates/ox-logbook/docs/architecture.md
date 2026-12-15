@@ -35,7 +35,9 @@ Ox's leniency (Obsidian's YAML, kinds without versions, schemas by folder) out o
 | `links` | Links in a record's body and frontmatter, for LB209 and LB210 | 2 |
 | `tree` | The `Records` trait, what the gate and the queries ask of a logbook's records; `Tree`, its implementation in memory | 2 |
 | `gate` | The checks: one record, one change, Ox's check on save and delete, a tree | 2 |
-| `source` | Reading files from a folder or a Git commit (the `git` program); every logbook in them; a range of commits | 2 |
+| `source` | Reading files from a folder or a Git commit (`History`: the `git` program, or Ox's libgit2); every logbook in them; a range of commits, what is staged, a push, a server's receiving end | 2, 10 |
+| `hooks` | Git hooks: installing `pre-commit` and `pre-push`, and running them and `pre-receive` | 10 |
+| `pattern` | Regular expressions with a copy for each thread, so records are read on every core | 10 |
 | `date` | RFC 3339 dates and the instants they name, for ordering across offsets | 3 |
 | `query` | `log`, `lineage` and `matrix`, over `Records`; the matrix as CSV | 3 |
 | `blobs` | The blob store; result tables read and checked against their kind | 3 |
@@ -61,12 +63,16 @@ path, and a line where one is known. It runs in three modes, with the same rules
   notes pass untouched.
 - **A tree:** every record and kind file of a folder or a commit (`ox validate`,
   `ox-gate validate`).
-- **A range** `old..new` (`source::check_range`): each commit against each of its parents for
-  the rules about changes (LB303, LB402, LB409, LB501, LB504, and LB701 in phase B), with
-  `git diff-tree`, following a record that moved by its ID; then the final tree for every
-  other rule. Files are read through the `git` program (`git ls-tree`, `git cat-file
-  --batch`), so hooks and CI need no index and no working tree. A problem from a commit says
-  which commit.
+- **A range** `old..new` (`source::check_range`, or `check_commits` over the commits reachable
+  from a tip and from none of a list): each commit against each of its parents for the rules
+  about changes (LB303, LB402, LB409, LB501, LB504, and LB701 in phase B), following a record
+  that moved by its ID; then the final tree for every other rule, as Hydrox's gate validates
+  "the resulting tree". History is read through the `History` trait: `GitProgram` runs the
+  `git` program (`git ls-tree`, `git cat-file --batch`, `git diff-tree`, `git rev-list`), so
+  hooks and CI need no index and no working tree; Ox implements it with libgit2, for its
+  library backend. A problem from a commit says which commit. What is staged
+  (`check_staged`, the `pre-commit` hook) is checked as a commit of the index's tree (`git
+  write-tree`) against `HEAD`.
 - **Every logbook:** a folder or a commit may hold several logbooks, and a file belongs to the
   nearest one above it (`source::roots`, `source::owner`). Problems are reported by path from
   the folder's or the repository's root.
@@ -198,30 +204,40 @@ CREATE TABLE lb_results(
   | The same through a running Ox | 2.5 s | |
   | The matrix view, from a filter changed to the rows shown | 4.2 s | 0.2 GB of the page's heap |
   | `ox serve` opening the vault | 1.0 s | 3.0 GB held |
-  | `ox-gate validate`, the working tree | 10.7 s | 3.1 GB |
-  | `ox-gate validate --range` over a commit of 100 entries | 12.7 s | 3.2 GB |
+  | `ox-gate validate`, the working tree | 10.7 s (step 10: 4.1 s) | 3.1 GB (3.8 GB) |
+  | `ox-gate validate --range` over a commit of 100 entries | 12.7 s (step 10: 5.1 s) | 3.2 GB (3.9 GB) |
+  | `ox-gate hook pre-commit` over 100 staged files (step 10) | 5.2 s | 3.9 GB |
 
   An entity's log meets Hydrox's NFR-3 (under 500 ms) and the rebuild its NFR-4 (under 10
-  minutes). Two numbers need work later: the gate over a range checks every file of the
-  last tree, so a 100-file push takes over NFR-3's 10 s (step 10 checks the changed files
-  against the tree's records instead); and Ox holds 3 GB for 350,000 notes, which a lighter
-  index of records would reduce (section 5 of the proposal's risks). The matrix asked the
+  minutes). The gate over a 100-file push took 12.7 s, over NFR-3's 10 s. Step 10 measured
+  where: reading the 350,000 files through `git cat-file` took 1.4 s, parsing them 7 s,
+  indexing them 1.2 s, and checking them all 1.2 s. Checking only the changed files would have
+  saved little, and the gate checks the resulting tree, as Hydrox's design asks. So records
+  are now parsed, indexed and checked on every core (`tree::in_parallel`), with a copy of each
+  regular expression for each thread (`pattern`), since a shared one kept the threads
+  waiting: 5.1 s on 16 threads, holding 0.7 GB more while the threads read. Ox holds 3 GB for 350,000 notes, which a lighter index of
+  records would reduce (section 5 of the proposal's risks). The matrix asked the
   tables once per entity and entry; since step 8 it asks for the sealed results about a kind's
   entities in one query (`Records::sealed_results_about`), and a record's references for a
   whole query at once. Its answer for 80,000 lots is 73 MB as `--json` prints it, each row
   with its entity's record; the view draws the first 500 rows, since drawing all of them took
   minutes.
 
-## 6. Hooks and CI (phase B)
+## 6. Hooks and CI (step 10)
 
 | Where | What |
 | --- | --- |
-| Ox's Git panel, before a commit | `fmt` on staged records; the gate on the staged tree |
-| Ox's Git panel, before a push | `validate --range <remote>..HEAD` |
-| `pre-commit` hook | `ox-gate hook pre-commit` (or `ox logbook hook pre-commit`) |
-| `pre-push` hook | `ox-gate hook pre-push`, which reads Git's ref lines and checks each range |
-| CI, required before a merge | `ox-gate validate --range "$BASE..$HEAD"` |
-| A server, if one is ever wanted | `ox-gate hook pre-receive` |
+| Ox's Git panel, before a commit | Changed drafts and entities into canonical form through the save path; then each changed file of a logbook checked as a save of it over its last commit would be (`gate::check_save`, `check_delete`, and `check_change` for a record that moved), against Ox's index (`ox-core/src/git/gate.rs`). The index reads the files first, since another program may have changed them |
+| Ox's Git panel, before a push | `check_commits` from `HEAD`, hiding the upstream (or, without one, every remote-tracking branch), through the backend's `History`: the `git` program, or libgit2 |
+| `pre-commit` hook | `ox-gate hook pre-commit` (or `ox logbook hook pre-commit`): `check_staged` |
+| `pre-push` hook | `ox-gate hook pre-push`: reads Git's ref lines and checks each pushed ref's commits the remote lacks (`check_push`) |
+| CI, required before a merge | `ox-gate validate --range "$BASE..$HEAD"` (`ci/github-actions.yml`, `ci/forgejo-actions.yml`) |
+| A server of one's own | `ox-gate hook pre-receive` (`check_receive`), with `receive.denyNonFastForwards` and `receive.denyDeletes` |
+
+`ox-gate hook install` writes the `pre-commit` and `pre-push` hooks, marked as the gate's, and
+never replaces a hook that is not. A hook prints problems as `ox-gate validate` does, then a
+line saying what is refused; `Problem::from_line` reads them back, with Git's `remote: ` before
+them, so Ox lists a hook's or a remote's refusal by rule in the Git panel as it lists its own.
 
 ## 7. Agents' tools (step 7)
 

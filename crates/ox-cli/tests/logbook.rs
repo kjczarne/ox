@@ -636,6 +636,59 @@ fn ox_163_a_sealed_entry_moves_but_never_changes() {
 }
 
 #[test]
+fn ox_163_ox_logbook_hook_puts_the_gate_in_git() {
+    let v = Vault::new(&["biologics"]);
+    let (_, path) = sealed_entry(&v);
+    let o = v.ox(&["logbook", "hook", "install"]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(out(&o).contains("pre-commit") && out(&o).contains("pre-push"));
+    let hook = v.read(".git/hooks/pre-commit");
+    assert!(
+        hook.contains("exec ox logbook hook pre-commit \"$@\""),
+        "{hook}"
+    );
+    // Git runs it, with `ox` where it is installed.
+    let bin = Path::new(env!("CARGO_BIN_EXE_ox")).parent().unwrap();
+    let path_env = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let text = v.read(&path).replace("scale_mL: 30", "scale_mL: 31");
+    std::fs::write(v.root.join(&path), text).unwrap();
+    v.git(&["add", "-A"]);
+    let o = Command::new("git")
+        .args(["commit", "-q", "-m", "an edit"])
+        .current_dir(&v.root)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("PATH", &path_env)
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    let e = err(&o);
+    assert!(
+        e.contains(&format!("{path}:")) && e.contains("error LB402 sealed-changed"),
+        "{e}"
+    );
+    assert!(e.contains("the commit is refused"), "{e}");
+    // Without a change to a sealed entry, the commit goes, and says nothing.
+    v.git(&["checkout", "HEAD", "--", &path]);
+    std::fs::write(v.root.join("plain.md"), "An ordinary note.\n").unwrap();
+    v.git(&["add", "-A"]);
+    let o = Command::new("git")
+        .args(["commit", "-q", "-m", "a note"])
+        .current_dir(&v.root)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("PATH", &path_env)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!(err(&o), "");
+}
+
+#[test]
 fn ox_142_one_byte_of_a_sealed_entry_is_refused() {
     let v = Vault::new(&["biologics"]);
     let (b, path) = sealed_entry(&v);

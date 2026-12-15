@@ -28,7 +28,7 @@ export interface GitStatus {
   auto: Auto;
   /** The operation running now (sync, commit, pull, push, resolve, abort). */
   running: string | null;
-  last: { at: number; action: string; ok: boolean; message: string } | null;
+  last: { at: number; action: string; ok: boolean; message: string; problems?: GateProblem[] } | null;
   /** A sync stopped at conflicts: resolving them pushes. */
   pending_push: boolean;
   problem: { code: string; message: string } | null;
@@ -49,6 +49,50 @@ export interface GitStatus {
   has_remote?: boolean;
   /** Changed notes an agent wrote, and which agents: the next commit names them. */
   agents?: Record<string, string[]>;
+}
+
+/** One of the Logbook's gate's problems, when it refused a commit or a push (Ox's gate, a
+ * Git hook's or the remote's), with its path in the vault. */
+export interface GateProblem {
+  /** `LB402`. */
+  rule: string;
+  /** `sealed-changed`. */
+  name: string;
+  severity: "error" | "warning";
+  path: string;
+  message: string;
+  /** Zero-based. */
+  line?: number;
+}
+
+/** A row of the panel's list of the gate's problems. */
+export interface GateRow {
+  path: string;
+  line?: number;
+  rule: string;
+  error: boolean;
+  /** `entries/x.md:5`. */
+  place: string;
+  message: string;
+  title: string;
+}
+
+/** The gate's problems as the panel lists them: errors first, then by place. */
+export function gateRows(problems: GateProblem[] | undefined): GateRow[] {
+  return (problems ?? [])
+    .map((p) => {
+      const place = p.line == null ? p.path : `${p.path}:${p.line + 1}`;
+      return {
+        path: p.path,
+        line: p.line,
+        rule: p.rule,
+        error: p.severity === "error",
+        place,
+        message: p.message,
+        title: `${place}: ${p.severity} ${p.rule} ${p.name}: ${p.message}`,
+      };
+    })
+    .sort((a, b) => Number(b.error) - Number(a.error) || a.path.localeCompare(b.path) || (a.line ?? -1) - (b.line ?? -1));
 }
 
 /** `git.status`: every repository the plugin syncs. */

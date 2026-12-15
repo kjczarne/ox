@@ -2025,8 +2025,9 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
 fn git_error(p: crate::git::Problem) -> RpcError {
     RpcError {
         code: p.code.into(),
+        // The Logbook's gate's problems, when it refused a commit or a push.
+        data: (!p.problems.is_empty()).then(|| json!({ "problems": p.problems })),
         message: p.message,
-        data: None,
     }
 }
 

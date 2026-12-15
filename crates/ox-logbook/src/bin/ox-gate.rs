@@ -3,6 +3,7 @@
 
 use ox_logbook::Logbook;
 use ox_logbook::gate;
+use ox_logbook::hooks;
 use ox_logbook::record::{self, Parsed};
 use ox_logbook::rules::{self, Problem};
 use ox_logbook::source::{self, Dir};
@@ -22,6 +23,12 @@ Usage:
   ox-gate verify [DIR] [--json]
       Every rule, and every blob the records name: in the store, hashing to its name, and
       every result table valid.
+  ox-gate hook install [DIR]
+      Put the pre-commit and pre-push hooks in DIR's Git repository (default: the current
+      folder's). A hook already there that is not the gate's is kept, and nothing is written.
+  ox-gate hook pre-commit | pre-push | pre-receive
+      What the hooks run, as Git calls them: the gate over what is staged, over the commits
+      a push sends, or on a server over the commits it receives.
 
 Exit status: 0 without errors (warnings are printed), 1 with errors, 2 for a usage error.";
 
@@ -186,8 +193,63 @@ fn run(a: Args) -> Result<ExitCode, String> {
     }
 }
 
+/// `ox-gate hook …`: Git's arguments are passed as they are, not read as options.
+fn hook(args: &[String]) -> ExitCode {
+    let Some(name) = args.first() else {
+        eprintln!("ox-gate: hook needs install, pre-commit, pre-push or pre-receive\n\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    if name == "install" {
+        let dir = args
+            .get(1)
+            .map_or_else(|| PathBuf::from("."), PathBuf::from);
+        return match hooks::install(&dir, "ox-gate") {
+            Ok(put) => {
+                for p in put {
+                    println!("wrote {}", p.display());
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("ox-gate: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    let mut input = String::new();
+    if name != "pre-commit" {
+        use std::io::Read;
+        let _ = std::io::stdin().read_to_string(&mut input);
+    }
+    match hooks::run(name, Path::new("."), &args[1..], &input) {
+        Ok(problems) => {
+            // Git shows a hook's output (a server's, after `remote: `).
+            let (lines, last) = hooks::report(name, &problems);
+            for l in lines {
+                eprintln!("{l}");
+            }
+            if !problems.is_empty() {
+                eprintln!("{last}");
+            }
+            if problems.iter().any(Problem::is_error) {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            eprintln!("ox-gate: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let args = match parse(std::env::args().skip(1)) {
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    if all.first().is_some_and(|a| a == "hook") {
+        return hook(&all[1..]);
+    }
+    let args = match parse(all.into_iter()) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("ox-gate: {e}\n\n{USAGE}");

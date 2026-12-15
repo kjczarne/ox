@@ -1,0 +1,29 @@
+# The Logbook's gate as a required check (Ox's OX-163), for a logbook kept on GitHub.
+# Put this file in the logbook repository's .github/workflows/, and require the
+# `logbook-gate` status check on the protected branch (docs/src/logbook.md, "Sharing a logbook
+# through Git"). It checks every commit a push or a pull request brings, each against its
+# parents, and the tree they make: for a pull request, the tree its merge would make.
+name: logbook-gate
+on:
+  push:
+  pull_request:
+jobs:
+  logbook-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install ox-gate
+        run: cargo install --locked --git https://github.com/kjczarne/ox ox-logbook --bin ox-gate
+      - name: The gate over the commits
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          # A new branch has no commit before it: every commit up to HEAD.
+          if [ -z "$(printf %s "$BASE" | tr -d 0)" ]; then
+            ox-gate validate --range "$HEAD"
+          else
+            ox-gate validate --range "$BASE..$HEAD"
+          fi

@@ -7,11 +7,11 @@
 //! The result is JSON-shaped (`serde_json::Value`), as schemas see it, with the place of every
 //! key and list item, so a schema's problem can be shown on its line.
 
+use crate::pattern::Pattern;
 use crate::rules::{Problem, Rule};
 use regex::Regex;
 use serde_json::{Map, Number, Value};
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
 use yaml_rust2::scanner::{Marker, TScalarStyle};
 
@@ -29,16 +29,16 @@ pub enum Plain {
     Str,
 }
 
-static INT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[-+]?[0-9]+$").unwrap());
-static OCT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^0o[0-7]+$").unwrap());
-static HEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^0x[0-9a-fA-F]+$").unwrap());
-static FLOAT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$").unwrap());
-static SPECIAL_FLOAT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([-+]?\.(inf|Inf|INF)|\.(nan|NaN|NAN))$").unwrap());
+static INT: Pattern = Pattern::new(|| Regex::new(r"^[-+]?[0-9]+$").unwrap());
+static OCT: Pattern = Pattern::new(|| Regex::new(r"^0o[0-7]+$").unwrap());
+static HEX: Pattern = Pattern::new(|| Regex::new(r"^0x[0-9a-fA-F]+$").unwrap());
+static FLOAT: Pattern =
+    Pattern::new(|| Regex::new(r"^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$").unwrap());
+static SPECIAL_FLOAT: Pattern =
+    Pattern::new(|| Regex::new(r"^([-+]?\.(inf|Inf|INF)|\.(nan|NaN|NAN))$").unwrap());
 /// YAML 1.1's timestamp, loosely: a date, optionally followed by a time.
-static TIMESTAMP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt ].*)?$").unwrap());
+static TIMESTAMP: Pattern =
+    Pattern::new(|| Regex::new(r"^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt ].*)?$").unwrap());
 
 /// Resolve a plain scalar under YAML 1.2's core schema.
 pub fn resolve_plain(s: &str) -> Plain {

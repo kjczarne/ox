@@ -23,7 +23,7 @@ pub struct LogbookGuard;
 const TIMESTAMPS: &str = ".logbook/timestamps/";
 
 /// The logbook a vault path is in, and the path within it, for the files the guard covers.
-fn place(v: &Vault, rel: &str) -> Option<(Book, String)> {
+pub(crate) fn place(v: &Vault, rel: &str) -> Option<(Book, String)> {
     let b = v.logbook_of(rel)?;
     let r = b.rel(rel)?.to_string();
     let covered = record::is_record_path(&r)

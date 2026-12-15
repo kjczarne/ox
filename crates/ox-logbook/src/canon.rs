@@ -12,11 +12,11 @@
 //!   bare). Numbers as JSON writes them; `null`, `true`, `false`.
 
 use crate::frontmatter;
+use crate::pattern::Pattern;
 use crate::rules::Problem;
 use crate::yaml::{self, Plain};
 use regex::Regex;
 use serde_json::{Map, Value};
-use std::sync::LazyLock;
 
 /// Top-level keys, in order. Entities use the first part, entries the second; `aliases` and
 /// `tags` (kept for Obsidian) close the list.
@@ -99,7 +99,7 @@ fn flat_map(m: &Map<String, Value>) -> bool {
 
 /// What YAML 1.1 readers (PyYAML, older tools) would read as something other than a string:
 /// `yes`, `off`, `1:20`, `1_000`, `0b101`, `=`. Records are written so those read them right too.
-static YAML11: LazyLock<Regex> = LazyLock::new(|| {
+static YAML11: Pattern = Pattern::new(|| {
     Regex::new(
         r"^(y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF|=|[-+]?[0-9][0-9_]*(:[0-5]?[0-9])+(\.[0-9_]*)?|[-+]?[0-9][0-9_]*_[0-9_]*(\.[0-9_]*)?|[-+]?0b[01_]+)$",
     )

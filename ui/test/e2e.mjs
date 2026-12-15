@@ -5057,6 +5057,44 @@ await check("Logbook: the matrix, in its view and in a block, kept current; a ce
   await waitTab(later);
 });
 
+await check("Logbook and Git: a commit changing a sealed entry is refused; the panel lists why, and the row opens the entry", async () => {
+  sh(vault, "add", "-A", "--", "Bench");
+  sh(vault, "commit", "-q", "-m", "the bench");
+  // Changed by another program: the editor's guard never saw it.
+  const sealed = disk(entryPath);
+  writeFileSync(join(vault, entryPath), sealed.replace("on the plate reader", "on the other plate reader"));
+  await palette("git show the git panel");
+  const box = ".git-panel .git-repo[data-folder=''] .git-message";
+  await page.waitForSelector(box);
+  const commitFromBox = async (message) => {
+    await page.click(box);
+    await page.keyboard.type(message);
+    await chord(["Control"], "Enter");
+  };
+  await commitFromBox("Change a sealed entry");
+  const gateRows = () => page.$$eval(".git-panel .git-repo[data-folder=''] .git-gate", (els) => els.map((e) => e.textContent));
+  const listed = await waitFor(async () => (await gateRows()).find((t) => t.includes("LB402")), "the refusal listed with its rule", 10000);
+  assert(listed.includes(entryPath), listed);
+  await waitFor(async () => (await notices()).includes("The Logbook's gate refuses the commit: LB402"), "told why", 6000);
+  assert(sh(vault, "log", "-1", "--format=%s").trim() === "the bench", "nothing committed");
+  // Enter on the row opens the entry.
+  await page.focus(".git-panel .git-repo[data-folder=''] .git-gate");
+  await press("Enter");
+  await waitTab(entry);
+  // Put back, the commit goes, and the list is gone.
+  writeFileSync(join(vault, entryPath), sealed);
+  await palette("git show the git panel");
+  await page.waitForSelector(box);
+  await page.$eval(box, (b) => {
+    b.value = "";
+    b.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await commitFromBox("After the refusal");
+  await waitFor(() => sh(vault, "log", "-1", "--format=%s").trim() === "After the refusal", "committed", 10000);
+  await waitFor(async () => (await gateRows()).length === 0, "the list cleared");
+  assert(sh(vault, "show", `HEAD:${entryPath}`) === sealed, "the sealed entry as it was");
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));
