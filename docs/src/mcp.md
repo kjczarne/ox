@@ -59,6 +59,30 @@ It writes only `.md` and `.html` notes, never inside hidden folders such as `.ox
 
 Ox records each note an agent writes, under the name the agent gives itself (`claude-code` for Claude Code). The Git plugin's next commit of the note names the agent in a `Co-authored-by:` line, and `agents:changes` lists them until then; see [Who wrote what](authorship.md#agents).
 
+## Logbooks
+
+In a vault with a [logbook](cli.md#logbooks), while the Logbook plugin is on, Claude Code has five tools more:
+
+| Tool | Does |
+| --- | --- |
+| `logbook_describe` | The logbook's kinds in prose: what each entity and entry is, its roles, measures and relations |
+| `logbook_log` | An entity's log, by its ID: the entries about it and what came from it, newest first |
+| `logbook_matrix` | Entities by measures, as CSV: each cell the latest value from a sealed entry |
+| `logbook_draft_entry` | Drafts an entry of a kind about the entities it names, with its results; it reports the entry's problems |
+| `logbook_seal_entry` | Seals a draft entry, which never changes after; refused while the entry has errors |
+
+An agent records as itself, for you. Its entries say so in their frontmatter:
+
+```yaml
+recorded_by:
+  type: agent
+  agent: claude-code
+  model: claude-opus-5-5
+  on_behalf_of: Ana Tester
+```
+
+`agent` is the name the agent gives itself, `model` the model it says it runs (`unknown` when it says none), and `on_behalf_of` you, as the logbook names you (`user` in `[plugins.logbook]`, else your name in Git). An agent cannot record in your name. A record that `write_note` creates in a logbook, or whose `recorded_by` it changes, must name the agent itself (`type: agent`, `agent: claude-code`); and the way `ox logbook` reaches a running Ox answers an agent's questions but takes none of its writes. Seal an agent's entry yourself when you have checked it, or ask the agent to once you agree.
+
 ## How it works
 
 Claude Code starts `ox mcp`, which looks for an Ox that has the vault open. If one is running, `ox mcp` passes every request to it, so Claude sees your open editor and writes through the same code that saves your edits. If none is running, `ox mcp` answers from the files directly; the tools that need the editor (`get_active_note`, `get_selection`, `open_note`) then say that Ox is not open.

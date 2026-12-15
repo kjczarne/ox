@@ -314,3 +314,29 @@ fn ox_162_a_blob_is_attached_to_a_draft_or_is_its_result_table() {
             .contains("not an entry")
     );
 }
+
+#[test]
+fn ox_141_a_property_edit_is_written_as_the_logbook_writes() {
+    let lb = lb();
+    let files = world(&lb);
+    let (p, t) = files.iter().find(|(p, _)| p == "entries/bli.md").unwrap();
+    let rec = parsed(p, t);
+    // A date from a Bases cell: quoted, in its place among the keys.
+    let text = set_property(&lb, &rec, t, "date", Some(json!("2026-11-21T10:00:00Z"))).unwrap();
+    assert!(
+        text.contains("\ndate: \"2026-11-21T10:00:00Z\"\n"),
+        "{text}"
+    );
+    assert_eq!(
+        text.replace("2026-11-21T10:00:00Z", ""),
+        t.replace(rec.date().unwrap(), "")
+    );
+    // An alias added, then taken away.
+    let text = set_property(&lb, &rec, t, "aliases", Some(json!(["first fit"]))).unwrap();
+    assert!(text.contains("aliases: [first fit]\n"), "{text}");
+    let back = set_property(&lb, &parsed(p, &text), &text, "aliases", None).unwrap();
+    assert_eq!(back, *t);
+    // A label that YAML 1.1 would read as false stays text.
+    let text = set_property(&lb, &rec, t, "label", Some(json!("No"))).unwrap();
+    assert_eq!(parsed(p, &text).fm["label"], json!("No"));
+}

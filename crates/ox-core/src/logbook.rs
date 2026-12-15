@@ -7,6 +7,7 @@
 //! files whenever they are missing, damaged or of an older layout, and a rebuild gives the same
 //! rows as the updates that led to them.
 
+pub mod agents;
 pub mod guard;
 mod index;
 pub mod ops;

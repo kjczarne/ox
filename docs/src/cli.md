@@ -79,7 +79,7 @@ Every `ox logbook` command also takes `-v VAULT`, `--in FOLDER` (the logbook hol
 --label TEXT  --date RFC3339  --body MARKDOWN  --user NAME  --set KEY=VALUE…
 ```
 
-`--set` takes a key of the frontmatter, dotted for one inside another, and a value in YAML: `--set identity.batch=B2`, `--set 'subjects=[{ref: LOT-01JDA9R2K7M4Q8V1T5N3W6X0PC, role: sample}]'`. `--user` names who recorded it; by default it is your name in Git (`user.name`, through `.mailmap`).
+`--set` takes a key of the frontmatter, dotted for one inside another, and a value in YAML: `--set identity.batch=B2`, `--set 'subjects=[{ref: LOT-01JDA9R2K7M4Q8V1T5N3W6X0PC, role: sample}]'`. `--user` names who recorded it; by default it is `user` in [`[plugins.logbook]`](config.md#plugins), else your name in Git (`user.name`, through `.mailmap`). Agents record as themselves, for you, through [the Logbook's MCP tools](mcp.md#logbooks).
 
 - `init` makes the vault, or one of its folders, a logbook: `.logbook/config.toml`, the kinds of the starter packs, and a `.gitignore` for the blob store. It also writes `.ox/.gitignore`, so Git leaves out Ox's index and this machine's other files, as Ox's Git panel does.
 - `new` makes a record of a kind (`vhh`, or `vhh@1` for one version), at the path the logbook's config gives, and prints its ID. An entry is made as a draft, dated now unless `--date` says otherwise. An entity whose identity is another's is refused, and the message names the other.

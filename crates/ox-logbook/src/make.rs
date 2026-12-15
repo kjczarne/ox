@@ -416,6 +416,26 @@ pub fn attach(
     rewrite(lb, entry, text, &fm)
 }
 
+/// The record with one frontmatter key set to `value`, or removed (`None`), in canonical form:
+/// a property edit from Ox (a Bases cell, an alias added), written as the Logbook writes, so a
+/// date stays quoted and the keys keep their order. The gate judges the result on save.
+pub fn set_property(
+    lb: &Logbook,
+    rec: &Record,
+    text: &str,
+    key: &str,
+    value: Option<Value>,
+) -> Result<String, String> {
+    let mut fm = rec.fm.clone();
+    match value {
+        Some(v) => set(&mut fm, key, v),
+        None => {
+            fm.remove(key);
+        }
+    }
+    rewrite(lb, rec, text, &fm)
+}
+
 /// An entry that is still a draft, or why not: `doing` is what a sealed one refuses.
 fn draft_entry(lb: &Logbook, entry: &Record, doing: &str) -> Result<(), String> {
     if lb.kinds.record_type(entry.kind_name()) != Some(RecordType::Entry) {

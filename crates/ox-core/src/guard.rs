@@ -66,6 +66,19 @@ pub trait Guard: Send + Sync {
     fn owns_frontmatter(&self, _v: &Vault, _rel: &str, _text: &str) -> bool {
         false
     }
+    /// The note with one frontmatter property set (`None`: removed), by the guard's own writer,
+    /// for a note whose frontmatter it owns: Ox's property edits (a Bases cell, an alias added)
+    /// then write as the guard writes. `None` leaves the edit to Ox's writer.
+    fn set_property(
+        &self,
+        _v: &Vault,
+        _rel: &str,
+        _text: &str,
+        _key: &str,
+        _value: Option<&Value>,
+    ) -> Option<Result<String, String>> {
+        None
+    }
     /// What the editor should protect.
     fn protection(&self, v: &Vault, rel: &str, text: &str) -> Protection;
     /// Whether the indexed note is sealed, for the rules on renames: the word for such a note

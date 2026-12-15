@@ -56,6 +56,10 @@ pub struct NewP {
     /// For a derived entity: the parent's ID and the relation.
     pub parent: Option<String>,
     pub relation: Option<String>,
+    /// Who records it, when not the user: an agent, set by Ox's tools for agents. Never taken
+    /// from a caller's params.
+    #[serde(skip)]
+    pub recorded_by: Option<Value>,
 }
 
 #[derive(Deserialize, Default, Clone, Debug)]
@@ -168,16 +172,42 @@ impl Vault {
 
     /// `recorded_by` for a person: the name given, else Git's name for them.
     pub fn logbook_person(&self, user: Option<&str>, path: Option<&str>) -> Result<Value> {
-        let name = match user.map(str::trim).filter(|u| !u.is_empty()) {
-            Some(u) => u.to_string(),
-            None => crate::people::me(self, path).name,
-        };
+        Ok(make::person(&self.logbook_user(user, path)?))
+    }
+
+    /// The name the logbook knows the user by: as given, else `[plugins.logbook] user`, else
+    /// Git's name for them (through `.mailmap`).
+    pub fn logbook_user(&self, user: Option<&str>, path: Option<&str>) -> Result<String> {
+        let set = self
+            .config()
+            .plugins
+            .get("logbook")
+            .and_then(|p| p.get("user"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let name = [user.map(str::to_string), set]
+            .into_iter()
+            .flatten()
+            .map(|u| u.trim().to_string())
+            .find(|u| !u.is_empty())
+            .unwrap_or_else(|| crate::people::me(self, path).name);
         if name.trim().is_empty() {
             return Err(invalid(
-                "Ox does not know your name: set it in Git (git config user.name), or give it with --user",
+                "Ox does not know your name: set it in Git (git config user.name) or as the Logbook plugin's user, or give it with --user",
             ));
         }
-        Ok(make::person(&name))
+        Ok(name)
+    }
+
+    /// Whether the Logbook plugin is on (`[plugins.logbook] enabled`, on unless set off): its
+    /// tools for agents are offered then. The protection of records holds either way.
+    pub fn logbook_plugin_on(&self) -> bool {
+        self.config()
+            .plugins
+            .get("logbook")
+            .and_then(|p| p.get("enabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
     }
 
     /// A record read: its logbook, vault path, parsed record and text.
@@ -233,8 +263,17 @@ impl Vault {
         }
         let names: Vec<&str> = pack_names.iter().map(String::as_str).collect();
         let files = packs::init_files(&names).map_err(invalid)?;
-        if !dir.is_empty() && !self.index().folders.contains(dir) {
-            self.create_folder(dir)?;
+        // The disk, not the index, says whether the folder is there: one made a moment ago may
+        // not be indexed yet, and is read now, as the watcher would, so the logbook is found.
+        if !dir.is_empty() {
+            if !root.is_dir() {
+                match self.create_folder(dir) {
+                    Err(Error::Exists(_)) | Ok(_) => {}
+                    Err(e) => return Err(e),
+                }
+            } else if !self.index().folders.contains(dir) {
+                self.handle_fs_events([root.clone()]);
+            }
         }
         // The logbook's own files are hidden, so Ox's save path does not write them.
         let mut written = Vec::new();
@@ -345,7 +384,10 @@ impl Vault {
         let (book, made) = match &p.parent {
             Some(parent) => {
                 let (book, path, rec, _) = self.logbook_record(parent)?;
-                let by = self.logbook_person(p.user.as_deref(), Some(&path))?;
+                let by = match &p.recorded_by {
+                    Some(by) => by.clone(),
+                    None => self.logbook_person(p.user.as_deref(), Some(&path))?,
+                };
                 let made = make::derive(&book.lb, &rec, p.relation.as_deref(), &fields, by, &now())
                     .map_err(invalid)?;
                 (book, made)
@@ -355,7 +397,10 @@ impl Vault {
                     return Err(invalid("name the kind of record to make"));
                 }
                 let book = self.logbook_at(p.at.as_deref())?;
-                let by = self.logbook_person(p.user.as_deref(), Some(&book.vault_path("x")))?;
+                let by = match &p.recorded_by {
+                    Some(by) => by.clone(),
+                    None => self.logbook_person(p.user.as_deref(), Some(&book.vault_path("x")))?,
+                };
                 let made = make::new_record(&book.lb, &fields, by, &now()).map_err(invalid)?;
                 (book, made)
             }

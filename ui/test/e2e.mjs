@@ -2453,7 +2453,10 @@ await check("a tab shows its note or database where it was left, after another t
       const sc = document.querySelector(".pane.active .cm-scroller");
       const el = document.querySelector(".pane.active .cm-content");
       const view = (el.cmTile ?? el.cmView).view;
-      return { top: sc.scrollTop, line: view.state.doc.lineAt(view.lineBlockAtHeight(sc.scrollTop).from).number, cursor: view.state.selection.main.head };
+      // What is in view: the line at the top and how far into it. The scroll offset itself can
+      // differ when CodeMirror's estimates of the heights above change while the tab is hidden.
+      const block = view.lineBlockAtHeight(sc.scrollTop);
+      return { top: sc.scrollTop, line: view.state.doc.lineAt(block.from).number, into: Math.round(sc.scrollTop - block.top), cursor: view.state.selection.main.head };
     });
   await waitFor(
     () => page.evaluate(() => document.querySelector(".pane.active .cm-scroller").scrollHeight > 4000),
@@ -2487,7 +2490,7 @@ await check("a tab shows its note or database where it was left, after another t
   await clickTab("Long read");
   await waitFor(async () => {
     const now = await v();
-    return Math.abs(now.top - note.top) <= 2 && now.line === note.line && now.cursor === note.cursor;
+    return now.line === note.line && Math.abs(now.into - note.into) <= 2 && now.cursor === note.cursor;
   }, `the note where it was (${JSON.stringify(note)}, now ${JSON.stringify(await v())})`);
   // And to the database: built again, scrolled sideways as it was.
   await clickTab("Wide shelf.base");
@@ -4772,6 +4775,117 @@ await check("schemas one folder down are a kind's versions", async () => {
   await openNote("lot eight", "Lot eight");
   await waitFor(async () => (await lintMarks("warning")).some((t) => t.includes("#nonsense/lot")), "checked");
   assert((await lintMarks("error")).length === 0, `lot@1 is found and satisfied: ${await lintMarks("error")}`);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The Logbook (proposal 15), made with `ox logbook` while Ox runs (the command line goes through
+// it): an invented VHH, and a sealed note about it that links to it by ID and to a protocol by
+// name.
+
+const oxEnv = { ...process.env, XDG_CONFIG_HOME: join(xdgDir, "config"), XDG_STATE_HOME: join(xdgDir, "state") };
+const oxRun = (...args) => {
+  try {
+    return execFileSync(OX, ["logbook", "-v", vault, ...args], { encoding: "utf8", env: oxEnv, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    throw new Error(`ox logbook ${args.join(" ")}: exit ${e.status}\n${e.stdout}${e.stderr}`);
+  }
+};
+const oxLogbook = (...args) => JSON.parse(oxRun("--json", ...args));
+const SEQ = "QVQLQESGGGLVQAGGSLRLSCAAS";
+const PROTOCOL = "Bench/protocols/Plate reader protocol.md";
+let clone = "";
+let entry = "";
+let entryPath = "";
+
+await check("Logbook: a sealed entry opens read-only, with a banner saying why", async () => {
+  put(PROTOCOL, "# Method\n\nStep one.\n");
+  oxLogbook("init", "Bench", "--pack", "biologics");
+  clone = oxLogbook("new", "vhh", "--label", "clone K", "--user", "Ana Tester", "--set", `identity.chains=[{role: VHH, aa: ${SEQ}}]`).id;
+  const e = oxLogbook("new", "note", "--user", "Ana Tester", "--set", `subjects=[{ref: ${clone}, role: subject}]`, "--body", `Read [[${clone}]] on the plate reader, as in [[Plate reader protocol]].\n`);
+  assert(e.problems.length === 0, JSON.stringify(e.problems));
+  [entry, entryPath] = [e.id, e.path];
+  oxLogbook("seal", entry);
+  assert(disk(entryPath).includes("\nstatus: sealed\n"), "sealed on disk");
+  await openNote(entry, entry);
+  const banner = await waitFor(() => page.$eval(".pane.active .banner.sealed", (b) => b.textContent).catch(() => null), "the sealed banner");
+  assert(banner.includes(`Sealed: ${entry} never changes`) && banner.includes("supersedes it"), banner);
+  const before = disk(entryPath);
+  await editorFocused();
+  await press("Escape");
+  await type("ggddGotyped");
+  await press("Escape");
+  await sleep(300);
+  assert((await docText()) === before, `the editor took no edit: ${await docText()}`);
+  assert(disk(entryPath) === before, "nor did the file");
+});
+
+await check("Logbook: an entity's identity is locked in the editor, and the rest of it is not", async () => {
+  await openNote(clone, clone);
+  const locked = await waitFor(async () => {
+    const ls = await page.$$eval(".pane.active .cm-ox-locked", (els) => els.map((l) => l.textContent));
+    return ls.length > 0 && ls;
+  }, "locked lines");
+  assert(locked.some((l) => l.includes(SEQ)) && locked.some((l) => l.startsWith("id:")), locked.join(" | "));
+  assert(!locked.some((l) => l.startsWith("label:")), `the label is free: ${locked.join(" | ")}`);
+  await page.hover(".pane.active .cm-ox-locked");
+  await waitFor(() => page.$eval(".pane.active .cm-ox-locked[title]", (l) => l.title === "Frozen: derive a new entity").catch(() => false), "the hint");
+  const path = `Bench/vhh/${clone}.md`;
+  const before = disk(path);
+  const n = before.split("\n").findIndex((l) => l.includes(SEQ)) + 1;
+  await editorFocused();
+  await press("Escape");
+  await type(`${n}Gx`);
+  await sleep(200);
+  assert((await docText()) === before, "the sequence is as it was");
+  await type("Go");
+  await type("Kept at 4 C.");
+  await press("Escape");
+  await waitFor(() => disk(path).startsWith(before) && disk(path).slice(before.length).trim() === "Kept at 4 C.", "the body saved, the frontmatter as it was");
+});
+
+await check("Logbook: a rename a sealed entry's link would break is refused, with the alias offered; a link by ID never breaks", async () => {
+  await clearNotices();
+  await openNote("plate reader protocol", "Plate reader protocol");
+  await palette("rename note");
+  await page.waitForSelector(".prompt .picker-input");
+  await type("Plate reader method");
+  await press("Enter");
+  const text = await waitFor(async () => (await noticeTexts()).find((t) => t.includes("can't be renamed")), "the refusal");
+  assert(text.includes(`linked to in a sealed entry, ${entry}`) && text.includes("add the name to its aliases"), text);
+  assert(existsSync(join(vault, PROTOCOL)), "not renamed");
+  await page.$$eval(".notice button", (bs) => bs.find((b) => b.textContent === 'Add "Plate reader method" as an alias').click());
+  // An ordinary note in the logbook's folder: Ox's own writer, in Obsidian's style.
+  await waitFor(() => disk(PROTOCOL) === "---\naliases:\n  - Plate reader method\n---\n# Method\n\nStep one.\n", "the alias written");
+  // An entity, which the sealed entry links to by its ID: renamed freely, and the entry, which
+  // never changes, finds it all the same.
+  await clearNotices();
+  await openNote(clone, clone);
+  const sealedText = disk(entryPath);
+  await palette("rename note");
+  await page.waitForSelector(".prompt .picker-input");
+  await type("clone K final");
+  await press("Enter");
+  await waitTab("clone K final");
+  await waitFor(() => existsSync(join(vault, "Bench/vhh/clone K final.md")), "renamed");
+  assert(!(await noticeTexts()).some((t) => t.includes("can't be renamed")), "not refused");
+  assert(disk(entryPath) === sealedText, "the sealed entry is as it was");
+  assert(oxLogbook("log", clone).some((i) => i.entry.id === entry), "and the entity's log still has it");
+  await clearNotices();
+});
+
+await check("Logbook: a note a sealed entry links to, and the entry itself, stay out of the trash", async () => {
+  await openNote("plate reader protocol", "Plate reader protocol");
+  await palette("move note to trash");
+  const t = await waitFor(async () => (await noticeTexts()).find((x) => x.includes("can't be moved to the trash")), "refused");
+  assert(t.includes(`a sealed entry, ${entry}`) && t.includes("Move it to another folder instead") && !t.includes("as an alias"), t);
+  assert(existsSync(join(vault, PROTOCOL)), "still there");
+  await clearNotices();
+  await openNote(entry, entry);
+  await palette("move note to trash");
+  const s = await waitFor(async () => (await noticeTexts()).find((x) => x.includes(`${entry} can't be moved to the trash`)), "the entry stays");
+  assert(s.includes("LB409") && !s.startsWith("Move note to trash:"), s);
+  assert(existsSync(join(vault, entryPath)), "the entry is where it was");
+  await clearNotices();
 });
 
 await check("no errors in the page", async () => {

@@ -186,3 +186,59 @@ fn ox_143_a_sealed_entry_stays_in_its_logbook() {
     write(d.path(), "Notes/plain.md", "# Plain");
     v.rename("Notes/plain.md", "Lab/plain.md").unwrap();
 }
+
+#[test]
+fn ox_141_property_edits_on_records_are_written_by_the_logbook() {
+    let (d, v, _) = vault();
+    let set = |path: &str, key: &str, value: serde_json::Value| {
+        crate::rpc::dispatch(
+            &v,
+            "note.set_property",
+            serde_json::json!({ "path": path, "key": key, "value": value }),
+        )
+    };
+    // A date edited in a Bases cell stays quoted, as strict YAML wants it.
+    set("Lab/entries/bli.md", "date", "2026-11-21T10:00:00Z".into()).unwrap();
+    let bli = read(&d, "Lab/entries/bli.md");
+    assert!(bli.contains("\ndate: \"2026-11-21T10:00:00Z\"\n"), "{bli}");
+    let lint = v.lint("Lab/entries/bli.md", None).unwrap();
+    assert!(
+        lint.diagnostics
+            .iter()
+            .all(|d| !matches!(d.code.as_deref(), Some("LB105" | "LB109"))),
+        "neither an unquoted timestamp nor out of canonical form: {:?}",
+        lint.diagnostics
+    );
+    // The alias button's edit on an entity: canonical, the rest as it was.
+    let before = read(&d, "Lab/vhh/a1.md");
+    set("Lab/vhh/a1.md", "aliases", serde_json::json!(["A7"])).unwrap();
+    let after = read(&d, "Lab/vhh/a1.md");
+    assert!(after.contains("aliases: [A7]\n"), "{after}");
+    assert_eq!(after.replace("aliases: [A7]\n", ""), before);
+    // What never changes is refused as any write is.
+    let r = refusal(
+        set(
+            "Lab/vhh/a1.md",
+            "identity",
+            serde_json::json!({"chains": []}),
+        )
+        .map_err(|e| match e.code.as_str() {
+            "LB303" => Error::Refused(Refusal {
+                code: "LB303",
+                message: e.message,
+                data: serde_json::Value::Null,
+            }),
+            _ => Error::Invalid(format!("{}: {}", e.code, e.message)),
+        }),
+    );
+    assert_eq!(r.code, "LB303");
+    assert_eq!(read(&d, "Lab/vhh/a1.md"), after);
+    assert!(set("Lab/entries/expression.md", "label", "x".into()).is_err());
+    // An ordinary note is Ox's to write, in Obsidian's style.
+    write(d.path(), "Notes/Plain.md", "---\ntitle: A\n---\nBody\n");
+    set("Notes/Plain.md", "when", "2026-11-21".into()).unwrap();
+    assert_eq!(
+        read(&d, "Notes/Plain.md"),
+        "---\ntitle: A\nwhen: 2026-11-21\n---\nBody\n"
+    );
+}

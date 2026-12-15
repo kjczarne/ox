@@ -329,6 +329,13 @@ A `[plugins.sendto.programs.quarto]` table, if there is one, is used instead of 
 | `include_note` | `true` | Send the open note's text with each question |
 | `num_ctx` | `16384` | The model's context window in tokens (`0`: the model's default) |
 
+**`[plugins.logbook]`** ([Logbooks](cli.md#logbooks)). Switching the plugin off leaves a logbook's rules in force: they are the logbook's own, in its `.logbook/` folder.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Offer agents the Logbook's tools ([Claude Code and MCP](mcp.md#logbooks)) |
+| `user` | `""` | Who records an entry made in Ox or with `ox logbook` (`""`: your name in Git, `user.name` through `.mailmap`) |
+
 **`[plugins.syncthing]`** ([Syncing with Syncthing](syncthing.md))
 
 | Key | Default | Meaning |

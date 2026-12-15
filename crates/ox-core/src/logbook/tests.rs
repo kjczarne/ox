@@ -334,6 +334,26 @@ fn ox_145_a_logbook_made_while_ox_is_open_is_found() {
     .unwrap();
 }
 
+#[test]
+fn ox_145_init_makes_a_logbook_of_a_folder_not_indexed_yet() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    let v = Vault::open(root).unwrap();
+    // Made a moment ago, before Ox's watcher has told the index.
+    write(root, "Bench/protocols/Method.md", "# Method\n");
+    let files = v.logbook_init("Bench", &["biologics".to_string()]).unwrap();
+    assert!(files.contains(&"Bench/.logbook/config.toml".to_string()));
+    assert_eq!(v.logbooks()[0].dir, "Bench");
+    // And a folder that is not there at all is made.
+    v.logbook_init("Shelf", &[]).unwrap();
+    assert!(root.join("Shelf/.logbook/config.toml").is_file());
+    // A logbook already is refused.
+    assert!(matches!(
+        v.logbook_init("Bench", &[]),
+        Err(crate::vault::Error::Exists(_))
+    ));
+}
+
 /// How long the tables take to build for a large logbook, and to open again:
 /// `cargo test --release -p ox-core --lib ox_158_timing -- --ignored --nocapture`, with
 /// `OX_LB_RECORDS` records (10,000 by default).

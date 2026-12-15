@@ -211,6 +211,29 @@ impl Guard for LogbookGuard {
         })
     }
 
+    fn set_property(
+        &self,
+        v: &Vault,
+        rel: &str,
+        text: &str,
+        key: &str,
+        value: Option<&serde_json::Value>,
+    ) -> Option<Result<String, String>> {
+        let (b, r) = place(v, rel)?;
+        // A record whose frontmatter can't be read is left to Ox's writer, as a draft is free
+        // to be fixed.
+        let Parsed::Record(rec) = record::parse(&r, text) else {
+            return None;
+        };
+        Some(ox_logbook::make::set_property(
+            &b.lb,
+            &rec,
+            text,
+            key,
+            value.cloned(),
+        ))
+    }
+
     fn protection(&self, v: &Vault, rel: &str, text: &str) -> Protection {
         let Some((b, r)) = place(v, rel) else {
             return Protection::default();

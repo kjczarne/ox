@@ -1061,7 +1061,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 "url": v.mcp_url(),
                 "command": command,
                 "claude": crate::mcp::find_claude().map(|p| p.to_string_lossy().into_owned()),
-                "tools": crate::mcp::tools().iter().map(|t| t["name"].clone()).collect::<Vec<_>>(),
+                "tools": crate::mcp::tools_for(v).iter().map(|t| t["name"].clone()).collect::<Vec<_>>(),
             }))
         }
         "mcp.install" => {
@@ -1306,8 +1306,8 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             }
             let q: PropP = params(p)?;
             let cur = v.read(&q.path)?;
-            let value = (!q.remove).then(|| crate::yamlw::from_json(&q.value));
-            let next = crate::yamlw::set_property(&cur.content, &q.key, value.as_ref());
+            let value = (!q.remove).then_some(&q.value);
+            let next = v.with_property(&q.path, &cur.content, &q.key, value)?;
             if next == cur.content {
                 return Ok(json!({ "written": false }));
             }

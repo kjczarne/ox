@@ -420,13 +420,16 @@ export async function addAlias(path: string, alias: string) {
   notify(`"${alias}" is now an alias of ${basename(path).replace(/\.md$/i, "")}.`);
 }
 
-/** A rename, move or trash a check refused (a link in a sealed entry would change): an error
- * notice that stays, with a button to add the name asked for as an alias where that helps.
- * True when `e` was such a refusal. */
+/** A rename, move or trash a check refused: a link in a sealed entry would change (`sealed`,
+ * with the `path` asked about), or a guard keeps its file where it is, as a logbook keeps a
+ * sealed entry (`problems`). An error notice that stays, with a button to add the name asked
+ * for as an alias where that helps. True when `e` was such a refusal. */
 export function refusalNotice(e: unknown): boolean {
-  if (!(e instanceof RpcError) || !e.data || typeof e.data.path !== "string" || !Array.isArray(e.data.sealed)) return false;
-  const { path, alias } = e.data as { path: string; alias?: string };
-  notify(e.message, "error", 0, alias ? { label: `Add "${alias}" as an alias`, run: () => void addAlias(path, alias) } : undefined);
+  if (!(e instanceof RpcError) || !e.data) return false;
+  const { path, alias, sealed, problems } = e.data as { path?: string; alias?: string; sealed?: unknown; problems?: unknown };
+  if (!Array.isArray(sealed) && !Array.isArray(problems)) return false;
+  const button = alias && typeof path === "string" ? { label: `Add "${alias}" as an alias`, run: () => void addAlias(path, alias) } : undefined;
+  notify(e.message, "error", 0, button);
   return true;
 }
 

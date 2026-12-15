@@ -305,13 +305,18 @@ export function GraphPane() {
   let sim: ReturnType<typeof forceSimulation<GNode>> | null = null;
   const path = createMemo(() => notePath());
 
+  // Only the latest load is drawn: an earlier one answered later (a filter changed while the
+  // note's graph was on its way) would draw the graph the filter took away.
+  let seq = 0;
   const load = async () => {
     const p = path();
+    const my = ++seq;
     if (!p || p.startsWith(".")) {
       setData({ nodes: [], links: [] });
       return;
     }
     const g: GraphData = await api.graph(p, { depth: depth(), tag: tag() || undefined, folder: dir() || undefined, unresolved: ghosts(), types: parseTypes(graphTypes()) }).catch(() => ({ nodes: [], edges: [] }));
+    if (my !== seq) return;
     const old = new Map(data().nodes.map((n) => [n.id, n]));
     const degree = new Map<string, number>();
     for (const e of g.edges) {

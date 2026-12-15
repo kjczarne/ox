@@ -11,6 +11,7 @@
 // frames, so boxing it would only add noise.
 #![allow(clippy::result_large_err)]
 
+pub mod agents;
 pub mod blobs;
 pub mod canon;
 pub mod config;

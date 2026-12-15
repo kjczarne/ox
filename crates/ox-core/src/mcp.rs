@@ -48,6 +48,14 @@ fn tool(name: &str, title: &str, description: &str, schema: Value, read_only: bo
     })
 }
 
+/// The tools for this vault: Ox's, and the Logbook's while its plugin is on and the vault has
+/// a logbook.
+pub fn tools_for(v: &Vault) -> Vec<Value> {
+    let mut all = tools();
+    all.extend(crate::logbook::agents::tools(v));
+    all
+}
+
 pub fn tools() -> Vec<Value> {
     let path = json!({ "type": "string", "description": "Vault-relative path (Projects/Alpha.md) or a note name as in a wikilink (Alpha)" });
     vec![
@@ -366,6 +374,9 @@ fn session_agent(id: &str) -> Option<String> {
 }
 
 fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
+    if let Some(r) = crate::logbook::agents::call(v, name, args, agent) {
+        return r.map_err(ToolError);
+    }
     match name {
         "search" => {
             let q = req_str(args, "query")?;
@@ -845,6 +856,9 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
                 )));
             }
             let mode = str_arg(args, "mode").unwrap_or("create");
+            if mode != "append" {
+                crate::logbook::agents::may_write(v, &path, content, agent).map_err(ToolError)?;
+            }
             let exists = v.index().get(&path).is_some() || v.root().join(&path).exists();
             let w = match mode {
                 "create" => {
@@ -1203,12 +1217,12 @@ pub fn handle_as(v: &Vault, msg: &Value, agent: Option<&str>) -> Option<Value> {
             )
         }
         "ping" => response(id, json!({})),
-        "tools/list" => response(id, json!({ "tools": tools() })),
+        "tools/list" => response(id, json!({ "tools": tools_for(v) })),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(error(id, -32602, "tools/call needs a tool name"));
             };
-            if !tools().iter().any(|t| t["name"] == name) {
+            if !tools_for(v).iter().any(|t| t["name"] == name) {
                 return Some(error(id, -32602, format!("unknown tool {name}")));
             }
             let args = params
@@ -1232,6 +1246,19 @@ pub fn handle_as(v: &Vault, msg: &Value, agent: Option<&str>) -> Option<Value> {
                 return Some(error(id, -32601, format!("method not found: {m}")));
             }
             let p = params.get("params").cloned().unwrap_or(Value::Null);
+            // An agent records as itself, through the Logbook's tools; this way would record
+            // in the user's name.
+            if let Some(a) = agent
+                && !crate::logbook::ops::is_read(m)
+            {
+                return Some(error(
+                    id,
+                    -32601,
+                    format!(
+                        "{a} is an agent: draft entries with the logbook_draft_entry tool, which records them as yours"
+                    ),
+                ));
+            }
             match crate::rpc::dispatch(v, m, p) {
                 Ok(r) => response(id, r),
                 Err(e) => json!({ "jsonrpc": "2.0", "id": id, "error": {

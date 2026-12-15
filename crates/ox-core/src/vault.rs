@@ -1640,6 +1640,25 @@ impl Vault {
             .collect()
     }
 
+    /// A note with one frontmatter property set (`None`: removed): by the writer of a guard
+    /// that owns its frontmatter (a logbook's record), else by Ox's, which changes only that
+    /// key's lines.
+    pub fn with_property(
+        &self,
+        rel: &str,
+        text: &str,
+        key: &str,
+        value: Option<&Value>,
+    ) -> Result<String> {
+        for g in self.guards_for(rel) {
+            if let Some(r) = g.set_property(self, rel, text, key, value) {
+                return r.map_err(Error::Invalid);
+            }
+        }
+        let yaml = value.map(crate::yamlw::from_json);
+        Ok(crate::yamlw::set_property(text, key, yaml.as_ref()))
+    }
+
     /// Ask the guards about writing `new` over `old`: the text to write, or why not.
     fn guarded(&self, rel: &str, old: Option<&str>, new: &str) -> Result<Option<String>> {
         let mut text: Option<String> = None;

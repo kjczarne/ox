@@ -252,7 +252,7 @@ In the editor, problems are underlined as you type (hover for the message); the 
 
 ## Claude Code and MCP
 
-Ox has an MCP server, so Claude Code (or any MCP client) can work with your notes and with what you have open. Its tools: `search`, `read_note`, `list_notes`, `outline`, `backlinks`, `query` (the query language above), `query_tasks` (the Tasks language), `get_active_note` and `get_selection` (the note you were last in, with unsaved edits), `open_note`, `write_note` (create, overwrite with the hash from `read_note`, or append; only `.md` and `.html`, never hidden folders), `capture` (into your inbox), `comments`, `add_comment` and `reply_comment` (comments under the agent's name; `resolve_comment` only if you allow it), `validate` and `send_to` (a note to an allowed program with its frontmatter's options; a command line new to this device is put to you in Ox first). Notes are named by path or as a wikilink would name them.
+Ox has an MCP server, so Claude Code (or any MCP client) can work with your notes and with what you have open. Its tools: `search`, `read_note`, `list_notes`, `outline`, `backlinks`, `query` (the query language above), `query_tasks` (the Tasks language), `get_active_note` and `get_selection` (the note you were last in, with unsaved edits), `open_note`, `write_note` (create, overwrite with the hash from `read_note`, or append; only `.md` and `.html`, never hidden folders), `capture` (into your inbox), `comments`, `add_comment` and `reply_comment` (comments under the agent's name; `resolve_comment` only if you allow it), `validate` and `send_to` (a note to an allowed program with its frontmatter's options; a command line new to this device is put to you in Ox first). In a vault with a logbook, five more: `logbook_describe`, `logbook_log`, `logbook_matrix`, `logbook_draft_entry` and `logbook_seal_entry`, with which an agent records entries as itself, for you, never in your name. Notes are named by path or as a wikilink would name them.
 
 Register Ox with Claude Code once per vault, from Settings → Claude Code (**Add**) or:
 
@@ -461,7 +461,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (293 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (298 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -501,10 +501,11 @@ cargo test             # core (293 tests, and one with a real kernel: see kernel
                        # images (the attachment folder, names that do not clash, the link),
                        # links by ID and in the frontmatter, typed in backlinks and the graph,
                        # checks on save, sealed notes, locked keys and the rules for renames,
-                       # moves and trashing, schemas one folder down;
-                       # the Logbook's rules in crates/ox-logbook (77 tests): strict YAML,
+                       # moves and trashing, schemas one folder down; property edits on records
+                       # by the Logbook's writer, the Logbook's tools for agents and who they record as;
+                       # the Logbook's rules in crates/ox-logbook (79 tests): strict YAML,
                        # the canonical writer, kinds, the gate, Git ranges, queries, blobs,
-                       # making records, kinds described; ox-gate (3 tests) against throwaway
+                       # making records, kinds described, agents' tools; ox-gate (3 tests) against throwaway
                        # Git repositories; and Hydrox's acceptance list through ox logbook and
                        # ox validate (12 tests in crates/ox-cli/tests), Ox running and not
 cd ui && npm test      # UI (162 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
@@ -534,7 +535,7 @@ cd ui && npm test      # UI (162 tests): chords, fuzzy matching, links, outline,
                        # links to notes in a terminal, Quarto's syntax (fences, attributes, divs, labels,
                        # shortcodes, includes) and plugin (render output, variables, tabsets),
                        # locked frontmatter keys, backlinks grouped by link type
-cd ui && npm run e2e   # 167 end-to-end tests in headless Chrome against a throwaway vault
+cd ui && npm run e2e   # 171 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

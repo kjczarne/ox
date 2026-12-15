@@ -219,18 +219,36 @@ CREATE TABLE lb_results(
 
 ## 7. Agents' tools (step 7)
 
-Ox's own MCP tools serve records as notes: `read_note` (by ID once IDs are links), `search` and
-`validate`. The Logbook adds four, offered when the plugin is on:
+Ox's own MCP tools serve records as notes: `read_note` (by ID, since IDs are links), `search`
+and `validate`. The Logbook adds five, named and described in `agents.rs` here and answered in
+`ox-core`'s `logbook/agents.rs`. They are offered while the plugin is on (`[plugins.logbook]
+enabled`, default true) and the vault has a logbook; `at` names the logbook where there are more.
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `logbook_log` | `{id, depth?, kinds?, drafts?}` | entries, newest first, with results |
-| `logbook_matrix` | `{kinds?, measures?, filter?}` | rows of entities, columns of measures |
-| `logbook_draft_entry` | `{kind, subjects, date?, label?, params?, results?, body?}` | the new draft's ID and path |
-| `logbook_seal_entry` | `{id}` | the sealed entry, or its problems |
+| `logbook_describe` | `{kind?, at?}` | the kinds in prose, as `ox logbook describe` |
+| `logbook_log` | `{id, depth?, kinds?, drafts?}` | the entries, newest first, one line each |
+| `logbook_matrix` | `{kinds?, entry_kinds?, measures?, tag?, at?}` | CSV: rows of entities, columns of measures |
+| `logbook_draft_entry` | `{kind, subjects, results?, date?, label?, params?, body?, model?, at?}` | the draft's ID and path, and its problems |
+| `logbook_seal_entry` | `{id}` | the sealed entry, or why it was refused |
 
-An agent's records are `recorded_by: {type: agent, agent, model, on_behalf_of}`, from MCP's
-`clientInfo` and the user's name in the logbook. Agents never sign.
+Answers are text for the model, not JSON: a refusal carries its problems, with their codes.
+
+Who records:
+
+- An agent's records are `recorded_by: {type: agent, agent, model, on_behalf_of}`. `agent` is
+  the name the MCP client gave in `initialize` (or the bridge's `x-ox-agent`), `model` the
+  draft tool's `model` argument (`unknown` when missing or blank: MCP's `clientInfo` names the
+  client, not its model), and `on_behalf_of` the user as `ox logbook` names them.
+- `logbook_draft_entry` drafts entry kinds only; an entity kind is refused with a pointer to
+  `ox logbook new`, since a new entity is the user's to make.
+- `write_note` on a record in a logbook goes through `may_write`: a new record, or one whose
+  `recorded_by` changes, must say `type: agent` with the caller's own name. Every other rule is
+  the gate's, as for any writer.
+- `ox/logbook`, the way `ox logbook` reaches a running Ox, answers an agent's reads (`list`,
+  `log`, `lineage`, `matrix`, `describe`, `verify`) and refuses its writes, which would record
+  in the user's name.
+- Agents never sign (phase B).
 
 ## 8. Requirements, modules and tests
 
@@ -343,3 +361,14 @@ Where the code settles what the proposal left open, or departs from it:
 - **`referring` goes from the references to the records:** SQLite chose to read every record
   of the logbook for it, by the index that starts with the logbook, and the matrix asks it once
   an entry: the matrix of 80,000 lots took over ten minutes. A `CROSS JOIN` fixes the order.
+- **Property edits on a record go through the Logbook's writer** (step 7): Ox's property
+  writer (`note.set_property`, used by a Bases cell and by the alias button of a refused
+  rename) asks the guards first (`Guard::set_property`), so a record stays canonical, with
+  timestamps quoted, and a locked key or a sealed entry is refused as any write is. Ordinary
+  notes keep Ox's own writer, in Obsidian's style.
+- **The person recording** is `--user`, else `user` in `[plugins.logbook]`, else the name in
+  Git; the plugin's `enabled` turns off the agents' tools only, never the rules.
+- **Agents' tools answer in text,** and the model they record comes from the tool's argument:
+  MCP's `clientInfo` names the client (`claude-code`), not the model behind it.
+- **A refusal by the logbook itself** (a sealed entry moved out or trashed) is shown as the
+  refused renames are: a notice that stays, not an error from the command.
