@@ -100,7 +100,7 @@ fn open_vault<R: Runtime>(app: &AppHandle<R>, state: &OxState, path: &Path) -> R
     vault.subscribe(move |e| {
         let _ = handle.emit("ox-event", e);
     });
-    vault.start_search();
+    vault.start_background();
     let watcher = match watch::watch(vault.clone()) {
         Ok(w) => Some(w),
         Err(e) => {

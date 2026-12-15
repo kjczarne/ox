@@ -6,7 +6,7 @@ Ox cites references from your Zotero library. Citations show in notes as the cit
 
 Ox reads the library from one of two places:
 
-- **Zotero's own database.** Ox finds Zotero's data folder as Zotero does (its profile's setting, else `~/Zotero`) and reads `zotero.sqlite` from a copy. It never opens Zotero's own file, so it works whether Zotero is running or not and cannot disturb it. Ox reads it again when Zotero changes it.
+- **Zotero's own database.** Ox finds Zotero's data folder as Zotero does (its profile's setting, else `~/Zotero`) and reads `zotero.sqlite` from a copy. It never opens Zotero's own file, so it works whether Zotero is running or not and cannot disturb it. Ox reads it again when Zotero changes it. The copy goes in a temporary folder (`ox-zotero-…` in `/tmp`) that Ox removes as soon as it has read it; a one-shot `ox` command reads the library only when it needs references, such as `ox export` with citations.
 - **A file**, when `[citations] library` names one that exists: BibLaTeX or BibTeX (`.bib`), or CSL JSON (`.json`), in the vault or anywhere (`~/…`). Ox reads it again when it changes. A Zotero export kept up to date by Better BibTeX works, as does a file you keep by hand.
 
 If the Citations plugin in Obsidian points to a library export, Ox uses the same path. When that file does not exist, Ox reads Zotero instead. `citations:reload` says where the library comes from and how many references it has.

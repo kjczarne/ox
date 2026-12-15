@@ -78,7 +78,7 @@ pub async fn serve(
             let _ = sender.send(s);
         }
     });
-    vault.start_search();
+    vault.start_background();
     // MCP for agents: on its own port, published for `ox mcp` (see ox_core::instance).
     let _mcp = match ox_core::mcp::start(vault.clone()) {
         Ok((url, reg)) => {

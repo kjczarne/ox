@@ -680,6 +680,34 @@ fn table_or(db: &rusqlite::Connection, a: &'static str, b: &'static str) -> &'st
     if has { a } else { b }
 }
 
+/// The start of the name of each folder Zotero's files are copied into, so that one left by a
+/// process that ended while reading (a killed Ox) is known and removed by the next read.
+const COPY_PREFIX: &str = "ox-zotero-";
+
+/// Remove the folders of copies in `tmp` older than `age`. A read takes a moment and removes
+/// its own folder, so an older one was left behind.
+fn sweep_copies(tmp: &Path, age: std::time::Duration) {
+    let Ok(rd) = std::fs::read_dir(tmp) else {
+        return;
+    };
+    for e in rd.flatten() {
+        if !e.file_name().to_string_lossy().starts_with(COPY_PREFIX)
+            || !e.file_type().is_ok_and(|t| t.is_dir())
+        {
+            continue;
+        }
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|a| a >= age);
+        if old {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 fn load_zotero(dir: &Path) -> Result<Library, String> {
     let err = |e: &dyn std::fmt::Display| format!("Zotero ({}): {e}", dir.display());
     let stamps = ["zotero.sqlite", "zotero.sqlite-wal", "better-bibtex.sqlite"]
@@ -688,7 +716,11 @@ fn load_zotero(dir: &Path) -> Result<Library, String> {
         .collect();
     // A copy, so Zotero's own files are never opened (Zotero keeps an exclusive lock on its
     // database while it runs). The copy's write-ahead log brings in Zotero's latest changes.
-    let tmp = tempfile::tempdir().map_err(|e| err(&e))?;
+    sweep_copies(&std::env::temp_dir(), std::time::Duration::from_secs(600));
+    let tmp = tempfile::Builder::new()
+        .prefix(COPY_PREFIX)
+        .tempdir()
+        .map_err(|e| err(&e))?;
     copy_db(dir, "zotero.sqlite", tmp.path()).map_err(|e| err(&e))?;
     let bbt = copy_db(dir, "better-bibtex.sqlite", tmp.path()).unwrap_or(false);
     let db = rusqlite::Connection::open(tmp.path().join("zotero.sqlite")).map_err(|e| err(&e))?;
@@ -1721,5 +1753,22 @@ mod tests {
         );
         // Zotero's own file is only copied: it is the same afterwards, and no lock was taken.
         assert!(!lib.changed());
+    }
+
+    #[test]
+    fn copies_of_zotero_left_behind_are_swept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let left = tmp.path().join(format!("{COPY_PREFIX}abc123"));
+        std::fs::create_dir(&left).unwrap();
+        std::fs::write(left.join("zotero.sqlite"), "copy").unwrap();
+        let other = tmp.path().join("someone-elses");
+        std::fs::create_dir(&other).unwrap();
+        // A copy being read now is left alone.
+        sweep_copies(tmp.path(), std::time::Duration::from_secs(600));
+        assert!(left.is_dir());
+        // One older than a read takes goes, and nothing else does.
+        sweep_copies(tmp.path(), std::time::Duration::ZERO);
+        assert!(!left.exists());
+        assert!(other.is_dir());
     }
 }

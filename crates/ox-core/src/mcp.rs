@@ -1540,7 +1540,7 @@ pub fn run_stdio(root: &Path) -> std::io::Result<()> {
                 if local.is_none() {
                     let v = Vault::open(&root).map_err(|e| std::io::Error::other(e.to_string()))?;
                     watcher = crate::watch::watch(v.clone()).ok();
-                    v.start_search();
+                    v.start_background();
                     local = Some(v);
                 }
                 handle_as(local.as_ref().unwrap(), &msg, agent.as_deref()).map(|r| r.to_string())

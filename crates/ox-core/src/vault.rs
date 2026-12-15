@@ -510,11 +510,6 @@ impl Vault {
         vault.find_logbooks(true);
         vault.add_guard(Arc::new(crate::logbook::guard::LogbookGuard));
         vault.index.write().cite_name = vault.config.read().citations.note_name.clone();
-        // The library is read in the background, so it is ready when a note first needs it.
-        let v = vault.clone();
-        std::thread::spawn(move || {
-            v.library();
-        });
         vault.kernels.set_vault(Arc::downgrade(&vault));
         crate::kernel::Kernels::cleanup_stale(&vault.root);
         // Sidecars named as before proposal 13 (`Report.ipynb`) become `_Report.ipynb`.
@@ -923,14 +918,22 @@ impl Vault {
         self.logbook.mark_stale();
     }
 
-    /// Build or refresh the full-text index in the background.
-    pub fn start_search(self: &Arc<Self>) {
+    /// What an Ox that stays open does in the background when it opens a vault: build or
+    /// refresh the full-text index (and the logbooks' tables), and read the reference library,
+    /// so they are ready when first needed. One-shot commands do neither: they read what they
+    /// need when they need it, and a thread still reading when the command ends would leave a
+    /// copy of the Zotero database behind.
+    pub fn start_background(self: &Arc<Self>) {
         if self
             .search_started
             .swap(true, std::sync::atomic::Ordering::SeqCst)
         {
             return;
         }
+        let v = self.clone();
+        std::thread::spawn(move || {
+            v.library();
+        });
         let v = self.clone();
         std::thread::spawn(move || {
             {
@@ -2986,6 +2989,28 @@ mod tests {
         }
         let v = Vault::open(dir.path()).unwrap();
         (dir, v)
+    }
+
+    #[test]
+    fn the_library_is_read_in_the_background_only_by_an_ox_that_stays_open() {
+        // A one-shot command opens the vault and never starts reading the library: a read
+        // still going when it ends would leave a copy of the Zotero database behind.
+        let (_d, v) = vault(&[
+            ("refs.json", "[]"),
+            (
+                ".ox/config.toml",
+                "[citations]\nlibrary = \"refs.json\"\nzotero = \"off\"\n",
+            ),
+        ]);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(v.library.lock().checked.is_none());
+        // An Ox that stays open reads it at once.
+        v.start_background();
+        let start = Instant::now();
+        while v.library.lock().checked.is_none() {
+            assert!(start.elapsed().as_secs() < 5, "the library was never read");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]
