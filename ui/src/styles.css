@@ -5969,6 +5969,16 @@ h5.ox-group {
   background: color-mix(in srgb, var(--danger) 15%, transparent);
   color: var(--text);
 }
+.lb-bar-stamp {
+  font-size: 11px;
+  color: var(--muted);
+}
+.lb-bar-stamp.stamped::before {
+  content: "◷ ";
+}
+.lb-bar-stamp.waiting {
+  color: var(--warn);
+}
 .lb-bar-problems {
   color: var(--warn);
 }

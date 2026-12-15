@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   barParts,
+  sealNotice,
+  stampingNotice,
+  stampTime,
   blobAddress,
   blobSummary,
   blockOptions,
@@ -110,7 +113,17 @@ test("the log of a note outside a logbook names each note and what it links thro
 
 test("the record bar: kind, name, ID, status and problems", () => {
   const base: Bar = { id: "EXP-1", kind: "binding_bli@1", title: "Binding by BLI", type: "entry", status: "draft", logbook: "Lab", errors: 0, warnings: 0 };
-  assert.deepEqual(barParts(base), { kind: "Binding by BLI", name: "EXP-1", id: "EXP-1", status: "Draft", statusClass: "draft", problems: null });
+  assert.deepEqual(barParts(base), {
+    kind: "Binding by BLI",
+    name: "EXP-1",
+    id: "EXP-1",
+    status: "Draft",
+    statusClass: "draft",
+    problems: null,
+    stamp: null,
+    stampTitle: null,
+    stampClass: null,
+  });
   assert.equal(barParts({ ...base, status: "sealed" }).status, "Sealed");
   const sup = barParts({ ...base, status: "superseded", superseded_by: { id: "EXP-2", path: "Lab/entries/bli2.md" } });
   assert.deepEqual([sup.status, sup.statusClass], ["Superseded by EXP-2", "superseded"]);
@@ -118,6 +131,33 @@ test("the record bar: kind, name, ID, status and problems", () => {
   assert.equal(barParts({ ...base, errors: 1 }).problems, "1 error");
   const ent = barParts({ ...base, type: "entity", kind: "vhh@1", title: "", label: "clone A", status: undefined });
   assert.deepEqual([ent.kind, ent.name, ent.status], ["vhh", "clone A", null]);
+});
+
+test("the record bar: a sealed entry's timestamp, or that it waits for one (OX-164)", () => {
+  const sealed: Bar = { id: "EXP-1", kind: "binding_bli@1", title: "", type: "entry", status: "sealed", logbook: "Lab", errors: 0, warnings: 0 };
+  assert.equal(barParts(sealed).stamp, null, "a logbook that names no authority shows none");
+  const stamped = barParts({ ...sealed, stamp: { time: "2026-12-15T10:31:02Z", authority: "CN=Example TSA", waiting: false } });
+  assert.deepEqual([stamped.stamp, stamped.stampClass], ["Timestamped 2026-12-15 10:31 UTC", "stamped"]);
+  assert.match(stamped.stampTitle!, /by CN=Example TSA .* at 2026-12-15T10:31:02Z/);
+  const waiting = barParts({ ...sealed, stamp: { waiting: true } });
+  assert.deepEqual([waiting.stamp, waiting.stampClass], ["Not yet timestamped", "waiting"]);
+  assert.match(waiting.stampTitle!, /next commit/);
+  assert.equal(barParts({ ...sealed, type: "entity", stamp: { waiting: true } }).stamp, null, "an entity is never timestamped");
+});
+
+test("the notices after sealing and timestamping (OX-164)", () => {
+  assert.deepEqual(sealNotice("EXP-1", undefined), { text: "Sealed EXP-1", level: "info" });
+  assert.deepEqual(sealNotice("EXP-1", { time: "2026-12-15T10:31:02Z", waiting: false }), { text: "Sealed EXP-1, timestamped 2026-12-15 10:31 UTC", level: "info" });
+  const offline = sealNotice("EXP-1", { waiting: true, error: "could not reach https://tsa.example/" });
+  assert.equal(offline.level, "warn");
+  assert.match(offline.text, /^Sealed EXP-1; not yet timestamped: could not reach https:\/\/tsa\.example\/\. Its token is asked for at the next commit\.$/);
+
+  assert.deepEqual(stampingNotice({ stamped: [], waiting: [] }), { text: "No sealed entry is waiting for a timestamp", level: "info" });
+  assert.deepEqual(stampingNotice({ stamped: [{ id: "EXP-1", path: "Lab/.logbook/timestamps/EXP-1.tsr", time: "2026-12-15T10:31:02Z" }], waiting: [] }), { text: "Timestamped EXP-1", level: "info" });
+  const two = [1, 2].map((i) => ({ id: `EXP-${i}`, path: "", time: "" }));
+  assert.deepEqual(stampingNotice({ stamped: two, waiting: ["EXP-3"], error: "offline" }), { text: "Timestamped 2 sealed entries; 1 sealed entry not yet timestamped: offline", level: "warn" });
+  assert.deepEqual(stampingNotice({ stamped: [], waiting: ["EXP-3", "EXP-4"], error: "offline" }), { text: "2 sealed entries not yet timestamped: offline", level: "warn" });
+  assert.equal(stampTime("2026-12-15T10:31:02+01:00"), "2026-12-15 10:31");
 });
 
 test("code blocks: a log and a matrix, from their options", () => {

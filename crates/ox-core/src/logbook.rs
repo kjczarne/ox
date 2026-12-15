@@ -14,6 +14,7 @@ mod index;
 pub mod ops;
 #[cfg(test)]
 mod tests;
+pub mod timestamps;
 
 pub use index::{Indexed, LbIndex, Listed, View};
 
@@ -577,6 +578,18 @@ impl Vault {
         let index = self.index();
         let view = idx.view(book, Some(&index));
         Ok(f(&view))
+    }
+
+    /// A logbook's sealed entries, (ID, vault path), by path.
+    pub fn logbook_sealed(&self, book: &Book) -> Result<Vec<(String, String)>> {
+        let mut slot = self.logbook.index.lock();
+        self.ensure_logbook_index(&mut slot);
+        match &slot.index {
+            Some(idx) => idx
+                .sealed(&book.dir)
+                .map_err(|e| Error::Invalid(e.to_string())),
+            None => Err(Error::Invalid(slot.error.clone().unwrap_or_default())),
+        }
     }
 
     /// The logbook and vault path of the record with `id`, in any logbook.

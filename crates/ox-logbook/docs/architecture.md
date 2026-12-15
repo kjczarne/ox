@@ -35,16 +35,16 @@ Ox's leniency (Obsidian's YAML, kinds without versions, schemas by folder) out o
 | `links` | Links in a record's body and frontmatter, for LB209 and LB210 | 2 |
 | `tree` | The `Records` trait, what the gate and the queries ask of a logbook's records; `Tree`, its implementation in memory | 2 |
 | `gate` | The checks: one record, one change, Ox's check on save and delete, a tree | 2 |
-| `source` | Reading files from a folder or a Git commit (`History`: the `git` program, or Ox's libgit2); every logbook in them; a range of commits, what is staged, a push, a server's receiving end | 2, 10 |
+| `source` | Reading files from a folder or a Git commit (`History`: the `git` program, or Ox's libgit2); every logbook in them; a range of commits, what is staged, a push, a server's receiving end; `verify` over a folder and its whole history, with each commit's signature | 2, 10, 11 |
 | `hooks` | Git hooks: installing `pre-commit` and `pre-push`, and running them and `pre-receive` | 10 |
 | `pattern` | Regular expressions with a copy for each thread, so records are read on every core | 10 |
 | `date` | RFC 3339 dates and the instants they name, for ordering across offsets | 3 |
 | `query` | `log`, `lineage` and `matrix`, over `Records`; the matrix as CSV | 3 |
-| `blobs` | The blob store; result tables read and checked against their kind | 3 |
+| `blobs` | The blob store; result tables read and checked against their kind; Git LFS pointers and attributes | 3, 11 |
 | `make` | Making records: new, derived, sealed, superseding, with a blob attached; values from a command line | 6 |
 | `describe` | Kinds in prose, for `ox logbook describe` and agents | 6 |
 | `agents` | The Logbook's four MCP tools: names, input schemas, and their calls | 7 |
-| `timestamps` | RFC 3161 requests and tokens; the offline queue | 11 |
+| `timestamps` | RFC 3161: requests, and tokens read with a small DER reader of its own (status, `SignedData`, `TSTInfo`, imprint, `messageDigest`); signatures checked with `openssl ts -verify` | 11 |
 | `import` | Plate import from CSV and XLSX (behind a feature, so `ox-gate` stays small) | 12 |
 | `bin/ox-gate` | `validate`, `fmt` and `verify` (6); `hook` (10) | 6 |
 
@@ -239,6 +239,18 @@ never replaces a hook that is not. A hook prints problems as `ox-gate validate` 
 line saying what is refused; `Problem::from_line` reads them back, with Git's `remote: ` before
 them, so Ox lists a hook's or a remote's refusal by rule in the Git panel as it lists its own.
 
+## 6a. Timestamps, signatures and Git LFS (step 11)
+
+| Where | What |
+| --- | --- |
+| Sealing (`logbook.seal`) | After the file is written, the core asks the logbook's authorities in order (`ox-core/src/logbook/timestamps.rs`, `ureq`, 5 s to connect, 20 s in all). An answer is kept only if `timestamps::check_answer` passes (status, imprint, our nonce) and `openssl` verifies it against the logbook's certificates; then it is written once (`create_new`) and synced. A failure leaves the entry waiting, and says why |
+| The queue | Derived, never stored: the sealed entries of a logbook with an authority that have no token (`Vault::logbook_waiting`). `ox logbook timestamp`, the `logbook:timestamp` command and each commit ask for them; the first authority out of reach ends the round, so an offline commit is not slowed once a request has failed |
+| A commit in the Git plugin | Waiting tokens first, then the LFS guard (`git::gate::lfs_ready`), then the gate, then the commit, signed (`git::sign`). Its summary notes what was timestamped, what still waits, and why a commit went unsigned |
+| Signing | `sign::signer`: Git's `user.signingkey` and `gpg.format`; else an SSH public key in `~/.ssh`; else the first key in ssh-agent (`key::…`). The `git` program backend passes `-c commit.gpgsign=true` with them to commit, rebase and merge; the libgit2 backend builds the commit buffer, signs it with `ssh-keygen -Y sign -n git`, and writes it with `commit_signed`, re-signing what a rebase rewrote (`sign_ahead`) |
+| The gate | Tokens added in a commit, or staged, are checked against their entries (`source::check_token`, LB703); a commit that touches a logbook unsigned is LB701; a blob file added or changed must be the blob its name says, as a pointer or as bytes (LB602) |
+| `verify` | `source::verify_dir`: the folder's checks, tokens' signatures with `openssl` in parallel, and, in a Git repository, `verify_history`: every commit from the start, as `--range` checks them, and `git log --format=%G?` over the signed ones, in parallel chunks, with an empty allowed-signers file so a sound SSH signature by any key is `U` |
+| Git LFS | `ox logbook lfs` writes `.logbook/.gitattributes` and takes `blobs/` out of `.logbook/.gitignore`. A pointer in the store counts as missing (`blobs::is_pointer_file`). Ox refuses to commit blobs the library backend would store whole, and, with the `git` program, those Git LFS is not set up to take (`filter.lfs.process` or `filter.lfs.clean` unset) |
+
 ## 7. Agents' tools (step 7)
 
 Ox's own MCP tools serve records as notes: `read_note` (by ID, since IDs are links), `search`
@@ -288,12 +300,12 @@ built-in plugin is. Its logic without a DOM is `model.ts`, tested in
 | `commands.ts` | The commands (`registerCommand`) |
 
 It asks the core through `logbook.*` RPC methods, the same ones `ox logbook` calls:
-`list`, `describe` (`json`), `log`, `matrix`, `new`, `derive`, `seal`, `supersede` and
-`attach`, and five for the editor:
+`list`, `describe` (`json`), `log`, `matrix`, `new`, `derive`, `seal`, `supersede`,
+`attach` and `timestamp`, and five for the editor:
 
 | Method | Answers |
 | --- | --- |
-| `logbook.bar` `{path}` | The record at `path`: ID, kind and its title, type, label, status (`superseded` once a sealed entry supersedes it, with that entry), the entry it corrects, problems counted, blobs, an entity's identity. `null` for a note that is no record |
+| `logbook.bar` `{path}` | The record at `path`: ID, kind and its title, type, label, status (`superseded` once a sealed entry supersedes it, with that entry), the entry it corrects, problems counted, blobs, an entity's identity, a sealed entry's token (its time and authority, or that it waits). `null` for a note that is no record |
 | `logbook.note_log` `{path, depth?}` | The notes that link to `path` from their frontmatter, and to `depth` the notes that link to those, newest first |
 | `logbook.blob` `{address, from}` | A blob of the store: whether it is there, its size, what a record calls it, and its text if it is text up to 512 KiB |
 | `logbook.packs` | The starter packs, for `init` |
@@ -334,7 +346,7 @@ tests. Hydrox's IDs are those of its design document.
 | OX-161 | The plugin | | `ui/src/plugins/logbook/` | unit and e2e |
 | OX-162 | Blob store | CR-6, FR-26 | `blobs` | `ox_162_*` |
 | OX-163 | Gate before commit and push, CI | CR-2, CR-3 | `gate`, hooks, Git plugin | `ox_163_*` |
-| OX-164 | Signed commits and timestamps | CR-1, CR-4 | `timestamps`, `gate` | `ox_164_*` |
+| OX-164 | Signed commits and timestamps | CR-1, CR-4 | `timestamps`, `source`, `blobs`; `ox-core::logbook::timestamps`, `ox-core::git::sign` | `ox_164_*` |
 | OX-165 | Plate import | FR-13 | `import` | `ox_165_*` |
 
 Not built, as decided: Hydrox's REST API (FR-21) and web UI (FR-23, NFR-9), whose place Ox and
@@ -358,6 +370,24 @@ Where the code settles what the proposal left open, or departs from it:
 - **Timestamp tokens** live at `.logbook/timestamps/<ID>.tsr`, not beside the entry: the
   content tree stays the users', a moved entry needs no token moved with it, and the gate's
   write-once rule for `.logbook/` covers them.
+- **The queue is derived** (step 11), not a file: a sealed entry without a token, in a logbook
+  that names an authority, is waiting. A file would be one more thing to keep in step, and to
+  conflict in Git.
+- **The authorities' certificates are kept beside the tokens** (`.logbook/timestamps/*.pem`),
+  written once by the same rule, so the logbook carries what it takes to check it, and a clone
+  checks the tokens without asking anyone.
+- **Signatures are checked with the `openssl` program,** not a Rust crate: CMS signature and
+  chain checks are where a hand-written check goes wrong, and `openssl ts -verify` is the
+  reference. The structure (status, imprint, `messageDigest`) is read in Rust, so the gate
+  checks a token with no program beside it.
+- **The library backend signs with SSH keys only,** with `ssh-keygen`, and re-signs the
+  commits a rebase rewrote, since libgit2's rebase writes them unsigned. A GPG key needs the
+  `git` program backend.
+- **`verify` ignores the repository's allowed signers:** it checks that each signature is
+  sound, which needs no list of keys; who may sign is for Git's own tools, and for phase C.
+- **Blobs go through Git LFS only with the `git` program:** libgit2 has no LFS filter, so a
+  commit of the store through it would put whole blobs in the history. It is refused, not
+  done.
 - **`produces` and `produced_by`** must agree in every tree the gate checks, rather than be
   added in the same commit: Ox's commands write both at once, and the rule holds for files
   edited by hand too.

@@ -21,7 +21,7 @@ fn overlaps(a: &str, b: &str) -> bool {
 }
 
 /// The vault's logbooks in (or around) this repository's folder.
-fn logbooks_in(v: &Vault, sc: &Scope) -> Vec<Book> {
+pub(crate) fn logbooks_in(v: &Vault, sc: &Scope) -> Vec<Book> {
     v.logbooks()
         .iter()
         .filter(|b| overlaps(&b.dir, &sc.repo.folder))
@@ -217,6 +217,49 @@ fn check(v: &Vault, book: &Book, changed: &[Changed]) -> Vec<LbProblem> {
     }
     out.dedup();
     out
+}
+
+/// Before a commit: the blobs of a store that Git LFS keeps (OX-164) are committed only where
+/// Git LFS runs. Not through Ox's Git library, which has none; nor through a `git` without it,
+/// which would put the blobs themselves into the history for good.
+pub(crate) fn lfs_ready(
+    v: &Vault,
+    b: &dyn Backend,
+    sc: &Scope,
+    paths: &[String],
+) -> Result<(), Problem> {
+    for rel in paths {
+        let path = sc.repo.vault_path(rel);
+        let Some(book) = v.logbook_of(&path) else {
+            continue;
+        };
+        let Some(in_book) = book.rel(&path) else {
+            continue;
+        };
+        if ox_logbook::blobs::named_by_path(&book.lb, in_book).is_none() {
+            continue;
+        }
+        let attrs =
+            std::fs::read_to_string(v.root().join(book.vault_path(".logbook/.gitattributes")))
+                .unwrap_or_default();
+        if !ox_logbook::blobs::kept_by_lfs(&attrs) {
+            continue;
+        }
+        if b.name() == "library" {
+            return Err(Problem::new(
+                "lfs",
+                "This logbook's blobs are kept by Git LFS, which Ox's Git library cannot run: set the Git plugin to use the git program, with git-lfs installed",
+            ));
+        }
+        if b.setting("filter.lfs.process").is_none() && b.setting("filter.lfs.clean").is_none() {
+            return Err(Problem::new(
+                "lfs",
+                "This logbook's blobs are kept by Git LFS, which is not set up here: install git-lfs and run `git lfs install`, then commit again",
+            ));
+        }
+        return Ok(());
+    }
+    Ok(())
 }
 
 /// Before a push: the commits the remote lacks (those after the upstream, else those on no

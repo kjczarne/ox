@@ -92,7 +92,11 @@ Ox's own files for each machine, `.ox/index.sqlite`, `.ox/workspace.json` and `.
 
 A commit of notes an agent changed names the agent in a `Co-authored-by:` line and lists the notes in its message ([Agents](authorship.md#agents)).
 
-In a repository that holds a [logbook](logbook.md), each commit and push goes through the Logbook's gate first, and one that would break its rules is refused ([Sharing a logbook through Git](logbook.md#sharing-a-logbook-through-git)).
+In a repository that holds a [logbook](logbook.md), each commit and push goes through the Logbook's gate first, and one that would break its rules is refused ([Sharing a logbook through Git](logbook.md#sharing-a-logbook-through-git)). There, too ([Timestamps and signatures](logbook.md#when-and-by-whom-timestamps-and-signatures)):
+
+- A commit first asks for the timestamp tokens of sealed entries still waiting for one, and takes those it gets with it. The summary says how many were timestamped, and how many still wait.
+- Ox signs the commit, with the key Git signs with or else your SSH key, unless the repository says `commit.gpgsign = false`. The summary says when it could not sign, and why. The library backend signs with SSH keys only.
+- A commit of the blob store is refused unless Git LFS keeps it: always with the library backend, and with the git program when Git LFS is not set up ([Files in Git](logbook.md#files-in-git-git-lfs)).
 
 ### Automatically
 

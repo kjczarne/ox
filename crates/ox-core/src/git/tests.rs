@@ -1434,7 +1434,14 @@ fn the_gate_before_a_push(backend: &str) {
             "{m}: {}",
             e.message
         );
-        assert_eq!(gate_problems(&e), [("LB402".into(), SEALED.into())]);
+        // The change, and a warning: the commit made outside Ox is not signed (OX-164).
+        assert_eq!(
+            gate_problems(&e),
+            [
+                ("LB701".into(), "Lab/.logbook/config.toml".into()),
+                ("LB402".into(), SEALED.into())
+            ]
+        );
         assert_eq!(git_cmd(&remote, &["rev-parse", "main"]), pushed);
     }
     // Undone by a commit that puts it back, the history still holds the change: still refused.
@@ -1524,4 +1531,208 @@ fn ox_163_a_remote_gate_refusal_with_the_git_program() {
 #[test]
 fn ox_163_a_remote_gate_refusal_with_the_library() {
     a_remote_gate_refusal("library");
+}
+
+/// A logbook repository (as `logbook_repo`) whose settings name a throwaway SSH key to sign
+/// with, rather than turning signing off: the vault, and its remote.
+fn signing_repo(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let (remote, a) = logbook_repo(root, "");
+    let key = ox_logbook::testing::ssh_key(root, "key");
+    git_cmd(&a, &["config", "--unset", "commit.gpgsign"]);
+    git_cmd(&a, &["config", "gpg.format", "ssh"]);
+    git_cmd(
+        &a,
+        &[
+            "config",
+            "user.signingkey",
+            &format!("{}.pub", key.display()),
+        ],
+    );
+    (remote, a)
+}
+
+/// Git's word on a commit's signature: `U` good (whose key, the logbook's list will say), `N`
+/// none, `B` bad.
+fn signature(dir: &Path, rev: &str) -> String {
+    git_cmd(
+        dir,
+        &[
+            "-c",
+            "gpg.ssh.allowedSignersFile=/dev/null",
+            "log",
+            "-1",
+            "--format=%G?",
+            rev,
+        ],
+    )
+    .trim()
+    .to_string()
+}
+
+fn signed_commits(backend: &str) {
+    let d = tempfile::tempdir().unwrap();
+    let (remote, a) = signing_repo(&d.path().canonicalize().unwrap());
+    let v = vault_at(&a, backend);
+    // A change in the logbook, committed in Ox: signed with the key the settings name.
+    let draft = a.join("Lab/entries/bli.md");
+    let text = read(&draft);
+    std::fs::write(&draft, format!("{text}More notes.\n")).unwrap();
+    let r = call(&v, "git.commit", json!({})).unwrap();
+    assert!(
+        !r["summary"].as_str().unwrap().contains("not signed"),
+        "{r}"
+    );
+    assert_eq!(signature(&a, "HEAD"), "U");
+    assert_eq!(call(&v, "git.push", json!({})).unwrap()["pushed"], 1);
+    // Someone else pushes; a sync rebases this branch's new commit onto theirs, and it is
+    // signed again.
+    let b = d.path().join("b");
+    git_cmd(
+        d.path(),
+        &["clone", "-q", remote.to_str().unwrap(), b.to_str().unwrap()],
+    );
+    test_repo_config(&b);
+    std::fs::create_dir_all(b.join("Notes")).unwrap();
+    std::fs::write(b.join("Notes/Theirs.md"), "# Theirs\n").unwrap();
+    git_cmd(&b, &["add", "-A"]);
+    git_cmd(&b, &["commit", "-q", "-m", "theirs"]);
+    git_cmd(&b, &["push", "-q"]);
+    std::fs::write(&draft, format!("{text}More notes.\nAnd more.\n")).unwrap();
+    let r = call(&v, "git.sync", json!({})).unwrap();
+    assert_eq!(r["pulled"], 1, "{r}");
+    assert_eq!(
+        git_cmd(&a, &["log", "-1", "--format=%s", "HEAD~1"]).trim(),
+        "theirs"
+    );
+    assert_eq!(signature(&a, "HEAD"), "U", "the rebased commit is signed");
+    assert_eq!(signature(&a, "HEAD~1"), "N", "theirs is as they made it");
+    // Settings that say not to sign: committed unsigned, and the summary says why.
+    git_cmd(&a, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(&draft, format!("{text}Unsigned.\n")).unwrap();
+    let r = call(&v, "git.commit", json!({})).unwrap();
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .ends_with("not signed: the repository's Git settings say commit.gpgsign = false"),
+        "{r}"
+    );
+    assert_eq!(signature(&a, "HEAD"), "N");
+}
+
+#[test]
+fn ox_164_commits_in_a_logbook_are_signed_with_the_git_program() {
+    signed_commits("git");
+}
+
+#[test]
+fn ox_164_commits_in_a_logbook_are_signed_with_the_library() {
+    signed_commits("library");
+}
+
+fn tokens_go_with_a_commit(backend: &str) {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    let (_remote, a) = signing_repo(&root);
+    let t = ox_logbook::testing::Tsa::new(&root.join("tsa"), "Invented Timestamps");
+    let config = a.join("Lab/.logbook/config.toml");
+    std::fs::write(
+        &config,
+        read(&config).replace(
+            "authorities = []",
+            &format!("authorities = [\"{}\"]", t.serve()),
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(a.join("Lab/.logbook/timestamps")).unwrap();
+    std::fs::write(a.join("Lab/.logbook/timestamps/invented.pem"), t.ca_pem()).unwrap();
+    let v = vault_at(&a, backend);
+    // The sealed entry waits for its token: the commit asks for it, and takes it along.
+    let r = call(&v, "git.commit", json!({})).unwrap();
+    assert!(
+        r["summary"]
+            .as_str()
+            .unwrap()
+            .contains("timestamped 1 sealed entry"),
+        "{r}"
+    );
+    let token = format!(
+        "Lab/{}",
+        ox_logbook::timestamps::token_path(ox_logbook::testing::EXPR)
+    );
+    let files = git_cmd(&a, &["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(files.lines().any(|l| l == token), "{files}");
+    assert_eq!(signature(&a, "HEAD"), "U");
+    // `verify` over the history: the token and the signature are good; the first commits,
+    // made by git without a key, are not signed.
+    let r = call(&v, "logbook.verify", json!({ "at": "Lab" })).unwrap();
+    assert_eq!(r["history"], true);
+    assert_eq!(r["errors"], 0, "{r}");
+    let codes: Vec<&str> = r["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["rule"].as_str().unwrap())
+        .collect();
+    assert!(codes.iter().all(|c| *c == "LB701"), "{r}");
+    assert!(!codes.is_empty());
+}
+
+#[test]
+fn ox_164_a_commit_takes_waiting_tokens_with_it_with_the_git_program() {
+    tokens_go_with_a_commit("git");
+}
+
+#[test]
+fn ox_164_a_commit_takes_waiting_tokens_with_it_with_the_library() {
+    tokens_go_with_a_commit("library");
+}
+
+fn lfs_blobs_need_lfs(backend: &str) {
+    let d = tempfile::tempdir().unwrap();
+    let (_remote, a) = logbook_repo(&d.path().canonicalize().unwrap(), "");
+    // Whatever this machine has, this repository says Git LFS is not set up.
+    git_cmd(&a, &["config", "filter.lfs.process", ""]);
+    git_cmd(&a, &["config", "filter.lfs.clean", ""]);
+    let v = vault_at(&a, backend);
+    let r = call(&v, "logbook.lfs", json!({ "at": "Lab" })).unwrap();
+    assert_eq!(
+        r["files"],
+        json!(["Lab/.logbook/.gitattributes", "Lab/.logbook/.gitignore"])
+    );
+    assert!(read(&a.join("Lab/.logbook/.gitattributes")).contains("blobs/** filter=lfs"));
+    assert!(!read(&a.join("Lab/.logbook/.gitignore")).contains("\nblobs/"));
+    // Again: nothing more to write.
+    assert_eq!(
+        call(&v, "logbook.lfs", json!({ "at": "Lab" })).unwrap()["files"],
+        json!([])
+    );
+    let lb = ox_logbook::Logbook::open(&a.join("Lab")).unwrap();
+    ox_logbook::blobs::Store::of(&lb)
+        .put(b"well,value\nA1,4.2\n")
+        .unwrap();
+    // A blob would go into Git itself: refused, saying what to do.
+    let e = call(&v, "git.commit", json!({})).unwrap_err();
+    assert_eq!(e.code, "lfs", "{}", e.message);
+    let want = if backend == "library" {
+        "Ox's Git library cannot run"
+    } else {
+        "git lfs install"
+    };
+    assert!(e.message.contains(want), "{}", e.message);
+    assert_eq!(
+        git_cmd(&a, &["log", "-1", "--format=%s"]).trim(),
+        "start",
+        "nothing committed"
+    );
+}
+
+#[test]
+fn ox_164_blobs_kept_by_git_lfs_are_never_committed_without_it_by_the_git_program() {
+    lfs_blobs_need_lfs("git");
+}
+
+#[test]
+fn ox_164_blobs_kept_by_git_lfs_are_never_committed_without_it_by_the_library() {
+    lfs_blobs_need_lfs("library");
 }

@@ -21,8 +21,11 @@ Usage:
       Rewrite records into canonical form (sealed entries are never rewritten). With
       --check, list the records that are not, and change nothing.
   ox-gate verify [DIR] [--json]
-      Every rule, and every blob the records name: in the store, hashing to its name, and
-      every result table valid.
+      Every rule; every blob the records name, in the store and hashing to its name, and
+      every result table valid; every timestamp token, covering its entry and signed by an
+      authority the logbook keeps a certificate of (with the `openssl` program); and, when
+      DIR is in a Git repository, its whole history: each commit against its parents, and
+      each commit to a logbook signed, with a signature that verifies. Offline.
   ox-gate hook install [DIR]
       Put the pre-commit and pre-push hooks in DIR's Git repository (default: the current
       folder's). A hook already there that is not the gate's is kept, and nothing is written.
@@ -178,7 +181,11 @@ fn run(a: Args) -> Result<ExitCode, String> {
         }
         "verify" => {
             let dir = one_dir(&a.paths)?;
-            Ok(report(&source::verify(&Dir(dir))?, a.json, "verify"))
+            let (problems, history) = source::verify_dir(&dir)?;
+            if !history && !a.json {
+                eprintln!("verify: not in a Git repository: its history is not checked");
+            }
+            Ok(report(&problems, a.json, "verify"))
         }
         "fmt" => fmt(&a.paths, a.check),
         "help" | "--help" | "-h" => {

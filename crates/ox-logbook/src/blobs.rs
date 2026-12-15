@@ -2,7 +2,9 @@
 //!
 //! A blob is a file kept by the SHA-256 of its bytes, at `<dir>/sha256/<aa>/<bb>/<hex>`, and
 //! named in records as `sha256:<hex>`. It is written once and never overwritten. The store is
-//! outside Git, and travels by Git LFS or a synced folder.
+//! outside Git, and travels by a synced folder (`[blobs] dir`, anywhere) or by Git LFS (OX-164):
+//! then the store is in Git, and Git keeps pointers, `oid sha256:<hex>`, the blob's own name.
+//! A pointer in the store, where Git LFS has not fetched the blob, counts as no blob.
 
 use crate::Logbook;
 use crate::gate;
@@ -56,8 +58,15 @@ impl Store {
         Some(self.dir.join("sha256").join(&h[..2]).join(&h[2..4]).join(h))
     }
 
+    /// Whether the blob is here: its bytes, not a Git LFS pointer to them.
     pub fn has(&self, addr: &str) -> bool {
-        self.path(addr).is_some_and(|p| p.is_file())
+        self.path(addr)
+            .is_some_and(|p| p.is_file() && !is_pointer_file(&p))
+    }
+
+    /// Whether only the blob's Git LFS pointer is here: Git LFS has not fetched it.
+    pub fn is_pointer(&self, addr: &str) -> bool {
+        self.path(addr).is_some_and(|p| is_pointer_file(&p))
     }
 
     pub fn get(&self, addr: &str) -> io::Result<Vec<u8>> {
@@ -67,6 +76,12 @@ impl Store {
                 format!("`{addr}` is not a blob's name"),
             )
         })?;
+        if is_pointer_file(&p) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("only {addr}'s Git LFS pointer is here: fetch the blob (git lfs pull)"),
+            ));
+        }
         std::fs::read(p)
     }
 
@@ -122,11 +137,15 @@ impl Store {
         r
     }
 
-    /// Put a finished temporary file in its place, without ever replacing a file there.
+    /// Put a finished temporary file in its place, without ever replacing a file there (but a
+    /// Git LFS pointer to these bytes, which they replace).
     fn place(&self, tmp: &Path, addr: &str) -> io::Result<()> {
         let dest = self.path(addr).expect("a sha256 name");
         if dest.is_file() {
-            return Ok(());
+            if !is_pointer_file(&dest) {
+                return Ok(());
+            }
+            std::fs::remove_file(&dest)?;
         }
         std::fs::create_dir_all(dest.parent().expect("in a folder"))?;
         match std::fs::hard_link(tmp, &dest) {
@@ -378,6 +397,19 @@ pub fn check_entry(
             continue; // The schema says so.
         }
         let line = rec.line_of(&ptr).unwrap_or(0);
+        if store.is_pointer(&addr) {
+            out.push(
+                Problem::new(
+                    Rule::BlobMissing,
+                    &rec.path,
+                    format!("only {addr}'s Git LFS pointer is in the blob store: fetch the blob (git lfs pull)"),
+                )
+                .at(line, 0)
+                .pointer(ptr.clone())
+                .severity(missing),
+            );
+            continue;
+        }
         if !store.has(&addr) {
             out.push(
                 Problem::new(
@@ -433,6 +465,64 @@ pub fn check_entry(
         }
     }
     out
+}
+
+/// The blob a Git LFS pointer names, `sha256:<hex>` (None: these bytes are no pointer).
+pub fn lfs_pointer(bytes: &[u8]) -> Option<String> {
+    if bytes.len() > 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut lines = text.lines();
+    if !lines
+        .next()?
+        .starts_with("version https://git-lfs.github.com/spec/")
+    {
+        return None;
+    }
+    let oid = lines.find_map(|l| l.strip_prefix("oid sha256:"))?.trim();
+    let addr = format!("sha256:{oid}");
+    hash::is_sha256(&addr).then_some(addr)
+}
+
+fn is_pointer_file(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.len() <= 1024)
+        && std::fs::read(p).is_ok_and(|b| lfs_pointer(&b).is_some())
+}
+
+/// The blob a path names, `sha256:<hex>`, when the path (from the logbook's root) is a blob in
+/// a store inside the logbook: `<blobs.dir>/sha256/<aa>/<bb>/<hex>`.
+pub fn named_by_path(lb: &Logbook, path: &str) -> Option<String> {
+    let dir = lb.config.blobs.dir.trim_end_matches('/');
+    if Path::new(dir).is_absolute() {
+        return None;
+    }
+    let rest = path.strip_prefix(dir)?.strip_prefix("/sha256/")?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [a, b, h] = parts[..] else {
+        return None;
+    };
+    let addr = format!("sha256:{h}");
+    (hash::is_sha256(&addr)
+        && h.starts_with(a)
+        && h[2..].starts_with(b)
+        && a.len() == 2
+        && b.len() == 2)
+        .then_some(addr)
+}
+
+/// `.logbook/.gitattributes`, for a store kept by Git LFS: every blob a pointer in Git.
+pub const LFS_ATTRIBUTES: &str = "# The blob store, kept by Git LFS (see the Logbook's guide).\nblobs/** filter=lfs diff=lfs merge=lfs -text\n";
+
+/// `.logbook/.gitignore` for a store kept by Git LFS: the store is no longer ignored.
+pub const LFS_GITIGNORE: &str =
+    "# The blob store is kept by Git LFS: see .gitattributes and the Logbook's guide.\n";
+
+/// Whether a logbook's store is kept by Git LFS: its `.logbook/.gitattributes` says so.
+pub fn kept_by_lfs(attributes: &str) -> bool {
+    attributes
+        .lines()
+        .any(|l| l.trim_start().starts_with("blobs/") && l.contains("filter=lfs"))
 }
 
 /// The rows of an entry's result table as results, when the table is in the store and can be

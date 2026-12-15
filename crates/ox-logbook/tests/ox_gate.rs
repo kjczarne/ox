@@ -7,7 +7,7 @@ use ox_logbook::blobs::Store;
 use ox_logbook::make::{self, Fields, parse_value};
 use ox_logbook::packs;
 use ox_logbook::record::{self, Parsed, Record};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -192,16 +192,32 @@ fn ox_163_ox_gate_checks_a_logbook_and_a_range_of_commits() {
     let o = r.gate(&["validate", "--range", "HEAD~1..HEAD"]);
     assert_eq!(code(&o), 1);
     let out = stdout(&o);
-    assert!(out.starts_with(&format!("{again}:")), "{out}");
-    assert!(out.contains("error LB402 sealed-changed"), "{out}");
-    assert!(stderr(&o).contains("validate: 1 error"), "{}", stderr(&o));
+    let error = out.lines().find(|l| l.contains(": error ")).unwrap_or("");
+    assert!(error.starts_with(&format!("{again}:")), "{out}");
+    assert!(error.contains("error LB402 sealed-changed"), "{out}");
+    // Committed with git, unsigned: a warning (OX-164).
+    assert!(out.contains("warning LB701 unsigned-commit"), "{out}");
+    assert!(
+        stderr(&o).contains("validate: 1 error, 1 warning"),
+        "{}",
+        stderr(&o)
+    );
     // As JSON, for tools.
     let o = r.gate(&["validate", "--range=HEAD~1..HEAD", "--json"]);
     assert_eq!(code(&o), 1);
     let j: Value = serde_json::from_str(&stdout(&o)).unwrap();
-    assert_eq!(j["errors"], 1);
-    assert_eq!(j["problems"][0]["rule"], "LB402");
-    assert_eq!(j["problems"][0]["path"], again.as_str());
+    assert_eq!(
+        (j["errors"].clone(), j["warnings"].clone()),
+        (json!(1), json!(1))
+    );
+    let e = j["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["severity"] == "error")
+        .unwrap();
+    assert_eq!(e["rule"], "LB402");
+    assert_eq!(e["path"], again.as_str());
     // The working tree alone: the changed file is a sealed entry like any other.
     assert_eq!(code(&r.gate(&["validate"])), 0);
 
@@ -312,19 +328,16 @@ fn ox_162_ox_gate_verify_finds_an_altered_blob() {
     let o = r.gate(&["verify", "--json"]);
     assert_eq!(code(&o), 1);
     let j: Value = serde_json::from_str(&stdout(&o)).unwrap();
-    let rules: Vec<&str> = j["problems"]
+    // The errors: the commit, made with git unsigned, is only warned about (OX-164).
+    let errors: Vec<&Value> = j["problems"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|p| p["rule"].as_str().unwrap())
+        .filter(|p| p["severity"] == "error")
         .collect();
+    let rules: Vec<&str> = errors.iter().map(|p| p["rule"].as_str().unwrap()).collect();
     assert_eq!(rules, ["LB602"], "{j}");
-    assert!(
-        j["problems"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains(&addr)
-    );
+    assert!(errors[0]["message"].as_str().unwrap().contains(&addr));
 }
 
 #[test]
@@ -400,8 +413,10 @@ fn ox_163_git_runs_the_gate_as_hooks_and_a_server_refuses_with_rule_codes() {
     let found: Vec<ox_logbook::Problem> = err
         .lines()
         .filter_map(ox_logbook::Problem::from_line)
+        .filter(ox_logbook::Problem::is_error)
         .collect();
     assert_eq!(found.len(), 1, "{err}");
+    assert!(err.contains("warning LB701 unsigned-commit"), "{err}");
     assert_eq!(
         (found[0].rule.code(), found[0].path.as_str()),
         ("LB402", expr.as_str())

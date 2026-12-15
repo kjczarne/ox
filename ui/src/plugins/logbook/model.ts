@@ -57,6 +57,25 @@ export interface Bar {
   blobs?: { address: string; name: string }[];
   /** An entity's identity (without its hash). */
   identity?: unknown;
+  /** A sealed entry's timestamp token (OX-164); none when its logbook names no authority. */
+  stamp?: Stamp;
+}
+
+/** A sealed entry's timestamp token: when an authority saw it, or that it waits for one. */
+export interface Stamp {
+  /** RFC 3339, in UTC. */
+  time?: string;
+  authority?: string;
+  waiting: boolean;
+  /** Why asking for it just now failed (`logbook.seal`). */
+  error?: string;
+}
+
+/** What `logbook.timestamp` did. */
+export interface Stamping {
+  stamped: { id: string; path: string; time: string }[];
+  waiting: string[];
+  error?: string;
 }
 
 /** A logbook, as `logbook.list` gives it. */
@@ -211,6 +230,12 @@ export interface BarParts {
   statusClass: "draft" | "sealed" | "superseded" | null;
   /** `2 errors, 1 warning`; none without problems. */
   problems: string | null;
+  /** `Timestamped 2026-12-15 10:31 UTC`, `Not yet timestamped`; none without a token or an
+   * authority to ask. */
+  stamp: string | null;
+  /** The stamp's tooltip: by whom, or when it is asked for. */
+  stampTitle: string | null;
+  stampClass: "stamped" | "waiting" | null;
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -231,7 +256,52 @@ export function barParts(b: Bar): BarParts {
     }
   }
   const parts = [b.errors ? plural(b.errors, "error") : "", b.warnings ? plural(b.warnings, "warning") : ""].filter(Boolean);
-  return { kind: b.title || kindName(b.kind), name: b.label || b.id, id: b.id, status, statusClass, problems: parts.length ? parts.join(", ") : null };
+  let stamp: string | null = null;
+  let stampTitle: string | null = null;
+  let stampClass: BarParts["stampClass"] = null;
+  if (b.type === "entry" && b.stamp?.time) {
+    stamp = `Timestamped ${stampTime(b.stamp.time)}`;
+    stampTitle = `A trusted timestamp${b.stamp.authority ? ` by ${b.stamp.authority}` : ""} shows this entry existed, as sealed, at ${b.stamp.time}`;
+    stampClass = "stamped";
+  } else if (b.type === "entry" && b.stamp?.waiting) {
+    stamp = "Not yet timestamped";
+    stampTitle = "Its token is asked for at the next commit, or with “Logbook: timestamp the sealed entries waiting for a token”";
+    stampClass = "waiting";
+  }
+  return {
+    kind: b.title || kindName(b.kind),
+    name: b.label || b.id,
+    id: b.id,
+    status,
+    statusClass,
+    problems: parts.length ? parts.join(", ") : null,
+    stamp,
+    stampTitle,
+    stampClass,
+  };
+}
+
+/** A token's time, `2026-12-15T10:31:02Z`, as `2026-12-15 10:31 UTC`. */
+export function stampTime(time: string): string {
+  return /Z$/.test(time) ? `${dateShown(time)} UTC` : dateShown(time);
+}
+
+const entries = (n: number) => `${n} sealed ${n === 1 ? "entry" : "entries"}`;
+
+/** The notice after sealing an entry: and its token, or why it waits for one. */
+export function sealNotice(id: string, stamp: Stamp | undefined): { text: string; level: "info" | "warn" } {
+  if (stamp?.time) return { text: `Sealed ${id}, timestamped ${stampTime(stamp.time)}`, level: "info" };
+  if (stamp?.waiting)
+    return { text: `Sealed ${id}; not yet timestamped${stamp.error ? `: ${stamp.error}` : ""}. Its token is asked for at the next commit.`, level: "warn" };
+  return { text: `Sealed ${id}`, level: "info" };
+}
+
+/** The notice after asking for the tokens of the sealed entries waiting for one. */
+export function stampingNotice(s: Stamping): { text: string; level: "info" | "warn" } {
+  const done = s.stamped.length ? `Timestamped ${s.stamped.length === 1 ? s.stamped[0].id : entries(s.stamped.length)}` : "";
+  if (!s.waiting.length) return { text: done || "No sealed entry is waiting for a timestamp", level: "info" };
+  const left = `${entries(s.waiting.length)} not yet timestamped${s.error ? `: ${s.error}` : ""}`;
+  return { text: done ? `${done}; ${left}` : left[0].toUpperCase() + left.slice(1), level: "warn" };
 }
 
 /** A code block's options, one `key: value` a line; a value with commas is a list. Lines

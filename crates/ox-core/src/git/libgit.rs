@@ -5,6 +5,7 @@
 //! which today's `git` does not read, so one device should not switch backends in the middle of
 //! one.
 
+use super::sign::Signer;
 use super::{
     Author, Backend, Blame, Commit, Creds, FileChange, Problem, RepoStatus, coauthors_in,
     commit_id_ok, to_vault,
@@ -246,7 +247,115 @@ impl Lib {
             self.commit_op(rebase, &sig)?;
         }
         rebase.finish(Some(&sig)).map_err(ge)?;
+        if let Some(s) = &author.sign {
+            self.sign_ahead(s)?;
+        }
         Ok(vec![])
+    }
+
+    /// A commit on HEAD's branch by `sig`, signed with `sign` when there is one (OX-164).
+    fn make_commit(
+        &self,
+        sig: &Signature<'_>,
+        message: &str,
+        tree: &git2::Tree<'_>,
+        parents: &[&git2::Commit<'_>],
+        sign: Option<&Signer>,
+    ) -> Result<git2::Oid, Problem> {
+        let Some(s) = sign else {
+            return self
+                .repo
+                .commit(Some("HEAD"), sig, sig, message, tree, parents)
+                .map_err(ge);
+        };
+        let id = self.signed_commit(sig, sig, message, tree, parents, s)?;
+        let log = format!("commit: {}", message.lines().next().unwrap_or(""));
+        match self.repo.head() {
+            Ok(mut h) => {
+                h.set_target(id, &log).map_err(ge)?;
+            }
+            // The first commit: HEAD names a branch that is not there yet.
+            Err(_) => {
+                let head = self.repo.find_reference("HEAD").map_err(ge)?;
+                let branch = head
+                    .symbolic_target()
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| Problem::new("git", "HEAD names no branch"))?
+                    .to_string();
+                self.repo.reference(&branch, id, false, &log).map_err(ge)?;
+            }
+        }
+        Ok(id)
+    }
+
+    /// A commit object signed with `s`, as `git commit -S` writes one, not yet on a branch.
+    fn signed_commit(
+        &self,
+        author: &Signature<'_>,
+        committer: &Signature<'_>,
+        message: &str,
+        tree: &git2::Tree<'_>,
+        parents: &[&git2::Commit<'_>],
+        s: &Signer,
+    ) -> Result<git2::Oid, Problem> {
+        let buf = self
+            .repo
+            .commit_create_buffer(author, committer, message, tree, parents)
+            .map_err(ge)?;
+        let content = buf
+            .as_str()
+            .map_err(|_| Problem::new("git", "The commit to sign is not UTF-8 text"))?;
+        let signature = super::sign::ssh_sign(s, content.as_bytes())?;
+        self.repo
+            .commit_signed(content, &signature, None)
+            .map_err(ge)
+    }
+
+    /// Sign again the commits a rebase replayed (libgit2's rebase leaves them unsigned): every
+    /// commit the branch has and its upstream has not, oldest first, each over its new parents.
+    fn sign_ahead(&self, s: &Signer) -> Result<(), Problem> {
+        let Some(branch) = self.branch() else {
+            return Ok(());
+        };
+        let Some(up) = self.upstream_ref(&branch) else {
+            return Ok(());
+        };
+        let up = self.repo.refname_to_id(&up).map_err(ge)?;
+        let mut walk = self.repo.revwalk().map_err(ge)?;
+        walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::REVERSE)
+            .map_err(ge)?;
+        walk.push_head().map_err(ge)?;
+        walk.hide(up).map_err(ge)?;
+        let mut new: HashMap<git2::Oid, git2::Oid> = HashMap::new();
+        let mut last = None;
+        for id in walk {
+            let id = id.map_err(ge)?;
+            let c = self.repo.find_commit(id).map_err(ge)?;
+            let moved = c.parent_ids().any(|p| new.contains_key(&p));
+            if !moved && self.repo.extract_signature(&id, None).is_ok() {
+                continue;
+            }
+            let parents: Vec<git2::Commit> = c
+                .parent_ids()
+                .map(|p| self.repo.find_commit(*new.get(&p).unwrap_or(&p)))
+                .collect::<Result<_, _>>()
+                .map_err(ge)?;
+            let refs: Vec<&git2::Commit> = parents.iter().collect();
+            let tree = c.tree().map_err(ge)?;
+            let message = String::from_utf8_lossy(c.message_raw_bytes()).into_owned();
+            let signed =
+                self.signed_commit(&c.author(), &c.committer(), &message, &tree, &refs, s)?;
+            new.insert(id, signed);
+            last = Some(signed);
+        }
+        if let Some(id) = last {
+            self.repo
+                .head()
+                .and_then(|mut h| h.set_target(id, "ox: sign the rebased commits").map(|_| ()))
+                .map_err(ge)?;
+        }
+        Ok(())
     }
 
     fn operation(&self) -> Option<&'static str> {
@@ -350,9 +459,7 @@ impl Backend for Lib {
         let tree = self.repo.find_tree(tree_id).map_err(ge)?;
         let sig = self.sig(author)?;
         let parents: Vec<&git2::Commit> = parent.iter().collect();
-        self.repo
-            .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
-            .map_err(ge)?;
+        self.make_commit(&sig, message, &tree, &parents, author.sign.as_ref())?;
         Ok(())
     }
 
@@ -530,9 +637,7 @@ impl Backend for Lib {
                 let refs: Vec<&git2::Commit> = parents.iter().collect();
                 let msg = std::fs::read_to_string(self.repo.path().join("MERGE_MSG"))
                     .unwrap_or_else(|_| "Merge".into());
-                self.repo
-                    .commit(Some("HEAD"), &sig, &sig, &msg, &tree, &refs)
-                    .map_err(ge)?;
+                self.make_commit(&sig, &msg, &tree, &refs, author.sign.as_ref())?;
                 self.repo.cleanup_state().map_err(ge)?;
                 Ok(vec![])
             }
@@ -686,6 +791,19 @@ impl Backend for Lib {
         Ok(out)
     }
 
+    fn setting(&self, key: &str) -> Option<String> {
+        self.repo
+            .config()
+            .ok()?
+            .get_string(key)
+            .ok()
+            .filter(|v| !v.is_empty())
+    }
+
+    fn signs(&self, s: &Signer) -> bool {
+        s.format == "ssh"
+    }
+
     fn identity(&self) -> Option<(String, String)> {
         let cfg = self.repo.config().ok()?;
         let name = cfg
@@ -753,11 +871,13 @@ impl History for LibHistory<'_> {
     }
 
     fn objects(&self, oids: &[String]) -> Result<Vec<Vec<u8>>, String> {
+        // Blobs, and commits too (whether they are signed).
+        let odb = self.0.odb().map_err(|e| e.message().to_string())?;
         oids.iter()
             .map(|o| {
                 git2::Oid::from_str(o)
-                    .and_then(|id| self.0.find_blob(id))
-                    .map(|b| b.content().to_vec())
+                    .and_then(|id| odb.read(id))
+                    .map(|b| b.data().to_vec())
                     .map_err(|e| format!("{o}: {}", e.message()))
             })
             .collect()

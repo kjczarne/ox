@@ -64,6 +64,7 @@ pub enum Rule {
     UnsignedCommit,
     TimestampMissing,
     TimestampInvalid,
+    SignatureInvalid,
 }
 
 impl Rule {
@@ -109,6 +110,7 @@ impl Rule {
         Rule::UnsignedCommit,
         Rule::TimestampMissing,
         Rule::TimestampInvalid,
+        Rule::SignatureInvalid,
     ];
 
     /// The stable code, `LB` and three digits: 1xx YAML, 2xx records, 3xx entities, 4xx
@@ -156,6 +158,7 @@ impl Rule {
             Rule::UnsignedCommit => "LB701",
             Rule::TimestampMissing => "LB702",
             Rule::TimestampInvalid => "LB703",
+            Rule::SignatureInvalid => "LB704",
         }
     }
 
@@ -203,6 +206,7 @@ impl Rule {
             Rule::UnsignedCommit => "unsigned-commit",
             Rule::TimestampMissing => "timestamp-missing",
             Rule::TimestampInvalid => "timestamp-invalid",
+            Rule::SignatureInvalid => "signature-invalid",
         }
     }
 

@@ -12,7 +12,7 @@ Each record is a Markdown note named by its ID (`VHH-01J…`, `EXP-01J…`), wit
 
 The Logbook plugin (on by default) makes Ox the editor of logbooks.
 
-**The record bar.** Above a record: its kind, its name and ID (click the ID to copy it), its status (Draft, Sealed, or Superseded by the entry that corrects it, a click away), how many errors and warnings it has, and its files. A sealed entry also has the banner that says it is read-only.
+**The record bar.** Above a record: its kind, its name and ID (click the ID to copy it), its status (Draft, Sealed, or Superseded by the entry that corrects it, a click away), when it was timestamped (below), how many errors and warnings it has, and its files. A sealed entry also has the banner that says it is read-only.
 
 **The Log panel** (`logbook:log`), in the right sidebar:
 
@@ -48,6 +48,49 @@ tag: campaign-a
 `id` names a record by its ID, or any note by its name (the log of a note, as in the panel). Every key but `id` is optional.
 
 **Files.** A file attached to an entry is kept in the logbook's blob store and named by its contents' SHA-256, so a sealed entry's files cannot change either. The record bar lists them; a link to one in any note, `[the plate](sha256:…)`, opens it too. A CSV file, or an entry's result table, shows as a table. A clone without the blob store has the records but not their files, and says so.
+
+## When, and by whom: timestamps and signatures
+
+A sealed entry cannot change, but the date in it is whatever its author wrote. Two things show someone who need not trust you, or your computer, when a record existed and who made it.
+
+**Trusted timestamps.** Name one or more RFC 3161 timestamp authorities in the logbook's `.logbook/config.toml`, tried in order:
+
+```toml
+[timestamps]
+authorities = ["https://tsa.example.org/tsr"]
+```
+
+When an entry is sealed, Ox sends the authority the entry's hash (never its text) and keeps the signed answer, a **token**, in `.logbook/timestamps/<ID>.tsr`: proof, signed by the authority, that the entry existed as sealed at that time. The record bar then shows *Timestamped 2026-12-15 10:31 UTC*, and its tooltip names the authority.
+
+An entry sealed offline, or while no authority can be reached, waits for its token: the bar says *Not yet timestamped*. Its token is asked for at the next commit, or at once with `logbook:timestamp` (`ox logbook timestamp`). A token is written once: the gate refuses a commit that changes or deletes one, or adds one that covers other bytes than its entry's.
+
+Keep each authority's CA certificate (PEM) beside the tokens, as `.logbook/timestamps/<name>.pem`, written once like them. A new token is checked against them when it arrives, and `ox logbook verify` checks every token's signature against them with the `openssl` program. Without a certificate, or without `openssl`, verify says the tokens cannot be checked (LB703).
+
+**Signed commits.** In a repository that holds a logbook, Ox signs every commit it makes:
+
+- with the key Git is set to sign with (`user.signingkey`, and `gpg.format`), if any;
+- else with your SSH key: `~/.ssh/id_ed25519.pub` (or `id_ecdsa`, `id_rsa`), else the first key ssh-agent holds.
+
+`commit.gpgsign = false` in the repository's config turns signing off. A commit to a logbook that is not signed is warned about (LB701), by the gate and by verify. With the Git library backend, Ox signs with SSH keys only (for a GPG key, use the git program backend), and re-signs the commits a rebase rewrites.
+
+**Verifying a logbook.** `ox logbook verify` (or `ox-gate verify`, without Ox) checks the whole logbook:
+
+- every record, blob and token, and each token's signature;
+- in a Git repository, every commit in the history that touched the logbook: each change against the rules, and each signature. A signature that does not match its commit is an error (LB704); a commit without one, a warning.
+
+Verify checks that each signature matches its commit, not whose key made it: for that, list the team's keys in Git's allowed signers file (`gpg.ssh.allowedSignersFile`) and read `git log --show-signature`.
+
+## Files in Git: Git LFS
+
+Git ignores the blob store at first, so a clone has the records without their files. To share the files through the same remote, keep the store with [Git LFS](https://git-lfs.com):
+
+1. Install `git-lfs`, and run `git lfs install` once.
+2. Run `ox logbook lfs` in the logbook. It writes `.logbook/.gitattributes`, which hands `blobs/` to Git LFS, and stops `.logbook/.gitignore` ignoring the store.
+3. Commit as usual. The blobs go to the remote's LFS store as you push, and come back with each clone.
+
+The Git plugin refuses a commit of blobs Git LFS would not take: always with the library backend, which has no LFS, and with the git program when Git LFS is not set up. A clone made without them (`GIT_LFS_SKIP_SMUDGE=1`) has only pointers in the store: each counts as a missing file, with a hint to run `git lfs pull`. The gate checks that each blob committed is the blob its name says.
+
+Without Git LFS, set `blobs.dir` in the config to an absolute path, such as a folder Syncthing shares, and share the files that way.
 
 ## Sharing a logbook through Git
 
@@ -85,8 +128,9 @@ A hook already there is kept: add the line the install names to it. `git commit 
 | `logbook:new-entity` | A new entity: its kind, then its identity as one line of YAML (`{batch: B12}`), then a name |
 | `logbook:new-entry` | A new draft entry; with an entity open, about it. If the logbook has an entry of the kind, it offers to start from the newest: its parameters and protocol |
 | `logbook:derive` | A new entity derived from the open one: the relation, then its identity, starting from the parent's |
-| `logbook:seal` | Seal the open draft entry, after asking |
+| `logbook:seal` | Seal the open draft entry, after asking, and ask for its token |
 | `logbook:supersede` | Correct the open sealed entry: a new draft that starts as a copy of it, with the reason |
+| `logbook:timestamp` | Ask for the tokens of the sealed entries waiting for one |
 | `logbook:attach` | Attach a file to the open draft entry (a CSV file can be its result table) |
 | `logbook:copy-id` | Copy the open record's ID |
 | `logbook:log` | Show the Log panel |

@@ -3,7 +3,7 @@
 // `npm run e2e`. Set CHROME to the browser binary if it is not found automatically, and
 // OX_BIN to use another ox binary.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5095,6 +5095,84 @@ await check("Logbook and Git: a commit changing a sealed entry is refused; the p
   assert(sh(vault, "show", `HEAD:${entryPath}`) === sealed, "the sealed entry as it was");
 });
 
+// A timestamp authority on this machine (RFC 3161, `openssl ts -reply`), with a CA of its own,
+// for the Logbook's tokens. While `tsaUp` is false it drops every connection, as an authority
+// out of reach does.
+const tsaDir = join(xdgDir, "tsa");
+mkdirSync(tsaDir, { recursive: true });
+const openssl = (...args) => execFileSync("openssl", args, { cwd: tsaDir, stdio: ["ignore", "pipe", "pipe"] });
+const P256 = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
+openssl("req", "-x509", ...P256, "-keyout", "ca.key", "-out", "ca.pem", "-days", "30", "-subj", "/CN=E2E Timestamps Root", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign");
+openssl("req", ...P256, "-keyout", "tsa.key", "-out", "tsa.csr", "-subj", "/CN=E2E Timestamps");
+writeFileSync(join(tsaDir, "ext.cnf"), "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,timeStamping\n");
+openssl("x509", "-req", "-in", "tsa.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-out", "tsa.pem", "-days", "30", "-extfile", "ext.cnf");
+writeFileSync(join(tsaDir, "serial"), "01\n");
+writeFileSync(
+  join(tsaDir, "tsa.cnf"),
+  `[ tsa ]\ndefault_tsa = tsa1\n[ tsa1 ]\ndir = ${tsaDir}\nserial = $dir/serial\ncrypto_device = builtin\nsigner_cert = $dir/tsa.pem\nsigner_key = $dir/tsa.key\nsigner_digest = sha256\ndefault_policy = 1.2.3.4.1\ndigests = sha256\naccuracy = secs:1\nordering = yes\ntsa_name = yes\ness_cert_id_alg = sha256\n`,
+);
+let tsaUp = false;
+let tsaAsked = 0;
+const tsa = createServer((req, res) => {
+  if (!tsaUp) return req.socket.destroy();
+  const body = [];
+  req.on("data", (c) => body.push(c));
+  req.on("end", () => {
+    const q = join(tsaDir, `q${++tsaAsked}.tsq`);
+    writeFileSync(q, Buffer.concat(body));
+    try {
+      openssl("ts", "-reply", "-config", "tsa.cnf", "-queryfile", q, "-out", `${q}.tsr`);
+      res.writeHead(200, { "content-type": "application/timestamp-reply" });
+      res.end(readFileSync(`${q}.tsr`));
+    } catch (e) {
+      res.writeHead(500).end(String(e.stderr ?? e));
+    }
+  });
+});
+await new Promise((r) => tsa.listen(0, "127.0.0.1", r));
+
+await check("Logbook: a sealed entry's timestamp in its bar, asked for again once the authority is back (OX-164)", async () => {
+  // Not execFileSync: the authority answers from this process, which must not be blocked.
+  const lb = (...args) =>
+    new Promise((resolve, reject) =>
+      execFile(OX, ["logbook", "-v", vault, "--json", "--in", "Stamps", ...args], { env: oxEnv }, (e, out, err) =>
+        e ? reject(new Error(`ox logbook ${args.join(" ")}: ${e.message}\n${out}${err}`)) : resolve(JSON.parse(out)),
+      ),
+    );
+  await lb("init", "Stamps", "--pack", "biologics");
+  const config = "Stamps/.logbook/config.toml";
+  put(config, disk(config).replace("authorities = []", `authorities = ["http://127.0.0.1:${tsa.address().port}/tsr"]`));
+  put("Stamps/.logbook/timestamps/e2e-timestamps.pem", readFileSync(join(tsaDir, "ca.pem"), "utf8"));
+  // Sealed while the authority is out of reach: in the queue, once Ox has read the config.
+  const first = (await lb("new", "note", "--user", "Ana Tester", "--label", "Read before the outage")).id;
+  await lb("seal", first);
+  await waitFor(async () => (await lb("timestamp")).waiting.includes(first), "the config read: the first entry waits for its token", 8000);
+  // Sealed from the palette: the notice and the bar say it waits.
+  const second = (await lb("new", "note", "--user", "Ana Tester", "--label", "Read during the outage")).id;
+  await openNew(second, second);
+  await barOf(second);
+  await clearNotices();
+  await palette("Logbook: seal this entry");
+  await waitFor(() => page.$eval(".prompt", (p) => p.textContent.includes("never changes again")).catch(() => false), "asked first");
+  await press("Enter");
+  await waitFor(async () => (await notices()).includes(`Sealed ${second}; not yet timestamped`), "told it waits", 8000);
+  const stampText = () => page.$eval(".pane.active .lb-bar-stamp", (e) => e.textContent).catch(() => "");
+  await waitText(stampText, "Not yet timestamped", "the bar says it waits", 8000);
+  // The authority is back: one command asks for both tokens.
+  tsaUp = true;
+  await clearNotices();
+  await palette("Logbook: timestamp the sealed entries waiting");
+  await waitFor(async () => (await notices()).includes("Timestamped 2 sealed entries"), "told both are timestamped", 8000);
+  const shown = await waitFor(async () => /^Timestamped \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(await stampText()) && stampText(), "the bar shows when", 8000);
+  const title = await page.$eval(".pane.active .lb-bar-stamp", (e) => e.title);
+  assert(title.includes("by ") && title.includes("E2E Timestamps"), `by whom, in its tooltip: ${title} (${shown})`);
+  for (const id of [first, second]) assert(existsSync(join(vault, `Stamps/.logbook/timestamps/${id}.tsr`)), `${id}'s token on disk`);
+  // Each token's signature checks out against the logbook's certificate.
+  const v = await lb("verify");
+  assert(v.errors === 0, `verify: ${JSON.stringify(v.problems)}`);
+  await clearNotices();
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));
@@ -5106,6 +5184,7 @@ if (process.env.OX_E2E_SCREENSHOT) await page.screenshot({ path: process.env.OX_
 await browser.close();
 server.kill();
 ollama.close();
+tsa.close();
 syncthing.close();
 rmSync(exportDir, { recursive: true, force: true });
 rmSync(quartoDir, { recursive: true, force: true });

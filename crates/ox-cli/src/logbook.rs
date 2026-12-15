@@ -47,8 +47,12 @@ pub enum LogbookCmd {
         #[arg(long)]
         produced_by: Option<String>,
     },
-    /// Seal a draft entry: it never changes again. Refused while it has errors
+    /// Seal a draft entry: it never changes again, and the logbook's timestamp authority is
+    /// asked for its token. Refused while it has errors
     Seal { id: String },
+    /// Ask the logbook's timestamp authority for the tokens of sealed entries still waiting
+    /// for one (all of them, or these)
+    Timestamp { ids: Vec<String> },
     /// Put a file in the blob store and attach it to a draft entry
     Attach {
         id: String,
@@ -111,10 +115,14 @@ pub enum LogbookCmd {
     },
     /// The logbook's kinds in prose, for people and agents
     Describe { kind: Option<String> },
-    /// Every rule, and every blob the records name: in the store and unaltered
+    /// Every rule; every blob the records name, in the store and unaltered; every timestamp
+    /// token; and the Git history: each commit against its parents, signed, and its signature
     Verify,
     /// The vault's logbooks and their kinds
     List,
+    /// Keep the logbook's blob store with Git LFS: its blobs are committed as Git LFS
+    /// pointers, and pushed to the remote's LFS store
+    Lfs,
     /// Git hooks running the Logbook's gate: `install` puts pre-commit and pre-push in this
     /// folder's repository; `pre-commit`, `pre-push` and `pre-receive` are what they run
     Hook {
@@ -326,6 +334,22 @@ fn print_written(r: &Value, verb: &str) {
     }
 }
 
+/// A sealed entry's token, as `seal` reports it.
+fn print_stamp(s: &Value) {
+    if let Some(t) = s["time"].as_str() {
+        println!("timestamped {t}");
+    } else if s["waiting"] == json!(true) {
+        let why = s["error"].as_str().unwrap_or("");
+        if why.is_empty() {
+            println!("not yet timestamped: the token is asked for again by `ox logbook timestamp`");
+        } else {
+            println!(
+                "not yet timestamped ({why}): the token is asked for again by `ox logbook timestamp`"
+            );
+        }
+    }
+}
+
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -385,6 +409,7 @@ fn request(cmd: LogbookCmd, describe_json: bool) -> Result<(&'static str, Value)
             ("logbook.derive", Value::Object(f.into_params(p)?))
         }
         LogbookCmd::Seal { id } => ("logbook.seal", json!({ "id": id })),
+        LogbookCmd::Timestamp { ids } => ("logbook.timestamp", json!({ "ids": ids })),
         LogbookCmd::Attach {
             id,
             file,
@@ -440,6 +465,7 @@ fn request(cmd: LogbookCmd, describe_json: bool) -> Result<(&'static str, Value)
         ),
         LogbookCmd::Verify => ("logbook.verify", json!({})),
         LogbookCmd::List => ("logbook.list", json!({})),
+        LogbookCmd::Lfs => ("logbook.lfs", json!({})),
         LogbookCmd::Hook { .. } => unreachable!("run handles hooks itself"),
     })
 }
@@ -490,7 +516,23 @@ fn print_result(method: &str, r: &Value, check: bool) {
             }
         }
         "logbook.new" | "logbook.derive" | "logbook.supersede" => print_written(r, "made"),
-        "logbook.seal" => print_written(r, "sealed"),
+        "logbook.seal" => {
+            print_written(r, "sealed");
+            print_stamp(&r["stamp"]);
+        }
+        "logbook.timestamp" => {
+            for s in r["stamped"].as_array().into_iter().flatten() {
+                println!("timestamped {}  {}", text(s, "id"), text(s, "time"));
+            }
+            let waiting = r["waiting"].as_array().map_or(0, Vec::len);
+            if waiting > 0 {
+                eprintln!(
+                    "{waiting} sealed {} not yet timestamped: {}",
+                    if waiting == 1 { "entry" } else { "entries" },
+                    text(r, "error")
+                );
+            }
+        }
         "logbook.attach" => {
             println!("stored {}", text(r, "blob"));
             print_written(r, "attached to");
@@ -564,10 +606,23 @@ fn print_result(method: &str, r: &Value, check: bool) {
             }
         }
         "logbook.matrix" => print!("{}", text(r, "csv")),
+        "logbook.lfs" => {
+            for f in r["files"].as_array().into_iter().flatten() {
+                println!("wrote {}", f.as_str().unwrap_or(""));
+            }
+            if r["installed"] != json!(true) {
+                eprintln!(
+                    "git-lfs is not installed here: install it, and run `git lfs install`, before committing blobs"
+                );
+            }
+        }
         "logbook.describe" => print!("{}", text(r, "text")),
         "logbook.verify" => {
             let problems = problems_of(&r["problems"]);
             print_problems(&problems);
+            if r["history"] == json!(false) {
+                eprintln!("verify: not in a Git repository: its history is not checked");
+            }
             eprintln!("verify: {}", rules::summary(&problems));
         }
         "logbook.list" => {

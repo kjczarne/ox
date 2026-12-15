@@ -205,6 +205,15 @@ impl LbIndex {
             .collect()
     }
 
+    /// A logbook's sealed entries: (ID, vault path), by path.
+    pub fn sealed(&self, logbook: &str) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, path FROM lb_records WHERE logbook = ?1 AND status = 'sealed' ORDER BY path",
+        )?;
+        stmt.query_map([logbook], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    }
+
     /// The entries whose result table is the blob `addr`.
     pub fn naming_blob(&self, addr: &str) -> rusqlite::Result<Vec<String>> {
         let mut stmt = self

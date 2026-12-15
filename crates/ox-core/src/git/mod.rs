@@ -23,6 +23,7 @@ mod gate;
 mod http;
 mod libgit;
 pub mod repos;
+mod sign;
 
 pub use repos::Repo;
 
@@ -222,6 +223,13 @@ pub(crate) trait Backend {
     fn history(&self) -> Box<dyn ox_logbook::source::History + '_>;
     /// The commits the remote-tracking branches point at.
     fn remote_heads(&self) -> Result<Vec<String>, Problem>;
+    /// A Git setting, as the repository sees it (its own, then this machine's).
+    fn setting(&self, key: &str) -> Option<String>;
+    /// Whether this backend can sign with `s` (the library signs SSH keys only).
+    fn signs(&self, s: &sign::Signer) -> bool {
+        let _ = s;
+        true
+    }
 }
 
 /// A commit id as the editor sends it back: hexadecimal, so never taken for an option.
@@ -234,6 +242,8 @@ pub(crate) fn commit_id_ok(id: &str) -> bool {
 pub(crate) struct Author {
     pub name: String,
     pub email: String,
+    /// How to sign the commits made, in a repository with a logbook (OX-164).
+    pub sign: Option<sign::Signer>,
 }
 
 /// HTTPS credentials for the library's transport.
@@ -448,7 +458,35 @@ fn author(s: &Settings) -> Author {
     Author {
         name: s.author_name.clone(),
         email: s.author_email.clone(),
+        sign: None,
     }
+}
+
+/// The author for commits in `sc`, signing in a repository with a logbook (OX-164); and, when
+/// it cannot sign there, why.
+fn author_in(v: &Vault, b: &dyn Backend, sc: &Scope) -> (Author, Option<String>) {
+    let mut a = author(&sc.repo.settings);
+    if gate::logbooks_in(v, sc).is_empty() {
+        return (a, None);
+    }
+    match sign::signer(b) {
+        Ok(s) if b.signs(&s) => {
+            a.sign = Some(s);
+            (a, None)
+        }
+        Ok(s) => (
+            a,
+            Some(format!(
+                "Ox's Git library signs with SSH keys, and this repository's key is {}",
+                s.format
+            )),
+        ),
+        Err(why) => (a, Some(why)),
+    }
+}
+
+fn entries(n: usize) -> String {
+    format!("{n} sealed entr{}", if n == 1 { "y" } else { "ies" })
 }
 
 fn creds(s: &Settings) -> Creds {
@@ -745,10 +783,16 @@ pub fn commit(v: &Vault, repo: Repo, msg: Option<&str>) -> Result<Value, Problem
         if !st.conflicts.is_empty() {
             return Err(conflicts_problem(&st));
         }
-        let n = commit_changes(v, &cfg, b, sc, &st, msg)?;
-        Ok(
-            json!({ "committed": n, "summary": if n == 0 { "Nothing to commit".to_string() } else { format!("Committed {}", files(n)) } }),
-        )
+        let (n, notes) = commit_changes(v, &cfg, b, sc, &st, msg)?;
+        let mut summary = if n == 0 {
+            "Nothing to commit".to_string()
+        } else {
+            format!("Committed {}", files(n))
+        };
+        for note in &notes {
+            summary.push_str(&format!("; {note}"));
+        }
+        Ok(json!({ "committed": n, "summary": summary, "notes": notes }))
     })
 }
 
@@ -761,7 +805,10 @@ fn commits(n: usize) -> String {
 }
 
 /// Commit every change. Notes an agent changed (`agent_changes`) get its name in a trailer and
-/// are listed in the message, and the record of them is cleared.
+/// are listed in the message, and the record of them is cleared. In a repository with a
+/// logbook (OX-164), sealed entries still waiting for their timestamp tokens get them first,
+/// so they are committed with them, and the commit is signed. Returns the number of files,
+/// and notes for the summary: tokens asked for, and why a commit is not signed.
 fn commit_changes(
     v: &Vault,
     cfg: &Config,
@@ -769,31 +816,58 @@ fn commit_changes(
     sc: &Scope,
     st: &RepoStatus,
     msg: Option<&str>,
-) -> Result<usize, Problem> {
+) -> Result<(usize, Vec<String>), Problem> {
     let s = &sc.repo.settings;
+    let mut notes = Vec::new();
+    let books = gate::logbooks_in(v, sc);
+    let fresh;
+    let mut st = st;
+    if !books.is_empty() {
+        match v.logbook_timestamp_in(books, &[]) {
+            Ok(stamping) => {
+                if !stamping.stamped.is_empty() {
+                    notes.push(format!("timestamped {}", entries(stamping.stamped.len())));
+                    fresh = sc.status(b)?;
+                    st = &fresh;
+                }
+                if !stamping.waiting.is_empty() {
+                    notes.push(format!(
+                        "{} not yet timestamped",
+                        entries(stamping.waiting.len())
+                    ));
+                }
+            }
+            Err(e) => eprintln!("ox: timestamps: {e}"),
+        }
+    }
     let paths = committable(st);
     if paths.is_empty() {
-        return Ok(0);
+        return Ok((0, notes));
     }
     let n = st.changes.len();
     let text = match msg.map(str::trim).filter(|m| !m.is_empty()) {
         Some(m) => m.to_string(),
         None => message(cfg, &s.message, n),
     };
-    let notes: Vec<String> = paths.iter().map(|p| sc.repo.vault_path(p)).collect();
+    let agent_notes: Vec<String> = paths.iter().map(|p| sc.repo.vault_path(p)).collect();
     let started = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let agents = crate::agent_changes::for_paths(v, &notes);
+    let agents = crate::agent_changes::for_paths(v, &agent_notes);
     let text = crate::agent_changes::with_agents(&text, &agents);
+    gate::lfs_ready(v, b, sc, &paths)?;
     gate::before_commit(v, b, sc, st)?;
-    b.commit(&paths, &text, &author(s))
+    let (who, unsigned) = author_in(v, b, sc);
+    b.commit(&paths, &text, &who)
         .map_err(|p| gate::in_vault(p, b, sc))?;
     if !agents.is_empty() {
-        crate::agent_changes::forget(v, &notes, started);
+        crate::agent_changes::forget(v, &agent_notes, started);
     }
-    Ok(n)
+    if let Some(why) = unsigned {
+        notes.push(format!("not signed: {why}"));
+    }
+    Ok((n, notes))
 }
 
 /// Fetch and bring the branch up to its upstream. Local changes must be committed first.
@@ -809,7 +883,8 @@ pub fn pull(v: &Vault, repo: Repo) -> Result<Value, Problem> {
                 "Your changes are not committed: commit them first (git:commit), or sync (git:sync), which commits, pulls and pushes",
             ));
         }
-        let (pulled, conflicts) = fetch_and_rebase(b, &sc.repo.settings, &st)?;
+        let (pulled, conflicts) =
+            fetch_and_rebase(b, &sc.repo.settings, &st, &author_in(v, b, sc).0)?;
         Ok(json!({
             "pulled": pulled,
             "conflicts": sc.vault_paths(&conflicts),
@@ -822,6 +897,7 @@ fn fetch_and_rebase(
     b: &dyn Backend,
     s: &Settings,
     st: &RepoStatus,
+    who: &Author,
 ) -> Result<(usize, Vec<String>), Problem> {
     if !st.has_remote {
         return Err(no_remote());
@@ -831,7 +907,7 @@ fn fetch_and_rebase(
     if after.upstream.is_none() {
         return Ok((0, vec![]));
     }
-    let conflicts = b.rebase(&author(s))?;
+    let conflicts = b.rebase(who)?;
     Ok((after.behind, conflicts))
 }
 
@@ -866,14 +942,20 @@ pub fn sync(v: &Vault, repo: Repo) -> Result<Value, Problem> {
         if !st.conflicts.is_empty() {
             return Err(conflicts_problem(&st));
         }
-        let committed = commit_changes(v, &cfg, b, sc, &st, None)?;
+        let (committed, notes) = commit_changes(v, &cfg, b, sc, &st, None)?;
+        let with_notes = |mut summary: String| {
+            for n in &notes {
+                summary.push_str(&format!("; {n}"));
+            }
+            summary
+        };
         if !st.has_remote {
             return Ok(
                 json!({ "committed": committed, "pulled": 0, "pushed": false, "conflicts": [],
-                "summary": format!("Committed {}; no remote to sync with", files(committed)) }),
+                "summary": with_notes(format!("Committed {}; no remote to sync with", files(committed))), "notes": notes }),
             );
         }
-        let (pulled, conflicts) = fetch_and_rebase(b, s, &st)?;
+        let (pulled, conflicts) = fetch_and_rebase(b, s, &st, &author_in(v, b, sc).0)?;
         if !conflicts.is_empty() {
             rs.pending_push.store(true, Ordering::SeqCst);
             return Ok(
@@ -904,7 +986,7 @@ pub fn sync(v: &Vault, repo: Repo) -> Result<Value, Problem> {
             s[..1].to_uppercase() + &s[1..]
         };
         Ok(
-            json!({ "committed": committed, "pulled": pulled, "pushed": pushed, "conflicts": [], "summary": summary }),
+            json!({ "committed": committed, "pulled": pulled, "pushed": pushed, "conflicts": [], "summary": with_notes(summary), "notes": notes }),
         )
     })
 }
@@ -948,7 +1030,7 @@ pub fn resolve(v: &Vault, path: &str, content: Option<&str>) -> Result<Value, Pr
                 "summary": format!("{} still in conflict", files(left.len())) }),
             );
         }
-        let again = b.continue_op(&author(&sc.repo.settings))?;
+        let again = b.continue_op(&author_in(v, b, sc).0)?;
         if !again.is_empty() {
             return Ok(
                 json!({ "remaining": sc.vault_paths(&again), "finished": false, "pushed": false,

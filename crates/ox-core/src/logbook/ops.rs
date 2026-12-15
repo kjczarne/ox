@@ -11,7 +11,7 @@ use ox_logbook::make::{self, Fields};
 use ox_logbook::query::{self, Lineage, LogItem, LogOptions, Matrix, MatrixOptions};
 use ox_logbook::record::{self, Parsed, Record};
 use ox_logbook::rules::Problem;
-use ox_logbook::source::{self, Dir};
+use ox_logbook::source;
 use ox_logbook::{Logbook, blobs, gate, packs};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -28,6 +28,9 @@ pub struct Written {
     /// The blob attached, by `logbook.attach`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blob: Option<String>,
+    /// A sealed entry's timestamp token, by `logbook.seal`: when, or that it waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<super::timestamps::Stamp>,
 }
 
 /// Which logbook: one holding a folder of the vault, or else the only one.
@@ -343,6 +346,7 @@ impl Vault {
             path,
             also,
             blob: None,
+            stamp: None,
         })
     }
 
@@ -476,17 +480,27 @@ impl Vault {
             .collect())
     }
 
-    /// Seal a draft entry. Refused, with its problems, when it has errors.
+    /// Seal a draft entry, and ask the logbook's timestamp authority for its token (OX-164):
+    /// offline, it waits. Refused, with its problems, when it has errors.
     pub fn logbook_seal(&self, id: &str) -> Result<Written> {
         let (book, path, rec, text) = self.logbook_record(id)?;
         let sealed = make::seal(&book.lb, &rec, &text).map_err(invalid)?;
         self.write(&path, &sealed, None, false)?;
+        let asked = self.logbook_timestamp_in(vec![book.clone()], std::slice::from_ref(&rec.id));
+        let mut stamp = self.logbook_stamp(&book, &rec.id);
+        if let Some(s) = &mut stamp {
+            s.error = match asked {
+                Ok(a) => a.error,
+                Err(e) => Some(e.to_string()),
+            };
+        }
         Ok(Written {
             id: rec.id,
             problems: self.logbook_problems(&book, &path),
             path,
             also: Vec::new(),
             blob: None,
+            stamp,
         })
     }
 
@@ -528,6 +542,7 @@ impl Vault {
             path,
             also: Vec::new(),
             blob: Some(addr),
+            stamp: None,
         })
     }
 
@@ -613,8 +628,61 @@ impl Vault {
         describe(self, at, kind, json)
     }
 
-    /// Every rule over a logbook's files (or every logbook's), and every blob its records name.
-    pub fn logbook_verify(&self, at: Option<&str>) -> Result<Vec<Problem>> {
+    /// Keep a logbook's blob store with Git LFS (OX-164): `.logbook/.gitattributes` gives its
+    /// blobs to Git LFS, and `.logbook/.gitignore` no longer keeps the store out of Git. The
+    /// files written, and whether `git lfs` is installed here. A store outside the logbook
+    /// travels as a synced folder instead.
+    pub fn logbook_lfs(&self, at: Option<&str>) -> Result<Value> {
+        let book = self.logbook_at(at)?;
+        let dir = book.lb.config.blobs.dir.trim_end_matches('/');
+        if dir != ".logbook/blobs" {
+            return Err(invalid(format!(
+                "The blob store is at {dir}: Git LFS keeps a store inside the logbook, at .logbook/blobs. A store elsewhere travels as a folder synced some other way"
+            )));
+        }
+        let mut files = Vec::new();
+        let attrs_path = book.vault_path(".logbook/.gitattributes");
+        let attrs_file = self.root().join(&attrs_path);
+        let attrs = std::fs::read_to_string(&attrs_file).unwrap_or_default();
+        if !blobs::kept_by_lfs(&attrs) {
+            let text = if attrs.is_empty() || attrs.ends_with('\n') {
+                format!("{attrs}{}", blobs::LFS_ATTRIBUTES)
+            } else {
+                format!("{attrs}\n{}", blobs::LFS_ATTRIBUTES)
+            };
+            std::fs::write(&attrs_file, text)?;
+            files.push(attrs_path);
+        }
+        let ignore_path = book.vault_path(".logbook/.gitignore");
+        let ignore_file = self.root().join(&ignore_path);
+        let ignore = std::fs::read_to_string(&ignore_file).unwrap_or_default();
+        if ignore
+            .lines()
+            .any(|l| l.trim() == "blobs/" || l.trim() == "blobs")
+        {
+            let kept: String = ignore
+                .lines()
+                .filter(|l| {
+                    let t = l.trim();
+                    t != "blobs/" && t != "blobs" && !t.starts_with("# The blob store")
+                })
+                .map(|l| format!("{l}\n"))
+                .collect();
+            std::fs::write(&ignore_file, format!("{}{kept}", blobs::LFS_GITIGNORE))?;
+            files.push(ignore_path);
+        }
+        let installed = std::process::Command::new("git")
+            .args(["lfs", "version"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        Ok(json!({ "files": files, "installed": installed }))
+    }
+
+    /// Every rule over a logbook's files (or every logbook's), every blob its records name,
+    /// every token, and the history: the problems, and whether there was a history.
+    pub fn logbook_verify(&self, at: Option<&str>) -> Result<(Vec<Problem>, bool)> {
         verify(self, at)
     }
 
@@ -711,13 +779,16 @@ pub fn describe(
     }
 }
 
-/// Every rule over a logbook's files (or every logbook's), and every blob its records name.
-pub fn verify(r: &impl Reader, at: Option<&str>) -> Result<Vec<Problem>> {
+/// Every rule over a logbook's files (or every logbook's), every blob its records name and
+/// every timestamp token, and its repository's history: each commit, signed, and its
+/// signature (OX-164). The problems, and whether there was a history to check.
+pub fn verify(r: &impl Reader, at: Option<&str>) -> Result<(Vec<Problem>, bool)> {
     match at {
         Some(_) => {
             let book = book_at(&r.books(), at)?;
-            let found = source::verify(&Dir(r.root().join(&book.dir))).map_err(invalid)?;
-            Ok(found
+            let (found, history) =
+                source::verify_dir(&r.root().join(&book.dir)).map_err(invalid)?;
+            let found = found
                 .into_iter()
                 .map(|mut p| {
                     if !book.dir.is_empty() {
@@ -725,9 +796,10 @@ pub fn verify(r: &impl Reader, at: Option<&str>) -> Result<Vec<Problem>> {
                     }
                     p
                 })
-                .collect())
+                .collect();
+            Ok((found, history))
         }
-        None => source::verify(&Dir(r.root().to_path_buf())).map_err(invalid),
+        None => source::verify_dir(r.root()).map_err(invalid),
     }
 }
 
@@ -791,7 +863,10 @@ pub fn dispatch_read(r: &impl Reader, method: &str, p: Value) -> Option<Result<V
             }
             "logbook.verify" => {
                 let p: At = params(p)?;
-                ox_logbook::rules::to_json(&verify(r, p.at.as_deref())?)
+                let (problems, history) = verify(r, p.at.as_deref())?;
+                let mut out = ox_logbook::rules::to_json(&problems);
+                out["history"] = Value::Bool(history);
+                out
             }
             _ => unreachable!(),
         })
@@ -867,8 +942,23 @@ pub fn dispatch(
                 ser(&v.logbook_new(&p)?)
             }
             "logbook.seal" => ser(&v.logbook_seal(&params::<IdP>(p)?.id)?),
+            // The tokens of sealed entries still waiting for one (OX-164): `ids`, or all.
+            "logbook.timestamp" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct StampP {
+                    at: Option<String>,
+                    ids: Vec<String>,
+                }
+                let p: StampP = params(p)?;
+                ser(&v.logbook_timestamp(p.at.as_deref(), &p.ids)?)
+            }
             "logbook.supersede" => ser(&v.logbook_supersede(&params::<SupersedeP>(p)?)?),
             "logbook.attach" => ser(&v.logbook_attach(&params::<AttachP>(p)?)?),
+            "logbook.lfs" => {
+                let p: At = params(p)?;
+                v.logbook_lfs(p.at.as_deref())?
+            }
             "logbook.fmt" => {
                 let p: FmtP = params(p)?;
                 json!({ "paths": v.logbook_fmt(p.at.as_deref(), p.check)? })

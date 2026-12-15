@@ -202,6 +202,18 @@ impl Cli {
         run(&self.root, args, None, LOCAL)
     }
 
+    /// `git` signing every commit it makes as `who` says (OX-164).
+    fn git_as(&self, who: &Author, args: &[&str]) -> Result<Out, Problem> {
+        let mut all: Vec<String> = who
+            .sign
+            .as_ref()
+            .map(super::sign::git_args)
+            .unwrap_or_default();
+        all.extend(args.iter().map(|a| a.to_string()));
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        run(&self.root, &refs, None, LOCAL)
+    }
+
     fn git_ok(&self, args: &[&str]) -> Result<Out, Problem> {
         let out = self.git(args)?;
         if out.ok {
@@ -384,7 +396,11 @@ impl Backend for Cli {
                 format!("git add failed: {}", add.stderr),
             ));
         }
-        let mut args: Vec<String> = vec![];
+        let mut args: Vec<String> = author
+            .sign
+            .as_ref()
+            .map(super::sign::git_args)
+            .unwrap_or_default();
         if self.config("user.name").is_none() && !author.name.is_empty() {
             args.extend(["-c".into(), format!("user.name={}", author.name)]);
             let email = if author.email.is_empty() {
@@ -419,6 +435,17 @@ impl Backend for Cli {
         if let Some(p) = super::gate::refusal_in("commit", &out.stderr) {
             return Err(p);
         }
+        if let Some(s) = &author.sign
+            && (out.stderr.contains("failed to sign") || out.stderr.contains("gpg failed"))
+        {
+            return Err(Problem::new(
+                "sign",
+                format!(
+                    "Could not sign the commit with {}: {}. Add the key to the SSH agent (ssh-add), or set commit.gpgsign = false in the repository to commit unsigned (the Logbook's gate then warns)",
+                    s.key, out.stderr
+                ),
+            ));
+        }
         Err(Problem::new(
             "git",
             format!("git commit failed: {}", out.stderr),
@@ -434,12 +461,12 @@ impl Backend for Cli {
         }
     }
 
-    fn rebase(&self, _: &Author) -> Result<Vec<String>, Problem> {
+    fn rebase(&self, who: &Author) -> Result<Vec<String>, Problem> {
         let st = self.status()?;
         if st.upstream.is_none() || st.behind == 0 {
             return Ok(vec![]);
         }
-        let out = self.git(&["rebase", "--quiet", "@{upstream}"])?;
+        let out = self.git_as(who, &["rebase", "--quiet", "@{upstream}"])?;
         if out.ok {
             return Ok(vec![]);
         }
@@ -501,12 +528,12 @@ impl Backend for Cli {
         Ok(())
     }
 
-    fn continue_op(&self, _: &Author) -> Result<Vec<String>, Problem> {
+    fn continue_op(&self, who: &Author) -> Result<Vec<String>, Problem> {
         match self.operation() {
             Some("rebase") => {
                 let mut args = ["rebase", "--continue"];
                 for _ in 0..1000 {
-                    let out = self.git(&args)?;
+                    let out = self.git_as(who, &args)?;
                     let st = self.status()?;
                     if !st.conflicts.is_empty() {
                         return Ok(st.conflicts);
@@ -534,7 +561,13 @@ impl Backend for Cli {
                 Err(Problem::new("git", "The rebase did not finish"))
             }
             Some(_) => {
-                self.git_ok(&["commit", "--no-edit", "-q"])?;
+                let out = self.git_as(who, &["commit", "--no-edit", "-q"])?;
+                if !out.ok {
+                    return Err(Problem::new(
+                        "git",
+                        format!("git commit failed: {}", out.stderr),
+                    ));
+                }
                 Ok(vec![])
             }
             None => Ok(vec![]),
@@ -639,6 +672,10 @@ impl Backend for Cli {
     fn remote_heads(&self) -> Result<Vec<String>, Problem> {
         let out = self.git(&["for-each-ref", "--format=%(objectname)", "refs/remotes/"])?;
         Ok(out.text().lines().map(str::to_string).collect())
+    }
+
+    fn setting(&self, key: &str) -> Option<String> {
+        self.config(key)
     }
 
     fn identity(&self) -> Option<(String, String)> {

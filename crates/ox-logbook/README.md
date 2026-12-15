@@ -29,7 +29,8 @@ alone.
 4. **Audit time is the timestamp token's.** Not Git's author or committer dates, which the
    client sets, and not the entry's `date`, which says when the work was done.
 5. **Records' frontmatter is written only by the canonical writer** (`canon`).
-6. **Bulk data and binaries go to the blob store** by SHA-256, never into Git.
+6. **Bulk data and binaries go to the blob store** by SHA-256, never into Git's history:
+   when Git LFS keeps the store, Git holds only pointers to them.
 7. **Agents never sign,** and every agent's record names the person it acts for
    (`recorded_by.on_behalf_of`).
 8. **Every test name carries the OX- requirement it covers,** and no dependency is added
@@ -52,7 +53,10 @@ alone.
   range of commits (`check_range`, `check_commits`), what is staged (`check_staged`), a push
   (`check_push`) and a server's receiving end (`check_receive`). History is read through the
   `History` trait: `GitProgram` runs the `git` program, and Ox implements it with libgit2.
-  `hooks::install` puts the hooks in a repository.
+  `hooks::install` puts the hooks in a repository. `verify_dir` checks a folder and, in a
+  repository, its whole history and each commit's signature.
+- **Timestamps** (`timestamps`): RFC 3161 requests, and tokens read and checked against an
+  entry without the network; `verify_signature` checks one with `openssl ts -verify`.
 - **Queries** (`query`): `log`, `lineage` and `matrix`.
 - **Making records** (`make`): `new_record`, `derive`, `seal`, `supersede`, `attach` and
   `set_property`, as `ox logbook` and Ox's editor make them, each returning the canonical
@@ -62,7 +66,7 @@ alone.
   ```sh
   ox-gate validate [DIR] [--range OLD..NEW] [--json]   # every logbook in DIR, or each commit
   ox-gate fmt [--check] [PATH...]                      # canonical form (never a sealed entry)
-  ox-gate verify [DIR] [--json]                        # every rule, and every blob present
+  ox-gate verify [DIR] [--json]                        # every rule, blob and token; the history
   ox-gate hook install [DIR]                           # the pre-commit and pre-push hooks
   ox-gate hook pre-commit|pre-push|pre-receive         # what the hooks run, as Git calls them
   ```

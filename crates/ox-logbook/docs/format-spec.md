@@ -24,12 +24,14 @@ Every example here is invented. IDs are shortened to `…` where their length do
 <logbook>/
   .logbook/
     config.toml                        # marks the folder as a logbook (section 10)
-    .gitignore                         # ignores blobs/
+    .gitignore                         # ignores blobs/, unless Git LFS keeps them
+    .gitattributes                     # blobs/** through Git LFS, if it keeps them (section 11)
     schemas/
       entity/<name>/<version>.yaml     # one kind file per version (section 9)
       entry/<name>/<version>.yaml
-    blobs/sha256/<aa>/<bb>/<hex>       # the blob store (section 11); not in Git
+    blobs/sha256/<aa>/<bb>/<hex>       # the blob store (section 11); in Git only through LFS
     timestamps/<ID>.tsr                # timestamp tokens of sealed entries (section 12)
+    timestamps/<name>.pem              # the authorities' CA certificates (section 12)
   <any folders you like>/
     VHH-01JDAX3K9Q7M2V8T4N6R0P5W1C.md  # a record
     campaign-12/EXP-01JDB2W7….md       # a record, wherever it sits
@@ -42,8 +44,8 @@ Every example here is invented. IDs are shortened to `…` where their length do
 - **Nesting:** a file belongs to the nearest logbook at or above it, as a file belongs to the
   nearest Git repository. A logbook inside another is separate from it: its own kinds, config
   and IDs.
-- **Write-once files:** kind files once a record uses them (LB501), and timestamp tokens
-  (LB504). The config may change; a change to it applies to records written afterwards.
+- **Write-once files:** kind files once a record uses them (LB501), and every file in
+  `.logbook/timestamps/`, tokens and certificates (LB504). The config may change; a change to it applies to records written afterwards.
 
 ## 3. Finding records
 
@@ -459,20 +461,40 @@ defaults, and reported.
   `<blobs.dir>/sha256/<first two hex>/<next two hex>/<all 64 hex>`, and referred to as
   `sha256:<hex>`.
 - It is written once and never overwritten; a write of bytes already stored is a no-op.
-- The store is outside Git (`.logbook/.gitignore`), and travels by Git LFS or a synced folder.
+- The store is outside Git (`.logbook/.gitignore`), and travels by Git LFS or a synced folder
+  (an absolute `blobs.dir`).
+- **Through Git LFS** (`ox logbook lfs`): `.logbook/.gitattributes` holds
+  `blobs/** filter=lfs diff=lfs merge=lfs -text`, and `.logbook/.gitignore` no longer names
+  `blobs/`. Git then stores each blob as an LFS pointer, whose `oid sha256:<hex>` is the
+  blob's own name. Only a store at `.logbook/blobs` can be kept this way.
+- A pointer in the store, where Git LFS has not fetched the blob, is no blob: it is missing
+  (LB601, with a hint to run `git lfs pull`), and writing the blob replaces it.
 - `ox logbook verify` reports a blob that a record names and the store lacks (LB601), and one
   whose bytes do not hash to its name (LB602).
+- The gate checks each blob file a commit adds or changes: its pointer's `oid`, or its bytes'
+  SHA-256, must be its name (LB602).
 
 ## 12. Timestamp tokens
 
-When an entry is sealed, the Logbook asks a timestamp authority (`[timestamps] authorities`)
-for an RFC 3161 token over the SHA-256 of the sealed file's bytes, and stores the DER-encoded
-response at `.logbook/timestamps/<ID>.tsr`.
+When an entry is sealed, the Logbook asks a timestamp authority (`[timestamps] authorities`,
+tried in order) for an RFC 3161 token over the SHA-256 of the sealed file's bytes, with a
+nonce and the authority's certificate requested, and stores the DER-encoded `TimeStampResp`
+at `.logbook/timestamps/<ID>.tsr`. A bare `TimeStampToken` is read too.
 
 - A token is written once (LB504).
-- While offline, the request waits in a queue, and the entry is "sealed, not yet timestamped"
-  (LB702, a warning).
-- A token that does not verify, or covers other bytes, is LB703.
+- **The queue** is no file: it is every sealed entry without a token, in a logbook whose
+  config names an authority. Such an entry is "sealed, not yet timestamped" (LB702, a
+  warning). Its token is asked for at the next commit, or by `ox logbook timestamp`.
+- **Certificates.** The CA certificates the logbook trusts are PEM files beside the tokens,
+  `.logbook/timestamps/<name>.pem`, written once like them.
+- **Checks.** A token is read without the network or a certificate: its status is granted,
+  it holds a CMS `SignedData` whose content is a `TSTInfo`, the `TSTInfo`'s imprint is the
+  SHA-256 of the entry's bytes, and the signer's `messageDigest` is the digest of the
+  `TSTInfo`. A token that fails any of these, names no entry of the logbook, or names a
+  draft, is LB703. When a token arrives, and in `verify`, its signature is checked too, with
+  `openssl ts -verify` against the logbook's certificates, at the token's own time; a
+  signature that does not verify is LB703, and so is a logbook whose tokens cannot be
+  checked (no certificate, or no `openssl`).
 - The token is the entry's audit time. Git's dates and the entry's `date` are not.
 
 ## 13. The gate's rules
@@ -524,6 +546,7 @@ still saved.
 | LB701 | unsigned-commit | warning | 15 |
 | LB702 | timestamp-missing | warning | 12 |
 | LB703 | timestamp-invalid | error | 12 |
+| LB704 | signature-invalid | error | 15 |
 
 A schema problem is reported under the rule for where it is: in `status` LB401, in
 `recorded_by` LB205, in a `derived_from` relation LB304, in `subjects` LB404, in `results`
@@ -547,8 +570,14 @@ LB407, in `results_table` LB408, anywhere else LB204.
 
 ## 15. Commits (phase B)
 
-- Commits that change a logbook are signed with their author's SSH key. An unsigned one is
-  LB701, a warning until phase C makes it an error.
+- Commits that change a logbook are signed, with the key Git signs with or their author's
+  SSH key. An unsigned one is LB701, a warning until phase C makes it an error. A signature
+  is a `gpgsig` (or `gpgsig-sha256`) header in the commit object.
+- `verify`, in a Git repository, walks every commit up to `HEAD` that touches the logbook:
+  each change against the rules, as `--range` does; tokens added; and each signature, read
+  by `git log --format=%G?`. A signature that does not match its commit is LB704; one that
+  cannot be checked here (no `gpg`, an expired or revoked key) is a warning. It checks that a
+  signature is sound, not whose key made it: that is for Git's allowed signers.
 - The branch that holds the logbook is protected on the remote: no force pushes, no deletion.
 - `ox-gate validate --range <old>..<new>` checks every commit of a push against its parents
   (changes to sealed entries, locked keys, kind files and tokens) and the final tree (every

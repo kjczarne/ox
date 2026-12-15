@@ -183,6 +183,11 @@ export function BarView(props: { bar: Bar; path: string }) {
           {p().status}
         </span>
       </Show>
+      <Show when={p().stamp}>
+        <span class={`lb-bar-stamp ${p().stampClass}`} title={p().stampTitle ?? undefined}>
+          {p().stamp}
+        </span>
+      </Show>
       <Show when={props.bar.supersedes}>
         <span class="lb-bar-supersedes clickable" title="The entry this one corrects" onClick={(e) => openId(props.bar.supersedes!, e)}>
           corrects {props.bar.supersedes}

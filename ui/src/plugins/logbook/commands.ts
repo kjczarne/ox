@@ -2,6 +2,7 @@
 // (with the Logbook's own writer and rules), and opens what was written.
 
 import { api } from "../../api";
+import { emitIndexChange } from "../../bus";
 import { noteEditor, notePath, openPath, openView, refusalNotice } from "../../actions";
 import { toBase64 } from "../../editor/attach";
 import { confirmModal, pickFolder, pickFrom, promptModal } from "../../components/modals";
@@ -9,7 +10,7 @@ import { setGraphTypes } from "../../components/Panes";
 import { showPanel } from "../../sidebars";
 import { notify } from "../../state";
 import { barOf } from "./bar";
-import { bookOf, dateShown, entryKindsFor, flowYaml, identitySkeleton, kindLabel, kindName, subjectsField, type Bar, type Book, type KindInfo, type Pack, type Row } from "./model";
+import { bookOf, dateShown, entryKindsFor, flowYaml, identitySkeleton, kindLabel, kindName, sealNotice, stampingNotice, subjectsField, type Bar, type Book, type KindInfo, type Pack, type Row, type Stamp, type Stamping } from "./model";
 import { copyId } from "./views";
 
 interface Written {
@@ -17,6 +18,8 @@ interface Written {
   path: string;
   problems: { severity: "error" | "warning"; message: string }[];
   blob?: string;
+  /** A sealed entry's token, by `logbook.seal`. */
+  stamp?: Stamp;
 }
 
 function failed(e: unknown, what: string) {
@@ -179,10 +182,24 @@ async function seal() {
   if (!(await confirmModal(`Seal ${r.bar.label || r.bar.id}? A sealed entry never changes again: a correction is a new entry that supersedes it.`, "Seal"))) return;
   if (!(await saveFirst())) return;
   try {
-    await api.logbook("seal", { id: r.bar.id });
-    notify(`Sealed ${r.bar.id}`);
+    const w: Written = await api.logbook("seal", { id: r.bar.id });
+    const n = sealNotice(r.bar.id, w.stamp);
+    notify(n.text, n.level);
   } catch (e) {
     failed(e, `Not sealed`);
+  }
+}
+
+/** Ask the logbooks' timestamp authorities for the tokens of the sealed entries waiting for one
+ * (OX-164): those sealed offline, or while an authority was down. */
+async function timestamp() {
+  try {
+    const s: Stamping = await api.logbook("timestamp");
+    const n = stampingNotice(s);
+    notify(n.text, n.level);
+    if (s.stamped.length) emitIndexChange();
+  } catch (e) {
+    failed(e, "Not timestamped");
   }
 }
 
@@ -253,6 +270,7 @@ export const commands = [
   { id: "logbook:derive", title: "Logbook: derive a new entity from this one…", run: derive },
   { id: "logbook:seal", title: "Logbook: seal this entry", run: seal },
   { id: "logbook:supersede", title: "Logbook: correct this sealed entry…", run: supersede },
+  { id: "logbook:timestamp", title: "Logbook: timestamp the sealed entries waiting for a token", run: timestamp },
   { id: "logbook:attach", title: "Logbook: attach a file to this entry…", run: attach },
   { id: "logbook:copy-id", title: "Logbook: copy the record's ID", run: copy },
   { id: "logbook:log", title: "Logbook: show the log", run: () => void showPanel("logbook") },

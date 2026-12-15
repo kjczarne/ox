@@ -65,12 +65,14 @@ ox logbook new KIND [FIELDS] [--produced-by ENTRY] [--from ENTRY]
 ox logbook derive PARENT [--relation R] [--kind KIND] [FIELDS] [--produced-by ENTRY]
 ox logbook attach ENTRY FILE [--table] [--name NAME]
 ox logbook seal ENTRY
+ox logbook timestamp [ENTRY…]
 ox logbook supersede ENTRY --reason TEXT [FIELDS]
 ox logbook log ENTITY [--depth 0|N|all] [--kind KIND]… [--drafts]
 ox logbook lineage ENTITY [--depth 0|N|all]
 ox logbook matrix [--kind KIND]… [--entry-kind KIND]… [--measure M]… [--tag TAG]
 ox logbook fmt [--check]
 ox logbook verify
+ox logbook lfs
 ox logbook hook install [DIR]
 ox logbook hook pre-commit | pre-push | pre-receive
 ```
@@ -87,13 +89,15 @@ Every `ox logbook` command also takes `-v VAULT`, `--in FOLDER` (the logbook hol
 - `new` makes a record of a kind (`vhh`, or `vhh@1` for one version), at the path the logbook's config gives, and prints its ID. An entry is made as a draft, dated now unless `--date` says otherwise; `--from` starts it from an entry of the same kind, taking that entry's `params` and `protocol`. An entity whose identity is another's is refused, and the message names the other; so is one whose identity is not what its kind asks for, since it never changes afterwards.
 - `derive` makes an entity from another: the parent's identity, with `--set` over it, and `derived_from` with the relation. `--kind` makes another kind, such as a lot of a VHH. `--produced-by` names the draft entry that made it, and adds it to that entry's `produces`.
 - `attach` puts a file in the blob store and lists it in a draft entry's `attachments`; with `--table`, it is the entry's result table, a CSV under its kind's row schema.
-- `seal` seals a draft entry. It is refused while the entry has errors, and a sealed entry never changes again: `supersede` makes a draft that corrects it, with its subjects, results and text to edit, and `--reason` saying why.
+- `seal` seals a draft entry. It is refused while the entry has errors, and a sealed entry never changes again: `supersede` makes a draft that corrects it, with its subjects, results and text to edit, and `--reason` saying why. When the logbook names a timestamp authority, `seal` also asks it for the entry's token, and says when it was timestamped, or why it waits.
+- `timestamp` asks the logbook's [timestamp authorities](logbook.md#when-and-by-whom-timestamps-and-signatures) for the tokens of the sealed entries still waiting for one (all of them, or those named), and prints each token's time.
 - `log` is an entity's log: the entries about it and about what was made from it, newest first, each with its results, the superseded ones flagged. `--depth` is how many generations of what was made from it count; the logbook's `[log] depth` by default.
 - `lineage` lists what an entity was made from and what was made from it, with the links between them.
 - `matrix` prints entities by measures as CSV: each cell the latest value from a sealed entry that nothing supersedes.
 - `describe` explains the logbook's kinds in prose, for people and agents.
 - `fmt` rewrites drafts and entities into canonical form, as Ox writes them; never a sealed entry. `--check` lists what it would rewrite, and exits with status 1 if there is any.
-- `verify` checks every rule, and every blob the records name: in the store, hashing to its name, and every result table valid.
+- `verify` checks every rule, and every blob the records name: in the store, hashing to its name, and every result table valid. It checks each timestamp token against its entry, and its signature against the logbook's certificates (with `openssl`). In a Git repository it checks the history too: every commit that touched the logbook, against the rules and for its signature.
+- `lfs` keeps the logbook's blob store in its repository through [Git LFS](logbook.md#files-in-git-git-lfs): it writes `.logbook/.gitattributes`, and stops `.logbook/.gitignore` ignoring the store.
 
 `ox logbook` talks to the running Ox for the vault, if there is one, so what it writes goes through the editor's save path and appears at once; otherwise it opens the vault itself. The answers are the same either way. A refused command exits with status 1, and a usage error with status 2.
 
@@ -107,7 +111,7 @@ ox-gate hook install [DIR]
 ox-gate hook pre-commit | pre-push | pre-receive
 ```
 
-The Logbook's checks alone, in a small program with none of Ox's other parts, for Git hooks and CI. It prints what `ox validate`, `ox logbook fmt` and `ox logbook verify` print, and exits with status 0 without errors, 1 with errors, and 2 for a usage error. Build it with `cargo build --release -p ox-logbook`, or install it with `cargo install --locked --git https://github.com/kjczarne/ox ox-logbook --bin ox-gate`.
+The Logbook's checks alone, in a small program with none of Ox's other parts, for Git hooks and CI. It prints what `ox validate`, `ox logbook fmt` and `ox logbook verify` print (verify, outside a Git repository, says that it checked no history), and exits with status 0 without errors, 1 with errors, and 2 for a usage error. Build it with `cargo build --release -p ox-logbook`, or install it with `cargo install --locked --git https://github.com/kjczarne/ox ox-logbook --bin ox-gate`.
 
 `hook install` puts a `pre-commit` and a `pre-push` hook in the repository (where `core.hooksPath` says, if it is set); a hook already there that is not the gate's is kept, and nothing is written. `hook pre-commit`, `pre-push` and `pre-receive` are what the hooks run, as Git calls them: the gate over what is staged, over the commits a push sends that the remote lacks, and on a server over the commits it receives. `ox logbook hook` is the same, for where `ox` is installed and `ox-gate` is not. See [Sharing a logbook through Git](logbook.md#sharing-a-logbook-through-git).
 

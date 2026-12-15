@@ -20,6 +20,9 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // Never the user's SSH agent: commits are signed with the vault's own throwaway key.
+        .env_remove("SSH_AUTH_SOCK")
+        .env_remove("SSH_ASKPASS")
         .output()
         .unwrap();
     assert!(
@@ -46,6 +49,7 @@ impl Vault {
         v.git(&["init", "-q"]);
         v.git(&["config", "user.name", "Ana Tester"]);
         v.git(&["config", "user.email", "ana@example.com"]);
+        v.sign_commits();
         let mut args = vec!["logbook", "init"];
         for p in packs {
             args.extend(["--pack", p]);
@@ -75,7 +79,27 @@ impl Vault {
         };
         v.git(&["config", "user.name", "Ben Tester"]);
         v.git(&["config", "user.email", "ben@example.com"]);
+        v.sign_commits();
         v
+    }
+
+    /// Commits signed, as Ox signs them in a logbook (OX-164), with a throwaway SSH key of
+    /// this vault's own.
+    fn sign_commits(&self) {
+        let key = self.run.join("signing-key");
+        let out = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f"])
+            .arg(&key)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "ssh-keygen: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        self.git(&["config", "gpg.format", "ssh"]);
+        self.git(&["config", "user.signingkey", key.to_str().unwrap()]);
+        self.git(&["config", "commit.gpgsign", "true"]);
     }
 
     fn git(&self, args: &[&str]) -> String {
@@ -92,7 +116,9 @@ impl Vault {
         c.current_dir(&self.root)
             .env("XDG_RUNTIME_DIR", &self.run)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1");
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("SSH_AUTH_SOCK")
+            .env_remove("SSH_ASKPASS");
         c
     }
 

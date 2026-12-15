@@ -82,8 +82,25 @@ pub fn call(v: &Vault, name: &str, args: &Value, agent: &str) -> Option<Result<S
         "logbook_draft_entry" => draft(v, args, agent),
         "logbook_seal_entry" => {
             let id = s("id").unwrap_or_default();
-            v.logbook_seal(&id)
-                .map(|w| format!("Sealed {} ({}). It never changes again.", w.id, w.path))
+            v.logbook_seal(&id).map(|w| {
+                let stamp = match &w.stamp {
+                    Some(s) if s.time.is_some() => {
+                        format!(" Timestamped {}.", s.time.as_deref().unwrap_or(""))
+                    }
+                    Some(s) => format!(
+                        " Not yet timestamped{}: its token is asked for at the next commit.",
+                        s.error
+                            .as_deref()
+                            .map(|e| format!(" ({e})"))
+                            .unwrap_or_default()
+                    ),
+                    None => String::new(),
+                };
+                format!(
+                    "Sealed {} ({}). It never changes again.{stamp}",
+                    w.id, w.path
+                )
+            })
         }
         _ => return None,
     };

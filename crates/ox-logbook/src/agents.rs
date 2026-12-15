@@ -73,7 +73,7 @@ pub fn tools() -> Vec<Tool> {
         Tool {
             name: "logbook_seal_entry",
             title: "Seal a logbook entry",
-            description: "Seal a draft entry: from then on it never changes, byte for byte. Refused while it has errors. Seal only what the user asked you to record, or has checked. A sealed entry is corrected by a new entry that supersedes it, which the user makes in Ox.",
+            description: "Seal a draft entry: from then on it never changes, byte for byte, and where the logbook names a timestamp authority, the entry gets a trusted timestamp. Refused while it has errors. Seal only what the user asked you to record, or has checked. A sealed entry is corrected by a new entry that supersedes it, which the user makes in Ox.",
             schema: json!({ "type": "object", "properties": { "id": id }, "required": ["id"] }),
             read_only: false,
         },

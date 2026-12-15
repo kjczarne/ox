@@ -50,6 +50,9 @@ pub struct RecordBar {
     /// An entity's identity, without its hash: where a derived entity's starts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<Value>,
+    /// A sealed entry's timestamp token (OX-164): when, or that it waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<super::timestamps::Stamp>,
 }
 
 /// A blob a record names, with what it calls it.
@@ -196,6 +199,9 @@ impl Vault {
         if successor.is_some() {
             status = Some("superseded".into());
         }
+        let stamp = (record_type == RecordType::Entry && rec.is_sealed())
+            .then(|| self.logbook_stamp(&book, &rec.id))
+            .flatten();
         let supersedes = match rec.fm.get("supersedes") {
             Some(Value::String(s)) => Some(s.clone()),
             Some(Value::Object(o)) => o.get("ref").and_then(Value::as_str).map(str::to_string),
@@ -231,6 +237,7 @@ impl Vault {
                 }),
             id: rec.id.clone(),
             kind: rec.kind.clone(),
+            stamp,
         }))
     }
 

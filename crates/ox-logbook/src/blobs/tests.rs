@@ -195,3 +195,63 @@ fn ox_153_sealing_needs_the_blobs_and_a_valid_table() {
     assert_eq!(p[0].severity, Severity::Error);
     let _ = config::FILE;
 }
+
+fn pointer(addr: &str, size: usize) -> String {
+    format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {size}\n",
+        &addr[7..]
+    )
+}
+
+#[test]
+fn ox_164_a_git_lfs_pointer_in_the_store_is_no_blob_yet() {
+    let d = tempfile::tempdir().unwrap();
+    let lb = logbook_in(d.path());
+    let store = Store::of(&lb);
+    let bytes = TABLE_BYTES;
+    let addr = hash::sha256(bytes);
+    assert_eq!(
+        lfs_pointer(pointer(&addr, bytes.len()).as_bytes()),
+        Some(addr.clone())
+    );
+    assert_eq!(lfs_pointer(bytes), None);
+    // A clone whose blobs Git LFS has not fetched: pointers where the blobs go.
+    let p = store.path(&addr).unwrap();
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, pointer(&addr, bytes.len())).unwrap();
+    assert!(!store.has(&addr) && store.is_pointer(&addr));
+    let e = store.get(&addr).unwrap_err();
+    assert!(e.to_string().contains("git lfs pull"), "{e}");
+    let rec = parsed(&entry(&lb, &addr, "sealed"));
+    let found = check_entry(&lb, &store, &rec, true, Severity::Error);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].rule, Rule::BlobMissing);
+    assert!(found[0].message.contains("Git LFS pointer"), "{found:?}");
+    // The bytes arrive: they take the pointer's place.
+    assert_eq!(store.put(bytes).unwrap(), addr);
+    assert!(store.has(&addr) && store.verify(&addr).unwrap());
+    assert!(check_entry(&lb, &store, &rec, true, Severity::Error).is_empty());
+}
+
+const TABLE_BYTES: &[u8] =
+    b"subject,measure,value,unit\nLOT-01JDA000000000000000000004,KD,3.1,nM\n";
+
+#[test]
+fn ox_164_a_store_in_the_logbook_can_be_kept_by_git_lfs() {
+    let lb = lb();
+    let h = "ab".repeat(32);
+    assert_eq!(
+        named_by_path(&lb, &format!(".logbook/blobs/sha256/ab/ab/{h}")),
+        Some(format!("sha256:{h}"))
+    );
+    assert_eq!(
+        named_by_path(&lb, &format!(".logbook/blobs/sha256/ab/cd/{h}")),
+        None
+    );
+    assert_eq!(named_by_path(&lb, &format!("data/sha256/ab/ab/{h}")), None);
+    assert!(kept_by_lfs(LFS_ATTRIBUTES));
+    assert!(!kept_by_lfs("*.psd filter=lfs\n"));
+    // The pack's .gitignore keeps the store out of Git; the LFS one does not.
+    assert!(packs::GITIGNORE.contains("blobs/"));
+    assert!(!LFS_GITIGNORE.lines().any(|l| l.trim() == "blobs/"));
+}

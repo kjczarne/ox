@@ -186,8 +186,9 @@ These need the Git plugin; see [Syncing with Git](git.md).
 | `logbook:new-entity` | A new entity: its kind, identity and name | |
 | `logbook:new-entry` | A new draft entry, about the open entity if there is one | |
 | `logbook:derive` | A new entity derived from the open one | |
-| `logbook:seal` | Seal the open draft entry | |
+| `logbook:seal` | Seal the open draft entry, and ask for its timestamp token | |
 | `logbook:supersede` | Correct the open sealed entry with a new draft that supersedes it | |
+| `logbook:timestamp` | Ask for the timestamp tokens of the sealed entries waiting for one | |
 | `logbook:attach` | Attach a file to the open draft entry, or make it its result table | |
 | `logbook:copy-id` | Copy the open record's ID | |
 | `logbook:log` | Show the Log panel: an entity's entries, or the notes that link to a note from their properties | |

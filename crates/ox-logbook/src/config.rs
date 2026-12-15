@@ -283,11 +283,16 @@ entry = "{kind}/{id}.md"
 # lot = "lots/{year}/{id}.md"
 
 [blobs]
-# The blob store for attachments and result tables, written once by SHA-256. Git ignores it.
+# The blob store for attachments and result tables, written once by SHA-256. Git ignores it;
+# `ox logbook lfs` keeps it in the repository through Git LFS instead. An absolute path puts
+# it in a folder of its own, such as a synced one.
 dir = ".logbook/blobs"
 
 [timestamps]
-# RFC 3161 timestamp authorities, tried in order when an entry is sealed.
+# RFC 3161 timestamp authorities, tried in order when an entry is sealed, for example
+# ["https://tsa.example.org/tsr"]. A token goes in .logbook/timestamps/<ID>.tsr; offline, it is
+# asked for at the next commit. Keep the authorities' CA certificates beside the tokens, as
+# .logbook/timestamps/<name>.pem: `ox logbook verify` checks each token's signature with them.
 authorities = []
 "#;
 
