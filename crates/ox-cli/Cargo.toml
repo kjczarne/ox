@@ -15,7 +15,7 @@ jupyter-protocol = "2.0.4"
 jupyter-zmq-client = { version = "3.0.1", features = ["test-kernel"] }
 mime_guess = "2.0.5"
 open = "5.4.5"
-ox-core = { version = "1.6.2", path = "../ox-core" }
+ox-core = { version = "1.7.0", path = "../ox-core" }
 rust-embed = "8.14.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
