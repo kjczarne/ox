@@ -880,6 +880,99 @@ fn ox_162_blobs_are_verified_and_travel_beside_a_clone() {
     );
 }
 
+#[test]
+fn ox_165_ox_logbook_import_makes_a_draft_from_a_plate_export() {
+    let v = Vault::new(&["biologics"]);
+    let b = bench(&v);
+    // A title above the header, as instruments write it; the VHH by its label, a lot by its
+    // ID, and a sample the logbook does not have.
+    let plate = format!(
+        "Run 7,,\n,,\nSample,KD (nM),Well\nclone A,4.2,A1\n{},3.9,A2\nclone Q,5.0,A3\n",
+        b.lot_b
+    );
+    std::fs::write(v.root.join("run 7.csv"), plate).unwrap();
+    let import = |more: &[&str]| {
+        let mut a = vec!["logbook", "import", "run 7.csv", "--kind", "binding_bli"];
+        a.extend(more);
+        v.ox(&a)
+    };
+    // A dry run shows the mapping and the problem, makes nothing, and fails.
+    let dry = import(&["--dry-run"]);
+    assert!(!dry.status.success(), "{}", out(&dry));
+    let shown = out(&dry);
+    assert!(
+        shown.contains("its header on row 3: 3 rows read"),
+        "{shown}"
+    );
+    assert!(shown.contains("Sample   -> the subject"), "{shown}");
+    assert!(shown.contains("KD (nM)  -> KD"), "{shown}");
+    assert!(shown.contains("Well     -> well"), "{shown}");
+    assert!(shown.contains("2 subjects: clone A (sample)"), "{shown}");
+    assert!(
+        shown.contains(
+            "row 6, Sample: no lot, vhh, antibody, antigen of this logbook is called `clone Q`"
+        ),
+        "{shown}"
+    );
+    assert!(
+        err(&dry).contains("import: 1 problem: nothing would be made"),
+        "{}",
+        err(&dry)
+    );
+    // Refused while a row has a problem; made without that row when asked.
+    let refused = import(&[]);
+    assert!(!refused.status.success());
+    assert!(
+        err(&refused).contains("Leave out the rows with problems"),
+        "{}",
+        err(&refused)
+    );
+    let made = import(&["--skip-errors", "--label", "Run 7", "--user", "Ana Tester"]);
+    assert!(made.status.success(), "{}{}", out(&made), err(&made));
+    let said = out(&made);
+    assert!(
+        said.contains("with a result table of 2 rows (sha256:"),
+        "{said}"
+    );
+    assert!(
+        said.contains("left out for its problems: row 6 of the file"),
+        "{said}"
+    );
+    let id = said.split_whitespace().nth(1).unwrap().to_string();
+    let text = v.read(&v.path_of(&id));
+    for want in [
+        format!("{{ref: {}, role: sample}}", b.vhh),
+        format!("{{ref: {}, role: sample}}", b.lot_b),
+        "label: Run 7".into(),
+        "columns_schema: binding_bli@1#/results_row".into(),
+        "name: run 7.csv".into(),
+    ] {
+        assert!(text.contains(&want), "{want} in:\n{text}");
+    }
+    // The table's rows are results like any other: in the logs, and checked by validate.
+    let log = v.json(&["logbook", "log", &b.vhh, "--drafts"]);
+    assert_eq!(log[0]["entry"]["id"], serde_json::json!(id), "{log}");
+    let got: Vec<(String, f64, bool)> = log[0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            let s = r["subject"].as_str().unwrap().to_string();
+            (
+                s,
+                r["value"].as_f64().unwrap(),
+                r["table"] == serde_json::json!(true),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [(b.vhh.clone(), 4.2, true), (b.lot_b.clone(), 3.9, true)]
+    );
+    v.ok(&["validate"]);
+    v.ok(&["logbook", "verify"]);
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap().flatten() {

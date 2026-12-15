@@ -217,7 +217,7 @@ async function supersede() {
   }
 }
 
-function chooseFile(): Promise<File | null> {
+export function chooseFile(): Promise<File | null> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
@@ -276,4 +276,5 @@ export const commands = [
   { id: "logbook:log", title: "Logbook: show the log", run: () => void showPanel("logbook") },
   { id: "logbook:lineage", title: "Logbook: show the lineage (the graph of derived_from and produced_by)", run: lineage },
   { id: "logbook:matrix", title: "Logbook: open the matrix", run: () => openView("logbook-matrix") },
+  { id: "logbook:import", title: "Logbook: import a plate export (CSV or spreadsheet)…", run: () => openView("logbook-import") },
 ];

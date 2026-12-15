@@ -10,6 +10,7 @@
 pub mod agents;
 pub mod display;
 pub mod guard;
+pub mod import;
 mod index;
 pub mod ops;
 #[cfg(test)]

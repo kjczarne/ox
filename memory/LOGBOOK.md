@@ -10,10 +10,12 @@ tags:
   - hydrox
 created: 2026-12-09
 updated: 2026-12-15
-status: in progress
+status: implemented
 ---
 
 # Logbook: Hydrox's Ledger, Built into Ox
+
+**Status: implemented** on 2026-12-15 (phases A and B), and added to [the design document](DESIGN_DOC.md) as OX-139–165. Phase C is documented (3.8) for a proposal of its own; Android is left out, as decided. The guide pages are `docs/src/logbook.md` and the `ox logbook` section of `docs/src/cli.md`.
 
 Proposal 15. Proposed on 2026-12-09 as "Ox and Hydrox", from the user's request: "Prepare another proposal on how to build and integrate Hydrox into the tool." Revised on 2026-12-11 and 2026-12-14. On 2026-12-14 the user took all its decisions and dropped the border between the two: Hydrox's ideas are built into Ox as the **Logbook**, with no product of their own. The source is Hydrox's own design document, kept outside this repository and here called *Hydrox's design*. Its requirement IDs (FR, CR, NFR) are quoted where they apply.
 
@@ -533,6 +535,13 @@ This is the outline a later proposal starts from, so that phases A and B leave r
     - Checked in WebKitGTK, off screen with GDK keys (5 checks), against a local authority: a timestamped entry's bar and its tooltip, an entry sealed while the authority was out of reach (*Not yet timestamped*), and `logbook:timestamp` once it was back.
     - Built differently: the queue is derived, not a file (a sealed entry without a token, in a logbook with an authority); the authorities' CA certificates are kept beside the tokens, written once like them, so a clone can check its tokens unaided; signatures are checked with the `openssl` program, and the token's structure in Rust, so the gate needs no program; the library backend signs with SSH keys only, and re-signs the commits a rebase rewrites; `verify` checks that a signature matches its commit, not whose key made it (that is for allowed signers, and phase C); Git LFS works only with the `git` program, since libgit2 has none.
     - Found while running every suite: the test fixtures committed unsigned, so the gate's tests now met LB701; the fixtures sign with a throwaway key, and never reach the user's ssh-agent.
+  - **Step 12, plate import** (phase B, OX-165):
+    - `ox_logbook::import`: an instrument's export read as rows with the file's own row numbers (CSV and TSV; XLSX, XLS and ODS through `calamine`, behind the crate's `xlsx` feature, which Ox turns on and `ox-gate` leaves off); the header found as the best of the first 30 rows, below an instrument's title lines; columns mapped to the subject, the kind's measures and its result table's other columns by their names, with a mapping given winning and a column set aside never guessed; subjects found by ID or by label; each row checked against the kind's `results_row` and the gate's result rules, every problem named by row and column; the normalised table written as CSV.
+    - In Ox: `logbook.import_preview` (writes nothing) and `logbook.import`, which makes the draft with its subjects, `results_table` and the file attached, refused while a problem stands unless its rows are left out, and then names them in the entry's text. `ox logbook import`, with `--dry-run` and `--skip-errors`; the Plate import view (`logbook:import`): each column with its first values and what it is taken as, to change, the problems, the rows as they would be imported, and the button that makes the entry and opens it.
+    - Core 324 tests (2 new), `ox-logbook` 104 (7 new; 6 without the `xlsx` feature), `ox logbook`'s integration tests 14 (1 new), UI 183 unit tests (4 new), 179 e2e checks (1 new: a plate export with a title above its header, a sample by label and one by ID, one the logbook lacks, and a column mapped by hand).
+    - Checked in headless Chrome at desktop and phone sizes, and in WebKitGTK, off screen with GDK keys and clicks (12 checks): the view opened from the palette, a file of the vault picked, the guessed columns and the header, the problem by row and column, a column set aside and taken again, the button kept off until the row is left out, and the entry made and opened with its table and file.
+    - Built differently: TSV, XLS and ODS are read too, since `calamine` reads them all; the file read is attached to the entry beside the table it made, as where the values came from; a row with a problem stops the import unless the user leaves such rows out, rather than the import keeping what it can; a file whose values are separated by semicolons is read with decimal commas.
+    - Found while building: the `csv` crate places a record that follows blank lines at the first blank line, so rows are numbered from where each record's text starts; `calamine` pads a sheet's rows to its widest, so trailing empty cells are dropped.
   - **Different from the plan** (listed in `architecture.md`, section 9):
     - the strict loader builds values from `yaml-rust2`'s events itself, with each value's line, rather than checking events before a second YAML library;
     - no `ulid` or `thiserror` crates;
@@ -544,3 +553,5 @@ This is the outline a later proposal starts from, so that phases A and B leave r
     - dates are ordered by the instant they name, entries at one instant by their ULID;
     - the log and the lineage follow `produces` as well as `derived_from`;
     - blobs are checked only where a store exists, and strictly only when sealing, so a clone without blobs validates.
+    - an import attaches the file it read, and stops at a row with a problem unless such rows are left out (step 12).
+- **Implemented (2026-12-15):** phases A and B, OX-139 to OX-165, in `memory/DESIGN_DOC.md`; phase C stays documented (3.8) for a proposal of its own. The parity rows in `docs/src/platforms.md` are *Yes* on the desktop and in the browser, and *No* on Android, as decided.

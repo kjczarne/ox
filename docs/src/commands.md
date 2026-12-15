@@ -194,6 +194,7 @@ These need the Git plugin; see [Syncing with Git](git.md).
 | `logbook:log` | Show the Log panel: an entity's entries, or the notes that link to a note from their properties | |
 | `logbook:lineage` | The local graph of `derived_from` and `produced_by` links | |
 | `logbook:matrix` | Open the matrix: entities by measures | |
+| `logbook:import` | Import a plate export (CSV or a spreadsheet) as a draft entry with its result table | |
 
 These need the Logbook plugin; see [Logbooks](logbook.md).
 

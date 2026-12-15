@@ -122,6 +122,8 @@ export interface KindInfo {
   identity?: { required?: string[]; properties?: Record<string, unknown> };
   subjects?: { kinds?: string[]; roles?: string[]; min?: number };
   measures?: Record<string, { unit?: string }>;
+  /** The columns of a row of its result table (a JSON Schema), if it has one. */
+  results_row?: unknown;
 }
 
 /** `binding_bli@1` → `binding_bli`. */
@@ -512,3 +514,157 @@ export function flowYaml(v: unknown): string {
   if (typeof v === "string") return PLAIN.test(v) && !RESERVED.test(v) && v.trim() === v ? v : JSON.stringify(v);
   return String(v);
 }
+
+// ---- Plate import (OX-165) -------------------------------------------------------------------
+
+/** Which column of a file is what, as `logbook.import_preview` takes and gives it. */
+export interface ImportMapping {
+  sheet?: string;
+  header?: number;
+  subject?: string;
+  role?: string;
+  role_column?: string;
+  measures: Record<string, string>;
+  columns: Record<string, string>;
+  ignore?: string[];
+}
+
+export interface ImportProblem {
+  row: number;
+  column?: string;
+  whole_row: boolean;
+  message: string;
+}
+
+/** What `logbook.import_preview` answers. */
+export interface ImportPreview {
+  kind: string;
+  sheets: string[];
+  sheet: string;
+  header: number;
+  columns: string[];
+  samples: string[][];
+  mapping: ImportMapping;
+  targets: { value: string; label: string }[];
+  roles: string[];
+  subjects: { id: string; label?: string; kind: string; role?: string; rows: number }[];
+  rows: { row: number; column: string; values: Record<string, unknown> }[];
+  read: number;
+  empty: number;
+  table_rows: number;
+  kept: number;
+  problems: ImportProblem[];
+  notes: string[];
+}
+
+/** What a column is in a mapping: `subject`, `role`, `measure:KD`, `column:well`, or "" (not
+ * used). */
+export function targetOf(m: ImportMapping, column: string): string {
+  if (m.subject === column) return "subject";
+  if (m.role_column === column) return "role";
+  for (const [k, c] of Object.entries(m.measures)) if (c === column) return `measure:${k}`;
+  for (const [k, c] of Object.entries(m.columns)) if (c === column) return `column:${k}`;
+  return "";
+}
+
+/** The mapping with `column` as `target` ("" for not used). The column stops being anything
+ * else, and a column that had the target before is left unused: either way, the core does not
+ * guess a use for a column the user has set aside. */
+export function withTarget(m: ImportMapping, column: string, target: string): ImportMapping {
+  const n: ImportMapping = { ...m, measures: { ...m.measures }, columns: { ...m.columns }, ignore: (m.ignore ?? []).filter((c) => c !== column) };
+  const setAside = (c: string | undefined) => {
+    if (c && c !== column && !n.ignore!.includes(c)) n.ignore!.push(c);
+  };
+  if (n.subject === column) delete n.subject;
+  if (n.role_column === column) delete n.role_column;
+  for (const [k, c] of Object.entries(n.measures)) if (c === column) delete n.measures[k];
+  for (const [k, c] of Object.entries(n.columns)) if (c === column) delete n.columns[k];
+  const [what, key] = target.includes(":") ? [target.slice(0, target.indexOf(":")), target.slice(target.indexOf(":") + 1)] : [target, ""];
+  if (what === "") n.ignore!.push(column);
+  else if (what === "subject") {
+    setAside(n.subject);
+    n.subject = column;
+  } else if (what === "role") {
+    setAside(n.role_column);
+    n.role_column = column;
+    delete n.role;
+  } else if (what === "measure") {
+    setAside(n.measures[key]);
+    n.measures[key] = column;
+  } else if (what === "column") {
+    setAside(n.columns[key]);
+    n.columns[key] = column;
+  }
+  return n;
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The preview in a line: `4 rows read (1 empty) · 2 subjects · 4 rows of results`. */
+export function importSummary(p: ImportPreview): string {
+  const read = `${count(p.read, "row")} read${p.empty ? ` (${p.empty} empty)` : ""}`;
+  return [read, count(p.subjects.length, "subject"), `${count(p.table_rows, "row")} of results`].join(" · ");
+}
+
+/** A problem, where it is: `Row 7, Sample: …`, or the mapping's own. */
+export function importProblemText(p: ImportProblem): string {
+  if (p.row === 0) return p.message;
+  return `Row ${p.row}${p.column ? `, ${p.column}` : ""}: ${p.message}`;
+}
+
+/** What the Import button does, and whether it can: nothing while the mapping is wrong, or a
+ * row has a problem and its rows are not to be left out. */
+export function importAction(p: ImportPreview, skip: boolean): { label: string; enabled: boolean } {
+  const mapping = p.problems.some((x) => x.row === 0);
+  if (mapping) return { label: "Fix the mapping first", enabled: false };
+  if (p.problems.length && !skip) return { label: `${count(p.problems.length, "problem")}: leave out their rows, or fix the file`, enabled: false };
+  if (!p.kept) return { label: "Nothing to import", enabled: false };
+  return { label: `Make the entry, with ${count(p.kept, "row")} of results`, enabled: true };
+}
+
+/** The table's rows as the preview shows them: each subject by its label where it has one. */
+export function importRowCells(p: ImportPreview, columns: string[]): string[][] {
+  const names = new Map(p.subjects.map((s) => [s.id, s.label || s.id]));
+  return p.rows.map((r) =>
+    columns.map((c) => {
+      const v = r.values[c];
+      if (v === undefined || v === null) return "";
+      if (c === "subject" && typeof v === "string") return names.get(v) ?? v;
+      return typeof v === "string" ? v : JSON.stringify(v);
+    }),
+  );
+}
+
+/** The columns of the table the preview shows: the result's own first, then the rest. */
+export function importColumns(p: ImportPreview): string[] {
+  const first = ["subject", "measure", "value", "unit", "qualifier"];
+  const all = new Set<string>();
+  for (const r of p.rows) for (const k of Object.keys(r.values)) all.add(k);
+  return [...first.filter((c) => all.has(c)), ...[...all].filter((c) => !first.includes(c)).sort()];
+}
+
+/** What an import made, as `logbook.import` answers. */
+export interface Imported {
+  id: string;
+  path: string;
+  problems: { severity: "error" | "warning"; message: string }[];
+  blob?: string;
+  rows: number;
+  left_out: number[];
+  source: string;
+}
+
+/** The notice after an import: `Made BLI-… with 4 rows of results; row 7 of the file left out
+ * for its problems`. */
+export function importNotice(w: Imported): string {
+  const made = `Made ${w.id} with ${count(w.rows, "row")} of results`;
+  if (!w.left_out.length) return made;
+  const rows = w.left_out.length === 1 ? `row ${w.left_out[0]} of the file left out for its problems` : `rows ${w.left_out.join(", ")} of the file left out for their problems`;
+  return `${made}; ${rows}`;
+}
+
+/** The entry kinds an import can make: those with a result table. */
+export const importKinds = (kinds: KindInfo[]) => kinds.filter((k) => k.type === "entry" && k.results_row != null);
+
+/** The files of a vault an import reads: CSV and TSV, and spreadsheets. */
+export const importable = (path: string) => /\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|ods)$/i.test(path);

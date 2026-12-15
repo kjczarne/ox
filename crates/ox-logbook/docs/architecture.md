@@ -45,7 +45,7 @@ Ox's leniency (Obsidian's YAML, kinds without versions, schemas by folder) out o
 | `describe` | Kinds in prose, for `ox logbook describe` and agents | 6 |
 | `agents` | The Logbook's four MCP tools: names, input schemas, and their calls | 7 |
 | `timestamps` | RFC 3161: requests, and tokens read with a small DER reader of its own (status, `SignedData`, `TSTInfo`, imprint, `messageDigest`); signatures checked with `openssl ts -verify` | 11 |
-| `import` | Plate import from CSV and XLSX (behind a feature, so `ox-gate` stays small) | 12 |
+| `import` | Plate import: CSV and TSV read, and spreadsheets (XLSX, XLS, ODS, through `calamine`, behind the `xlsx` feature so `ox-gate` stays small); the header found, columns mapped by their names, subjects found by ID or label, each row checked, the result table written | 12 |
 | `bin/ox-gate` | `validate`, `fmt` and `verify` (6); `hook` (10) | 6 |
 
 ## 3. The gate
@@ -251,6 +251,19 @@ them, so Ox lists a hook's or a remote's refusal by rule in the Git panel as it 
 | `verify` | `source::verify_dir`: the folder's checks, tokens' signatures with `openssl` in parallel, and, in a Git repository, `verify_history`: every commit from the start, as `--range` checks them, and `git log --format=%G?` over the signed ones, in parallel chunks, with an empty allowed-signers file so a sound SSH signature by any key is `U` |
 | Git LFS | `ox logbook lfs` writes `.logbook/.gitattributes` and takes `blobs/` out of `.logbook/.gitignore`. A pointer in the store counts as missing (`blobs::is_pointer_file`). Ox refuses to commit blobs the library backend would store whole, and, with the `git` program, those Git LFS is not set up to take (`filter.lfs.process` or `filter.lfs.clean` unset) |
 
+## 6b. Plate import (step 12)
+
+An instrument's export becomes a draft entry in two calls, which `ox logbook import` and the
+Plate import view both make:
+
+| Step | Where | What |
+| --- | --- | --- |
+| Read | `import::read` | The file's sheets as rows of text, each with its row number as the file has it. CSV: a BOM dropped, UTF-8 or refused, the delimiter the most common of `,` `;` and tab (`;` means decimal commas). A spreadsheet's numbers without a trailing `.0`, its dates in ISO 8601 (`2026-11-20`) |
+| Map | `import::preview` | The sheet, then the header: the best of the first 30 rows by the names it matches. A `Mapping` given by the user, with what it leaves out guessed from the columns' names (`KD (nM)` is the measure KD); a column in `ignore` is never guessed |
+| Check | `import::preview` | Each row's subject found by ID, or by label (case aside, refused when two entities share it), of a kind the entry allows; its role; each value a number, with a qualifier (`<0.1`); then the kind's `results_row` and the gate's result rules. Each problem names its row of the file and its column |
+| Preview | `logbook.import_preview` | The mapping used, each column's first values, the subjects, the first 200 rows of the table, the problems and notes. Writes nothing |
+| Make | `logbook.import` | Refused while a problem stands, unless `skip` leaves out its rows. The table (`results.csv`) and the file itself go to the blob store; the draft is made by `make::new_record` with its subjects, `results_table` and the attachment, and written as any record is |
+
 ## 7. Agents' tools (step 7)
 
 Ox's own MCP tools serve records as notes: `read_note` (by ID, since IDs are links), `search`
@@ -296,12 +309,13 @@ built-in plugin is. Its logic without a DOM is `model.ts`, tested in
 | `bar.tsx` | The record bar: a CodeMirror top panel (`registerEditorExtension`), asked of the core when the editor opens and when the index changes |
 | `panel.tsx` | The Log panel (`registerPanel`) |
 | `blocks.tsx` | The `logbook` and `logbook-matrix` blocks (`registerRenderer`) and the matrix view, `ox:logbook-matrix` (`registerView`) |
+| `import.tsx` | The Plate import view, `ox:logbook-import` (`registerView`) |
 | `views.tsx` | What those share: the log, the matrix table, the bar's contents, the blob modal |
 | `commands.ts` | The commands (`registerCommand`) |
 
 It asks the core through `logbook.*` RPC methods, the same ones `ox logbook` calls:
 `list`, `describe` (`json`), `log`, `matrix`, `new`, `derive`, `seal`, `supersede`,
-`attach` and `timestamp`, and five for the editor:
+`attach`, `timestamp`, `import_preview` and `import` (section 6b), and five for the editor:
 
 | Method | Answers |
 | --- | --- |
@@ -347,7 +361,7 @@ tests. Hydrox's IDs are those of its design document.
 | OX-162 | Blob store | CR-6, FR-26 | `blobs` | `ox_162_*` |
 | OX-163 | Gate before commit and push, CI | CR-2, CR-3 | `gate`, hooks, Git plugin | `ox_163_*` |
 | OX-164 | Signed commits and timestamps | CR-1, CR-4 | `timestamps`, `source`, `blobs`; `ox-core::logbook::timestamps`, `ox-core::git::sign` | `ox_164_*` |
-| OX-165 | Plate import | FR-13 | `import` | `ox_165_*` |
+| OX-165 | Plate import | FR-13 | `import`; `ox-core::logbook::import`, `ox-cli`, plugin | `ox_165_*`, unit and e2e |
 
 Not built, as decided: Hydrox's REST API (FR-21) and web UI (FR-23, NFR-9), whose place Ox and
 `ox` take; its server, ingest log and hooks on a server (CR-1 and CR-2 as written), replaced by
@@ -388,6 +402,16 @@ Where the code settles what the proposal left open, or departs from it:
 - **Blobs go through Git LFS only with the `git` program:** libgit2 has no LFS filter, so a
   commit of the store through it would put whole blobs in the history. It is refused, not
   done.
+- **An import attaches the file it read** (step 12), beside the table it made: the table is
+  the entry's results, and the file is where they came from, so a sealed entry can be checked
+  against the instrument's own output.
+- **Columns are guessed by name, and the guess is shown, never applied silently:** the preview
+  says what each column is taken as, and a mapping given wins. A column set aside stays unused,
+  so the next guess does not take it back.
+- **A row with a problem stops the import** unless the user leaves such rows out, and then the
+  entry's text names the file's rows left out: nothing is dropped without a record of it.
+- **Spreadsheets are read with `calamine`,** pure Rust, behind the `xlsx` feature: Ox turns it
+  on, and `ox-gate`, which never imports, stays without it.
 - **`produces` and `produced_by`** must agree in every tree the gate checks, rather than be
   added in the same commit: Ox's commands write both at once, and the rule holds for files
   edited by hand too.

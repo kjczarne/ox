@@ -49,6 +49,19 @@ tag: campaign-a
 
 **Files.** A file attached to an entry is kept in the logbook's blob store and named by its contents' SHA-256, so a sealed entry's files cannot change either. The record bar lists them; a link to one in any note, `[the plate](sha256:…)`, opens it too. A CSV file, or an entry's result table, shows as a table. A clone without the blob store has the records but not their files, and says so.
 
+## Importing a plate export
+
+An instrument's export, a CSV or TSV file or a spreadsheet (XLSX, XLS, ODS), becomes a draft entry with its results in one step: `logbook:import` opens the **Plate import** view, and `ox logbook import` does the same from a terminal. The entry's kind must have a result table: in the `biologics` pack, *Binding by BLI* (`binding_bli@1`).
+
+1. **Choose the file**, from the disk or from the vault, and the kind of entry. The header is found even below a title and a blank line, as instruments write them; a file whose values are separated by semicolons is read with decimal commas (`4,2`).
+2. **Check the columns.** Each is shown with its first values and what it is taken as: the subject, a measure (`KD (nM)` is KD), another column of the result table (`Well`), the subjects' role, or not used. The guess goes by the columns' names; change any of them. A unit in a column's name unlike the measure's is pointed out.
+3. **Check the problems.** Each names its row of the file and its column: a sample the logbook does not have, a value that is no number, a well that is no well. Subjects are found by their ID or by their label, as the logbook has it; a label two entities share is refused, and asks for the ID.
+4. **Make the entry.** Nothing is made while a row has a problem. Fix the file, or tick **Leave out the rows with problems** to import the rest.
+
+The entry gets its subjects (each with the role chosen, or the role column's), the table of results in the blob store as its `results_table`, and the file itself attached, as where the values came from. Its text says which file and sheet it came from, and which of the file's rows were left out. It is a draft like any other: check it, add to it and seal it.
+
+A sheet beyond the first, and the header's row, can be chosen too. `ox logbook import` takes the same choices as options, guesses the rest, and shows what it would make with `--dry-run` (see [`ox logbook`](cli.md#logbooks)).
+
 ## When, and by whom: timestamps and signatures
 
 A sealed entry cannot change, but the date in it is whatever its author wrote. Two things show someone who need not trust you, or your computer, when a record existed and who made it.
@@ -136,6 +149,7 @@ A hook already there is kept: add the line the install names to it. `git commit 
 | `logbook:log` | Show the Log panel |
 | `logbook:lineage` | The local graph with only `derived_from` and `produced_by` links |
 | `logbook:matrix` | Open the matrix |
+| `logbook:import` | Open the Plate import view: a plate export (CSV or a spreadsheet) as a draft entry with its result table |
 
 A new entity whose identity is another's is refused, naming the other; so is one whose identity is not what its kind asks for, since it could never be put right.
 
@@ -145,4 +159,4 @@ A new entity whose identity is another's is refused, naming the other; so is one
 | --- | --- | --- |
 | Your name in records (`user`) | `""` | Kept on this device only: who records what you make in Ox or with `ox logbook` (`""`: your name in Git) |
 
-Switching the plugin off removes the bar, the panel, the matrix, the blocks (they show as code) and the commands, and the tools it offers agents. The logbook's rules stay in force.
+Switching the plugin off removes the bar, the panel, the matrix, the Plate import view, the blocks (they show as code) and the commands, and the tools it offers agents. The logbook's rules stay in force.

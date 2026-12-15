@@ -118,7 +118,7 @@ pub struct MatrixP {
     pub tag: Option<String>,
 }
 
-fn invalid(e: impl Into<String>) -> Error {
+pub(super) fn invalid(e: impl Into<String>) -> Error {
     Error::Invalid(e.into())
 }
 
@@ -128,7 +128,10 @@ pub fn now() -> String {
 }
 
 /// `set`, with `KEY=VALUE` fields over it, each value read as YAML as `ox logbook --set` reads it.
-fn with_fields(set: &Map<String, Value>, fields: &[String]) -> Result<Map<String, Value>> {
+pub(super) fn with_fields(
+    set: &Map<String, Value>,
+    fields: &[String],
+) -> Result<Map<String, Value>> {
     let mut out = set.clone();
     for kv in fields {
         let (k, v) = kv
@@ -247,7 +250,7 @@ impl Vault {
     }
 
     /// A record's problems, as the gate finds them now.
-    fn logbook_problems(&self, book: &Book, path: &str) -> Vec<Problem> {
+    pub(super) fn logbook_problems(&self, book: &Book, path: &str) -> Vec<Problem> {
         let Ok(text) = std::fs::read_to_string(self.root().join(path)) else {
             return Vec::new();
         };
@@ -326,7 +329,7 @@ impl Vault {
     }
 
     /// Write a made record, and the entry that produces it if one does.
-    fn logbook_write_made(
+    pub(super) fn logbook_write_made(
         &self,
         book: &Book,
         made: make::Made,
@@ -955,6 +958,11 @@ pub fn dispatch(
             }
             "logbook.supersede" => ser(&v.logbook_supersede(&params::<SupersedeP>(p)?)?),
             "logbook.attach" => ser(&v.logbook_attach(&params::<AttachP>(p)?)?),
+            // Plate import (OX-165): what a file would make, and making it.
+            "logbook.import_preview" => {
+                v.logbook_import_preview(&params::<super::import::ImportP>(p)?)?
+            }
+            "logbook.import" => ser(&v.logbook_import(&params::<super::import::ImportP>(p)?)?),
             "logbook.lfs" => {
                 let p: At = params(p)?;
                 v.logbook_lfs(p.at.as_deref())?

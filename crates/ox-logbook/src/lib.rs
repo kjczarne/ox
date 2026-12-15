@@ -22,6 +22,7 @@ pub mod gate;
 pub mod hash;
 pub mod hooks;
 pub mod id;
+pub mod import;
 pub mod kinds;
 pub mod links;
 pub mod make;

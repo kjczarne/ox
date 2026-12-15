@@ -5,7 +5,7 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-12-14
+updated: 2026-12-15
 status: proposed
 ---
 
@@ -29,7 +29,7 @@ Features proposed after M4 and the first round of UI changes, kept here to pick 
 | 12 | Send a note to a program (Pandoc options in the frontmatter) | built 2026-12-08 | — (now OX-110–114 in the design doc) |
 | 13 | Quarto: `.qmd` notes, Quarto syntax in Markdown, rendering and running; its own plan, [QUARTO.md](QUARTO.md) | 7–11 days; built 2026-12-08 | OX-122–127 (and the notebooks plan's step 5, OX-119–121) |
 | 14 | Team tasks: GitHub Projects and issue searches as task sources, edited both ways; assignees, estimates and people; capacity, a forecast and a Team tab; its own plan, [TEAM_TASKS.md](TEAM_TASKS.md) | about 17 days | Which queries see GitHub items, how notes are tied to items, new items, the token, what "my work" is, and six more, each with a recommendation |
-| 15 | The Logbook: Hydrox's ledger built into Ox. Folders of entities and sealed entries with strict schemas, kept with the editor or `ox` alone; the rules in Rust in a crate of their own (`ox-logbook`, with `ox-gate` for hooks and CI); one shared index; general features any vault can use (links by ID, links in the frontmatter, checks on save, sealed notes and locked keys) and a light plugin (commands, an entity's log, the results matrix); strictness from the folder; then a logbook shared through Git; accounts and signatures on Git alone documented for later; its own plan, [LOGBOOK.md](LOGBOOK.md) | about 23 days (phase A), about 7 more (phase B); phase C a proposal of its own; agreed 2026-12-14 | — (all taken on 2026-12-11 and 2026-12-14; the ingest log: signed commits and trusted timestamps, no central service) |
+| 15 | The Logbook: Hydrox's ledger built into Ox. Folders of entities and sealed entries with strict schemas, kept with the editor or `ox` alone; the rules in Rust in a crate of their own (`ox-logbook`, with `ox-gate` for hooks and CI); one shared index; general features any vault can use (links by ID, links in the frontmatter, checks on save, sealed notes and locked keys) and a light plugin (commands, an entity's log, the results matrix); strictness from the folder; then a logbook shared through Git; accounts and signatures on Git alone documented for later; its own plan, [LOGBOOK.md](LOGBOOK.md) | about 23 days (phase A), about 7 more (phase B); phase C a proposal of its own; agreed 2026-12-14; built 2026-12-15 (phases A and B), as OX-139–165 | — (all taken on 2026-12-11 and 2026-12-14; the ingest log: signed commits and trusted timestamps, no central service) |
 | 16 | Panels in tabs: any sidebar panel (the Agent chat, the outline, the calendar…) moved into a pane as a tab that does not close, and back | about 1.5 days; built 2026-12-11 | — (now OX-128–131 in the design doc) |
 | 17 | A Markdown linter: a command-line linter (markdownlint-cli2, rumdl) run through Send to, its problems marked on the note, or a folder's in a terminal | about 2.75 days | Implemented 2026-12-11: OX-134 to OX-138 |
 

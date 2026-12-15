@@ -203,7 +203,7 @@ pub struct Table {
 }
 
 /// The JSON types a row schema gives each column.
-fn column_types(kind: &Kind) -> HashMap<String, Vec<String>> {
+pub(crate) fn column_types(kind: &Kind) -> HashMap<String, Vec<String>> {
     let mut out = HashMap::new();
     let Some(row) = &kind.results_row else {
         return out;
@@ -233,7 +233,7 @@ fn column_types(kind: &Kind) -> HashMap<String, Vec<String>> {
 }
 
 /// A cell as the column's type reads it: numbers and booleans where the column allows them.
-fn cell(text: &str, types: Option<&Vec<String>>) -> Value {
+pub(crate) fn cell(text: &str, types: Option<&Vec<String>>) -> Value {
     let any = types.is_none_or(|t| t.is_empty());
     let has = |t: &str| types.is_some_and(|ts| ts.iter().any(|x| x == t));
     if any || has("number") || has("integer") {

@@ -272,6 +272,8 @@ export const HELP: Record<string, string> = {
     "Shows the local graph of the open record with only its `derived_from` and `produced_by` links: where an entity came from and what came from it.",
   "logbook:matrix":
     "Opens the Matrix: entities by measures, each cell the latest sealed value (KD, Tm), a click away from the entry it came from. Choose the kinds of entity and entry, the measures and a tag; Copy CSV copies the table. A `logbook-matrix` block shows the same in a note.",
+  "logbook:import":
+    "Opens the Plate import view: a plate export (CSV or TSV, or a spreadsheet: XLSX, XLS, ODS) made into a draft entry of a kind with a result table, such as a binding run. Choose the file, from the disk or the vault; Ox finds the header row and guesses which column is the subject and which are measures from their names, and shows each column with its first values and what it is taken as, to change. Subjects are found by ID or by their label in the logbook. Problems are named by row and column; fix the file, or leave out the rows that have them. The entry gets its subjects, the table of results, and the file itself attached, as where the values came from. `ox logbook import` does the same from a terminal.",
   "lint:terminal":
     "Runs the linter on the note's folder or the whole vault (you choose) in a terminal beside the note, for a report on many notes. Each note's path and line in the report is a link: click it to open the note at that line. Needs the Terminal plugin.",
   "lint:write-config":

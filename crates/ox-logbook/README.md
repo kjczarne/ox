@@ -61,6 +61,9 @@ alone.
 - **Making records** (`make`): `new_record`, `derive`, `seal`, `supersede`, `attach` and
   `set_property`, as `ox logbook` and Ox's editor make them, each returning the canonical
   text to write.
+- **Plate import** (`import`): an instrument's export read (CSV and TSV; XLSX, XLS and ODS with
+  the `xlsx` feature), its columns mapped to a kind's subjects, measures and result columns by
+  their names, each row checked as the gate would check it, and the result table to attach.
 - **`ox-gate`**, the rules alone, for Git hooks and CI:
 
   ```sh
@@ -81,6 +84,7 @@ with a table from Hydrox's IDs.
 ```sh
 cargo test -p ox-logbook          # every test
 cargo test -p ox-logbook ox_148   # the tests of one requirement
+cargo test -p ox-logbook --features xlsx   # with spreadsheets read, as Ox builds it
 ```
 
 Fixtures are invented: no sequences, names or data from any real lab or company.

@@ -19,7 +19,7 @@ jupyter-zmq-client = { version = "3.0.1", optional = true }
 notify-debouncer-full = "0.8.0"
 nucleo-matcher = "0.3.1"
 open = { version = "5.4.5", optional = true }
-ox-logbook = { path = "../ox-logbook" }
+ox-logbook = { path = "../ox-logbook", features = ["xlsx"] }
 parking_lot = "0.13.0"
 portable-pty = { version = "0.9.0", optional = true }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }

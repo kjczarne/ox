@@ -301,6 +301,11 @@ Large result sets go in a CSV file in the blob store (LB408), named by `results_
 - where the row has `subject`, `measure` and `unit` columns, they follow the rules of 8.2;
 - UTF-8, comma-separated, `"` quoting (RFC 4180).
 
+An import (`ox logbook import`, Ox's Plate import view) writes such a table from an
+instrument's export: `subject`, `measure`, `value`, `unit` and `qualifier` first, where the row
+schema has them, then the other columns by name; a subject by its ID. Informative: any table
+that meets the rules above is valid, however it was made.
+
 ### 8.4 Who recorded it
 
 LB205:

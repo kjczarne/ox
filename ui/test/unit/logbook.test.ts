@@ -2,6 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   barParts,
+  importAction,
+  importColumns,
+  importKinds,
+  importNotice,
+  importProblemText,
+  importRowCells,
+  importSummary,
+  importable,
+  targetOf,
+  withTarget,
   sealNotice,
   stampingNotice,
   stampTime,
@@ -28,6 +38,8 @@ import {
   valueText,
   who,
   type Bar,
+  type ImportMapping,
+  type ImportPreview,
   type KindInfo,
   type LogItem,
   type Matrix,
@@ -265,3 +277,97 @@ test("an identity as one line of YAML to edit, reading back as the same values",
   assert.equal(flowYaml(null), "");
 });
 
+
+const LOT_B7 = "LOT-01JA00000000000000000000B7";
+const mapped: ImportMapping = { subject: "Sample", measures: { KD: "KD (nM)", kon: "ka (1/Ms)" }, columns: { well: "Well" }, ignore: [] };
+
+test("a column's use in an import's mapping, and a new one that leaves the old holder unused (OX-165)", () => {
+  assert.equal(targetOf(mapped, "Sample"), "subject");
+  assert.equal(targetOf(mapped, "KD (nM)"), "measure:KD");
+  assert.equal(targetOf(mapped, "Well"), "column:well");
+  assert.equal(targetOf(mapped, "Plate"), "");
+  // Another column as the subject: the old one is set aside, so the core does not guess it back.
+  const m1 = withTarget(mapped, "Name", "subject");
+  assert.equal(m1.subject, "Name");
+  assert.deepEqual(m1.ignore, ["Sample"]);
+  // A column already a measure becomes another: it stops being the first.
+  const m2 = withTarget(mapped, "KD (nM)", "measure:koff");
+  assert.deepEqual(m2.measures, { kon: "ka (1/Ms)", koff: "KD (nM)" });
+  assert.deepEqual(m2.ignore, []);
+  // Not used.
+  const m3 = withTarget(mapped, "Well", "");
+  assert.deepEqual(m3.columns, {});
+  assert.deepEqual(m3.ignore, ["Well"]);
+  // And used again: no longer set aside.
+  assert.deepEqual(withTarget(m3, "Well", "column:well").ignore, []);
+  // A role column stands for the one role of every subject.
+  const m4 = withTarget({ ...mapped, role: "reference" }, "Type", "role");
+  assert.equal(m4.role_column, "Type");
+  assert.equal(m4.role, undefined);
+  // The mapping given is never changed.
+  assert.equal(mapped.subject, "Sample");
+  assert.deepEqual(mapped.ignore, []);
+});
+
+const preview = (over: Partial<ImportPreview> = {}): ImportPreview => ({
+  kind: "binding_bli@1",
+  sheets: ["plate.csv"],
+  sheet: "plate.csv",
+  header: 3,
+  columns: ["Well", "Sample", "KD (nM)"],
+  samples: [["A1", "B2"], ["B7", "clone A1"], ["4.2", "n/a"]],
+  mapping: mapped,
+  targets: [{ value: "subject", label: "Subject" }],
+  roles: ["sample", "reference"],
+  subjects: [{ id: LOT_B7, label: "B7", kind: "lot@1", role: "sample", rows: 2 }],
+  rows: [
+    { row: 4, column: "KD (nM)", values: { subject: LOT_B7, measure: "KD", value: 4.2, unit: "nM", well: "A1" } },
+    { row: 4, column: "ka (1/Ms)", values: { subject: LOT_B7, measure: "kon", value: 120000, unit: "1/(M.s)", well: "A1", qualifier: ">" } },
+  ],
+  read: 3,
+  empty: 0,
+  table_rows: 2,
+  kept: 2,
+  problems: [],
+  notes: [],
+  ...over,
+});
+
+test("an import's preview in a line, its problems where they are, and what its button does (OX-165)", () => {
+  assert.equal(importSummary(preview()), "3 rows read · 1 subject · 2 rows of results");
+  assert.equal(importSummary(preview({ read: 1, empty: 1, subjects: [], table_rows: 1 })), "1 row read (1 empty) · 0 subjects · 1 row of results");
+  assert.equal(importProblemText({ row: 5, column: "Sample", whole_row: true, message: "no lot is called `clone A1`" }), "Row 5, Sample: no lot is called `clone A1`");
+  assert.equal(importProblemText({ row: 6, whole_row: true, message: "values without a subject" }), "Row 6: values without a subject");
+  assert.equal(importProblemText({ row: 0, whole_row: true, message: "no column is the subject" }), "no column is the subject");
+  assert.deepEqual(importAction(preview(), false), { label: "Make the entry, with 2 rows of results", enabled: true });
+  const rowProblem = { row: 5, column: "Sample", whole_row: true, message: "x" };
+  assert.deepEqual(importAction(preview({ problems: [rowProblem] }), false), { label: "1 problem: leave out their rows, or fix the file", enabled: false });
+  assert.deepEqual(importAction(preview({ problems: [rowProblem], kept: 1 }), true), { label: "Make the entry, with 1 row of results", enabled: true });
+  assert.equal(importAction(preview({ problems: [{ row: 0, whole_row: true, message: "x" }] }), true).enabled, false);
+  assert.equal(importAction(preview({ kept: 0 }), true).label, "Nothing to import");
+});
+
+test("an import's rows as the preview shows them: the result's columns first, subjects by label (OX-165)", () => {
+  const p = preview();
+  const cols = importColumns(p);
+  assert.deepEqual(cols, ["subject", "measure", "value", "unit", "qualifier", "well"]);
+  assert.deepEqual(importRowCells(p, cols), [
+    ["B7", "KD", "4.2", "nM", "", "A1"],
+    ["B7", "kon", "120000", "1/(M.s)", ">", "A1"],
+  ]);
+});
+
+test("what an import made, the kinds it can make and the files it reads (OX-165)", () => {
+  const w = { id: "BLI-01", path: "Lab/binding_bli/BLI-01.md", problems: [], rows: 4, left_out: [], source: "sha256:ab" };
+  assert.equal(importNotice(w), "Made BLI-01 with 4 rows of results");
+  assert.equal(importNotice({ ...w, rows: 1, left_out: [7] }), "Made BLI-01 with 1 row of results; row 7 of the file left out for its problems");
+  assert.equal(importNotice({ ...w, left_out: [5, 9] }), "Made BLI-01 with 4 rows of results; rows 5, 9 of the file left out for their problems");
+  const kinds: KindInfo[] = [
+    { kind: "lot@1", type: "entity" },
+    { kind: "binding_bli@1", type: "entry", results_row: { type: "object" } },
+    { kind: "note@1", type: "entry", results_row: null },
+  ];
+  assert.deepEqual(importKinds(kinds).map((k) => k.kind), ["binding_bli@1"]);
+  assert.ok(importable("Plates/run 3.CSV") && importable("a.xlsx") && importable("b.ods") && importable("c.tsv"));
+  assert.ok(!importable("notes/a.md") && !importable("csv"));
+});

@@ -64,6 +64,11 @@ pub enum LogbookCmd {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Import an instrument's export (CSV, or XLSX, XLS and ODS) as a draft entry with its
+    /// result table. Columns are matched to the kind's subjects, measures and result columns
+    /// by their names, unless --subject, --measure and --column say otherwise. Nothing is made
+    /// while a row has a problem, unless --skip-errors
+    Import(Box<ImportArgs>),
     /// Correct a sealed entry with a new draft that supersedes it
     Supersede {
         id: String,
@@ -165,6 +170,47 @@ fn hook(name: &str, args: &[String]) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// `ox logbook import`'s arguments, boxed: they are many.
+#[derive(clap::Args)]
+pub struct ImportArgs {
+    file: PathBuf,
+    /// The entry's kind: one with a result table (`binding_bli`)
+    #[arg(long)]
+    kind: String,
+    /// The sheet of a spreadsheet (default: the first with a table)
+    #[arg(long)]
+    sheet: Option<String>,
+    /// The header's row, as the sheet numbers it (default: found)
+    #[arg(long)]
+    header: Option<usize>,
+    /// The column naming each row's subject, by ID or label
+    #[arg(long)]
+    subject: Option<String>,
+    /// The role of every subject (default: the kind's first)
+    #[arg(long)]
+    role: Option<String>,
+    /// A column giving each row's role instead
+    #[arg(long)]
+    role_column: Option<String>,
+    /// A measure and its column: `KD=KD (nM)`; again for more
+    #[arg(long = "measure", value_name = "MEASURE=COLUMN")]
+    measures: Vec<String>,
+    /// Another column of the result row, and its column: `well=Well`; again for more
+    #[arg(long = "column", value_name = "KEY=COLUMN")]
+    columns: Vec<String>,
+    /// A column to leave unused, though its name matches; again for more
+    #[arg(long = "ignore", value_name = "COLUMN")]
+    ignore: Vec<String>,
+    /// Show what would be made and every problem, and make nothing
+    #[arg(long)]
+    dry_run: bool,
+    /// Leave out the rows with problems, and import the rest
+    #[arg(long)]
+    skip_errors: bool,
+    #[command(flatten)]
+    f: FieldArgs,
 }
 
 /// What a new record holds.
@@ -334,6 +380,100 @@ fn print_written(r: &Value, verb: &str) {
     }
 }
 
+/// What an import would make, and its problems: `import --dry-run`.
+/// `1 row`, `2 rows`.
+fn count(n: &Value, one: &str) -> String {
+    let n = n.as_u64().unwrap_or(0);
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+fn print_import_preview(r: &Value, skip: bool) {
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    println!(
+        "sheet {}, its header on row {}: {} read, {} with nothing to take",
+        text(&r["sheet"]),
+        r["header"],
+        count(&r["read"], "row"),
+        r["empty"]
+    );
+    let m = &r["mapping"];
+    let mut uses: Vec<(String, String)> = Vec::new();
+    if let Some(c) = m["subject"].as_str() {
+        uses.push((c.into(), "the subject".into()));
+    }
+    if let Some(c) = m["role_column"].as_str() {
+        uses.push((c.into(), "the role".into()));
+    }
+    for key in ["measures", "columns"] {
+        for (k, c) in m[key].as_object().into_iter().flatten() {
+            uses.push((text(c), k.clone()));
+        }
+    }
+    let width = uses
+        .iter()
+        .map(|(c, _)| c.chars().count())
+        .max()
+        .unwrap_or(0);
+    for col in r["columns"].as_array().into_iter().flatten().map(text) {
+        if col.is_empty() {
+            continue;
+        }
+        let what = uses
+            .iter()
+            .find(|(c, _)| *c == col)
+            .map_or("not used", |(_, w)| w.as_str());
+        println!("  {col:width$}  -> {what}");
+    }
+    let subjects: Vec<String> = r["subjects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            let name = s["label"]
+                .as_str()
+                .unwrap_or(s["id"].as_str().unwrap_or(""));
+            match s["role"].as_str() {
+                Some(role) => format!("{name} ({role})"),
+                None => name.to_string(),
+            }
+        })
+        .collect();
+    println!(
+        "{}: {}",
+        count(&json!(subjects.len()), "subject"),
+        subjects.join(", ")
+    );
+    println!("{} of results", count(&r["table_rows"], "row"));
+    for n in r["notes"].as_array().into_iter().flatten() {
+        println!("note: {}", text(n));
+    }
+    let problems = r["problems"].as_array().cloned().unwrap_or_default();
+    for p in &problems {
+        let at = match (p["row"].as_u64().unwrap_or(0), p["column"].as_str()) {
+            (0, _) => String::new(),
+            (row, Some(c)) => format!("row {row}, {c}: "),
+            (row, None) => format!("row {row}: "),
+        };
+        println!("{at}{}", text(&p["message"]));
+    }
+    let mapping_wrong = problems.iter().any(|p| p["row"] == json!(0));
+    let n_problems = count(&json!(problems.len()), "problem");
+    if problems.is_empty() {
+        eprintln!("import: no problems");
+    } else if mapping_wrong {
+        eprintln!("import: {n_problems}: nothing would be made");
+    } else if skip {
+        eprintln!(
+            "import: {n_problems}: their rows would be left out, and {} of results made",
+            count(&r["kept"], "row")
+        );
+    } else {
+        eprintln!(
+            "import: {n_problems}: nothing would be made (--skip-errors leaves out their rows)"
+        );
+    }
+}
+
 /// A sealed entry's token, as `seal` reports it.
 fn print_stamp(s: &Value) {
     if let Some(t) = s["time"].as_str() {
@@ -430,6 +570,73 @@ fn request(cmd: LogbookCmd, describe_json: bool) -> Result<(&'static str, Value)
                         "data": base64::engine::general_purpose::STANDARD.encode(bytes) }),
             )
         }
+        LogbookCmd::Import(a) => {
+            let ImportArgs {
+                file,
+                kind,
+                sheet,
+                header,
+                subject,
+                role,
+                role_column,
+                measures,
+                columns,
+                ignore,
+                dry_run,
+                skip_errors,
+                f,
+            } = *a;
+            use base64::Engine;
+            let bytes =
+                std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+            let name = file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let pairs = |flag: &str, items: &[String]| -> Result<Map<String, Value>> {
+                let mut m = Map::new();
+                for kv in items {
+                    let (k, v) = kv
+                        .split_once('=')
+                        .with_context(|| format!("--{flag} {kv}: give NAME=COLUMN"))?;
+                    m.insert(k.trim().to_string(), Value::String(v.trim().to_string()));
+                }
+                Ok(m)
+            };
+            let mut mapping = json!({
+                "measures": pairs("measure", &measures)?,
+                "columns": pairs("column", &columns)?,
+                "ignore": ignore,
+            });
+            for (k, v) in [
+                ("sheet", sheet),
+                ("subject", subject),
+                ("role", role),
+                ("role_column", role_column),
+            ] {
+                if let Some(v) = v {
+                    mapping[k] = Value::String(v);
+                }
+            }
+            if let Some(h) = header {
+                mapping["header"] = json!(h);
+            }
+            let mut p = Map::new();
+            p.insert("kind".into(), Value::String(kind));
+            p.insert("name".into(), Value::String(name));
+            p.insert(
+                "data".into(),
+                Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
+            );
+            p.insert("mapping".into(), mapping);
+            p.insert("skip".into(), Value::Bool(skip_errors));
+            let method = if dry_run {
+                "logbook.import_preview"
+            } else {
+                "logbook.import"
+            };
+            (method, Value::Object(f.into_params(p)?))
+        }
         LogbookCmd::Supersede { id, reason, f } => {
             let mut p = Map::new();
             p.insert("id".into(), Value::String(id));
@@ -487,20 +694,25 @@ pub fn run(
     if let (Some(i), Some(p)) = (inside, params.as_object_mut()) {
         p.insert("at".into(), Value::String(i));
     }
+    let skip = params["skip"] == json!(true);
     let r = match call(&root, method, params)? {
         Ok(r) => r,
         Err(e) => return fail(e, json_out),
     };
-    // What fails a check: a problem from verify, a record fmt --check would change.
+    // What fails a check: a problem from verify, a record fmt --check would change, a problem
+    // that would stop an import.
     let failed = match method {
         "logbook.verify" => r["errors"].as_u64().unwrap_or(0) > 0,
+        "logbook.import_preview" => r["problems"]
+            .as_array()
+            .is_some_and(|ps| ps.iter().any(|p| !skip || p["row"] == json!(0))),
         "logbook.fmt" => check && r["paths"].as_array().is_some_and(|a| !a.is_empty()),
         _ => false,
     };
     if json_out {
         println!("{}", serde_json::to_string_pretty(&r)?);
     } else {
-        print_result(method, &r, check);
+        print_result(method, &r, check, skip);
     }
     if failed {
         std::process::exit(1);
@@ -508,7 +720,7 @@ pub fn run(
     Ok(())
 }
 
-fn print_result(method: &str, r: &Value, check: bool) {
+fn print_result(method: &str, r: &Value, check: bool, skip: bool) {
     match method {
         "logbook.init" => {
             for f in r["files"].as_array().into_iter().flatten() {
@@ -519,6 +731,29 @@ fn print_result(method: &str, r: &Value, check: bool) {
         "logbook.seal" => {
             print_written(r, "sealed");
             print_stamp(&r["stamp"]);
+        }
+        "logbook.import_preview" => print_import_preview(r, skip),
+        "logbook.import" => {
+            print_written(r, "made");
+            println!(
+                "with a result table of {} ({})",
+                count(&r["rows"], "row"),
+                r["blob"].as_str().unwrap_or("")
+            );
+            let left: Vec<String> = r["left_out"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(Value::to_string)
+                .collect();
+            match left.as_slice() {
+                [] => {}
+                [row] => println!("left out for its problems: row {row} of the file"),
+                rows => println!(
+                    "left out for their problems: rows {} of the file",
+                    rows.join(", ")
+                ),
+            }
         }
         "logbook.timestamp" => {
             for s in r["stamped"].as_array().into_iter().flatten() {

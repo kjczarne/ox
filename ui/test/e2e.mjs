@@ -5173,6 +5173,62 @@ await check("Logbook: a sealed entry's timestamp in its bar, asked for again onc
   await clearNotices();
 });
 
+await check("Logbook: a plate export imported in its view: columns guessed and changed, a row with a problem left out (OX-165)", async () => {
+  // Above the header, a title and a blank line, as instruments write them; the clone by its
+  // label and by its ID; one sample the logbook does not have; a rate in a column no name maps.
+  const plate = "Bench/plates/run 3.csv";
+  put(plate, `Plate run 3,,,\nReader: invented,,,\n,,,\nWell,Sample,KD (nM),ka (1/Ms)\nA1,clone K,4.2,1.2e5\nA2,${clone},5.1,1.1e5\nA3,clone Z,6.0,1.0e5\n`);
+  await clearNotices();
+  await palette("Logbook: import a plate export");
+  await page.waitForSelector(".pane.active .lb-import-view");
+  await waitFor(
+    async () => {
+      await page.$$eval(".pane.active .lb-import-view .btn", (bs) => bs.find((b) => b.textContent.includes("A file of the vault")).click());
+      if (!(await waitFor(async () => (await pickerRows()).includes(plate), "the plate in the picker", 1000).catch(() => false))) {
+        await press("Escape");
+        return false;
+      }
+      await type("run 3");
+      await waitFor(async () => (await pickerRows())[0] === plate, "the plate first");
+      await press("Enter");
+      return true;
+    },
+    "the plate chosen",
+    8000,
+  );
+  if (await page.$(".pane.active .lb-import-book")) await page.select(".pane.active .lb-import-book", "Bench");
+  const use = (column) => page.$eval(`.pane.active select[aria-label="${column} is taken as"]`, (s) => s.value).catch(() => null);
+  await waitFor(async () => (await use("Sample")) === "subject", "the sample column, the subject", 8000);
+  assert((await use("KD (nM)")) === "measure:KD" && (await use("Well")) === "column:well" && (await use("ka (1/Ms)")) === "", `guessed: ${await use("KD (nM)")}, ${await use("Well")}, ${await use("ka (1/Ms)")}`);
+  const header = await page.$eval(".pane.active .lb-import-header", (i) => i.value);
+  assert(header === "4", `the header found on row 4: ${header}`);
+  const problems = () => page.$$eval(".pane.active .lb-import-problems li", (ls) => ls.map((l) => l.textContent)).catch(() => []);
+  const go = () => page.$eval(".pane.active .lb-import-go", (b) => ({ text: b.textContent, disabled: b.disabled }));
+  await waitFor(async () => (await problems()).some((p) => p.startsWith("Row 7, Sample:") && p.includes("clone Z")), "the unknown sample, by row and column");
+  assert((await go()).disabled, `nothing to make yet: ${(await go()).text}`);
+  // The rate's column, mapped by hand; then the row with the problem left out.
+  await page.select('.pane.active select[aria-label="ka (1/Ms) is taken as"]', "measure:kon");
+  const rows = () => page.$$eval(".pane.active .lb-import-rows tbody tr", (rs) => rs.map((r) => r.textContent)).catch(() => []);
+  await waitFor(async () => (await rows()).some((r) => r.includes("kon") && r.includes("120000") && r.includes("clone K")), "the rates, with the clone by its label");
+  await page.$eval(".pane.active .lb-import-skip input", (c) => c.click());
+  await waitFor(async () => !(await go()).disabled && (await go()).text === "Make the entry, with 4 rows of results", "ready to make", 8000);
+  await page.click(".pane.active .lb-import-label");
+  await type("Plate run 3");
+  await page.click(".pane.active .lb-import-go");
+  const id = await waitFor(async () => {
+    const b = await barText();
+    return b.includes("Plate run 3") && b.includes("Draft") && page.$eval(".pane.active .lb-bar-id", (e) => e.textContent);
+  }, "the new entry, open", 8000);
+  await waitFor(async () => (await notices()).includes(`Made ${id} with 4 rows of results; row 7 of the file left out for its problems`), "told what was made and left out");
+  const text = disk(recordPath(id));
+  for (const want of [`{ref: ${clone}, role: sample}`, "results_table:", "format: csv", "binding_bli@1#/results_row", "attachments:", "Imported from `run 3.csv`", "row 7 of the file left out"])
+    assert(text.includes(want), `${want} in the entry: ${text}`);
+  // Its results are the logbook's: the clone's log has the table's rows.
+  const results = oxLogbook("log", clone, "--drafts").find((i) => i.entry.id === id)?.results ?? [];
+  assert(results.length === 4 && results.every((r) => r.table && r.subject === clone), JSON.stringify(results));
+  await clearNotices();
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));

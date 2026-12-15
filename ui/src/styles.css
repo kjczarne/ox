@@ -6192,3 +6192,66 @@ h5.ox-group {
   font-family: var(--font-mono);
   font-size: 12px;
 }
+
+.lb-import-view {
+  height: 100%;
+  overflow: auto;
+  padding: 12px 16px;
+  box-sizing: border-box;
+}
+.lb-import-name {
+  font-size: 13px;
+  color: var(--text);
+  word-break: break-all;
+}
+.lb-field .lb-import-header {
+  width: 5em;
+}
+.lb-import-columns {
+  margin-bottom: 8px;
+}
+.lb-import-columns tr.unused td:first-child {
+  color: var(--faint);
+}
+.lb-import-columns td.lb-import-samples {
+  color: var(--muted);
+  white-space: normal;
+  max-width: 24em;
+}
+.lb-import-summary {
+  margin: 8px 0;
+  color: var(--muted);
+}
+.lb-import-notes,
+.lb-import-problems {
+  margin: 4px 0 8px;
+  padding-left: 1.4em;
+  font-size: 13px;
+}
+.lb-import-notes {
+  color: var(--warn);
+}
+.lb-import-problems {
+  color: var(--danger);
+}
+.lb-import-make {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+.lb-field .lb-import-label {
+  width: 20em;
+  max-width: 100%;
+}
+.lb-import-skip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.lb-import-go:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
