@@ -27,6 +27,7 @@ Plugins are optional features built into Ox. Each can be switched off, which rem
 | Deadline timeline | The `timeline` block and the Deadlines tab; see [Deadline timeline](timeline.md) | yes |
 | Export | Exports to Markdown, HTML and PDF; see [Exporting notes](export.md) | yes |
 | Kanban | Boards in the Obsidian Kanban plugin's format, tied to the deadline timeline; see [Kanban boards](kanban.md) | yes |
+| Logbook | The record bar, the Log panel, the matrix, `logbook` and `logbook-matrix` blocks and the commands for logbooks; see [Logbooks](logbook.md). A logbook's rules hold with it off | yes |
 | Notebooks | Cell commands for Jupyter notebooks, and their settings; see [Notebooks](notebooks.md) | yes |
 | 3DMD (depth) | Notes shown, exported and read by agents at a level of detail; see [Depth (3DMD)](depth.md) | yes |
 | Citations | Citations from Zotero or a `.bib` file, shown formatted, with the reference on hover; see [Citations](citations.md) | yes |
@@ -46,7 +47,7 @@ days_after = 14
 enabled = false
 ```
 
-Each plugin's options are listed on its page and in the [configuration reference](config.md#plugins). On a plugin's options page, the ↺ button next to a changed option puts it back to the default. An option marked *Kept on this device only* (Syncthing's address and API key, Git's token and author) is saved outside the vault, so each device has its own.
+Each plugin's options are listed on its page and in the [configuration reference](config.md#plugins). On a plugin's options page, the ↺ button next to a changed option puts it back to the default. An option marked *Kept on this device only* (Syncthing's address and API key, Git's token and author, your name in logbooks) is saved outside the vault, so each device has its own.
 
 ## Appearance
 

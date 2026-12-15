@@ -49,6 +49,7 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Syncthing | A Syncthing plugin ([docs/src/syncthing.md](docs/src/syncthing.md)): the vault's folder in the status bar (up to date, syncing, offline, paused, or what is wrong), a scan of each note Ox writes so changes leave at once, and Syncthing's conflict copies kept out of the tree and search, each opened beside its note in the compare view. The address and API key stay on each device (read from Syncthing's own settings on a computer) | OX-69 to OX-73 |
 | Git | A Git plugin ([docs/src/git.md](docs/src/git.md)): the vault's root or folders of it, each its own repository (or a folder of a bigger one), listed in the vault's `.ox/config.toml` with their own settings; a Git panel with each one's branch, Sync, Pull and Push, a commit box, conflicts, changed files and last commits; the branch, changes and commits to push or pull in the status bar; sync (commit, pull with rebase, push) of every repository in one command or on a timer; changed files and conflicts in the compare view, the sync finishing when the conflicts are resolved. The `git` program on a computer (your own credentials), and Ox's own Git (libgit2, HTTPS with a token per repository kept on the device) on Android | OX-74 to OX-78, OX-92 to OX-95 |
 | Who wrote what | No accounts: you are your Git identity ([docs/src/authorship.md](docs/src/authorship.md)). A note's history, each commit's change in the compare view; who wrote each line in a gutter, by person's colour and initials, your uncommitted lines as yours; `.mailmap` and `Co-authored-by:` shown; notes agents write through MCP or the agent chat recorded, listed, and named in the next commit's trailer. Nothing written into notes | OX-96 to OX-99 |
+| Logbooks | Folders of records that keep what was recorded ([docs/src/logbook.md](docs/src/logbook.md)): entities with an identity that never changes, and entries about them, sealed when done and corrected by entries that supersede them, checked as you type and on save, with renames and trashing refused where they would change a sealed entry. A bar above each record, a Log panel (also the log of any note, from the notes that link to it in their properties), a results matrix, `logbook` and `logbook-matrix` blocks, files in a blob store by hash, `ox logbook` on the command line and tools for agents | proposal 15 (OX-139 to OX-165, planned) |
 | Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); Hydrox (M5) | |
 
 Open decisions from the design doc:
@@ -385,6 +386,9 @@ nmap <leader>t :today<CR>
 | `git:sync` / `sync-repo` / `commit` / `pull` / `push` / `changes` / `conflicts` / `abort` | Commit, pull and push every repository in one go, or one; each step alone; changed files and conflicts in the compare view; give up a stopped pull (Git plugin) | |
 | `git:panel` / `add-repo` / `remove-repo` / `repo-options` | The Git panel; add a folder of the vault to sync, stop syncing one, its own options | |
 | `git:history` / `blame` / `line-history` | A note's commits, each one's change in the compare view; who wrote each line, a gutter on or off; what last changed the line at the cursor | |
+| `logbook:init` / `new-entity` / `new-entry` / `derive` | Make a folder a logbook; a new entity, a new draft entry (about the open entity), an entity derived from the open one (Logbook plugin) | |
+| `logbook:seal` / `supersede` / `attach` / `copy-id` | Seal the open draft entry; correct a sealed one with a new draft; attach a file to a draft; copy the record's ID | |
+| `logbook:log` / `lineage` / `matrix` | The Log panel (an entity's entries, or the notes that link to a note from their properties); the graph of `derived_from` and `produced_by`; the results matrix | |
 | `agents:changes` | Notes agents changed through MCP or the agent chat, not committed yet | |
 | `notebook:run-cell` / `run-all` / `interrupt` / `restart` / `choose-kernel` … | Running notebook cells in a Jupyter kernel | `Mod+Enter`, `Shift+Enter` in a notebook |
 | `notebook:split-cell` / `merge-cell` / `insert-code-below` / `to-code` … | Notebook cells (Notebooks plugin) | |
@@ -461,7 +465,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (298 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (304 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
@@ -502,13 +506,14 @@ cargo test             # core (298 tests, and one with a real kernel: see kernel
                        # links by ID and in the frontmatter, typed in backlinks and the graph,
                        # checks on save, sealed notes, locked keys and the rules for renames,
                        # moves and trashing, schemas one folder down; property edits on records
-                       # by the Logbook's writer, the Logbook's tools for agents and who they record as;
+                       # by the Logbook's writer, the Logbook's tools for agents and who they record as,
+                       # the record bar, the log of any note, blobs shown, entries from the last one;
                        # the Logbook's rules in crates/ox-logbook (79 tests): strict YAML,
                        # the canonical writer, kinds, the gate, Git ranges, queries, blobs,
                        # making records, kinds described, agents' tools; ox-gate (3 tests) against throwaway
                        # Git repositories; and Hydrox's acceptance list through ox logbook and
                        # ox validate (12 tests in crates/ox-cli/tests), Ox running and not
-cd ui && npm test      # UI (162 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (176 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,
                        # sidebar panels (and panels in tabs), moving tabs and drop zones, pane zoom, closed tabs reopened, the calendar, templates (and a
@@ -534,8 +539,9 @@ cd ui && npm test      # UI (162 tests): chords, fuzzy matching, links, outline,
                        # and rumdl's lines, a pattern of one's own, marks kept with their lines through edits),
                        # links to notes in a terminal, Quarto's syntax (fences, attributes, divs, labels,
                        # shortcodes, includes) and plugin (render output, variables, tabsets),
-                       # locked frontmatter keys, backlinks grouped by link type
-cd ui && npm run e2e   # 171 end-to-end tests in headless Chrome against a throwaway vault
+                       # locked frontmatter keys, backlinks grouped by link type, the Logbook plugin
+                       # (logs, the record bar, blocks, the matrix, blobs, identities to fill in)
+cd ui && npm run e2e   # 176 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

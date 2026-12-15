@@ -90,3 +90,26 @@ export function removeLinkHandler(plugin: string, h: LinkHandler) {
 export function linkHandlersList(): LinkHandler[] {
   return [...linkHandlers.values()].flat();
 }
+
+// ---------------------------------------------------------------------------------------------
+// Links with a scheme a plugin opens itself (PluginContext.registerUrlHandler), such as the
+// Logbook's `sha256:` links to blobs, rather than the browser.
+
+/** Opens `href` (a link whose scheme the handler was registered for). */
+export type UrlHandler = (href: string, from: string) => void | Promise<void>;
+
+const urlHandlers = new Map<string, UrlHandler>();
+
+export function addUrlHandler(scheme: string, h: UrlHandler) {
+  urlHandlers.set(scheme.toLowerCase(), h);
+}
+
+export function removeUrlHandler(scheme: string, h: UrlHandler) {
+  if (urlHandlers.get(scheme.toLowerCase()) === h) urlHandlers.delete(scheme.toLowerCase());
+}
+
+/** The handler for `href`'s scheme, if a plugin opens such links. */
+export function urlHandlerFor(href: string): UrlHandler | undefined {
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(href)?.[1];
+  return scheme ? urlHandlers.get(scheme.toLowerCase()) : undefined;
+}

@@ -17,7 +17,7 @@ use std::time::Duration;
 /// The tables' layout, under its own key in `meta`: a change of layout rebuilds them, and
 /// leaves the full text alone.
 const SCHEMA_KEY: &str = "lb_schema";
-const SCHEMA_VERSION: &str = "1";
+const SCHEMA_VERSION: &str = "2";
 
 const TABLES: &[&str] = &["lb_files", "lb_records", "lb_refs", "lb_results"];
 
@@ -26,7 +26,7 @@ CREATE TABLE lb_files(path TEXT PRIMARY KEY, logbook TEXT NOT NULL, hash TEXT NO
 CREATE TABLE lb_records(
   path TEXT PRIMARY KEY, logbook TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL,
   kind_name TEXT NOT NULL, status TEXT, date TEXT, label TEXT, identity_hash TEXT,
-  hash TEXT NOT NULL, tags TEXT NOT NULL,
+  hash TEXT NOT NULL, tags TEXT NOT NULL, recorded_by TEXT,
   results_table TEXT, table_read INTEGER NOT NULL);
 CREATE INDEX lb_records_id ON lb_records(logbook, id);
 CREATE INDEX lb_records_kind ON lb_records(logbook, kind_name, identity_hash);
@@ -280,8 +280,8 @@ fn put(c: &Connection, path: &str, logbook: &str, hash: &str, i: &Indexed) -> ru
     };
     c.prepare_cached(
         "INSERT INTO lb_records(path, logbook, id, kind, kind_name, status, date, label,
-           identity_hash, hash, tags, results_table, table_read)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+           identity_hash, hash, tags, recorded_by, results_table, table_read)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
     )?
     .execute(params![
         path,
@@ -295,6 +295,7 @@ fn put(c: &Connection, path: &str, logbook: &str, hash: &str, i: &Indexed) -> ru
         row.identity_hash,
         row.hash,
         serde_json::to_string(&row.tags).unwrap_or_else(|_| "[]".into()),
+        row.recorded_by.as_ref().map(serde_json::Value::to_string),
         i.table,
         i.table_read,
     ])?;
@@ -343,7 +344,7 @@ pub struct View<'a> {
     index: Option<&'a Index>,
 }
 
-const COLS: &str = "path, id, kind, status, date, label, identity_hash, hash, tags";
+const COLS: &str = "path, id, kind, status, date, label, identity_hash, hash, tags, recorded_by";
 
 const RESULT_COLS: &str = "s.entry, s.subject, s.measure, s.value, s.unit, s.qualifier, s.source";
 
@@ -367,6 +368,7 @@ impl View<'_> {
                 .query_map(all.as_slice(), |r| {
                     let path: String = r.get(0)?;
                     let tags: String = r.get(8)?;
+                    let by: Option<String> = r.get(9)?;
                     Ok(Row {
                         path: self.book.rel(&path).unwrap_or(&path).to_string(),
                         id: r.get(1)?,
@@ -377,21 +379,71 @@ impl View<'_> {
                         identity_hash: r.get(6)?,
                         hash: r.get(7)?,
                         tags: serde_json::from_str(&tags).unwrap_or_default(),
+                        recorded_by: by.and_then(|b| serde_json::from_str(&b).ok()),
                         refs: Vec::new(),
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<Row>>>()?;
-            rows.into_iter()
+            if rows.len() <= 1 {
+                return rows
+                    .into_iter()
+                    .map(|mut row| {
+                        row.refs = self.refs(&self.book.vault_path(&row.path))?;
+                        Ok(row)
+                    })
+                    .collect();
+            }
+            // Many rows (the records of a kind): their references in one query, not one each.
+            let mut refs = self.refs_of(from_where, &all)?;
+            Ok(rows
+                .into_iter()
                 .map(|mut row| {
-                    row.refs = self.refs(&self.book.vault_path(&row.path))?;
-                    Ok(row)
+                    row.refs = refs
+                        .remove(&self.book.vault_path(&row.path))
+                        .unwrap_or_default();
+                    row
                 })
-                .collect()
+                .collect())
         })();
         found.unwrap_or_else(|e| {
             eprintln!("ox: the Logbook's tables: {e}");
             Vec::new()
         })
+    }
+
+    /// The references of every record a `FROM … WHERE …` clause gives, by vault path.
+    fn refs_of(
+        &self,
+        from_where: &str,
+        args: &[&dyn ToSql],
+    ) -> rusqlite::Result<std::collections::HashMap<String, Vec<Ref>>> {
+        let sql = format!(
+            "SELECT r.src, r.key, r.dst, r.qualifier, r.pointer FROM lb_refs r
+             WHERE r.src IN (SELECT path {from_where}) ORDER BY r.src, r.ord"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(args, |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+        let mut out: std::collections::HashMap<String, Vec<Ref>> = Default::default();
+        for r in rows {
+            let (src, key, id, qualifier, pointer) = r?;
+            if let Some(key) = REF_KEYS.iter().copied().find(|k| *k == key) {
+                out.entry(src).or_default().push(Ref {
+                    key,
+                    id,
+                    qualifier,
+                    pointer,
+                });
+            }
+        }
+        Ok(out)
     }
 
     fn refs(&self, path: &str) -> rusqlite::Result<Vec<Ref>> {
@@ -505,5 +557,66 @@ impl Records for View<'_> {
         out.sort_by(|a, b| a.id.cmp(&b.id));
         out.dedup_by(|a, b| a.id == b.id);
         out
+    }
+
+    fn sealed_results_about(&self, names: &[String]) -> Vec<(ResultValue, Row)> {
+        // One query: asked once an entity and once an entry, the matrix of 80,000 lots took
+        // ten seconds.
+        let kinds = (0..names.len())
+            .map(|i| format!("?{}", i + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT {RESULT_COLS}, e.path, e.kind, e.status, e.date, e.label, e.identity_hash,
+                    e.hash, e.tags, e.recorded_by
+             FROM lb_results s JOIN lb_records e ON e.path = s.entry_path
+             WHERE e.logbook = ?1 AND e.status = 'sealed'
+               AND s.subject IN (SELECT id FROM lb_records
+                                 WHERE logbook = ?1 AND kind_name IN ({kinds}))
+               AND NOT EXISTS (SELECT 1 FROM lb_refs x CROSS JOIN lb_records y ON y.path = x.src
+                               WHERE x.dst = e.id AND x.key = 'supersedes'
+                                 AND y.logbook = ?1 AND y.status = 'sealed')
+             ORDER BY s.subject, s.source = 'table', s.entry_path, s.ord"
+        );
+        let mut args: Vec<&dyn ToSql> = vec![&self.book.dir];
+        args.extend(names.iter().map(|n| n as &dyn ToSql));
+        let found = (|| -> rusqlite::Result<Vec<(ResultValue, Row)>> {
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            stmt.query_map(args.as_slice(), |r| {
+                let value: String = r.get(3)?;
+                let source: String = r.get(6)?;
+                let path: String = r.get(7)?;
+                let tags: String = r.get(14)?;
+                let by: Option<String> = r.get(15)?;
+                let v = ResultValue {
+                    entry: r.get(0)?,
+                    subject: r.get(1)?,
+                    measure: r.get(2)?,
+                    value: serde_json::from_str(&value).unwrap_or_default(),
+                    unit: r.get(4)?,
+                    qualifier: r.get(5)?,
+                    table: source == "table",
+                };
+                let entry = Row {
+                    path: self.book.rel(&path).unwrap_or(&path).to_string(),
+                    id: v.entry.clone(),
+                    kind: r.get(8)?,
+                    status: r.get(9)?,
+                    date: r.get(10)?,
+                    label: r.get(11)?,
+                    identity_hash: r.get(12)?,
+                    hash: r.get(13)?,
+                    tags: serde_json::from_str(&tags).unwrap_or_default(),
+                    recorded_by: by.and_then(|b| serde_json::from_str(&b).ok()),
+                    refs: Vec::new(),
+                };
+                Ok((v, entry))
+            })?
+            .collect()
+        })();
+        found.unwrap_or_else(|e| {
+            eprintln!("ox: the Logbook's tables: {e}");
+            Vec::new()
+        })
     }
 }

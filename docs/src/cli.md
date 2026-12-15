@@ -61,7 +61,7 @@ ox send-to pandoc Talk -- --slide-level=3
 ox logbook init [FOLDER] [--pack biologics|ml]…
 ox logbook list
 ox logbook describe [KIND]
-ox logbook new KIND [FIELDS] [--produced-by ENTRY]
+ox logbook new KIND [FIELDS] [--produced-by ENTRY] [--from ENTRY]
 ox logbook derive PARENT [--relation R] [--kind KIND] [FIELDS] [--produced-by ENTRY]
 ox logbook attach ENTRY FILE [--table] [--name NAME]
 ox logbook seal ENTRY
@@ -79,10 +79,10 @@ Every `ox logbook` command also takes `-v VAULT`, `--in FOLDER` (the logbook hol
 --label TEXT  --date RFC3339  --body MARKDOWN  --user NAME  --set KEY=VALUE…
 ```
 
-`--set` takes a key of the frontmatter, dotted for one inside another, and a value in YAML: `--set identity.batch=B2`, `--set 'subjects=[{ref: LOT-01JDA9R2K7M4Q8V1T5N3W6X0PC, role: sample}]'`. `--user` names who recorded it; by default it is `user` in [`[plugins.logbook]`](config.md#plugins), else your name in Git (`user.name`, through `.mailmap`). Agents record as themselves, for you, through [the Logbook's MCP tools](mcp.md#logbooks).
+`--set` takes a key of the frontmatter, dotted for one inside another, and a value in YAML: `--set identity.batch=B2`, `--set 'subjects=[{ref: LOT-01JDA9R2K7M4Q8V1T5N3W6X0PC, role: sample}]'`. `--user` names who recorded it; by default it is the Logbook plugin's `user` ([a setting of this device](config.md#plugins)), else your name in Git (`user.name`, through `.mailmap`). Agents record as themselves, for you, through [the Logbook's MCP tools](mcp.md#logbooks).
 
 - `init` makes the vault, or one of its folders, a logbook: `.logbook/config.toml`, the kinds of the starter packs, and a `.gitignore` for the blob store. It also writes `.ox/.gitignore`, so Git leaves out Ox's index and this machine's other files, as Ox's Git panel does.
-- `new` makes a record of a kind (`vhh`, or `vhh@1` for one version), at the path the logbook's config gives, and prints its ID. An entry is made as a draft, dated now unless `--date` says otherwise. An entity whose identity is another's is refused, and the message names the other.
+- `new` makes a record of a kind (`vhh`, or `vhh@1` for one version), at the path the logbook's config gives, and prints its ID. An entry is made as a draft, dated now unless `--date` says otherwise; `--from` starts it from an entry of the same kind, taking that entry's `params` and `protocol`. An entity whose identity is another's is refused, and the message names the other; so is one whose identity is not what its kind asks for, since it never changes afterwards.
 - `derive` makes an entity from another: the parent's identity, with `--set` over it, and `derived_from` with the relation. `--kind` makes another kind, such as a lot of a VHH. `--produced-by` names the draft entry that made it, and adds it to that entry's `produces`.
 - `attach` puts a file in the blob store and lists it in a draft entry's `attachments`; with `--table`, it is the entry's result table, a CSV under its kind's row schema.
 - `seal` seals a draft entry. It is refused while the entry has errors, and a sealed entry never changes again: `supersede` makes a draft that corrects it, with its subjects, results and text to edit, and `--reason` saying why.

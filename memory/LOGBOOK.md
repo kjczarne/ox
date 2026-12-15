@@ -9,7 +9,7 @@ tags:
   - logbook
   - hydrox
 created: 2026-12-09
-updated: 2026-12-14
+updated: 2026-12-15
 status: in progress
 ---
 
@@ -509,6 +509,10 @@ This is the outline a later proposal starts from, so that phases A and B leave r
     - Found by the e2e checks: a refusal by the logbook itself (a sealed entry trashed) showed as a command's error, and now shows as a refused rename does; and `ox logbook init` through a running Ox refused a folder made a moment before, which Ox's index had not seen yet.
     - Found while running every suite: one-shot `ox` commands left a copy of the Zotero database in `/tmp` each time (fixed in a commit of its own, before this step's); the local graph could draw an earlier load over a filtered one; and the check of a tab's scroll compared raw offsets that CodeMirror's height estimates move, rather than what is in view.
     - A sealed entry links to an entity by ID or by name, never by path (LB209 is an error when sealing), so with IDs as links an entity can be renamed freely; the alias button meets a record only where IDs are not links.
+  - **Step 8, the plugin** (`ui/src/plugins/logbook/`): the record bar above each record (its kind, name and ID, status, problems and files); the Log panel (an entity's entries to a depth, by kind, with or without drafts, and for any other note the notes that link to it from their properties, by date); the matrix (`ox:logbook-matrix`) with Copy CSV; the `logbook` and `logbook-matrix` blocks; `sha256:` links that open a blob (a CSV file or result table as a table); and eleven commands, `logbook:new-entry` offering to start from the newest entry of its kind (FR-14, OX-154: `new` with `from`, and `ox logbook new --from`). In the core: `logbook.bar`, `logbook.note_log`, `logbook.blob`, `logbook.packs` and `logbook.last` for the editor, `fields` on `new` and `supersede` (a prompt's `KEY=VALUE` as typed), `recorded_by` in the index's tables, and the matrix's results in one query (`Records::sealed_results_about`). Core 304 tests (6 new), UI 176 unit tests (14 new), 176 e2e checks (5 new).
+    - Built differently: the plugin API gained `registerUrlHandler`, asked before a link with a scheme goes to the browser, since `registerLinkHandler` is for wikilinks that name no note; the record bar is a panel above the text, and the sealed banner stays Ox's own, since it holds with the plugin off; the plugin's `user` is a setting of the device, not of the vault, so people who share a vault are not recorded under one name; an entity's identity is asked for as one line of YAML from a skeleton of its kind's required keys (a derived one's from its parent's).
+    - Found while building: a new entity with an error in its identity was made with the problem, though its identity can never change; `new` and `derive` now refuse it, as they refuse a duplicate. A link to a blob from a note outside any logbook found nothing where the vault had two logbooks; it now finds the blob in the logbook whose store has it, named by the record that lists it.
+    - Measured for the scale risk, at Hydrox's targets: the matrix of 80,000 lots takes 2.2 s without Ox running (10.3 s in step 6) and 2.5 s through a running Ox; the matrix view shows it 4.2 s after a filter changes. The view drew every row and had drawn none after two minutes; it now draws the first 500, says how many there are, and copies them all as CSV, and it asks again once after any number of saves rather than once each.
   - **Different from the plan** (listed in `architecture.md`, section 9):
     - the strict loader builds values from `yaml-rust2`'s events itself, with each value's line, rather than checking events before a second YAML library;
     - no `ulid` or `thiserror` crates;

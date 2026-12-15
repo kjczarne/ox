@@ -9,13 +9,16 @@ import {
   addCompletionSource,
   addEditorExtension,
   addLinkHandler,
+  addUrlHandler,
   pluginExtensions,
   pluginSlot,
   removeCompletionSource,
   removeEditorExtension,
   removeLinkHandler,
+  removeUrlHandler,
   type EditorExtensionFactory,
   type LinkHandler,
+  type UrlHandler,
 } from "./editor/pluginext";
 import { createSignal } from "solid-js";
 import { register, unregister, type Command } from "./commands";
@@ -112,6 +115,8 @@ export interface PluginContext {
   /** Make the note a wikilink names when it does not exist yet (return its path, or null to
    * leave it to Ox). */
   registerLinkHandler(handler: LinkHandler): void;
+  /** Open links of a scheme (`sha256:`) in the plugin, rather than in the browser. */
+  registerUrlHandler(scheme: string, handler: UrlHandler): void;
   /** An item in the status bar, shown while `render` returns something (it may read signals). */
   registerStatusItem(item: StatusItem): void;
   /** Run when the plugin is switched off. */
@@ -252,6 +257,10 @@ function activate(spec: PluginSpec) {
     registerCompletionSource: (source) => {
       addCompletionSource(spec.id, source);
       a.disposers.push(() => removeCompletionSource(spec.id, source));
+    },
+    registerUrlHandler: (scheme, handler) => {
+      addUrlHandler(scheme, handler);
+      a.disposers.push(() => removeUrlHandler(scheme, handler));
     },
     registerLinkHandler: (handler) => {
       addLinkHandler(spec.id, handler);

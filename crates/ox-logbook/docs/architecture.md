@@ -194,17 +194,23 @@ CREATE TABLE lb_results(
   | `ox index` again | 2.3 s (tables 0.3 s) | 2.3 GB |
   | `ox logbook log`, `lineage` or `list`, no Ox running | 0.67 s | 0.27 GB |
   | The same through a running Ox | 0.03–0.04 s (0.37 s the first time) | |
-  | `ox logbook matrix` of 80,000 lots | 10.3 s | 0.95 GB |
+  | `ox logbook matrix` of 80,000 lots | 2.2 s (10.3 s before step 8) | 0.94 GB |
+  | The same through a running Ox | 2.5 s | |
+  | The matrix view, from a filter changed to the rows shown | 4.2 s | 0.2 GB of the page's heap |
   | `ox serve` opening the vault | 1.0 s | 3.0 GB held |
   | `ox-gate validate`, the working tree | 10.7 s | 3.1 GB |
   | `ox-gate validate --range` over a commit of 100 entries | 12.7 s | 3.2 GB |
 
   An entity's log meets Hydrox's NFR-3 (under 500 ms) and the rebuild its NFR-4 (under 10
-  minutes). Three numbers need work later: the gate over a range checks every file of the
+  minutes). Two numbers need work later: the gate over a range checks every file of the
   last tree, so a 100-file push takes over NFR-3's 10 s (step 10 checks the changed files
-  against the tree's records instead); the matrix asks the tables once per entity and entry,
-  and needs whole-table queries before the matrix tab (step 8); and Ox holds 3 GB for 350,000
-  notes, which a lighter index of records would reduce (section 5 of the proposal's risks).
+  against the tree's records instead); and Ox holds 3 GB for 350,000 notes, which a lighter
+  index of records would reduce (section 5 of the proposal's risks). The matrix asked the
+  tables once per entity and entry; since step 8 it asks for the sealed results about a kind's
+  entities in one query (`Records::sealed_results_about`), and a record's references for a
+  whole query at once. Its answer for 80,000 lots is 73 MB as `--json` prints it, each row
+  with its entity's record; the view draws the first 500 rows, since drawing all of them took
+  minutes.
 
 ## 6. Hooks and CI (phase B)
 
@@ -250,6 +256,36 @@ Who records:
   in the user's name.
 - Agents never sign (phase B).
 
+## 7a. The plugin (step 8)
+
+The Logbook plugin is `ui/src/plugins/logbook/`, built on Ox's public plugin API as every
+built-in plugin is. Its logic without a DOM is `model.ts`, tested in
+`ui/test/unit/logbook.test.ts`; what a user sees is checked in `ui/test/e2e.mjs`.
+
+| File | What |
+| --- | --- |
+| `index.tsx` | The plugin: its setting, and what it registers |
+| `bar.tsx` | The record bar: a CodeMirror top panel (`registerEditorExtension`), asked of the core when the editor opens and when the index changes |
+| `panel.tsx` | The Log panel (`registerPanel`) |
+| `blocks.tsx` | The `logbook` and `logbook-matrix` blocks (`registerRenderer`) and the matrix view, `ox:logbook-matrix` (`registerView`) |
+| `views.tsx` | What those share: the log, the matrix table, the bar's contents, the blob modal |
+| `commands.ts` | The commands (`registerCommand`) |
+
+It asks the core through `logbook.*` RPC methods, the same ones `ox logbook` calls:
+`list`, `describe` (`json`), `log`, `matrix`, `new`, `derive`, `seal`, `supersede` and
+`attach`, and five for the editor:
+
+| Method | Answers |
+| --- | --- |
+| `logbook.bar` `{path}` | The record at `path`: ID, kind and its title, type, label, status (`superseded` once a sealed entry supersedes it, with that entry), the entry it corrects, problems counted, blobs, an entity's identity. `null` for a note that is no record |
+| `logbook.note_log` `{path, depth?}` | The notes that link to `path` from their frontmatter, and to `depth` the notes that link to those, newest first |
+| `logbook.blob` `{address, from}` | A blob of the store: whether it is there, its size, what a record calls it, and its text if it is text up to 512 KiB |
+| `logbook.packs` | The starter packs, for `init` |
+| `logbook.last` `{kind, at?}` | The newest record of a kind, by date: what a new entry may start from (OX-154; `new` takes it as `from`, and copies its `params` and `protocol`) |
+
+`new` and `supersede` take `fields` as well as `set`: `KEY=VALUE` with the value in YAML, as
+`--set` takes them, so a prompt's line goes to the core as typed.
+
 ## 8. Requirements, modules and tests
 
 Test names carry the requirement they cover, so `cargo test ox_148` runs the strictness
@@ -272,7 +308,7 @@ tests. Hydrox's IDs are those of its design document.
 | OX-151 | Entries | FR-8, FR-10 | `gate` | `ox_151_*` |
 | OX-152 | Lifecycle and supersede | FR-9, FR-11 | `gate` | `ox_152_*` |
 | OX-153 | Result tables | FR-12 | `kinds`, `blobs`, `gate` | `ox_153_*` |
-| OX-154 | Templates from a previous entry | FR-14 | `ox-core::logbook`, plugin | `ox_154_*` |
+| OX-154 | Templates from a previous entry | FR-14 | `ox-core::logbook` (`new` with `from`, `logbook.last`), plugin | `ox_154_*` |
 | OX-155 | Entity log | FR-15 | `query` | `ox_155_*` |
 | OX-156 | Matrix | FR-16 | `query` | `ox_156_*` |
 | OX-157 | Search | FR-17 | Ox's search | `ox_157_*` |
@@ -366,9 +402,29 @@ Where the code settles what the proposal left open, or departs from it:
   rename) asks the guards first (`Guard::set_property`), so a record stays canonical, with
   timestamps quoted, and a locked key or a sealed entry is refused as any write is. Ordinary
   notes keep Ox's own writer, in Obsidian's style.
-- **The person recording** is `--user`, else `user` in `[plugins.logbook]`, else the name in
-  Git; the plugin's `enabled` turns off the agents' tools only, never the rules.
+- **The person recording** is `--user`, else the plugin's `user`, else the name in Git; the
+  plugin's `enabled` turns off the agents' tools only, never the rules. `user` is a setting of
+  the device (`config::DEVICE_KEYS`), not of the vault: a vault shared by several people would
+  otherwise record them all under one name.
 - **Agents' tools answer in text,** and the model they record comes from the tool's argument:
   MCP's `clientInfo` names the client (`claude-code`), not the model behind it.
 - **A refusal by the logbook itself** (a sealed entry moved out or trashed) is shown as the
   refused renames are: a notice that stays, not an error from the command.
+- **The record bar is the plugin's, and the sealed banner Ox's** (step 8): the banner says why a
+  note is read-only, which holds with the plugin off, so it stays where step 4 put it; the bar
+  says what the record is, and comes and goes with the plugin.
+- **The matrix view draws a page** (step 8): its first 500 rows, with how many there are, and
+  Copy CSV for all of them. The view and the blocks ask the core again when notes change, but
+  only one question at a time: notes saved while a large matrix is answered ask once more
+  after it.
+- **Links to blobs are `sha256:` links,** opened by the plugin: the plugin API gained
+  `registerUrlHandler(scheme, open)`, which the editor and the reading view ask before handing
+  a link with a scheme to the browser. A link in a note outside any logbook finds the blob in
+  the logbook whose store has it, and its name in a record that lists it.
+- **A new entity whose identity has an error is refused,** as a duplicate is, rather than made
+  with its problem as steps 3 and 6 did: the identity is locked from the start, so such an
+  entity could never be put right. What it is derived from and produced by are checked once
+  written, since the entry that produces it lists it only after.
+- **An entity's identity is asked for as one line of YAML** (`{batch: B12}`), from a skeleton of
+  the kind's required keys; a derived entity's starts from its parent's. `recorded_by` went
+  into the index's tables (schema version 2), so the log says who recorded each entry.

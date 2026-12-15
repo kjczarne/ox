@@ -52,6 +52,7 @@
 
 - [Tags and the tag registry](tags.md)
 - [Frontmatter schemas](schemas.md)
+- [Logbooks](logbook.md)
 
 # Agents
 

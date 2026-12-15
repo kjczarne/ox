@@ -8,6 +8,7 @@
 //! rows as the updates that led to them.
 
 pub mod agents;
+pub mod display;
 pub mod guard;
 mod index;
 pub mod ops;

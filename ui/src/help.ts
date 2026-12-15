@@ -248,6 +248,28 @@ export const HELP: Record<string, string> = {
   "lint:clear": "Takes the linter's marks off this note. They come back the next time it is linted.",
   "lint:fix":
     "Saves the note and lets the linter fix what it can in the file (its fix arguments, --fix to start with). The note shows the fixed text, and one undo takes the fixes back. Then it is linted again, to show what is left.",
+  "logbook:init":
+    "Makes a folder a logbook: its `.logbook/` folder, with the config and, if you pick a starter pack (biologics, ml), the pack's kinds of entity and entry. Records go in the folder from then on, under the logbook's rules: an entity's identity never changes, a sealed entry never changes or goes, and links in sealed entries are kept from breaking. The same as `ox logbook init`.",
+  "logbook:new-entity":
+    "Makes a new entity (a thing the logbook keeps entries about: a clone, a lot, a dataset) in the open note's logbook, or one you pick. Choose its kind, then give its identity, the keys that make it what it is, as YAML on one line (`{batch: B12}`): it never changes afterwards, and two entities with the same identity are refused. A name is optional. The new record opens, with its bar above it.",
+  "logbook:new-entry":
+    "Makes a new draft entry (a record of something done: an assay, a run, a note). With an entity open, the kinds offered are those about such an entity, and the entity is its subject. When the logbook has an entry of the kind already, it offers to start from the newest: its parameters and protocol, not its subjects or results. Write the entry, add results, attach files (`logbook:attach`), then seal it (`logbook:seal`).",
+  "logbook:derive":
+    "Makes a new entity derived from the open one: a mutant of a clone, a lot of a construct. Choose how it is derived (the kind's relations: humanized_from, matured_from…), then edit the identity, which starts as the parent's: it must differ from it. Its `derived_from` names the parent, so the parent's log can include what is derived from it.",
+  "logbook:seal":
+    "Seals the open draft entry, after asking: its status becomes sealed and it never changes again, in Ox or by any tool (the gate refuses such a commit). Sealing is refused while the entry has errors; links in it must be by ID (`[[VHH-…]]`), so renames never touch it. To correct a sealed entry, make one that supersedes it (`logbook:supersede`).",
+  "logbook:supersede":
+    "Corrects the open sealed entry: asks why, then makes a new draft entry that starts as a copy of it (its kind, subjects, parameters, results and text), whose `supersedes` names the old one and gives the reason. Fix it and seal it; once it is sealed, the old one shows as superseded, in its bar and in every log.",
+  "logbook:attach":
+    "Attaches a file you choose to the open draft entry. The file goes into the logbook's blob store, named by its SHA-256 (`sha256:…`), and the entry names it; a CSV file can be the entry's result table instead. A sealed entry's files never change, since their names are their contents' hashes. Click a file in the record bar, or a `sha256:` link, to see it.",
+  "logbook:copy-id":
+    "Copies the open record's ID (`VHH-01J…`). A link by ID (`[[VHH-01J…]]`) never breaks, whatever the record's file is called; a sealed entry must link that way.",
+  "logbook:log":
+    "Shows the Log panel. For an entity: its entries, newest first, with their results, and, as deep as you choose, the entries about what was derived from it. For any other note: the notes that link to it from their properties (a meeting note's `project: \"[[Alpha]]\"`), as the log of the project. Middle-click or Ctrl+click opens an entry in a new tab.",
+  "logbook:lineage":
+    "Shows the local graph of the open record with only its `derived_from` and `produced_by` links: where an entity came from and what came from it.",
+  "logbook:matrix":
+    "Opens the Matrix: entities by measures, each cell the latest sealed value (KD, Tm), a click away from the entry it came from. Choose the kinds of entity and entry, the measures and a tag; Copy CSV copies the table. A `logbook-matrix` block shows the same in a note.",
   "lint:terminal":
     "Runs the linter on the note's folder or the whole vault (you choose) in a terminal beside the note, for a report on many notes. Each note's path and line in the report is a link: click it to open the note at that line. Needs the Terminal plugin.",
   "lint:write-config":

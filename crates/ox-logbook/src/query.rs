@@ -357,20 +357,15 @@ pub fn matrix(lb: &Logbook, recs: &dyn Records, opts: &MatrixOptions) -> Matrix 
     } else {
         opts.entity_kinds.clone()
     };
-    let mut entries: HashMap<String, Option<Row>> = HashMap::new();
-    let mut counts = |id: &str| -> Option<Row> {
-        entries
-            .entry(id.to_string())
-            .or_insert_with(|| {
-                let row = recs.get(id)?;
-                let ok = row.is_sealed()
-                    && type_of(lb, &row) == Some(RecordType::Entry)
-                    && (opts.entry_kinds.is_empty()
-                        || opts.entry_kinds.iter().any(|k| k == row.kind_name()))
-                    && superseded_by(recs, id).is_none();
-                ok.then_some(row)
-            })
-            .clone()
+    // Every result about these kinds from a sealed entry nothing supersedes, by subject.
+    let mut about: HashMap<String, Vec<(ResultValue, Row)>> = HashMap::new();
+    for (v, entry) in recs.sealed_results_about(&kinds) {
+        about.entry(v.subject.clone()).or_default().push((v, entry));
+    }
+    let counts = |entry: &Row| {
+        type_of(lb, entry) == Some(RecordType::Entry)
+            && (opts.entry_kinds.is_empty()
+                || opts.entry_kinds.iter().any(|k| k == entry.kind_name()))
     };
     let mut found: Vec<(Row, Latest)> = Vec::new();
     let mut units: BTreeMap<String, Option<String>> = BTreeMap::new();
@@ -381,13 +376,13 @@ pub fn matrix(lb: &Logbook, recs: &dyn Records, opts: &MatrixOptions) -> Matrix 
             continue;
         }
         let mut cells = Latest::new();
-        for v in recs.results_about(&entity.id) {
+        for (v, entry) in about.remove(&entity.id).unwrap_or_default() {
             if !opts.measures.is_empty() && !opts.measures.contains(&v.measure) {
                 continue;
             }
-            let Some(entry) = counts(&v.entry) else {
+            if !counts(&entry) {
                 continue;
-            };
+            }
             let newer = cells
                 .get(&v.measure)
                 .is_none_or(|(e, _)| when(&entry) > when(e));

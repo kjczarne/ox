@@ -48,6 +48,9 @@ pub struct NewP {
     pub label: Option<String>,
     pub date: Option<String>,
     pub set: Map<String, Value>,
+    /// More keys as `ox logbook --set` takes them, `KEY=VALUE` with the value in YAML (the
+    /// editor's prompts): over `set`.
+    pub fields: Vec<String>,
     pub body: Option<String>,
     /// The person recording it: Git's name for them when not given.
     pub user: Option<String>,
@@ -56,6 +59,9 @@ pub struct NewP {
     /// For a derived entity: the parent's ID and the relation.
     pub parent: Option<String>,
     pub relation: Option<String>,
+    /// For an entry: an entry of the same kind to start from, whose `params` and `protocol`
+    /// it takes (Hydrox's FR-14), under `set` and `fields`.
+    pub from: Option<String>,
     /// Who records it, when not the user: an agent, set by Ox's tools for agents. Never taken
     /// from a caller's params.
     #[serde(skip)]
@@ -70,6 +76,8 @@ pub struct SupersedeP {
     pub label: Option<String>,
     pub date: Option<String>,
     pub set: Map<String, Value>,
+    /// As `NewP`'s.
+    pub fields: Vec<String>,
     pub body: Option<String>,
     pub user: Option<String>,
 }
@@ -114,6 +122,18 @@ fn invalid(e: impl Into<String>) -> Error {
 /// RFC 3339, to the second, in local time with its offset.
 pub fn now() -> String {
     chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+}
+
+/// `set`, with `KEY=VALUE` fields over it, each value read as YAML as `ox logbook --set` reads it.
+fn with_fields(set: &Map<String, Value>, fields: &[String]) -> Result<Map<String, Value>> {
+    let mut out = set.clone();
+    for kv in fields {
+        let (k, v) = kv
+            .split_once('=')
+            .ok_or_else(|| invalid(format!("`{kv}`: give KEY=VALUE")))?;
+        out.insert(k.trim().to_string(), make::parse_value(v));
+    }
+    Ok(out)
 }
 
 fn parse_depth(d: Option<&str>) -> Result<Option<Depth>> {
@@ -175,8 +195,9 @@ impl Vault {
         Ok(make::person(&self.logbook_user(user, path)?))
     }
 
-    /// The name the logbook knows the user by: as given, else `[plugins.logbook] user`, else
-    /// Git's name for them (through `.mailmap`).
+    /// The name the logbook knows the user by: as given, else `[plugins.logbook] user` (a
+    /// setting of the device: `config::DEVICE_KEYS`), else Git's name for them (through
+    /// `.mailmap`).
     pub fn logbook_user(&self, user: Option<&str>, path: Option<&str>) -> Result<String> {
         let set = self
             .config()
@@ -308,7 +329,7 @@ impl Vault {
         made: make::Made,
         producer: Option<(String, String)>,
     ) -> Result<Written> {
-        self.logbook_refuse_duplicate(book, &made)?;
+        self.logbook_refuse_unfixable(book, &made)?;
         let path = book.vault_path(&made.path);
         self.create(&path, &made.text)?;
         let mut also = Vec::new();
@@ -327,15 +348,30 @@ impl Vault {
 
     /// A new entity whose identity is another's is refused, naming the other: an entity is
     /// made once (Hydrox's acceptance list). The editor shows the same rule as an error while
-    /// a draft is typed, and saves it.
-    fn logbook_refuse_duplicate(&self, book: &Book, made: &make::Made) -> Result<()> {
+    /// a draft is typed, and saves it. So is a new entity with an error in its identity, which
+    /// is locked from the start and could never be put right. (What it is derived from and
+    /// produced by are checked as written: the entry that produces it lists it only after.)
+    fn logbook_refuse_unfixable(&self, book: &Book, made: &make::Made) -> Result<()> {
         let Parsed::Record(rec) = record::parse(&made.path, &made.text) else {
             return Ok(());
+        };
+        let entity = book
+            .lb
+            .kinds
+            .resolve(&rec.kind)
+            .is_ok_and(|k| k.record_type == ox_logbook::kinds::RecordType::Entity);
+        let locked = |p: &Problem| {
+            entity
+                && p.is_error()
+                && p.pointer
+                    .as_deref()
+                    .and_then(|ptr| ptr.strip_prefix("/identity"))
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
         };
         let dups: Vec<Problem> = self
             .with_records(book, |recs| gate::check_record(&book.lb, recs, &rec))?
             .into_iter()
-            .filter(|p| p.rule == ox_logbook::rules::Rule::IdentityDuplicate)
+            .filter(|p| p.rule == ox_logbook::rules::Rule::IdentityDuplicate || locked(p))
             .map(|p| Problem {
                 path: book.vault_path(&p.path),
                 ..p
@@ -346,10 +382,15 @@ impl Vault {
             Some(p) => Err(Error::Refused(crate::guard::Refusal {
                 code: p.rule.code(),
                 message: format!(
-                    "{} can't be made: {} ({})",
+                    "{} can't be made: {} ({}){}",
                     rec.kind,
                     p.message,
-                    p.rule.code()
+                    p.rule.code(),
+                    if p.rule == ox_logbook::rules::Rule::IdentityDuplicate {
+                        ""
+                    } else {
+                        ". An entity's identity never changes, so it must be right when it is made"
+                    }
                 ),
                 data: json!({ "problems": dups }),
             })),
@@ -373,9 +414,14 @@ impl Vault {
             kind: p.kind.clone(),
             label: p.label.clone(),
             date: p.date.clone(),
-            set: p.set.clone(),
+            set: with_fields(&p.set, &p.fields)?,
             body: p.body.clone(),
         };
+        if let Some(from) = &p.from {
+            for (k, v) in self.logbook_template(from, &p.kind)? {
+                fields.set.entry(k).or_insert(v);
+            }
+        }
         if let Some(e) = &p.produced_by {
             fields
                 .set
@@ -410,6 +456,24 @@ impl Vault {
             None => None,
         };
         self.logbook_write_made(&book, made, producer)
+    }
+
+    /// What a new entry of `kind` takes from the entry `from` (OX-154): its `params` and
+    /// `protocol`, the way the work was done, and not what it was about or found.
+    fn logbook_template(&self, from: &str, kind: &str) -> Result<Vec<(String, Value)>> {
+        let (book, _, rec, _) = self.logbook_record(from)?;
+        let same = |a: &str| a.split('@').next().unwrap_or(a).to_string();
+        let k = make::find_kind(&book.lb, kind).map_err(invalid)?;
+        if same(&rec.kind) != k.name {
+            return Err(invalid(format!(
+                "{from} is a {}, not a {}: start from an entry of the same kind",
+                rec.kind, k.name
+            )));
+        }
+        Ok(["params", "protocol"]
+            .into_iter()
+            .filter_map(|key| rec.fm.get(key).map(|v| (key.to_string(), v.clone())))
+            .collect())
     }
 
     /// Seal a draft entry. Refused, with its problems, when it has errors.
@@ -475,7 +539,7 @@ impl Vault {
             kind: String::new(),
             label: p.label.clone(),
             date: p.date.clone(),
-            set: p.set.clone(),
+            set: with_fields(&p.set, &p.fields)?,
             body: p.body.clone(),
         };
         let made =
@@ -607,6 +671,30 @@ pub fn matrix(r: &impl Reader, p: &MatrixP) -> Result<Matrix> {
     r.records(&book, |recs| query::matrix(&book.lb, recs, &opts))
 }
 
+/// The newest record of a kind, by date and then ID: the entry a new one starts from (OX-154).
+pub fn last(
+    r: &impl Reader,
+    at: Option<&str>,
+    kind: &str,
+) -> Result<Option<ox_logbook::tree::Row>> {
+    let book = book_at(&r.books(), at)?;
+    let name = make::find_kind(&book.lb, kind)
+        .map_err(invalid)?
+        .name
+        .clone();
+    r.records(&book, |recs| {
+        recs.of_kinds(&[name]).into_iter().max_by(|a, b| {
+            let when = |x: &ox_logbook::tree::Row| {
+                (
+                    x.date.as_deref().and_then(ox_logbook::date::instant),
+                    ox_logbook::id::ulid_of(&x.id).to_string(),
+                )
+            };
+            when(a).cmp(&when(b))
+        })
+    })
+}
+
 /// The logbook's kinds in prose (`{text}`), or as JSON.
 pub fn describe(
     r: &impl Reader,
@@ -696,6 +784,11 @@ pub fn dispatch_read(r: &impl Reader, method: &str, p: Value) -> Option<Result<V
                 let p: DescribeP = params(p)?;
                 describe(r, p.at.as_deref(), p.kind.as_deref(), p.json)?
             }
+            "logbook.last" => {
+                let p: DescribeP = params(p)?;
+                let kind = p.kind.as_deref().unwrap_or_default();
+                ser(&last(r, p.at.as_deref(), kind)?)
+            }
             "logbook.verify" => {
                 let p: At = params(p)?;
                 ox_logbook::rules::to_json(&verify(r, p.at.as_deref())?)
@@ -715,6 +808,7 @@ pub fn is_read(method: &str) -> bool {
             | "logbook.lineage"
             | "logbook.matrix"
             | "logbook.describe"
+            | "logbook.last"
             | "logbook.verify"
     )
 }
@@ -749,6 +843,12 @@ pub fn dispatch(
         at: Option<String>,
         check: bool,
     }
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct NoteP {
+        path: String,
+        depth: Option<String>,
+    }
     let answer = || -> Result<Value> {
         if let Some(read) = dispatch_read(v, method, p.clone()) {
             return read;
@@ -772,6 +872,30 @@ pub fn dispatch(
             "logbook.fmt" => {
                 let p: FmtP = params(p)?;
                 json!({ "paths": v.logbook_fmt(p.at.as_deref(), p.check)? })
+            }
+            // For the editor (OX-161): the note's record bar, or null for a note that is no
+            // record; and the log of a note outside any logbook (OX-155).
+            "logbook.bar" => ser(&v.logbook_bar(&params::<NoteP>(p)?.path)?),
+            "logbook.blob" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct BlobP {
+                    address: String,
+                    from: String,
+                }
+                let p: BlobP = params(p)?;
+                ser(&v.logbook_blob(&p.address, &p.from)?)
+            }
+            "logbook.packs" => json!(
+                ox_logbook::packs::PACKS
+                    .iter()
+                    .map(|p| json!({ "name": p.name, "description": p.description }))
+                    .collect::<Vec<_>>()
+            ),
+            "logbook.note_log" => {
+                let p: NoteP = params(p)?;
+                let depth = parse_depth(p.depth.as_deref())?.unwrap_or(Depth::N(0));
+                ser(&v.note_log(&p.path, depth))
             }
             other => return Err(Error::NotFound(format!("method {other}"))),
         })

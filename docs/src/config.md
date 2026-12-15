@@ -4,7 +4,7 @@ Ox's settings live in `.ox/config.toml` in the vault. Every key is optional: a k
 
 On Android, the `[editor]` and `[appearance]` settings are the phone's own: Settings writes them in the app, over the vault's, so the phone and your computer can differ ([Ox on Android](android.md)). `vim` starts off there.
 
-A few settings belong to each device wherever Ox runs, because they say how to reach a program on it or are secrets: the Syncthing plugin's `address` and `api_key`, and the Git plugin's `username`, `token`, `author_name` and `author_email`. Settings writes them to `~/.config/ox/device.toml` (`$XDG_CONFIG_HOME/ox/device.toml`) on a computer, and into the app on Android, never into `.ox/config.toml`; there they are ignored, with a warning.
+A few settings belong to each device wherever Ox runs, because they say how to reach a program on it or are secrets: the Syncthing plugin's `address` and `api_key`, the Git plugin's `username`, `token`, `author_name` and `author_email`, and the Logbook plugin's `user`. Settings writes them to `~/.config/ox/device.toml` (`$XDG_CONFIG_HOME/ox/device.toml`) on a computer, and into the app on Android, never into `.ox/config.toml`; there they are ignored, with a warning.
 
 ## daily
 
@@ -334,7 +334,7 @@ A `[plugins.sendto.programs.quarto]` table, if there is one, is used instead of 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Offer agents the Logbook's tools ([Claude Code and MCP](mcp.md#logbooks)) |
-| `user` | `""` | Who records an entry made in Ox or with `ox logbook` (`""`: your name in Git, `user.name` through `.mailmap`) |
+| `user` | `""` | This device only: who records an entry made in Ox or with `ox logbook` (`""`: your name in Git, `user.name` through `.mailmap`) |
 
 **`[plugins.syncthing]`** ([Syncing with Syncthing](syncthing.md))
 

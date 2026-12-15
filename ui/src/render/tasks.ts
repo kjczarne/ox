@@ -2,6 +2,7 @@
 
 import { api, RpcError } from "../api";
 import { onIndexChange } from "../bus";
+import { urlHandlerFor } from "../editor/pluginext";
 import type { ChildOut, TaskOut, TasksResult } from "../types";
 import { host } from "./host";
 import { parseDateInput } from "./dateinput";
@@ -29,7 +30,18 @@ export function wireLinks(root: HTMLElement, from: () => string) {
   root.addEventListener("click", (e) => follow(e));
   const follow = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("a.ox-link, a.ox-tag, [data-open-path]");
-    if (!el || el.classList.contains("external")) return;
+    if (!el) return;
+    if (el.classList.contains("external")) {
+      // A scheme a plugin opens (the Logbook's `sha256:`); others go to the browser.
+      const href = el.getAttribute("href") ?? "";
+      const handler = urlHandlerFor(href);
+      if (handler && e.button === 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        void handler(href, from());
+      }
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     const mode = e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : e.altKey ? "split-right" : "current";

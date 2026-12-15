@@ -45,7 +45,7 @@ fn table_entry(lb: &Logbook, addr: &str) -> String {
     )
 }
 
-const TABLE: &str = "subject,measure,value,unit\nLOT-01JDA000000000000000000004,KD,3.1,nM\nLOT-01JDA000000000000000000004,kon,150000,1/(M.s)\n";
+pub(super) const TABLE: &str = "subject,measure,value,unit\nLOT-01JDA000000000000000000004,KD,3.1,nM\nLOT-01JDA000000000000000000004,kon,150000,1/(M.s)\n";
 
 /// A vault with the invented logbook in `Lab/`, a result table in its store, a note outside
 /// it, and a second logbook nested in `Lab/Team/`.
@@ -147,6 +147,15 @@ fn ox_158_the_tables_answer_as_a_tree_does() {
             "binding_bli".to_string(),
         ];
         assert_eq!(r.of_kinds(&kinds), tree.of_kinds(&kinds));
+        // The matrix's results in one query: the same, the entries without their references.
+        let bare = |v: Vec<(ResultValue, Row)>| -> Vec<(ResultValue, Row)> {
+            v.into_iter()
+                .map(|(x, e)| (x, Row { refs: vec![], ..e }))
+                .collect()
+        };
+        let about = r.sealed_results_about(&kinds);
+        assert!(!about.is_empty() && about.iter().all(|(_, e)| e.is_sealed()));
+        assert_eq!(bare(about), bare(tree.sealed_results_about(&kinds)));
         assert_eq!(r.results(BLIT).len(), 2, "the table's rows");
         assert!(r.results(BLIT).iter().all(|x| x.table));
         // Links resolve as Ox resolves them, here and above the logbook.
@@ -180,8 +189,8 @@ fn ox_158_the_tables_answer_as_a_tree_does() {
         );
         let m = MatrixOptions::default();
         assert_eq!(
-            query::matrix(lb, r, &m).to_csv(),
-            query::matrix(lb, &tree, &m).to_csv()
+            json(&query::matrix(lb, r, &m)),
+            json(&query::matrix(lb, &tree, &m))
         );
     })
     .unwrap();

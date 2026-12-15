@@ -26,6 +26,7 @@ import { sendtoPlugin } from "./plugins/sendto";
 import { quartoPlugin } from "./plugins/quarto";
 import { lintPlugin } from "./plugins/lint";
 import { timelinePlugin } from "./plugins/timeline";
+import { logbookPlugin } from "./plugins/logbook";
 import { features, setFiles, setFolders, setModalFocusFallback, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
 import { VaultChooser } from "./components/VaultChooser";
@@ -56,6 +57,7 @@ async function boot() {
   registerPlugin(remindersPlugin);
   registerPlugin(inboxPlugin);
   registerPlugin(commentsPlugin);
+  registerPlugin(logbookPlugin);
   installKeymap();
   installDragCleanup();
   onEvent((e) => void handleEvent(e));

@@ -280,7 +280,9 @@ fn ox_146_a_new_kind_is_one_yaml_file() {
     assert!(list.contains("plasmid@1  entity  Plasmid"), "{list}");
     let d = v.ok(&["logbook", "describe", "plasmid"]);
     assert!(d.starts_with("### `plasmid@1`: Plasmid"), "{d}");
-    // The identity is checked against the kind.
+    // The identity is checked against the kind, and since it never changes, one that is
+    // wrong is refused rather than made with its problem.
+    let before = walk(&v.root).len();
     let o = v.ox(&[
         "logbook",
         "new",
@@ -289,9 +291,14 @@ fn ox_146_a_new_kind_is_one_yaml_file() {
         "identity.sequence=XYZ",
         "--json",
     ]);
-    assert!(o.status.success(), "made, with its problem");
+    assert_eq!(o.status.code(), Some(1));
     let r: Value = serde_json::from_str(&out(&o)).unwrap();
-    assert_eq!(r["problems"][0]["rule"], "LB204", "{r}");
+    assert_eq!(r["error"]["code"], "LB204", "{r}");
+    assert_eq!(
+        r["error"]["data"]["problems"][0]["pointer"], "/identity/sequence",
+        "{r}"
+    );
+    assert_eq!(walk(&v.root).len(), before, "nothing written");
 }
 
 #[test]
@@ -323,6 +330,16 @@ fn ox_149_an_entity_is_made_once_and_derived_from() {
         err(&o)
     );
     assert!(err(&o).contains("LB302"), "{}", err(&o));
+    assert_eq!(walk(&v.root).len(), before);
+    // One whose identity is wrong: refused too, since it could never be put right.
+    let o = v.ox(&["logbook", "new", "lot", "--set", "identity.lot=K2"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        err(&o).contains("lot@1 can't be made")
+            && err(&o).contains("must be right when it is made"),
+        "{}",
+        err(&o)
+    );
     assert_eq!(walk(&v.root).len(), before);
     let o = v.ox(&[
         "logbook",

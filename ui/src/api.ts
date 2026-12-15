@@ -399,6 +399,8 @@ export const api = {
   baseQuery: (q: { path?: string; source?: string; this?: string; view?: string }): Promise<BaseResult> => call("base.query", q),
   baseUpdate: (q: { path?: string; source?: string; view?: string; set: Record<string, unknown> }): Promise<{ source: string }> => call("base.update", q),
   setProperty: (path: string, key: string, value: unknown): Promise<{ written: boolean }> => call("note.set_property", { path, key, value }),
+  /** A `logbook.*` method (the Logbook plugin types its answers). */
+  logbook: (method: string, params: object = {}): Promise<any> => call(`logbook.${method}`, params),
   baseProperties: (folder: string): Promise<string[]> => call("base.properties", { folder }),
   markdownHtml: (text: string): Promise<{ html: string }> => call("markdown.html", { text }),
   agentModels: (url: string): Promise<{ models: string[] }> => call("agent.models", { url }),

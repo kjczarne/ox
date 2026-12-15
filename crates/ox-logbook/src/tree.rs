@@ -29,6 +29,9 @@ pub struct Row {
     pub hash: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Who recorded it, as written: `{type: human, user}` or `{type: agent, agent, …}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_by: Option<Value>,
     pub refs: Vec<Ref>,
 }
 
@@ -105,6 +108,7 @@ impl Row {
                         .collect()
                 })
                 .unwrap_or_default(),
+            recorded_by: r.fm.get("recorded_by").filter(|v| v.is_object()).cloned(),
             refs: r.refs(),
         }
     }
@@ -147,6 +151,34 @@ pub trait Records {
     fn results_about(&self, subject: &str) -> Vec<ResultValue>;
     /// The records of the kinds named (any version), by ID.
     fn of_kinds(&self, names: &[String]) -> Vec<Row>;
+    /// The results about the records of the kinds named, each with the entry it comes from,
+    /// where that entry is sealed and no sealed entry supersedes it: what the matrix reads,
+    /// asked once rather than once an entity and once an entry. Each subject's results come in
+    /// `results_about`'s order; the entries' rows may come without their `refs`.
+    fn sealed_results_about(&self, names: &[String]) -> Vec<(ResultValue, Row)> {
+        let mut entries: HashMap<String, Option<Row>> = HashMap::new();
+        let mut out = Vec::new();
+        for entity in self.of_kinds(names) {
+            for v in self.results_about(&entity.id) {
+                let entry = entries
+                    .entry(v.entry.clone())
+                    .or_insert_with(|| {
+                        self.get(&v.entry).filter(|e| {
+                            e.is_sealed()
+                                && !self
+                                    .referring(&e.id, "supersedes")
+                                    .iter()
+                                    .any(Row::is_sealed)
+                        })
+                    })
+                    .clone();
+                if let Some(e) = entry {
+                    out.push((v, e));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// A record that could not be read.

@@ -28,6 +28,9 @@ pub enum LogbookCmd {
         /// A draft entry that produces it: written to its `produces` too
         #[arg(long)]
         produced_by: Option<String>,
+        /// An entry of the same kind to start from: its `params` and `protocol`
+        #[arg(long)]
+        from: Option<String>,
     },
     /// Make an entity derived from another: the parent's identity, with --set over it
     Derive {
@@ -317,10 +320,12 @@ fn request(cmd: LogbookCmd, describe_json: bool) -> Result<(&'static str, Value)
             kind,
             f,
             produced_by,
+            from,
         } => {
             let mut p = Map::new();
             p.insert("kind".into(), Value::String(kind));
             opt(&mut p, "produced_by", produced_by);
+            opt(&mut p, "from", from);
             ("logbook.new", Value::Object(f.into_params(p)?))
         }
         LogbookCmd::Derive {

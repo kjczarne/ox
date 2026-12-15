@@ -34,6 +34,7 @@ import { findSubpath } from "./outline";
 import { attrGet, calloutKind, fenceBraced, fenceLang, includePath, isCellOption, parseAttrs, projectRoot, referenceText, shortcodes, type Attrs } from "./pandoc";
 import { CrossRefWidget, crossrefGroup, divsOf, labelsFor, shortcodeWidget, type Div } from "./pandocpreview";
 import { setTableEditing, TableGrid, tableEditing, tableTabOpener } from "./tablegrid";
+import { urlHandlerFor } from "./pluginext";
 import { oxHighlight, oxTheme } from "./theme";
 
 export type PreviewMode = "live" | "reading";
@@ -1288,7 +1289,10 @@ const clicks = EditorView.domEventHandlers({
     }
     if (el.dataset.href) {
       e.preventDefault();
-      window.open(el.dataset.href, "_blank", "noopener");
+      // A scheme a plugin opens (the Logbook's `sha256:`), else the browser.
+      const handler = urlHandlerFor(el.dataset.href);
+      if (handler) void handler(el.dataset.href, from);
+      else window.open(el.dataset.href, "_blank", "noopener");
       return true;
     }
     if (el.dataset.link !== undefined) {

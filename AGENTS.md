@@ -80,7 +80,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
   - Every action is a command with an ID, a palette entry and help text, and may have a default hotkey.
   - Wherever a click opens a note, middle-click (and Ctrl+click) opens it in a new tab.
 - **Untrusted content is sandboxed.** HTML, query views and code outputs render in frames without same-origin access, so they cannot reach the vault or the API token.
-- **Built-in plugins use the public plugin API** (`registerRenderer`, `registerDivRenderer`, `registerShortcode`, `registerCommand`, `registerView`, `registerPanel`, `registerFileView`, `registerEditorExtension`, `registerCompletionSource`, `registerLinkHandler`, `registerStatusItem`, settings), the same one outside plugins will use.
+- **Built-in plugins use the public plugin API** (`registerRenderer`, `registerDivRenderer`, `registerShortcode`, `registerCommand`, `registerView`, `registerPanel`, `registerFileView`, `registerEditorExtension`, `registerCompletionSource`, `registerLinkHandler`, `registerUrlHandler`, `registerStatusItem`, settings), the same one outside plugins will use.
 
 ## The user's vault and machine
 

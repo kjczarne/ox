@@ -81,7 +81,7 @@ recorded_by:
   on_behalf_of: Ana Tester
 ```
 
-`agent` is the name the agent gives itself, `model` the model it says it runs (`unknown` when it says none), and `on_behalf_of` you, as the logbook names you (`user` in `[plugins.logbook]`, else your name in Git). An agent cannot record in your name. A record that `write_note` creates in a logbook, or whose `recorded_by` it changes, must name the agent itself (`type: agent`, `agent: claude-code`); and the way `ox logbook` reaches a running Ox answers an agent's questions but takes none of its writes. Seal an agent's entry yourself when you have checked it, or ask the agent to once you agree.
+`agent` is the name the agent gives itself, `model` the model it says it runs (`unknown` when it says none), and `on_behalf_of` you, as the logbook names you (the Logbook plugin's `user` on this device, else your name in Git). An agent cannot record in your name. A record that `write_note` creates in a logbook, or whose `recorded_by` it changes, must name the agent itself (`type: agent`, `agent: claude-code`); and the way `ox logbook` reaches a running Ox answers an agent's questions but takes none of its writes. Seal an agent's entry yourself when you have checked it, or ask the agent to once you agree.
 
 ## How it works
 

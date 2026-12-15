@@ -363,6 +363,8 @@ async function check(name, fn) {
     if (process.env.OX_E2E_DEBUG) {
       const focus = await page.evaluate(() => `${document.activeElement?.tagName}.${document.activeElement?.className}`);
       log(`        focus: ${focus}; state: ${JSON.stringify(await state())}`);
+      const said = serverOut.slice(serverSeen).split("\n").filter((l) => l.startsWith("ox:")).slice(-10);
+      if (said.length) log(`        the server said:\n${said.map((l) => `          ${l}`).join("\n")}`);
       await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, `fail-${failures}.png`) });
     }
     // A check that fails at phone size must not leave the ones after it there.
@@ -4886,6 +4888,168 @@ await check("Logbook: a note a sealed entry links to, and the entry itself, stay
   assert(s.includes("LB409") && !s.startsWith("Move note to trash:"), s);
   assert(existsSync(join(vault, entryPath)), "the entry is where it was");
   await clearNotices();
+});
+
+/** Wait until `get()` gives `want`; on a timeout, say what it gave last. */
+const waitText = async (get, want, what, timeout) => {
+  let seen;
+  await waitFor(async () => (seen = await get().catch((e) => `(${e.message.split("\n")[0]})`)) === want, what, timeout).catch((e) => {
+    throw new Error(`${e.message}; it was ${JSON.stringify(seen)}`);
+  });
+};
+/** The record bar of the active pane, as text ("" without one). */
+const barText = () => page.$eval(".pane.active .lb-bar", (b) => b.textContent).catch(() => "");
+const recordPath = (id) => join("Bench", readdirSync(join(vault, "Bench"), { recursive: true }).find((p) => p.endsWith(`${id}.md`)));
+/** The bar of the record `id`, once the editor shows it (the tab's title changes first). */
+const barOf = (id) => waitFor(async () => (await barText()).includes(id) && barText(), `the bar of ${id}`);
+/** Open a note written a moment ago, once Ox has seen it. */
+const openNew = (q, title) =>
+  waitFor(
+    async () => {
+      await chord(["Control"], "o");
+      await type(q);
+      if (!(await waitFor(async () => (await pickerRows())[0] === title, `${title} row`, 1000).catch(() => false))) {
+        await press("Escape");
+        return false;
+      }
+      await press("Enter");
+      await waitTab(title);
+      return true;
+    },
+    `${title} opened`,
+    8000,
+  );
+
+await check("Logbook: a record has a bar saying what it is, and the Log panel lists an entity's entries", async () => {
+  await clearNotices();
+  await openNote("clone K final", "clone K final");
+  const bar = await barOf(clone);
+  assert(bar.includes("VHH") && bar.includes("clone K") && bar.includes(clone) && bar.includes("Bench"), bar);
+  await palette("Logbook: show the log");
+  await waitFor(() => page.$(`.lb-panel .lb-log-item[data-id="${entry}"]`), "the sealed entry in the clone's log");
+  // A note that is no record has no bar.
+  await openNote("plate reader protocol", "Plate reader protocol");
+  await waitFor(async () => !(await page.$(".pane.active .lb-bar")), "no bar");
+});
+
+await check("Logbook: an entry made, sealed and corrected from the palette", async () => {
+  await openNote("clone K final", "clone K final");
+  await barOf(clone);
+  await palette("Logbook: new entry");
+  await waitFor(async () => (await pickerRows()).some((r) => r.startsWith("Note")), "the kinds of entry about a VHH");
+  await type("note");
+  await waitFor(async () => (await pickerRows())[0]?.startsWith("Note"), "Note first");
+  await press("Enter");
+  // The logbook has a note entry already: offered as a start, and turned down.
+  await waitFor(async () => (await page.$eval(".prompt", (p) => p.textContent).catch(() => "")).includes(`Start from ${entry}`), "offered the last note");
+  await press("n");
+  await waitFor(() => page.$eval(".prompt .prompt-title", (t) => t.textContent.includes("a title")).catch(() => false), "asked for a title");
+  await type("Checked by eye");
+  await press("Enter");
+  const id = await waitFor(async () => {
+    const b = await barText();
+    return b.includes("Checked by eye") && b.includes("Draft") && page.$eval(".pane.active .lb-bar-id", (e) => e.textContent);
+  }, "the new draft, open");
+  const path = recordPath(id);
+  assert(disk(path).includes(`{ref: ${clone}}`), `about the clone: ${disk(path)}`);
+  await palette("Logbook: seal this entry");
+  await waitFor(() => page.$eval(".prompt", (p) => p.textContent.includes("never changes again")).catch(() => false), "asked first");
+  await press("Enter");
+  await waitFor(() => page.$eval(".pane.active .lb-bar-status", (e) => e.textContent === "Sealed").catch(() => false), "sealed, in the bar");
+  assert(disk(path).includes("\nstatus: sealed\n"), "and on disk");
+  await page.waitForSelector(".pane.active .banner.sealed");
+  // A correction: a new draft that supersedes it. Once that is sealed, the old one says so.
+  await palette("Logbook: correct this sealed entry");
+  await waitFor(() => page.$eval(".prompt .prompt-title", (t) => t.textContent.includes("need correcting")).catch(() => false), "asked why");
+  await type("Read the wrong well");
+  await press("Enter");
+  const fix = await waitFor(async () => (await barText()).includes(`corrects ${id}`) && page.$eval(".pane.active .lb-bar-id", (e) => e.textContent), "the correction, open");
+  assert(disk(recordPath(fix)).includes("reason: Read the wrong well"), disk(recordPath(fix)));
+  oxLogbook("seal", fix);
+  await openNote(id, id);
+  await barOf(id);
+  await waitText(() => page.$eval(".pane.active .lb-bar-status", (e) => e.textContent), `Superseded by ${fix}`, "the old one, superseded", 8000);
+  await clearNotices();
+});
+
+await check("Logbook: the log of an ordinary note, logbook blocks, and a link to a blob", async () => {
+  put("Projects/Orchid.md", "# Orchid\n");
+  put("Meetings/Orchid kickoff.md", '---\nproject: "[[Orchid]]"\ndate: 2026-12-01\n---\n# Kickoff\n');
+  // A draft with a CSV file attached, and a note that shows logs and links to the file.
+  const d = oxLogbook("new", "note", "--user", "Ana Tester", "--set", `subjects=[{ref: ${clone}}]`);
+  writeFileSync(join(xdgDir, "wells.csv"), "well,signal\nA1,0.82\nB2,0.41\n");
+  const blob = oxLogbook("attach", d.id, join(xdgDir, "wells.csv")).blob;
+  put("Logbook dashboard.md", `# Dashboard\n\n\`\`\`logbook\nid: ${clone}\ndrafts: yes\n\`\`\`\n\n\`\`\`logbook\nid: [[Orchid]]\n\`\`\`\n\nThe plate: [wells](${blob})\n`);
+  await openNew("orchid", "Orchid");
+  await palette("Logbook: show the log");
+  await waitFor(async () => {
+    const items = await page.$$eval(".lb-panel .lb-log-item", (is) => is.map((i) => i.textContent));
+    return items.length === 1 && items[0].includes("Orchid kickoff") && items[0].includes("project") && items[0].includes("2026-12-01");
+  }, "the meeting in the project's log");
+  await openNew("logbook dashboard", "Logbook dashboard");
+  const blocks = await waitFor(async () => {
+    const t = await page.$$eval(".pane.active .ox-logbook-block", (bs) => bs.map((b) => b.textContent));
+    return t.length === 2 && t[0].includes(d.id) && t[1].includes("Orchid kickoff") && t;
+  }, "both blocks drawn");
+  assert(blocks[0].includes(entry) && blocks[0].includes("draft"), blocks[0]);
+  await (await page.$(".pane.active .cm-ox-external")).click();
+  const shown = await waitFor(() => page.$eval(".lb-blob", (b) => b.textContent).catch(() => null), "the blob");
+  assert(shown.includes("wells.csv") && shown.includes(blob), shown);
+  const cells = await page.$$eval(".lb-blob td", (td) => td.map((c) => c.textContent));
+  assert(cells.join(",") === "A1,0.82,B2,0.41", cells.join(","));
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".lb-blob")), "closed");
+});
+
+await check("Logbook: switched off, no bar, panel, blocks or commands; a sealed entry stays sealed", async () => {
+  const flip = async () => {
+    await chord(["Control"], ",");
+    await page.waitForSelector(".settings");
+    await page.click('.settings-nav-item[data-section="plugins"]');
+    await page.$eval('.plugin-row[data-plugin="logbook"] .switch', (s) => s.click());
+  };
+  await flip();
+  await waitFor(() => /\[plugins\.logbook\][^[]*enabled = false/.test(configToml()), "enabled = false written");
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".pane.active .ox-logbook-block")), "the blocks gone");
+  assert((await editorText()).includes("drafts: yes"), "their source shows");
+  const tabs = await page.$$eval(".sidebar.right .side-tabs button", (bs) => bs.map((b) => b.textContent));
+  assert(!tabs.includes("Log"), `no Log panel: ${tabs}`);
+  await openNote(entry, entry);
+  await waitFor(async () => (await page.$eval(".pane.active .banner.sealed", (b) => b.textContent).catch(() => "")).includes(entry), "the entry, sealed");
+  assert(!(await page.$(".pane.active .lb-bar")), "no bar");
+  await chord(["Control"], "p");
+  await page.waitForSelector(".picker-input");
+  await type("Logbook: seal");
+  await sleep(200);
+  assert(!(await pickerRows()).some((r) => r.startsWith("Logbook:")), `no Logbook commands: ${await pickerRows()}`);
+  await press("Escape");
+  await flip();
+  await waitFor(() => /\[plugins\.logbook\][^[]*enabled = true/.test(configToml()), "enabled = true written");
+  await press("Escape");
+  await waitFor(async () => (await barText()).includes(entry), "the bar back");
+});
+
+await check("Logbook: the matrix, in its view and in a block, kept current; a cell opens its entry", async () => {
+  const bli = (value, date) => {
+    const e = oxLogbook("new", "binding_bli", "--user", "Ana Tester", "--date", date, "--set", `subjects=[{ref: ${clone}, role: sample}]`, "--set", `results=[{subject: ${clone}, measure: KD, value: ${value}, unit: nM}]`).id;
+    oxLogbook("seal", e);
+    return e;
+  };
+  bli(4.2, "2026-12-02T09:00:00Z");
+  await palette("Logbook: open the matrix");
+  const rowOf = (sel) => page.$$eval(`${sel} .lb-matrix tbody tr`, (rs) => rs.map((r) => r.textContent).find((t) => t.includes("clone K"))).catch(() => undefined);
+  const row = await waitFor(() => rowOf(".pane.active .lb-matrix-view"), "the clone's row");
+  assert(row.includes("4.2"), row);
+  assert((await page.$$eval(".pane.active .lb-matrix thead th", (th) => th.map((h) => h.textContent))).includes("KD (nM)"), "the measure's column");
+  // A later sealed result is the cell's value, without asking.
+  const later = bli(3.1, "2026-12-03T09:00:00Z");
+  await waitFor(async () => (await rowOf(".pane.active .lb-matrix-view"))?.includes("3.1"), "the later value");
+  put("Matrix note.md", "# Matrix note\n\n```logbook-matrix\nkinds: vhh\nmeasures: KD\n```\n");
+  await openNew("matrix note", "Matrix note");
+  await waitFor(async () => (await rowOf(".pane.active .ox-logbook-block"))?.includes("3.1"), "the block's row");
+  await page.$$eval(".pane.active .ox-logbook-block .lb-matrix td.clickable", (td) => td[0].click());
+  await waitTab(later);
 });
 
 await check("no errors in the page", async () => {

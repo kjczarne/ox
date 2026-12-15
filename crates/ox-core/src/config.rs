@@ -646,6 +646,8 @@ pub const DEVICE_KEYS: &[&str] = &[
     "plugins.git.token",
     "plugins.git.author_name",
     "plugins.git.author_email",
+    // Who records a logbook's records: each person's own, as Git's user.name is.
+    "plugins.logbook.user",
     // Each repository's own user name, token and author: `[plugins.git.device."<folder>"]`.
     "plugins.git.device",
 ];

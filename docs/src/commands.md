@@ -178,6 +178,24 @@ These need the Syncthing plugin; see [Syncing with Syncthing](syncthing.md).
 
 These need the Git plugin; see [Syncing with Git](git.md).
 
+## Logbook
+
+| Command | Action | Default |
+| --- | --- | --- |
+| `logbook:init` | Make a folder a logbook, with a starter pack's kinds | |
+| `logbook:new-entity` | A new entity: its kind, identity and name | |
+| `logbook:new-entry` | A new draft entry, about the open entity if there is one | |
+| `logbook:derive` | A new entity derived from the open one | |
+| `logbook:seal` | Seal the open draft entry | |
+| `logbook:supersede` | Correct the open sealed entry with a new draft that supersedes it | |
+| `logbook:attach` | Attach a file to the open draft entry, or make it its result table | |
+| `logbook:copy-id` | Copy the open record's ID | |
+| `logbook:log` | Show the Log panel: an entity's entries, or the notes that link to a note from their properties | |
+| `logbook:lineage` | The local graph of `derived_from` and `produced_by` links | |
+| `logbook:matrix` | Open the matrix: entities by measures | |
+
+These need the Logbook plugin; see [Logbooks](logbook.md).
+
 ## Depth (3DMD)
 
 | ID | Title | Default keys |

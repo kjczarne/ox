@@ -41,12 +41,14 @@ fn names(v: &crate::vault::Vault) -> Vec<String> {
 #[test]
 fn ox_160_an_agent_drafts_and_seals_as_itself_for_the_user() {
     let (d, v, _) = vault();
+    // Who the user is, as this device's settings say.
+    let computer = tempfile::tempdir().unwrap();
     write(
-        d.path(),
-        ".ox/config.toml",
+        computer.path(),
+        "device.toml",
         "[plugins.logbook]\nuser = \"ana\"\n",
     );
-    v.reload_config();
+    v.set_computer_dir(Some(computer.path().to_path_buf()));
     assert!(names(&v).contains(&"logbook_draft_entry".to_string()));
     let agent = Some("Claude Code");
     // What the kinds are, then a draft about a lot.
@@ -111,12 +113,14 @@ fn ox_160_an_agent_drafts_and_seals_as_itself_for_the_user() {
 #[test]
 fn ox_160_an_agent_cannot_record_in_the_users_name() {
     let (d, v, _) = vault();
+    // Who the user is, as this device's settings say.
+    let computer = tempfile::tempdir().unwrap();
     write(
-        d.path(),
-        ".ox/config.toml",
+        computer.path(),
+        "device.toml",
         "[plugins.logbook]\nuser = \"ana\"\n",
     );
-    v.reload_config();
+    v.set_computer_dir(Some(computer.path().to_path_buf()));
     let agent = Some("Claude Code");
     // A new record by write_note must name the agent.
     let as_ana = format!(
