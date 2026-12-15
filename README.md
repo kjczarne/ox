@@ -2,7 +2,7 @@
 
 # Ox
 
-A keyboard-first editor for a folder of Markdown and HTML notes, built to replace Obsidian for daily work and to be the editor client for Hydrox repositories. The goals, requirements and milestones are in [memory/DESIGN_DOC.md](memory/DESIGN_DOC.md).
+A keyboard-first editor for a folder of Markdown and HTML notes, built to replace Obsidian for daily work, and to keep strict, auditable records in chosen folders (logbooks). The goals, requirements and milestones are in [memory/DESIGN_DOC.md](memory/DESIGN_DOC.md).
 
 This version covers milestones **M1** (editor and navigation), **M2** (rendering), **M3** (daily work) and **M4** (schemas and agents). It opens an existing Obsidian vault in place, without migrating anything.
 
@@ -49,8 +49,8 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Syncthing | A Syncthing plugin ([docs/src/syncthing.md](docs/src/syncthing.md)): the vault's folder in the status bar (up to date, syncing, offline, paused, or what is wrong), a scan of each note Ox writes so changes leave at once, and Syncthing's conflict copies kept out of the tree and search, each opened beside its note in the compare view. The address and API key stay on each device (read from Syncthing's own settings on a computer) | OX-69 to OX-73 |
 | Git | A Git plugin ([docs/src/git.md](docs/src/git.md)): the vault's root or folders of it, each its own repository (or a folder of a bigger one), listed in the vault's `.ox/config.toml` with their own settings; a Git panel with each one's branch, Sync, Pull and Push, a commit box, conflicts, changed files and last commits; the branch, changes and commits to push or pull in the status bar; sync (commit, pull with rebase, push) of every repository in one command or on a timer; changed files and conflicts in the compare view, the sync finishing when the conflicts are resolved. The `git` program on a computer (your own credentials), and Ox's own Git (libgit2, HTTPS with a token per repository kept on the device) on Android | OX-74 to OX-78, OX-92 to OX-95 |
 | Who wrote what | No accounts: you are your Git identity ([docs/src/authorship.md](docs/src/authorship.md)). A note's history, each commit's change in the compare view; who wrote each line in a gutter, by person's colour and initials, your uncommitted lines as yours; `.mailmap` and `Co-authored-by:` shown; notes agents write through MCP or the agent chat recorded, listed, and named in the next commit's trailer. Nothing written into notes | OX-96 to OX-99 |
-| Logbooks | Folders of records that keep what was recorded ([docs/src/logbook.md](docs/src/logbook.md)): entities with an identity that never changes, and entries about them, sealed when done and corrected by entries that supersede them, checked as you type and on save, with renames and trashing refused where they would change a sealed entry. A bar above each record, a Log panel (also the log of any note, from the notes that link to it in their properties), a results matrix, `logbook` and `logbook-matrix` blocks, files in a blob store by hash, `ox logbook` on the command line and tools for agents | proposal 15 (OX-139 to OX-165, planned) |
-| Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); Hydrox (M5) | |
+| Logbooks | Folders of records that keep what was recorded ([docs/src/logbook.md](docs/src/logbook.md)): entities with an identity that never changes, and entries about them, sealed when done and corrected by entries that supersede them, checked as you type and on save, with renames and trashing refused where they would change a sealed entry. A bar above each record, a Log panel (also the log of any note, from the notes that link to it in their properties), a results matrix, `logbook` and `logbook-matrix` blocks, files in a blob store by hash, `ox logbook` on the command line and tools for agents; links by ID and typed links in the frontmatter, for any note | OX-139 to OX-162 (proposal 15) |
+| Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40); a logbook shared through Git, with signed commits, timestamps and plate import (OX-163 to OX-165, proposal 15's phase B) | |
 
 Open decisions from the design doc:
 
@@ -235,7 +235,7 @@ lab: Research group
 
 Typing `#` offers registered tags first (then the other tags in use, by count), and a tag whose top-level namespace is not in the file gets a warning, inline and in the problems list. Without the file there are no warnings. `tags:init-registry` (or Settings → Tags and schemas) writes a starting file from the tags in use, with their counts, for you to prune and describe.
 
-**Schemas.** A schema is a JSON Schema (2020-12) written in YAML or JSON, in `.ox/schemas/` (more folders with `[schemas] dirs`). `project.yaml` is the schema for notes with `kind: project`, and `sample@1.2.yaml` for `kind: sample@1.2` (`kind: sample` takes the highest version), following the Hydrox convention. Notes without `kind` can get one by rule:
+**Schemas.** A schema is a JSON Schema (2020-12) written in YAML or JSON, in `.ox/schemas/` (more folders with `[schemas] dirs`). `project.yaml` is the schema for notes with `kind: project`, and `sample@1.2.yaml` for `kind: sample@1.2` (`kind: sample` takes the highest version), as a logbook's records name their kinds. Notes without `kind` can get one by rule:
 
 ```toml
 [[schemas.rules]]
@@ -465,7 +465,7 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (304 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (306 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,

@@ -577,6 +577,17 @@ impl Vault {
         self.local.read().clone()
     }
 
+    /// Give the index `[links]` as the configuration says, with what logbooks add.
+    pub(crate) fn apply_links(&self) {
+        let links = crate::logbook::links_with_logbooks(
+            &self.config.read().links,
+            !self.logbooks().is_empty(),
+        );
+        if &links != self.index.read().links_config() {
+            self.index.write().set_links(&links);
+        }
+    }
+
     pub fn reload_config(&self) {
         let local = self.local();
         let (c, w) = config::load(&self.root, &local);
@@ -588,10 +599,9 @@ impl Vault {
             idx.cite_name = c.citations.note_name.clone();
             idx.version += 1;
         }
-        if &c.links != self.index.read().links_config() {
-            self.index.write().set_links(&c.links);
-        }
         *self.config.write() = c;
+        // `[links]`, with what logbooks add (`logbook::links_with_logbooks`).
+        self.apply_links();
         if citations_changed {
             // Read again on next use, from wherever the settings now point.
             self.library.lock().checked = Some(Instant::now() - std::time::Duration::from_secs(60));

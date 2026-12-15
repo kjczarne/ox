@@ -281,6 +281,28 @@ fn blob_address(rel: &str) -> Option<String> {
         .then(|| format!("sha256:{}", name.to_ascii_lowercase()))
 }
 
+/// `[links]` in a vault with logbooks: a record's `id` is its link key unless the vault names
+/// another key, and the Logbook's references (`record::REF_KEYS`) are typed links, beside the
+/// keys the vault names. A link by ID to a record then never breaks, whatever its file is
+/// called, and an entity's backlinks show its entries by key.
+pub(crate) fn links_with_logbooks(
+    cfg: &crate::config::LinksConfig,
+    logbooks: bool,
+) -> crate::config::LinksConfig {
+    let mut links = cfg.clone();
+    if logbooks {
+        if links.id_key.is_empty() {
+            links.id_key = "id".into();
+        }
+        for k in record::REF_KEYS {
+            if !links.property_keys.iter().any(|p| p == k) {
+                links.property_keys.push((*k).to_string());
+            }
+        }
+    }
+    links
+}
+
 impl Vault {
     /// The logbooks in the vault: the vault's own folder and every indexed folder that holds
     /// `.logbook/config.toml`. Found when the vault opens, and again when a logbook's config
@@ -337,13 +359,16 @@ impl Vault {
         }
         found.sort_by(|a, b| a.dir.cmp(&b.dir));
         found.dedup_by(|a, b| a.dir == b.dir);
-        let mut books = self.logbook.books.write();
-        let before: Vec<&str> = books.iter().map(|b| b.dir.as_str()).collect();
-        let after: Vec<&str> = found.iter().map(|b| b.dir.as_str()).collect();
-        if before != after {
-            self.logbook.mark_stale();
+        {
+            let mut books = self.logbook.books.write();
+            let before: Vec<&str> = books.iter().map(|b| b.dir.as_str()).collect();
+            let after: Vec<&str> = found.iter().map(|b| b.dir.as_str()).collect();
+            if before != after {
+                self.logbook.mark_stale();
+            }
+            *books = Arc::new(found);
         }
-        *books = Arc::new(found);
+        self.apply_links();
     }
 
     /// Every Markdown file in a logbook, with its logbook's folder and Ox's hash of it.

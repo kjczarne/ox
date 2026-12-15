@@ -445,3 +445,95 @@ fn ox_145_a_logbooks_settings_are_its_config_and_kinds() {
     );
     assert_eq!(blob_address("Lab/.logbook/blobs/sha256/ab/ab/short"), None);
 }
+
+/// Hydrox's FR-17 with Ox's own search: a record is found by its ID, label, tag, kind, any
+/// field of its frontmatter, the text of its body and its identity hash.
+#[test]
+fn ox_157_ox_search_finds_records() {
+    let (d, v, _) = vault();
+    let lb = Logbook::open(&d.path().join("Lab")).unwrap();
+    const VHH3: &str = "VHH-01JDA000000000000000000030";
+    let text = ox_logbook::gate::format(
+        &lb,
+        "vhh/c3.md",
+        &format!(
+            "---\nid: {VHH3}\nkind: vhh@1\nlabel: clone C3\ntags: [campaign-a]\n{ANA}identity:\n  chains:\n    - {{role: VHH, aa: QVQLQESGGGSVQAGG}}\nproperties: {{species: llama}}\n---\n# Notes\n\nPicked from the second panning round.\n"
+        ),
+    )
+    .unwrap();
+    let hash = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("identity_hash: "))
+        .unwrap()
+        .trim_matches('"')
+        .to_string();
+    v.create("Lab/vhh/c3.md", &text).unwrap();
+    let found =
+        |q: &str| -> Vec<String> { v.search(q, 50).hits.into_iter().map(|h| h.path).collect() };
+    let c3 = vec!["Lab/vhh/c3.md".to_string()];
+    assert_eq!(found(VHH3), c3, "by ID, as a word");
+    assert_eq!(found(&format!("id={VHH3}")), c3, "by ID, as a field");
+    assert_eq!(found("label=\"clone C3\""), c3, "by label");
+    assert_eq!(found("tag:#campaign-a"), c3, "by tag");
+    assert!(found("kind=vhh@1").contains(&c3[0]), "by kind");
+    assert_eq!(found("panning round"), c3, "by its body");
+    assert_eq!(found(&hash), c3, "by identity hash");
+    // A field below the top of the frontmatter is found by its text.
+    assert_eq!(found("llama"), c3, "by a property");
+}
+
+/// A vault with a logbook and no `[links]` of its own: a record's `id` is its link key and the
+/// Logbook's references are typed links, so a link by ID survives a rename and an entity's
+/// backlinks show its entries by key. A key the vault names stays; a vault without a logbook
+/// is as its configuration says.
+#[test]
+fn ox_139_a_logbook_makes_its_ids_links() {
+    let (_d, v, _) = vault();
+    let links = v.index().links_config().clone();
+    assert_eq!(links.id_key, "id");
+    for k in ox_logbook::record::REF_KEYS {
+        assert!(links.property_keys.iter().any(|p| p == k), "{k}");
+    }
+    write(
+        v.root(),
+        "Notes/Today.md",
+        &format!("# Today\n\nSee [[{VHH1}]].\n"),
+    );
+    v.rename("Lab/vhh/a1.md", "Lab/vhh/clone A1.md").unwrap();
+    assert_eq!(
+        v.index().by_id(VHH1, "Notes/Today.md").as_deref(),
+        Some("Lab/vhh/clone A1.md")
+    );
+    // Its title, for the switcher, completion and a link by ID, is its label.
+    let title = v
+        .index()
+        .get("Lab/vhh/clone A1.md")
+        .and_then(|e| e.note.as_ref()?.title.clone());
+    assert_eq!(title.as_deref(), Some("clone A1"));
+    let into =
+        crate::graph::backlinks(v.root(), &v.index(), &v.link_graph(), "Lab/vhh/clone A1.md");
+    let expression = into
+        .iter()
+        .find(|m| m.path == "Lab/entries/expression.md")
+        .expect("the expression entry links to the clone");
+    assert_eq!(expression.types, vec!["subjects".to_string()]);
+
+    // A key the vault names stays, with the references beside its own keys.
+    write(
+        v.root(),
+        ".ox/config.toml",
+        "[links]\nid_key = \"uid\"\nproperty_keys = [\"up\"]\n",
+    );
+    v.reload_config();
+    let links = v.index().links_config().clone();
+    assert_eq!(links.id_key, "uid");
+    assert_eq!(links.property_keys[0], "up");
+    assert!(links.property_keys.iter().any(|p| p == "subjects"));
+
+    // No logbook, no change.
+    let plain = tempfile::tempdir().unwrap();
+    write(plain.path(), "A.md", "---\nid: X-1\n---\n# A\n");
+    let p = Vault::open(plain.path()).unwrap();
+    assert!(p.index().links_config().id_key.is_empty());
+    assert!(p.index().by_id("X-1", "").is_none());
+}

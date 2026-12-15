@@ -4927,6 +4927,9 @@ await check("Logbook: a record has a bar saying what it is, and the Log panel li
   assert(bar.includes("VHH") && bar.includes("clone K") && bar.includes(clone) && bar.includes("Bench"), bar);
   await palette("Logbook: show the log");
   await waitFor(() => page.$(`.lb-panel .lb-log-item[data-id="${entry}"]`), "the sealed entry in the clone's log");
+  // A link by ID to a record shows the record's label.
+  await openNote(entry, entry);
+  await waitFor(() => page.$eval(".pane.active .cm-ox-id-link", (e) => e.textContent === "clone K").catch(() => false), "the clone's link, by its label");
   // A note that is no record has no bar.
   await openNote("plate reader protocol", "Plate reader protocol");
   await waitFor(async () => !(await page.$(".pane.active .lb-bar")), "no bar");
@@ -4952,6 +4955,8 @@ await check("Logbook: an entry made, sealed and corrected from the palette", asy
   }, "the new draft, open");
   const path = recordPath(id);
   assert(disk(path).includes(`{ref: ${clone}}`), `about the clone: ${disk(path)}`);
+  // The n that turned the offer down answered it, and was not typed into the title.
+  assert(disk(path).includes("\nlabel: Checked by eye\n"), `the title as typed: ${disk(path)}`);
   await palette("Logbook: seal this entry");
   await waitFor(() => page.$eval(".prompt", (p) => p.textContent.includes("never changes again")).catch(() => false), "asked first");
   await press("Enter");

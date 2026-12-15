@@ -139,8 +139,8 @@ See [Frontmatter schemas](schemas.md).
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `id_key` | none | A frontmatter key holding a note's ID: `[[ID]]` then finds the note wherever it is |
-| `property_keys` | none | Frontmatter keys whose values are IDs; each is a link of that key's type |
+| `id_key` | none; `id` in a vault with a logbook | A frontmatter key holding a note's ID: `[[ID]]` then finds the note wherever it is |
+| `property_keys` | none; a logbook's reference keys in a vault with one | Frontmatter keys whose values are IDs; each is a link of that key's type. A logbook's keys are added to those listed |
 
 ```toml
 [links]

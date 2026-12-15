@@ -354,11 +354,10 @@ export function sizeText(n: number): string {
 /** Whether a blob is shown as a table: a CSV file, or an entry's result table (CSV). */
 export const isTable = (b: Blob) => b.text != null && (/\.csv$/i.test(b.name ?? "") || b.name === "results table");
 
-/** What a blob link shows. */
+/** What a blob link shows under the file's name: its size, or why it is missing. */
 export function blobSummary(b: Blob): string {
   if (!b.exists) return `${b.address} is not in this logbook's blob store. A clone without blobs has the records, not their files: copy the store from one that has it.`;
-  const name = b.name ? `${b.name}, ` : "";
-  return `${name}${sizeText(b.size ?? 0)}${b.text == null ? ", not text" : ""}`;
+  return `${sizeText(b.size ?? 0)}${b.text == null ? ", not text" : ""}`;
 }
 
 /** Rows of a CSV file, for showing a result table: quoted fields as RFC 4180 writes them. */

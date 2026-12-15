@@ -3,10 +3,10 @@ aliases:
   - Ox editor MVP requirements
 tags:
   - ox
-  - hydrox
+  - logbook
   - requirements
 created: 2026-11-26
-updated: 2026-12-11
+updated: 2026-12-15
 status: draft
 ---
 
@@ -14,7 +14,7 @@ status: draft
 
 ## Purpose and scope
 
-Ox is a personal, keyboard-first editor for a folder of Markdown and HTML files. It replaces Obsidian for one user's daily work and is the editor client for Hydrox repositories (Hydrox's design is kept outside this repository). It is a separate project from Hydrox: Hydrox is strict (validation gate, immutability, signatures), Ox is permissive. They share one thing, the schema format.
+Ox is a personal, keyboard-first editor for a folder of Markdown and HTML files. It replaces Obsidian for one user's daily work, and it can also keep strict, auditable records in chosen folders: the Logbook, which builds Hydrox's design into Ox (proposal 15). Ox is permissive; a logbook is strict (a validation gate, entries that never change once sealed, a signed history), and the strictness comes from the folder, not from Ox's settings. Both use one schema format.
 
 **Why build it:** Obsidian is closed source, renders HTML embeds poorly (the HTML embed plugin slows the whole app), and limits what can be changed. HTML is now a common output format for AI agents, while Markdown stays faster to write. Ox treats both as first-class and is fully modifiable.
 
@@ -22,11 +22,11 @@ Ox is a personal, keyboard-first editor for a folder of Markdown and HTML files.
 
 **Users:** one, the author, initially. Design for a single desktop user on Linux first (Fedora), Windows and macOS second.
 
-**In scope for MVP:** open an existing Obsidian vault in place; CodeMirror 6 editor with full Vim mode and vimrc; hybrid Markdown + HTML documents with fast, sandboxed HTML rendering; split panes with a pinned pane; quick switcher, command palette, and a hotkey for every command; outline, backlinks, local graph; daily notes and templates; nested tags with an optional registry; schema-aware frontmatter; tasks with a query block compatible with the Tasks plugin; full-text search; MCP server and terminal pane for Claude Code; Hydrox pairing.
+**In scope for MVP:** open an existing Obsidian vault in place; CodeMirror 6 editor with full Vim mode and vimrc; hybrid Markdown + HTML documents with fast, sandboxed HTML rendering; split panes with a pinned pane; quick switcher, command palette, and a hotkey for every command; outline, backlinks, local graph; daily notes and templates; nested tags with an optional registry; schema-aware frontmatter; tasks with a query block compatible with the Tasks plugin; full-text search; MCP server and terminal pane for Claude Code; logbooks of strict records (added with proposal 15).
 
 **Non-goals for MVP:** a Properties-style frontmatter form (frontmatter stays YAML text), sync (Git or Syncthing do this), mobile apps, Canvas, Excalidraw editing, publishing, a plugin marketplace, real-time collaboration, encryption of individual notes.
 
-**Prior art:** [ZenNotes](https://github.com/ZenNotes/zennotes) (MIT) is the closest existing app: CodeMirror 6, full Vim mode, a first-party MCP server, Obsidian vault compatibility. Ox follows the same path but adds HTML as a first-class format, schemas and Hydrox pairing. Because ZenNotes is MIT-licensed, Ox can fork it or borrow from it and still ship under AGPL-3.0. Evaluate it first (see Open decisions).
+**Prior art:** [ZenNotes](https://github.com/ZenNotes/zennotes) (MIT) is the closest existing app: CodeMirror 6, full Vim mode, a first-party MCP server, Obsidian vault compatibility. Ox follows the same path but adds HTML as a first-class format, schemas and logbooks. Because ZenNotes is MIT-licensed, Ox can fork it or borrow from it and still ship under AGPL-3.0. Evaluate it first (see Open decisions).
 
 ## The vault Ox must open
 
@@ -125,7 +125,7 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-30 | Full-text search across Markdown and HTML text with filters (`tag:`, `path:`, `kind:`, `field=value`) and a search-and-replace across files. | M |
 | OX-31 | Nested tags from both `#inline` tags and frontmatter `tags`. Tag pane shows the tree with counts; a parent tag query includes its children. | M |
 | OX-32 | Optional tag registry `.ox/tags.yaml`: declared namespaces (e.g. `todo/`, `lab/`) with descriptions. Completion offers registered tags first; an undeclared top-level namespace gets a warning (not an error). | M |
-| OX-33 | Schemas: JSON Schema 2020-12 in YAML. A note's schema is chosen by its frontmatter `kind: name@version` (Hydrox convention) or, failing that, by rules in `.ox/config.toml` (folder glob or tag → schema). Notes with no matching schema are open-ended and only get base checks (valid YAML, `tags` is a list of strings, dates parse). | M |
+| OX-33 | Schemas: JSON Schema 2020-12 in YAML. A note's schema is chosen by its frontmatter `kind: name@version` (as a logbook's records name theirs) or, failing that, by rules in `.ox/config.toml` (folder glob or tag → schema). Notes with no matching schema are open-ended and only get base checks (valid YAML, `tags` is a list of strings, dates parse). | M |
 | OX-34 | Schema-aware frontmatter editing: key and value completion, enum choices, hover docs from `description`, inline diagnostics, and a command to insert all required keys. | M |
 | OX-35 | A problems pane listing every schema and link error in the vault. | S |
 
@@ -139,16 +139,46 @@ Priority: **M** = MVP, **S** = soon after, **L** = later.
 | OX-39 | External edits (by an agent or Git) reload open notes without losing unsaved changes; a conflict shows both versions. | M |
 | OX-40 | Chat pane built on the Claude Agent SDK, with the active note, selection and pinned daily note as context. | S |
 
-**Hydrox pairing**
+**The Logbook** — added 2026-12-15 from proposal 15 ([LOGBOOK.md](LOGBOOK.md)), which builds Hydrox's design into Ox. It replaces Hydrox pairing, OX-41–46: OX-41 (Hydrox's schemas) became OX-144–146, OX-42 (IDs) OX-139, OX-43 (new record) OX-149, OX-151 and OX-161, OX-44 (read-only records, supersede) OX-142 and OX-152, OX-45 (`hydrox fmt` and `validate` on save) OX-141 and OX-148, and OX-46 (the timeline) OX-155. The rules are the crate `crates/ox-logbook`, with the file format in its `docs/format-spec.md` and the modules, tests and measurements in `docs/architecture.md`. Hydrox's requirement IDs are those of its design document, which stays the user's.
+
+General features, each useful without a logbook (a logbook sets them for its records):
 
 | ID | Requirement | Pri |
 | --- | --- | --- |
-| OX-41 | If the vault contains `.hydrox/`, Ox reads `.hydrox/config.yaml` and `.hydrox/schemas/` and uses them for OX-33 and OX-34. `.hydrox/` and `.ox/` are hidden from the file tree and switcher. | M |
-| OX-42 | Wikilinks and the switcher resolve Hydrox IDs (`[[SMP-01JD…]]`) by frontmatter `id`, not file name, so records can live anywhere. | M |
-| OX-43 | "New record" command: pick a kind, mint a `<PREFIX>-<ULID>` ID from Hydrox's prefixes, fill required keys, place the file by Hydrox's path template. | M |
-| OX-44 | Recorded experiments (`status: recorded`) and frozen entity fields open read-only, with a "supersede" command that creates the correcting record. | M |
-| OX-45 | On save of a Hydrox record, Ox runs `hydrox fmt` (canonical serializer) and `hydrox validate` on the file and shows the result inline. Ox never writes record frontmatter in another format. | M |
-| OX-46 | Entity timeline pane from the Hydrox index or API. | S |
+| OX-139 | Links by ID: `[links] id_key` names a frontmatter key (unset: off; a logbook's records: `id`), and `[[ID]]` resolves to the note with that ID wherever it is, before names. The switcher and `[[` completion find notes by ID and by title, and completion writes `[[ID\|name]]`; live preview shows the note's title, and the ID on hover. Renames and moves never rewrite a link by ID. In a vault with a logbook, `id` is the key unless another is named, and a record's title is its `label`. | M |
+| OX-140 | Links in the frontmatter: Obsidian's `key: "[[Note]]"` values (and lists of them), and bare IDs under the keys `[links] property_keys` names (in a vault with a logbook, also the Logbook's reference keys), are links for backlinks, the graph, unresolved links and renames, each typed by its key. Backlinks are grouped by type, and the local graph keeps to the types asked for. | M |
+| OX-141 | Checks on save: every write goes through one place (`Vault::commit`), rename's link updates included. A check registered by a core module (a guard) can refuse a write with a code and a message, report problems, shown inline, in `problems:note`, MCP's `validate` and `ox validate`, or give the text to write instead, as a formatter does. | M |
+| OX-142 | Sealed notes and locked keys: a sealed note opens read-only, with a banner saying why, and a save that changes it is refused whatever the writer (the editor, a Bases cell, `note.set_property`, MCP, `ox`); a locked frontmatter key cannot be edited, with a hint saying what to do instead, and a save that changes one is refused. Only logbooks give these rules for now. | M |
+| OX-143 | Renames, moves and trashing are refused, before anything changes, when they would change a link in a sealed note, what it says or what it points at. A rename's notice offers to add the name to the file's aliases instead; a trash's says to move the file. A move within the vault that leaves the links as they are goes ahead, and links by ID never stand in the way. `ox` and RPC callers get the same refusal, with its code. | M |
+| OX-144 | Schemas one folder down: `<kind>/<version>.yaml` under a schema folder holds a kind's versions, as a logbook's `.logbook/schemas/` is laid out. | M |
+
+The Logbook, with the Hydrox requirements each answers:
+
+| ID | Requirement | Pri | Hydrox's |
+| --- | --- | --- | --- |
+| OX-145 | Logbooks: a folder with `.logbook/config.toml`, the vault's root by default, or any folder in a vault of several repositories. A file belongs to the nearest logbook above it, as to the nearest `.git`, and logbooks are found again when folders come, go or are renamed. A record is a Markdown note with `id` and `kind` in its frontmatter, anywhere in its logbook. The protection is the folder's, and holds with the plugin off. | M | FR-27 |
+| OX-146 | Kinds: entity and entry kinds as versioned schemas in `.logbook/schemas/`, applied strictly to a record's frontmatter; a kind file in use never changes. | M | FR-1, FR-2 |
+| OX-147 | Starter packs, `biologics` and `ml`, of invented kinds; `init` writes the logbook's config and kinds, and `.ox/.gitignore`. | M | FR-3 |
+| OX-148 | Strict YAML and canonical form: records are read by a YAML 1.2 safe loader that refuses anchors, aliases, custom tags, several documents and unquoted dates, and written in one canonical form by every writer in Ox (the check on save, a Bases cell, `note.set_property`, templates, MCP and `ox`). | M | NFR-5, NFR-6 |
+| OX-149 | Entities: an ID minted as `PREFIX-ULID`; an identity, hashed, that never changes, with the other locked keys (`id`, `kind`, `derived_from`, `produced_by`). A new entity whose identity another has, or whose identity has an error, is refused when made. `aliases`, outside the identity, give it other names. | M | FR-4, FR-5, FR-7 |
+| OX-150 | Lineage: `derived_from` with a relation, and `produces` and `produced_by` between an entry and what it made, which must agree; an entity's ancestors and descendants, listed and as the local graph over those links. | M | FR-6, FR-18 |
+| OX-151 | Entries: a dated record about its subjects (entities, each with a role), with parameters, a protocol and results (subject, measure, value, unit, qualifier), checked against its kind. | M | FR-8, FR-10 |
+| OX-152 | Lifecycle: a draft is free to edit, and saved even when it has errors. Sealing is refused while it has errors, and a sealed entry never changes (a rename or move that keeps its bytes aside). A correction is a new entry that `supersedes` it, with a reason; an entry is superseded by at most one sealed entry. | M | FR-9, FR-11 |
+| OX-153 | Result tables: an entry's results as a CSV file in the blob store, with a columns schema, read and checked against its kind, strictly when sealing. | M | FR-12 |
+| OX-154 | A new entry from a previous one of the same kind: its parameters and protocol (`ox logbook new --from`; the editor offers the newest). | S | FR-14 |
+| OX-155 | The log: an entity's entries, and those about what came from it to a depth (the logbook's default, or asked), newest first by date, with results inline, by kind, with drafts if asked, superseded entries flagged and who recorded each. For any other note, the notes that link to it from their properties, by date. | M | FR-15 |
+| OX-156 | The matrix: entities by measures, each cell the latest value from a sealed entry that nothing supersedes, with its unit and its entry; as CSV. | M | FR-16 |
+| OX-157 | Search: records are found with Ox's search, by ID, label, tag, kind, any field, the text of their bodies and their identity hash. | M | FR-17 |
+| OX-158 | The shared index: the Logbook's tables (records, references, results) in `.ox/index.sqlite`, kept current from Ox's file events and answering as the files do; a rebuild gives the same rows. | M | NFR-4 |
+| OX-159 | The command line: `ox logbook` (`init`, `list`, `describe`, `new`, `derive`, `attach`, `seal`, `supersede`, `log`, `lineage`, `matrix`, `fmt`, `verify`), through a running Ox or on the vault alone, with `--json` throughout; `ox validate` with rule codes, and `--range` over Git commits; `ox-gate`, the rules alone, for hooks and CI; `describe` puts the kinds in prose, for people and agents. | M | FR-20, FR-24 |
+| OX-160 | Agents: five MCP tools (`logbook_describe`, `logbook_log`, `logbook_matrix`, `logbook_draft_entry`, `logbook_seal_entry`); an agent records as itself, on behalf of the user, and cannot sign; `write_note` is held to the same rules. | M | FR-22, CR-8 |
+| OX-161 | The plugin, `logbook` (desktop app and browser, on by default): the record bar above a record, the Log panel, the matrix view, `logbook` and `logbook-matrix` blocks, `sha256:` links that open a blob, and eleven commands; `user`, a setting of the device. Off, none of these, and the protection stays. | M | |
+| OX-162 | The blob store: files written once under their SHA-256 in `.logbook/blobs/` and never overwritten; `verify` checks that every blob a record names is there and unaltered. | M | CR-6, FR-26 |
+| OX-163 | The gate before a commit and a push, in the Git plugin and as hooks, and a CI job over a range of commits as a required check; refusals shown in the Git panel. | M | CR-2, CR-3 |
+| OX-164 | Signed commits in a logbook, and an RFC 3161 timestamp token for each sealed entry, queued while offline; `verify` over signatures, tokens and rules. | M | CR-1, CR-4 |
+| OX-165 | Plate import: a CSV or XLSX export mapped to subjects and measures, with its errors previewed, into one entry and a result table; `ox logbook import` and a wizard in Ox. | S | FR-13 |
+
+Of Hydrox's other requirements: NFR-2 and NFR-3, the scale, are measured in the architecture (section 5); NFR-7 is `ox-logbook`'s short list of dependencies, and NFR-8 tests named by OX- ID. Not built, as decided: kind plugins (FR-19), a REST API (FR-21), a server (NFR-1, and CR-1 and CR-2 as written, whose place Git takes) and Parquet. Phase C, for a later proposal on Git alone (LOGBOOK.md, 3.8): accounts and signatures (CR-7 to CR-9), records as documents (CR-11), the scientists' view (FR-23 and NFR-9, which Ox itself is) and webhooks (FR-25, the Git host's). Not taken up yet: CR-5 (Git's SHA-256 object format), CR-12 (removing what the law requires removed) and CR-13 (a validation pack from the test names). CR-10 leaves read access to the repository's permissions, as Ox does.
 
 **Depth (3DMD)** — added 2026-11-28 from proposal 3 in [PROPOSALS.md](PROPOSALS.md), when it was implemented.
 
@@ -364,9 +394,10 @@ flowchart LR
         SCH[JSON Schema<br/>validator]
         MCP[MCP server]
     end
-    FS[(Vault folder<br/>.md .html assets<br/>.ox/ .hydrox/)]
+    LB[ox-logbook<br/>rules, gate, queries]
+    GATE[ox-gate<br/>hooks, CI]
+    FS[(Vault folder<br/>.md .html assets<br/>.ox/ .logbook/)]
     CC[Claude Code]
-    HX[hydrox CLI]
     ED <--> CMD
     UI <-->|IPC| CORE
     W --> P --> IDX
@@ -374,13 +405,14 @@ flowchart LR
     CORE -->|save| FS
     MCP --> IDX
     CC <-->|MCP| MCP
-    CORE -->|fmt, validate| HX
+    CORE -->|check on save, queries| LB
+    GATE --> LB
 ```
 
 - **Headless core, thin UI.** `ox-core` owns files, parsing, the index, schemas and the MCP server, and runs either inside the desktop app or as `ox serve` without a UI. Agents and the editor use the same core, so they see the same index and the same save path.
 - **Desktop shell:** Tauri 2 (Rust backend, system webview). It is lighter than Electron and the Rust core is shared with the CLI. The risk is Linux: Tauri uses WebKitGTK there, which is slower and less consistent than Chromium. Test the HTML rendering rules on Fedora in M0; if WebKitGTK fails the targets, move the same TypeScript UI to Electron and keep the Rust core as a sidecar.
-- **Index:** SQLite with FTS5, holding notes, headings, links, tags, tasks, frontmatter fields and Hydrox IDs. Rebuilt incrementally from file-watch events; `ox index --rebuild` reproduces it.
-- **Config lives in `.ox/`:** `config.toml`, `keymap.toml`, `vimrc`, `tags.yaml`, `schemas/`, `templates/` (or a configured folder such as `Templates/`), `extensions/`, `workspace.json`. As with `.hydrox/`, the dot-directory keeps infrastructure out of the way.
+- **Index:** SQLite with FTS5, holding notes, headings, links, tags, tasks, frontmatter fields, and the Logbook's records, references and results (OX-158). Rebuilt incrementally from file-watch events; `ox index --rebuild` reproduces it.
+- **Config lives in `.ox/`:** `config.toml`, `keymap.toml`, `vimrc`, `tags.yaml`, `schemas/`, `templates/` (or a configured folder such as `Templates/`), `extensions/`, `workspace.json`. As with a logbook's `.logbook/`, the dot-directory keeps infrastructure out of the way.
 - **Obsidian coexistence:** Ox ignores `.obsidian/` except for one-time imports (hotkeys, vimrc, daily-note settings). Both apps can open the same vault during the switch-over.
 
 ## Non-functional requirements
@@ -393,7 +425,7 @@ flowchart LR
 | ONFR-4 | Idle memory under 300 MB with the default layout. |
 | ONFR-5 | Ox never rewrites a file the user did not edit; saving an unchanged note produces identical bytes. |
 | ONFR-6 | Works offline; no network calls except those an extension or agent makes. |
-| ONFR-7 | Licence AGPL-3.0, matching Hydrox. |
+| ONFR-7 | Licence AGPL-3.0. |
 
 **Recommended stack**
 
@@ -404,9 +436,9 @@ flowchart LR
 | UI | TypeScript + SolidJS, one CSS file with variables | Fine-grained updates without a virtual DOM; small |
 | Markdown | `lezer-markdown` in the editor; `pulldown-cmark` + `comrak`-style extensions in the core | One grammar per side, both CommonMark-compliant |
 | HTML text extraction | `html5ever` | For search and `.html` frontmatter |
-| YAML | `serde_yaml`-compatible YAML 1.2 loader, safe mode | Matches Hydrox NFR-5 |
+| YAML | `serde_yaml`-compatible YAML 1.2 loader, safe mode; a logbook's records through the Logbook's stricter loader on `yaml-rust2` | Lenient for Obsidian's notes, strict for records (OX-148) |
 | Schemas | `jsonschema` crate (core), `ajv` (editor hints) | Both support 2020-12 |
-| Index | SQLite + FTS5 via `rusqlite` | Same choice as Hydrox |
+| Index | SQLite + FTS5 via `rusqlite` | One file for the full text and the Logbook's tables |
 | Math, diagrams | KaTeX, Mermaid | What Obsidian uses |
 | Terminal | xterm.js + `portable-pty` | Claude Code inside Ox |
 | Agents | `rmcp` (official Rust MCP SDK) | Standard tool interface |
@@ -420,7 +452,7 @@ Each milestone ends with Ox usable for something real, so daily use starts early
 3. **M2 Rendering:** live preview, callouts, math, Mermaid, HTML blocks and `.html` documents under the four rendering rules. Covers OX-3, OX-6, OX-8–10.
 4. **M3 Daily work:** index, daily notes, templates, tasks index and `tasks` block, `query` block with HTML view, backlinks, local graph, tags, search, workspaces. Covers OX-13, OX-18, OX-19, OX-22–28, OX-30, OX-31. *The daily note works without Obsidian.*
 5. **M4 Schemas and agents:** tag registry, schemas and frontmatter hints, MCP server, Claude Code install, terminal pane, external-edit handling. Covers OX-32–34, OX-36–39.
-6. **M5 Hydrox:** OX-41–45, timed to follow Hydrox M1 (format and gate).
+6. **M5 Hydrox:** OX-41–45, replaced by the Logbook, OX-139–165 (below).
 
 After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of their own) and added here when built:
 
@@ -446,6 +478,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - **Quarto:** OX-122–127, built 2026-12-08 (proposal 13). The core tested with `.qmd` links and renames, attributes, labels and numbering, includes, HTML and Markdown exports, the `quarto` program through Send to (a stand-in that prints `Output created:`), sidecar renaming and `.qmd` kernels; end to end in headless Chrome; in WebKitGTK off screen with GDK keys (drawing, a render asked about and run with Enter, a label embed, converting with `y`) and on the Android 16 emulator (drawing, no render commands, a label embed, an HTML export with outputs, converting). Not yet with a real Quarto (not installed here), nor on the user's phone. With it, exports on Android without an export folder set go to the phone's Download folder (they failed before: the app has no `HOME`).
 - **Panels in tabs:** OX-128–131, built 2026-12-11 (proposal 16). Unit tests for panel tabs and the panes holding them (not closed, notes opened beside them, the note in context) and for moving panels in and out (dragged, by command, a plugin off and on, a reset, a restored workspace). End to end in headless Chrome: the Agent chat dragged onto a pane and back, every way of closing refused with its notice, a link from the chat, the outline by command beside its note, a plugin off and on, a reload, and phone size. In WebKitGTK off screen with GDK keys: both commands through the palette, Ctrl+W refused, a panel dragged onto a pane, the chat naming the note beside it. With it, a key the editor held while a note loaded no longer closes a dialog opened before the note showed, a dialog whose editor has since been replaced gives the focus back to the active pane, and a layout changed just before the page reloads or closes is saved as it goes (checked in Chrome on a reload; not checked on closing the desktop app's window). At phone size a notebook's buttons wrap, so the page is no wider than the screen.
 - **Lint:** OX-134–138, built 2026-12-11 (proposal 17), after OX-133 gave Send to its programs for every note. Core tests for the presets, arguments split as a shell does, the linter at the root (literal paths for markdownlint-cli2, `./` for rumdl), approval once for every note and per note for a note's own options, folders for a terminal, a linter with no command, the RPC, and the starting config (JSON with a comment on each rule, never over another linter's config). Unit tests on the lines of markdownlint-cli2's and rumdl's documentation, a pattern of one's own, the notices, next and previous, marks mapped through edits, and terminal links. End to end in headless Chrome with a stand-in for markdownlint-cli2 (a script that prints its lines and fixes with `--fix`): the approval, the marks and the tinted line, the count, next, a mark kept with its line, a fix, its undo, Send to's **Lint the note**, clearing, lint on save, the starting config twice, and a folder's report in a terminal whose link opens the note at the line. The same in WebKitGTK, off screen with GDK key and pointer events (23 steps): the approval, the marks, next, the fix, its undo, and the terminal's link. Not run with a real markdownlint-cli2 or rumdl (neither installed here, and installing one was not allowed in this session), so step 1 of the proposal, trying them on real notes and settling the starting config on what they report, is still to do; the parsers follow markdownlint-cli2's documentation and formatter source, and rumdl's documentation.
+- **The Logbook:** OX-139–165 (proposal 15, [LOGBOOK.md](LOGBOOK.md)), built on the branch `proposal-15-logbook` from 2026-12-14, a commit for each step. Phase A, OX-139–162, built 2026-12-15 (steps 1–9). `ox-logbook`'s unit tests are named by requirement, on an invented `biologics` logbook; Hydrox's acceptance list runs as integration tests through `ox logbook`, `ox validate` and `ox-gate`; the shared index answers as a tree read from the same files does, and a rebuild gives the same rows. End to end in headless Chrome: sealed entries, locked keys, refused renames and trashing, the record bar, the Log panel, entries made, sealed and corrected from the palette, blocks, blobs and the matrix, with the plugin on and off. In WebKitGTK, off screen with GDK keys and clicks: the bar, the Log panel, an entry made and sealed, blocks, a blob, the matrix, links by ID, locked keys, typed backlinks, and a refused rename with its alias button. At Hydrox's targets (100,000 entities, 250,000 entries): an entity's log in 0.03 s and the matrix of 80,000 lots in 2.5 s through a running Ox, and a rebuild in 8 s; the gate over a 100-file push takes 12.7 s against Hydrox's 10 s, which phase B's step 10 takes up. Not on Android, as decided. Phase B, OX-163–165 (the gate before commits and pushes and in CI, signed commits and timestamp tokens, plate import), is under way.
 
 **Acceptance tests (end-to-end):**
 
@@ -459,7 +492,7 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - [ ] A note with 50 large HTML blocks scrolls smoothly and typing stays under 16 ms per keystroke.
 - [ ] `![[report.html]]` embeds an agent-written HTML report; its scripts run only after opt-in and cannot read the vault.
 - [ ] Typing `#to` offers `todo/later`, `todo/reading`, … from the registry; `#nonsense/x` gets a warning.
-- [ ] In a Hydrox repo, a sample record with a missing required key shows an inline error naming the key; saving runs `hydrox fmt` and the bytes match Hydrox's canonical form.
+- [ ] In a logbook, a record with a missing required key shows an inline error naming the key; saving writes the bytes `ox logbook fmt` would.
 - [ ] `[[SMP-01JD…]]` opens the record wherever it sits in the tree.
 - [ ] Claude Code, via MCP, reads the active note and selection and writes a reply note that appears in Ox without a reload.
 - [ ] Delete `.ox/index.sqlite` and rebuild; switcher, backlinks and task queries return the same results.
@@ -471,5 +504,5 @@ After M4, features are proposed in [PROPOSALS.md](PROPOSALS.md) (or a file of th
 - [ ] How `.html` files store metadata: the `<script type="application/yaml">` block proposed above, or sidecar `.yaml` files.
 - [x] Replacement for Obsidian Sync across devices: Syncthing or Git, both to be supported (decided 2026-12-01, with proposal 5); Ox reads the folder either keeps, and plugins that make each easier to use from the Ox window are proposals 6 (Syncthing, built 2026-12-02 as OX-69–73) and 7 (Git, built 2026-12-02 as OX-74–78; several repositories in folders of the vault and the Git panel, 2026-12-07 as OX-92–95).
 - [ ] Which code-block renderers to port first once the extension API exists.
-- [ ] Whether Ox's own schemas live in `.ox/schemas/` only, or Ox adopts `.hydrox/schemas/` as the single location even in non-Hydrox vaults.
+- [x] Where schemas live: `.ox/schemas/` stays for ordinary notes, and a logbook's records use its `.logbook/schemas/`; one schema format in two places, and Ox reads both layouts, a kind's versions one folder down included (decided 2026-12-14 with proposal 15; OX-144).
 

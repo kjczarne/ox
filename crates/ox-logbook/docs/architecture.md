@@ -428,3 +428,13 @@ Where the code settles what the proposal left open, or departs from it:
 - **An entity's identity is asked for as one line of YAML** (`{batch: B12}`), from a skeleton of
   the kind's required keys; a derived entity's starts from its parent's. `recorded_by` went
   into the index's tables (schema version 2), so the log says who recorded each entry.
+- **Records' links need no setting** (step 9): in a vault with a logbook, `id` is the ID key
+  unless `[links] id_key` names another, and the references (`record::REF_KEYS`) join
+  `[links] property_keys` (`logbook::links_with_logbooks`, applied whenever logbooks are looked
+  for and when the configuration changes). Before, a link by ID to a renamed record broke and
+  an entity's backlinks lacked its entries, unless the vault set both keys, as the e2e vault
+  does; the check in WebKitGTK, on a vault without them, found it. A record's title, for the
+  switcher, completion and links by ID, is its `label`.
+- **FR-17 is Ox's search** (step 9): `ox_157` finds a record by its ID, label, tag, kind, a
+  field (`id=`, `label=`, `kind=`), its body's text and its identity hash, which full-text
+  search finds in the frontmatter.

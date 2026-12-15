@@ -37,6 +37,34 @@ alone.
 9. **Strictness stays in logbooks.** An ordinary note, inside a logbook's folder or not, never
    meets the Logbook's rules.
 
+## Using it
+
+- **`Logbook::open(dir)`** reads a logbook: `.logbook/config.toml` and its kinds.
+  `Logbook::is_root` says whether a folder is one.
+- **The gate** (`gate`), in three modes over the same rules: `check_save` and `check_delete`
+  before Ox writes or removes a file (a `Verdict`: the problems, whether it is refused, and
+  the canonical text to write), `check_record` for one record, and `check_tree` for every
+  record of a tree, a folder or a Git commit (`source`).
+- **Records** (`tree::Records`): what the gate and the queries ask of a logbook's records.
+  `Tree` holds them in memory; Ox's index answers the same questions from its tables in
+  `.ox/index.sqlite`, and tests check that the two agree.
+- **Queries** (`query`): `log`, `lineage` and `matrix`.
+- **Making records** (`make`): `new_record`, `derive`, `seal`, `supersede`, `attach` and
+  `set_property`, as `ox logbook` and Ox's editor make them, each returning the canonical
+  text to write.
+- **`ox-gate`**, the rules alone, for Git hooks and CI:
+
+  ```sh
+  ox-gate validate [DIR] [--range OLD..NEW] [--json]   # every logbook in DIR, or each commit
+  ox-gate fmt [--check] [PATH...]                      # canonical form (never a sealed entry)
+  ox-gate verify [DIR] [--json]                        # every rule, and every blob present
+  ```
+
+  It exits 0 without errors, 1 with errors and 2 for a usage error.
+
+The requirements it serves are OX-145 to OX-165 in Ox's design doc (`memory/DESIGN_DOC.md`),
+with a table from Hydrox's IDs.
+
 ## Tests
 
 ```sh

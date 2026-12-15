@@ -474,6 +474,8 @@ export function confirmModal(message: string, yesLabel = "Yes"): Promise<boolean
           class="prompt"
           onKeyDown={(e) => {
             e.stopPropagation();
+            // The key answers; it must not also be typed into a prompt the answer opens.
+            if (e.key === "Escape" || e.key === "n" || e.key === "y") e.preventDefault();
             if (e.key === "Escape" || e.key === "n") done(false);
             if (e.key === "y") done(true);
           }}

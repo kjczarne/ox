@@ -276,6 +276,11 @@ fn apply_frontmatter(note: &mut ParsedNote, yaml: &str) {
             }
             if let Some(Value::String(t)) = fm.get("title") {
                 note.title = Some(t.clone());
+            } else if let (Some(Value::String(_)), Some(Value::String(_)), Some(Value::String(l))) =
+                (fm.get("id"), fm.get("kind"), fm.get("label"))
+            {
+                // A logbook's record names itself by its label (its file is named by its ID).
+                note.title = Some(l.clone());
             }
             note.frontmatter = Some(fm);
         }

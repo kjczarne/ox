@@ -44,6 +44,8 @@ With that set:
 - **Live preview** shows a link by ID by its own text, or, without one, by the note's title (or name); the ID shows on hover.
 - **A rename or move never rewrites a link by ID.**
 
+In a vault with a [logbook](logbook.md), `id` is the ID key without being named, unless `id_key` names another, so a link to a record by its ID works from any note. A record's title, there and in the switcher, is its `label`.
+
 ### Links in the frontmatter
 
 As in Obsidian, a wikilink in a frontmatter value is a link: `up: "[[Projects]]"`, or a list of them. It counts for backlinks, the graph and unresolved links, and a rename rewrites it. Write it in quotes, as YAML needs.
@@ -55,6 +57,8 @@ A frontmatter key can also hold IDs without brackets (`derived_from: [SMP-01JD6]
 id_key = "id"
 property_keys = ["derived_from", "subjects"]
 ```
+
+In a vault with a logbook, the keys by which records refer to each other (`subjects`, `derived_from`, `produces`, `produced_by`, `supersedes`, `protocol`) are such keys as well, beside those listed.
 
 A link in the frontmatter has its key as its type. The backlinks panel groups links by type, and the local graph can be limited to some types; see [Backlinks, graph and tags](connections.md).
 

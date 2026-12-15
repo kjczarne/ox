@@ -171,7 +171,7 @@ test("blob links: their names, sizes, and what a link says", () => {
   assert.equal(sizeText(512), "512 B");
   assert.equal(sizeText(12_400), "12.4 kB");
   assert.equal(sizeText(3_100_000), "3.1 MB");
-  assert.equal(blobSummary({ address: `sha256:${hex}`, exists: true, size: 120, name: "results table", text: "a,b\n" }), "results table, 120 B");
+  assert.equal(blobSummary({ address: `sha256:${hex}`, exists: true, size: 120, name: "results table", text: "a,b\n" }), "120 B");
   assert.equal(blobSummary({ address: `sha256:${hex}`, exists: true, size: 2_000_000 }), "2.0 MB, not text");
   assert.match(blobSummary({ address: `sha256:${hex}`, exists: false }), /not in this logbook's blob store/);
 });

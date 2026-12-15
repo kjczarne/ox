@@ -1302,6 +1302,14 @@ mod tests {
     }
 
     /// A kernelspec folder whose kernel is `fake_kernel_process`.
+    /// Tests that start a kernel run one at a time. A kernel's ports are found free and bound a
+    /// moment later, so two kernels starting at once can pick the same port, and one of them
+    /// then never answers (the suite failed so, rarely, under load).
+    fn one_kernel_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static KERNELS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        KERNELS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn fake_kernelspec(dir: &Path) {
         fake_kernelspec_as(dir, "fake", "1");
     }
@@ -1323,6 +1331,7 @@ mod tests {
 
     #[test]
     fn widgets_are_relayed_both_ways_and_saved() {
+        let _one = one_kernel_at_a_time();
         let d = tempfile::tempdir().unwrap();
         let vault_dir = d.path().join("vault");
         let jupyter = d.path().join("jupyter");
@@ -1503,6 +1512,7 @@ mod tests {
 
     #[test]
     fn cells_run_in_a_kernel_and_their_outputs_are_saved() {
+        let _one = one_kernel_at_a_time();
         let d = tempfile::tempdir().unwrap();
         let vault_dir = d.path().join("vault");
         let jupyter = d.path().join("jupyter");
@@ -1645,6 +1655,7 @@ mod tests {
 
     #[test]
     fn a_paired_note_runs_with_its_outputs_beside_it() {
+        let _one = one_kernel_at_a_time();
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("vault");
         let jupyter = d.path().join("jupyter");
@@ -1815,6 +1826,7 @@ mod tests {
 
     #[test]
     fn old_sidecars_are_renamed_and_qmd_notes_run_without_jupyter() {
+        let _one = one_kernel_at_a_time();
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("vault");
         std::fs::create_dir_all(root.join("Talks")).unwrap();
