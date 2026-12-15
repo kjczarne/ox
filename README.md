@@ -43,14 +43,14 @@ This version covers milestones **M1** (editor and navigation), **M2** (rendering
 | Lint | A command-line Markdown linter (markdownlint-cli2, rumdl, or another you install) on the open note, its problems marked on their lines and counted in the status bar, next and previous, fixed with one undo to take the fixes back, on save if you like; a starting `.markdownlint.jsonc` with the rules that clash with notes off; a folder or the vault in a terminal, whose `path:line` links open the note. Through Send to: asked once on this device ([docs/src/lint.md](docs/src/lint.md)) | OX-134 to OX-138 |
 | Search | Full-text search with `tag:`, `path:`, `file:`, `kind:` and `field=value` filters, ranked by an SQLite FTS5 index; search and replace across notes | OX-30 |
 | Tags and schemas | A tag registry (`.ox/tags.yaml`) for completion and warnings; frontmatter schemas (JSON Schema 2020-12 in YAML) chosen by `kind:` or folder and tag rules; inline diagnostics, key and value completion, hover docs, inserting required keys; a list of every problem in the vault | OX-32 to OX-34, most of OX-35 |
-| Agents | An MCP server with the 12 tools of OX-36 and two for references (OX-60), reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes; an agent chat panel on local models in Ollama, using the same tools and asking before it changes a note | OX-36 to OX-38, part of OX-40 |
+| Agents | An MCP server with the 12 tools of OX-36 and two for references (OX-60), reached by Claude Code through `ox mcp`; `ox mcp install` and a Settings button register it; a terminal plugin runs Claude Code beside your notes. An Agent panel ([docs/src/agent-chat.md](docs/src/agent-chat.md)) chats with Ox's own agent on local models in Ollama, or with a harness (Hermes, Claude Code, OpenCode, or any other ACP agent) that Ox starts and talks to over the Agent Client Protocol, giving it Ox's MCP tools; each change it asks for is shown as a diff to allow or refuse, and files it writes go through Ox's save path. Every answer ends with a reason (a cut stream, a full context window, a silent Ollama and Stop are said, never left hanging), answers run in the core and are picked up again after a reload, conversations are kept in `.ox/chats/` (synced, never committed) and go on later, and the model and mode menus sit small under the question box | OX-36 to OX-38, OX-40, OX-166 to OX-172 |
 | External edits | Clean notes reload; a change on disk to a note with unsaved edits is merged when it touches other lines, and otherwise opens a side-by-side compare | OX-39 |
 | Android | The same app on a phone ([docs/src/android.md](docs/src/android.md)), built and installed by hand: it reads the vault where Syncthing or Git keeps it (All files access), in one pane with drawers and a bar along the bottom; the editor's settings and the layout are the phone's own; it looks again for other apps' changes when it comes back to the front. No terminal, Jupyter kernels or PDF export there. What runs where: [docs/src/platforms.md](docs/src/platforms.md) | OX-64 to OX-68 |
 | Syncthing | A Syncthing plugin ([docs/src/syncthing.md](docs/src/syncthing.md)): the vault's folder in the status bar (up to date, syncing, offline, paused, or what is wrong), a scan of each note Ox writes so changes leave at once, and Syncthing's conflict copies kept out of the tree and search, each opened beside its note in the compare view. The address and API key stay on each device (read from Syncthing's own settings on a computer) | OX-69 to OX-73 |
 | Git | A Git plugin ([docs/src/git.md](docs/src/git.md)): the vault's root or folders of it, each its own repository (or a folder of a bigger one), listed in the vault's `.ox/config.toml` with their own settings; a Git panel with each one's branch, Sync, Pull and Push, a commit box, conflicts, changed files and last commits; the branch, changes and commits to push or pull in the status bar; sync (commit, pull with rebase, push) of every repository in one command or on a timer; changed files and conflicts in the compare view, the sync finishing when the conflicts are resolved. The `git` program on a computer (your own credentials), and Ox's own Git (libgit2, HTTPS with a token per repository kept on the device) on Android | OX-74 to OX-78, OX-92 to OX-95 |
 | Who wrote what | No accounts: you are your Git identity ([docs/src/authorship.md](docs/src/authorship.md)). A note's history, each commit's change in the compare view; who wrote each line in a gutter, by person's colour and initials, your uncommitted lines as yours; `.mailmap` and `Co-authored-by:` shown; notes agents write through MCP or the agent chat recorded, listed, and named in the next commit's trailer. Nothing written into notes | OX-96 to OX-99 |
 | Logbooks | Folders of records that keep what was recorded ([docs/src/logbook.md](docs/src/logbook.md)): entities with an identity that never changes, and entries about them, sealed when done and corrected by entries that supersede them, checked as you type and on save, with renames and trashing refused where they would change a sealed entry. A bar above each record, a Log panel (also the log of any note, from the notes that link to it in their properties), a results matrix, `logbook` and `logbook-matrix` blocks, files in a blob store by hash, `ox logbook` on the command line and tools for agents; links by ID and typed links in the frontmatter, for any note. Shared through Git: the gate before each commit and push in the Git panel, as Git hooks (`ox-gate hook install`) and as a required CI check, with the reasons for a refusal listed by rule. Trusted timestamps (RFC 3161 tokens) for sealed entries, shown in the bar; signed commits; `ox logbook verify` over the Git history, its signatures and tokens; the blob store through Git LFS. Plate exports (CSV or a spreadsheet) imported as a draft entry with its result table, in the Plate import view or with `ox logbook import` | OX-139 to OX-165 (proposal 15) |
-| Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7), a chat pane on the Claude Agent SDK (OX-40) | |
+| Not yet | A problems pane in the sidebar (OX-35, a palette list exists), plugins from outside Ox (OX-7) | |
 
 Open decisions from the design doc:
 
@@ -376,7 +376,7 @@ nmap <leader>t :today<CR>
 | `sendto:run` | Run a program on the note with the options in its frontmatter, or one offered for every note; asks which when there are several (Send to plugin) | |
 | `quarto:render` / `render-project` / `preview` | Render the note, or its Quarto project, with Quarto; preview it in a terminal (Quarto plugin) | |
 | `lint:note` / `next` / `previous` / `fix` / `clear` / `terminal` / `write-config` | Lint the note and mark its problems; go to them; fix them; a folder or the vault in a terminal; a starting config (Lint plugin) | |
-| `agent:show` / `agent:new` / `agent:stop` / `agent:ask-selection` | Agent chat (agent plugin) | |
+| `agent:show` / `agent:new` / `new-with` / `history` / `model` / `rename` / `delete` / `stop` / `ask-selection` | Agent chat: show it, start a conversation (with an agent you pick), open an earlier one, choose the model, rename or delete the conversation, stop the answer, ask about the selection (agent plugin) | |
 | `database:new` / `database:insert-block` / `freeze-columns` | A database for the folder; a `base` block; columns that stay in view as a table scrolls sideways (database plugin) | |
 | `kanban:new` / `kanban:timeline` | A new board; the board on the timeline (Kanban plugin) | |
 | `depth:set` / `deeper` / `shallower` / `all` / `repair` | A note at a level of detail (3DMD plugin) | `Alt+D` (set) |
@@ -443,7 +443,8 @@ crates/ox-core   vault and save path, parsers (Markdown, HTML, YAML, tasks), in-
                  link resolution and rename rewriting, tasks and the Tasks query language,
                  the deadline timeline, the query language, full-text search (SQLite FTS5), link graph, daily notes,
                  tag registry, schemas and note checks, the MCP server, terminal sessions, export,
-                 the Ollama agent loop, Obsidian Bases (expressions and views), 3DMD depth rendering,
+                 the Agent panel's conversations (the Ollama agent loop, an ACP client for
+                 harnesses, history in .ox/chats/), Obsidian Bases (expressions and views), 3DMD depth rendering,
                  Jupyter notebooks
                  (read and written losslessly through a Markdown text view) and their Jupyter
                  kernels (ZeroMQ in Rust; a kernel per notebook, outputs written as cells finish),
@@ -466,11 +467,16 @@ The metadata index is held in memory and rebuilt on start (about 30 ms for sever
 
 ```sh
 make test              # everything below
-cargo test             # core (324 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
+cargo test             # core (356 tests, and one with a real kernel: see kernel.rs): parser, links, rename, tasks and task edits, task
                        # queries, the timeline and its layers, reminders, queries, search, graph, daily notes, templates,
                        # hotkeys, config and settings writes, tag registry, schemas, note checks,
                        # MCP tools and transports, instance discovery, terminal sessions,
-                       # export, the Ollama agent (against a pretend Ollama), Bases expressions
+                       # export, the agent's conversations (against a pretend Ollama: answers, tools,
+                       # permissions, cut streams, a full context, too many rounds, silence, Stop,
+                       # picking up mid-answer, history kept, renamed and deleted) and the ACP client
+                       # (against a stand-in agent: options and modes, Ox's MCP server, writes through
+                       # the vault refused after a change, Stop, a crash, going on after a restart,
+                       # sign-in, plans, titles and usage), Bases expressions
                        # and views, writing bases and frontmatter properties, Kanban card dates,
                        # notebooks (byte-for-byte round trips, cell edits, links, search in outputs),
                        # kernels (found as Jupyter finds them; cells run in a stand-in kernel),
@@ -520,7 +526,7 @@ cargo test             # core (324 tests, and one with a real kernel: see kernel
                        # read from CSV and XLSX, mapped and checked by row; ox-gate (4 tests) against throwaway
                        # Git repositories, its hooks run by git and a server; and Hydrox's acceptance list
                        # through ox logbook and ox validate (14 tests in crates/ox-cli/tests), Ox running and not
-cd ui && npm test      # UI (183 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
+cd ui && npm test      # UI (193 tests): chords, fuzzy matching, links, outline, Obsidian syntax,
                        # inline rendering, tables, date input, timeline dates and labels, the Deadlines
                        # calendar, reminders (when they come, what they say, times typed), merging,
                        # sidebar panels (and panels in tabs), moving tabs and drop zones, pane zoom, closed tabs reopened, the calendar, templates (and a
@@ -548,8 +554,9 @@ cd ui && npm test      # UI (183 tests): chords, fuzzy matching, links, outline,
                        # shortcodes, includes) and plugin (render output, variables, tabsets),
                        # locked frontmatter keys, backlinks grouped by link type, the Logbook plugin
                        # (logs, the record bar and its timestamp, blocks, the matrix, blobs, identities to fill in,
-                       # a plate import's mapping, problems and rows)
-cd ui && npm run e2e   # 179 end-to-end tests in headless Chrome against a throwaway vault
+                       # a plate import's mapping, problems and rows), the Agent panel (events in order and
+                       # gaps, stop reasons, tool labels, permission keys, diffs, history rows, model menus)
+cd ui && npm run e2e   # 184 end-to-end tests in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 ```
 

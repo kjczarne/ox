@@ -272,7 +272,12 @@ These need the Logbook plugin; see [Logbooks](logbook.md).
 | ID | Command |
 | --- | --- |
 | `agent:show` | Show the agent chat |
-| `agent:new` | Start a new conversation |
+| `agent:new` | Start a new conversation (asks which agent when there is more than one) |
+| `agent:new-with` | Start a new conversation with an agent you pick: Ollama, Hermes, Claude Code, OpenCode or your own |
+| `agent:history` | Open an earlier conversation; Shift+Enter deletes it |
+| `agent:model` | Choose the conversation's model |
+| `agent:rename` | Rename the conversation |
+| `agent:delete` | Delete the conversation |
 | `agent:stop` | Stop the agent's answer |
 | `agent:ask-selection` | Ask the agent about the selection |
 | `terminal:open` | Open a terminal |

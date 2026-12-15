@@ -650,11 +650,17 @@ pub const DEVICE_KEYS: &[&str] = &[
     "plugins.logbook.user",
     // Each repository's own user name, token and author: `[plugins.git.device."<folder>"]`.
     "plugins.git.device",
+    // Harnesses for the Agent panel, `[plugins.agent.agents.<id>]`: programs on this computer,
+    // so a vault that syncs in cannot make Ox run one.
+    "plugins.agent.agents",
 ];
 
-/// Whether a dotted setting name is one of `DEVICE_KEYS`.
+/// Whether a dotted setting name is one of `DEVICE_KEYS`, or inside one of them (such as
+/// `plugins.agent.agents.<id>.command`).
 pub fn is_device_key(key: &str) -> bool {
-    DEVICE_KEYS.contains(&key)
+    DEVICE_KEYS
+        .iter()
+        .any(|d| key == *d || key.strip_prefix(d).is_some_and(|r| r.starts_with('.')))
 }
 
 /// The settings file in a device folder.
@@ -685,7 +691,7 @@ pub fn computer_file(dir: &Path) -> std::path::PathBuf {
 
 /// What a new `computer_file` starts with.
 pub const COMPUTER_FILE_HEADER: &str = "# Ox's settings for this computer only, kept out of every vault: how to reach programs on\n\
-     # this computer (Syncthing's address and API key).\n";
+     # this computer (Syncthing's address and API key, the Agent panel's harnesses).\n";
 
 /// Where a device keeps the settings that are its own.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -923,6 +929,15 @@ pub fn to_toml(c: &Config) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn keys_inside_a_device_key_are_the_devices_too() {
+        assert!(is_device_key("plugins.syncthing.api_key"));
+        assert!(is_device_key("plugins.agent.agents"));
+        assert!(is_device_key("plugins.agent.agents.mine.command"));
+        assert!(!is_device_key("plugins.agent.agentsx"));
+        assert!(!is_device_key("plugins.agent.model"));
+    }
 
     #[test]
     fn obsidian_then_user() {

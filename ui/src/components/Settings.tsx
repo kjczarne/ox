@@ -6,8 +6,9 @@ import { createMemo, createRenderEffect, createSignal, For, type JSX, Match, onM
 import { api, call } from "../api";
 import { openPath, runCommand, saveSettings } from "../actions";
 import type { McpStatus, TagRegistryInfo } from "../types";
+import type { AgentInfo } from "../plugins/agent/model";
 import { allPlugins, getPlugin, pluginEnabled, pluginSettings, type SettingSpec } from "../plugins";
-import { closeModal, config, openModal, theme } from "../state";
+import { closeModal, config, features, openModal, theme } from "../state";
 import { applyAppearance, COLOR_KEYS, HEADING_KEYS, HEADING_SIZES, parseSize } from "../appearance";
 
 export function Toggle(props: { on: boolean; label: string; onChange: (on: boolean) => void }) {
@@ -445,15 +446,61 @@ function AgentsSection(props: { open?: (section: string) => void }) {
       setOllama({ ok: false, text: String((e as Error)?.message ?? e) });
     }
   };
+  const [harnesses, setHarnesses] = createSignal<AgentInfo[]>([]);
+  const [checked, setChecked] = createSignal<Record<string, { ok: boolean; text: string }>>({});
+  const loadHarnesses = async () => {
+    try {
+      setHarnesses((await api.agentAgents()).agents);
+    } catch {
+      setHarnesses([]);
+    }
+  };
+  const checkHarness = async (id: string) => {
+    setChecked((c) => ({ ...c, [id]: { ok: true, text: "Starting…" } }));
+    try {
+      const r = await api.agentCheck(id);
+      const more = r.load || r.resume ? "; goes on with earlier conversations" : "; cannot go on with earlier conversations";
+      setChecked((c) => ({ ...c, [id]: { ok: true, text: `${r.name}${r.version ? ` ${r.version}` : ""} answers (ACP ${r.protocol ?? "?"}${more}).` } }));
+    } catch (e) {
+      setChecked((c) => ({ ...c, [id]: { ok: false, text: String((e as Error)?.message ?? e) } }));
+    }
+  };
+  const [newId, setNewId] = createSignal("");
+  const [newName, setNewName] = createSignal("");
+  const [newLine, setNewLine] = createSignal("");
+  const addHarness = async () => {
+    const id = newId().trim().toLowerCase();
+    const [command, ...args] = newLine().trim().split(/\s+/);
+    if (!/^[a-z0-9-]+$/.test(id) || !command) {
+      setChecked((c) => ({ ...c, _add: { ok: false, text: "Give an ID (letters, digits and dashes) and a command line." } }));
+      return;
+    }
+    await save({
+      [`plugins.agent.agents.${id}.name`]: newName().trim() || id,
+      [`plugins.agent.agents.${id}.command`]: command,
+      [`plugins.agent.agents.${id}.args`]: args,
+    });
+    setNewId("");
+    setNewName("");
+    setNewLine("");
+    setChecked((c) => ({ ...c, _add: { ok: true, text: "" } }));
+    await loadHarnesses();
+  };
+  const removeHarness = async (id: string) => {
+    await save({ [`plugins.agent.agents.${id}`]: null });
+    await loadHarnesses();
+  };
   onMount(() => {
     if (agentOn()) void checkOllama();
+    void loadHarnesses();
   });
   return (
     <>
       <h2>Agents</h2>
       <p class="settings-note">
-        Two ways to work with an AI agent on this vault: Claude Code in a terminal beside your notes, or the Agent chat panel on a local model in Ollama. Both use
-        the same note tools.
+        Work with an AI agent on this vault in the Agent panel, with Ox's own agent on a local model in Ollama, or with a harness such as Hermes, Claude Code or
+        OpenCode, which Ox starts and talks to over the Agent Client Protocol. Claude Code also runs in a terminal beside your notes. All of them use the same note
+        tools.
       </p>
       <h3 class="settings-sub">Ollama (Agent chat panel)</h3>
       <Row name="Agent chat" desc={agentOn() ? "A chat panel in the right sidebar (agent:show). Model, address and permissions are in its options." : "The Agent chat plugin is off."}>
@@ -480,6 +527,56 @@ function AgentsSection(props: { open?: (section: string) => void }) {
           </span>
           <button type="button" class="btn small" onClick={() => void checkOllama()}>
             Check
+          </button>
+        </Row>
+      </Show>
+      <Show when={features().harnesses !== false}>
+        <h3 class="settings-sub">Harnesses (Agent panel)</h3>
+        <p class="settings-note">
+          Harnesses run on this computer, in the vault's folder, with their own tools and sign-in, and with Ox's note tools added. Each asks you in Ox before it
+          changes a file. They are this computer's own: added here, they are kept in ~/.config/ox/device.toml, not in the vault.
+        </p>
+        <Show when={agentOn()}>
+          <Row name="New conversations with" desc="The first conversation is with this agent, and it comes first when New asks which agent.">
+            <select value={String(pluginSettings("agent").agent || "ollama")} aria-label="New conversations with" onChange={(e) => void save({ "plugins.agent.agent": e.currentTarget.value })}>
+              <For each={harnesses().filter((a) => a.found)}>{(a) => <option value={a.id}>{a.name}</option>}</For>
+            </select>
+          </Row>
+        </Show>
+        <For each={harnesses().filter((a) => a.kind !== "builtin")}>
+          {(a) => (
+            <Row name={a.name} desc={checked()[a.id]?.text ?? (a.found ? a.command : a.hint)}>
+              <span class="setting-status" classList={{ ok: a.found && checked()[a.id]?.ok !== false }}>
+                {a.found ? "Found" : "Not found"}
+              </span>
+              <Show when={a.found}>
+                <button type="button" class="btn small" onClick={() => void checkHarness(a.id)}>
+                  Check
+                </button>
+              </Show>
+              <Show when={a.kind === "custom"}>
+                <button type="button" class="btn small" onClick={() => void removeHarness(a.id)}>
+                  Remove
+                </button>
+              </Show>
+            </Row>
+          )}
+        </For>
+        <Row name="Add a harness" desc={checked()._add?.text || "Any program that speaks ACP on its standard input and output, e.g. ID gemini, command line: gemini --experimental-acp."}>
+          <input type="text" class="setting-agent-field" placeholder="ID" aria-label="Harness ID" spellcheck={false} value={newId()} onInput={(e) => setNewId(e.currentTarget.value)} />
+          <input type="text" class="setting-agent-field" placeholder="Name" aria-label="Harness name" value={newName()} onInput={(e) => setNewName(e.currentTarget.value)} />
+          <input
+            type="text"
+            class="setting-agent-line"
+            placeholder="Command line"
+            aria-label="Harness command line"
+            spellcheck={false}
+            value={newLine()}
+            onInput={(e) => setNewLine(e.currentTarget.value)}
+            onKeyDown={(e) => e.key === "Enter" && void addHarness()}
+          />
+          <button type="button" class="btn small" onClick={() => void addHarness()}>
+            Add
           </button>
         </Row>
       </Show>

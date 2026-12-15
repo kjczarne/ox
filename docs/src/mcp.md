@@ -2,7 +2,7 @@
 
 Ox has an [MCP](https://modelcontextprotocol.io/) server, so Claude Code (or any MCP client) can work with your notes and with what you have open in Ox: "summarise the note I'm in", "add these tasks to today's daily note", "which of my projects have no owner?".
 
-The same tools also power the [agent chat](agent-chat.md), which runs on a local model in Ollama inside Ox.
+The same tools also power the [agent chat](agent-chat.md): Ox's own agent, on a local model in Ollama, and the harnesses the chat starts (Hermes, Claude Code, OpenCode), which get Ox's MCP server added to their tools for each conversation, with nothing to register.
 
 ## Setting it up
 

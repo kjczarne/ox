@@ -1013,6 +1013,9 @@ fn machine_files_at_any_depth() {
     assert!(machine_file("a/b/.ox/index.sqlite"));
     assert!(!machine_file("Team/.ox/config.toml"));
     assert!(!machine_file("x.ox/index.sqlite"));
+    assert!(machine_file(".ox/chats/20261215-143005-a1b2.jsonl"));
+    assert!(machine_file("Team/.ox/chats/x.jsonl"));
+    assert!(!machine_file(".ox/chats.toml"));
 }
 
 #[test]
@@ -1028,7 +1031,11 @@ fn the_git_program_leaves_out_the_machine_files() {
         "agents.json",
         "sendto.json",
         "config.toml",
+        "chats/20261215-143005-a1b2.jsonl",
     ] {
+        if let Some(d) = ox.join(f).parent() {
+            std::fs::create_dir_all(d).unwrap();
+        }
         std::fs::write(ox.join(f), "x").unwrap();
     }
     let git = |args: &[&str]| {

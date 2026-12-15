@@ -49,6 +49,9 @@ pub mod term;
 pub mod term;
 #[cfg(feature = "desktop")]
 #[doc(hidden)]
+pub mod testacp;
+#[cfg(feature = "desktop")]
+#[doc(hidden)]
 pub mod testkernel;
 pub mod timeline;
 pub mod vault;

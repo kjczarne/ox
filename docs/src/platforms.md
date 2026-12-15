@@ -53,7 +53,10 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Running `.qmd` cells; `#\| eval: false` | Yes, with Jupyter kernels installed | Yes, with Jupyter kernels installed | No: no Jupyter kernels on the phone; saved outputs show |
 | Notebook outputs in exports, embeds of a cell by its label, converting notebooks and notes | Yes | Yes | Yes (exports in Markdown and HTML, as above) |
 | Tags registry and frontmatter schemas | Yes | Yes | Yes |
-| Agent chat (Ollama) | Yes | Yes | Not checked yet: with Ollama on another computer, its address in the plugin's settings |
+| Agent chat (Ollama) | Yes | Yes | Yes, with Ollama on another computer, its address in the plugin's settings (checked on the emulator against a stand-in) |
+| Agent chat: turns that end with a reason, re-attaching after a reload ([Agent chat](agent-chat.md#when-an-answer-stops-early)) | Yes | Yes | Yes |
+| Agent chat: conversations kept in `.ox/chats/`, the history ([Agent chat](agent-chat.md#conversations)) | Yes | Yes | Yes |
+| Agent chat: harnesses (Hermes, Claude Code, OpenCode, any ACP agent) over the Agent Client Protocol ([Agent chat](agent-chat.md#harnesses-hermes-claude-code-opencode)) | Yes: they run on the computer serving Ox | Yes | No: the harnesses do not run on the phone; a harness's conversation synced from a computer opens read-only |
 | MCP server for Claude Code | Yes | Yes | No: Claude Code does not run on the phone |
 | Terminal | Yes | Yes | No |
 | Changes from other apps | Yes, as they happen | Yes, as they happen | Yes: read again when the app comes back to the front, and every minute |

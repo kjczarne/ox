@@ -14,7 +14,7 @@ import { linkAt } from "./editor/links";
 import { checklistAction, lineChanges, type Change } from "./editor/checklist";
 import { docKind, markdownLike, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
 import { linkHandlersList } from "./editor/pluginext";
-import { emitAgentEvent, emitFileEvent, emitIndexChange, emitLibraryChange, emitTermEvent } from "./bus";
+import { emitAgentEvent, emitAgentResync, emitFileEvent, emitIndexChange, emitLibraryChange, emitTermEvent } from "./bus";
 import { handleUiRequest, noteFocused } from "./bridge";
 import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
 import { openLintPanel } from "@codemirror/lint";
@@ -783,9 +783,11 @@ export async function handleEvent(e: OxEvent) {
     case "resync":
       scheduleFilesRefresh();
       for (const d of openDocs()) d.refresh().catch(() => {});
+      emitAgentResync();
       break;
     case "connection":
       setConnected(!!e.connected);
+      if (e.connected) emitAgentResync();
       break;
     case "ui_request":
       void handleUiRequest(e);

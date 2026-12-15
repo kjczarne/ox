@@ -3081,6 +3081,18 @@ h5.ox-group {
   color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
 }
+input.setting-agent-field {
+  width: 7rem;
+}
+input.setting-agent-line {
+  width: 14rem;
+}
+@media (max-width: 700px) {
+  input.setting-agent-field,
+  input.setting-agent-line {
+    width: 100%;
+  }
+}
 .settings-code-row {
   display: flex;
   gap: 8px;
@@ -3524,14 +3536,39 @@ h5.ox-group {
 }
 .agent-head {
   display: flex;
+  align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--border);
 }
-.agent-model {
+.agent-title {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: var(--text);
+  font: 12.5px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.agent-title:hover {
+  background: var(--bg-alt);
+}
+.agent-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.agent-title-agent {
+  flex: none;
+  color: var(--faint);
+  font-size: 11px;
 }
 .agent-messages {
   flex: 1;
@@ -3562,6 +3599,70 @@ h5.ox-group {
   color: var(--muted);
   font-style: italic;
   font-size: 12px;
+}
+.agent-msg.notice.warn .agent-text {
+  color: var(--warn, var(--muted));
+  font-style: normal;
+  border-left: 2px solid var(--warn, var(--border));
+  padding-left: 8px;
+}
+.agent-msg.error .btn {
+  margin-top: 4px;
+}
+.agent-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+.agent-readonly {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg-alt);
+  border-top: 1px solid var(--border);
+}
+.agent-readonly span {
+  flex: 1;
+}
+.agent-plan {
+  font-size: 12px;
+  border-left: 2px solid var(--border);
+  padding: 2px 0 2px 8px;
+}
+.agent-plan-entry.done {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+.agent-plan-mark {
+  display: inline-block;
+  width: 1.2em;
+  color: var(--accent);
+}
+.agent-diff-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.agent-diff-lines {
+  white-space: pre;
+}
+.agent-diff-line.op-add {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+}
+.agent-diff-line.op-del {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+.agent-diff-line.op-gap {
+  color: var(--faint);
+  font-style: italic;
 }
 .agent-text {
   font-family: var(--font-text);
@@ -3717,7 +3818,67 @@ h5.ox-group {
 }
 .agent-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+/* The model and mode menus: small, left of Send. */
+.agent-menu {
+  /* Drawn by Ox, not the toolkit: WebKitGTK draws a native menu taller than this row, and cuts
+     its text off. The caret is two gradients in the text's colour. */
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 0;
+  max-width: 11rem;
+  height: 22px;
+  padding: 0 16px 0 5px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 20px;
+  color: var(--muted);
+  background-color: transparent;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 9px center,
+    right 5px center;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.agent-menu:hover,
+.agent-menu:focus {
+  border-color: var(--border);
+  color: var(--text);
+  outline: none;
+}
+.agent-mode {
+  max-width: 7rem;
+}
+.agent-usage {
+  flex: 1;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-send {
+  flex: none;
+  margin-left: auto;
+}
+.agent-approve-tool {
+  color: var(--muted);
+  font-size: 12px;
+}
+.agent-diff {
+  display: flex;
+  flex-direction: column;
 }
 .agent-approve {
   padding: 18px 20px 16px;

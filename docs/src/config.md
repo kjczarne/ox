@@ -4,7 +4,7 @@ Ox's settings live in `.ox/config.toml` in the vault. Every key is optional: a k
 
 On Android, the `[editor]` and `[appearance]` settings are the phone's own: Settings writes them in the app, over the vault's, so the phone and your computer can differ ([Ox on Android](android.md)). `vim` starts off there.
 
-A few settings belong to each device wherever Ox runs, because they say how to reach a program on it or are secrets: the Syncthing plugin's `address` and `api_key`, the Git plugin's `username`, `token`, `author_name` and `author_email`, and the Logbook plugin's `user`. Settings writes them to `~/.config/ox/device.toml` (`$XDG_CONFIG_HOME/ox/device.toml`) on a computer, and into the app on Android, never into `.ox/config.toml`; there they are ignored, with a warning.
+A few settings belong to each device wherever Ox runs, because they say how to reach a program on it or are secrets: the Syncthing plugin's `address` and `api_key`, the Git plugin's `username`, `token`, `author_name` and `author_email`, the Logbook plugin's `user`, and the Agent plugin's own harnesses (`agents`). Settings writes them to `~/.config/ox/device.toml` (`$XDG_CONFIG_HOME/ox/device.toml`) on a computer, and into the app on Android, never into `.ox/config.toml`; there they are ignored, with a warning.
 
 ## daily
 
@@ -322,12 +322,24 @@ A `[plugins.sendto.programs.quarto]` table, if there is one, is used instead of 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | |
-| `provider` | `"ollama"` | Where the model runs (Ollama for now) |
+| `agent` | `"ollama"` | Who the first conversation is with, and who comes first when Ox asks: `ollama` (Ox's own), `hermes`, `claude-code`, `opencode`, or the ID of one of this computer's own. One not found on this computer falls back to `ollama` |
 | `url` | `"http://localhost:11434"` | Ollama's address |
-| `model` | `""` | The model (the first one Ollama lists, when empty) |
-| `allow_writes` | `true` | Offer the tool that writes notes; each change is asked for |
+| `model` | `""` | Ox's own agent's model (the first one Ollama lists, when empty) |
+| `models.<agent>` | | The model last chosen for a harness, such as `models.claude-code = "opus"`; set from the menu below the question box |
+| `allow_writes` | `true` | Offer Ox's own agent the tool that writes notes; each change is asked for |
 | `include_note` | `true` | Send the open note's text with each question |
 | `num_ctx` | `16384` | The model's context window in tokens (`0`: the model's default) |
+| `idle_timeout` | `300` | Seconds without a word from Ollama before an answer is given up |
+
+Harnesses you add yourself are this computer's own, in `~/.config/ox/device.toml`, never in `.ox/config.toml` (where they are ignored, with a warning), so a synced vault cannot make Ox start a program:
+
+```toml
+[plugins.agent.agents.gemini]
+name = "Gemini CLI"                 # shown in the panel
+command = "gemini"                  # a path, or a program on PATH
+args = ["--experimental-acp"]       # or one string, split at spaces
+env = { GEMINI_MODEL = "pro" }      # optional
+```
 
 **`[plugins.logbook]`** ([Logbooks](cli.md#logbooks)). Switching the plugin off leaves a logbook's rules in force: they are the logbook's own, in its `.logbook/` folder.
 

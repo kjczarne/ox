@@ -254,7 +254,8 @@ pub(crate) struct Creds {
 }
 
 /// Ox's own files that belong to this machine (its index, its layout, its record of agents'
-/// changes, the command lines it approved for Send to): never staged, not listed as changes.
+/// changes, the command lines it approved for Send to), and the Agent panel's conversations:
+/// never staged, not listed as changes.
 /// At any depth: a repository in a folder of the vault may have been opened as a vault of its
 /// own.
 pub fn machine_file(path: &str) -> bool {
@@ -267,12 +268,14 @@ pub fn machine_file(path: &str) -> bool {
     at(path) || path.match_indices('/').any(|(i, _)| at(&path[i + 1..]))
 }
 
-/// The machine's own files, from the vault's root; `*` ends a prefix.
-const MACHINE_FILES: [&str; 4] = [
+/// The machine's own files, from the vault's root; `*` ends a prefix. The Agent panel's
+/// conversations (`.ox/chats/`) are synced by Syncthing but never committed.
+const MACHINE_FILES: [&str; 5] = [
     ".ox/workspace.json",
     crate::agent_changes::FILE,
     crate::sendto::FILE,
     ".ox/index.sqlite*",
+    ".ox/chats/*",
 ];
 
 /// `.ox/.gitignore` for the machine's own files, so the `git` program leaves them out as Ox's

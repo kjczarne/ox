@@ -140,6 +140,8 @@ export interface Features {
   rescan: boolean;
   /** Sending a note to another program (Pandoc…); not on Android. */
   send_to?: boolean;
+  /** Agent harnesses over ACP (Hermes, Claude Code…); not on Android. */
+  harnesses?: boolean;
 }
 
 export interface Hit {
@@ -192,8 +194,9 @@ export interface OxEvent {
   code?: number | null;
   /** library: how many references it has now */
   count?: number;
-  /** agent: the chat turn */
-  run?: number;
+  /** agent: the conversation, and the event's number in it (one more than the last) */
+  session?: string;
+  seq?: number;
 }
 
 export interface Diagnostic {

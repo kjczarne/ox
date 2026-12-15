@@ -71,27 +71,26 @@ export function emitFileEvent(e: OxEvent) {
   emitIndexChange();
 }
 
-// Agent chat turns, by run. Events that come before anyone listens (the turn starts before the
-// call that started it returns) wait briefly.
-const agentSubs = new Map<number, (data: any) => void>();
-const agentEarly = new Map<number, any[]>();
+// Agent conversations: every change to one, numbered (agent/mod.rs in the core); and a call to
+// fetch the conversation again after a reconnect or resync, when events may have been missed.
+const agentSubs = new Set<(session: string, seq: number, data: any) => void>();
+const agentResyncs = new Set<() => void>();
 
-export function onAgentEvent(run: number, f: (data: any) => void): () => void {
-  agentSubs.set(run, f);
-  const early = agentEarly.get(run);
-  agentEarly.delete(run);
-  for (const d of early ?? []) f(d);
-  return () => {
-    if (agentSubs.get(run) === f) agentSubs.delete(run);
-  };
+export function onAgentEvent(f: (session: string, seq: number, data: any) => void): () => void {
+  agentSubs.add(f);
+  return () => agentSubs.delete(f);
 }
 
 export function emitAgentEvent(e: OxEvent) {
-  if (e.run == null) return;
-  const f = agentSubs.get(e.run);
-  if (f) return f(e.data);
-  const list = agentEarly.get(e.run) ?? [];
-  if (!list.length) setTimeout(() => agentEarly.delete(e.run!), 10_000);
-  list.push(e.data);
-  agentEarly.set(e.run, list);
+  if (e.session == null || e.seq == null) return;
+  for (const f of [...agentSubs]) f(e.session, e.seq, e.data);
+}
+
+export function onAgentResync(f: () => void): () => void {
+  agentResyncs.add(f);
+  return () => agentResyncs.delete(f);
+}
+
+export function emitAgentResync() {
+  for (const f of [...agentResyncs]) f();
 }

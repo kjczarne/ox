@@ -208,9 +208,22 @@ const ollama = createServer((req, res) => {
     const msg = JSON.parse(body);
     ollamaCalls.push(msg);
     const last = msg.messages[msg.messages.length - 1];
-    const line = (m, done) => JSON.stringify({ model: "fake:1b", message: { role: "assistant", ...m }, done }) + "\n";
+    const line = (m, done, more = {}) => JSON.stringify({ model: "fake:1b", message: { role: "assistant", ...m }, done, ...more }) + "\n";
     res.writeHead(200, { "Content-Type": "application/x-ndjson" });
-    if (last.role === "user" && /write/i.test(last.content)) {
+    if (last.role === "user" && /^Stop short/.test(last.content)) {
+      // The model's runner dies partway: the stream ends without `done`.
+      res.write(line({ content: "", thinking: "Let me think about" }, false));
+      setTimeout(() => res.end(), 50);
+    } else if (last.role === "user" && /^Run long/.test(last.content)) {
+      // Generation stops at the end of the context window.
+      res.write(line({ content: "A long answer that" }, false));
+      setTimeout(() => res.end(line({ content: "" }, true, { done_reason: "length", prompt_eval_count: 3000, eval_count: 1096 })), 50);
+    } else if (last.role === "user" && /^Answer slowly/.test(last.content)) {
+      // A slow answer, in three parts over three seconds (long enough to reload the page).
+      res.write(line({ content: "Part one. " }, false));
+      setTimeout(() => res.write(line({ content: "Part two. " }, false)), 1500);
+      setTimeout(() => res.end(line({ content: "The end." }, true, { done_reason: "stop" })), 3000);
+    } else if (last.role === "user" && /write/i.test(last.content)) {
       res.end(line({ content: "", tool_calls: [{ function: { name: "write_note", arguments: { path: "Agent/Reply.md", content: "Hi from the agent\n" } } }] }, true));
     } else if (last.role === "user") {
       res.end(line({ content: "", tool_calls: [{ function: { name: "read_note", arguments: { path: "Gamma" } } }] }, true));
@@ -247,6 +260,10 @@ await new Promise((r) => syncthing.listen(0, "127.0.0.1", r));
 // out of the user's home.
 const xdgDir = mkdtempSync(join(tmpdir(), "ox-e2e-xdg-"));
 const deviceToml = () => (existsSync(join(xdgDir, "config/ox/device.toml")) ? readFileSync(join(xdgDir, "config/ox/device.toml"), "utf8") : "");
+// A harness for the Agent panel on this computer: Ox's own stand-in ACP agent (`ox test-acp`).
+mkdirSync(join(xdgDir, "config/ox"), { recursive: true });
+writeFileSync(join(xdgDir, "config/ox/device.toml"), `[plugins.agent.agents.stand-in]\nname = "Stand-in"\ncommand = ${JSON.stringify(OX)}\nargs = ["test-acp"]\n`);
+put("Agent/ACP target.md", "# ACP target\n\nA line.\n");
 // Two notes Syncthing could not reconcile: one with its note, one whose note is gone.
 put("Synced/Shared.md", "# Shared\n\nThe quokka meeting is on Monday.\n\nBring the slides.\n");
 put("Synced/Shared.sync-conflict-20261202-102644-EHZ6OV2.md", "# Shared\n\nThe quokka meeting is on Tuesday.\n\nBring the slides.\n");
@@ -1952,6 +1969,176 @@ await check("the agent chat answers from the notes through Ollama, and asks befo
   assert((await page.$eval(".agent-approve", (e) => e.textContent)).includes("Agent/Reply.md"), "shows what changes");
   await page.click(".agent-approve .btn.primary");
   await waitFor(() => existsSync(join(vault, "Agent/Reply.md")) && disk("Agent/Reply.md") === "Hi from the agent\n", "written after allowing", 8000);
+});
+
+// The Agent panel's footer: the model menu, small, under the question box and left of Send.
+const agentFooter = () =>
+  page.evaluate(() => {
+    const r = (sel) => {
+      const b = document.querySelector(`.agent-panel ${sel}`).getBoundingClientRect();
+      return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height };
+    };
+    return { box: r(".agent-box"), menu: r(".agent-model"), send: r(".agent-send") };
+  });
+const footerPlaced = ({ box, menu, send }) =>
+  menu.top >= box.bottom - 1 && menu.right <= send.left && Math.abs((menu.top + menu.bottom) / 2 - (send.top + send.bottom) / 2) < 4 && menu.height <= 26;
+const agentTexts = (sel) => page.$$eval(`.agent-panel ${sel}`, (els) => els.map((e) => e.textContent));
+const agentSays = (sel, text) => agentTexts(sel).then((t) => t.some((x) => x.includes(text)));
+const agentIdle = () => waitFor(async () => (await page.$eval(".agent-send", (b) => b.textContent.trim())) === "Send", "the turn over", 8000);
+const agentAsk = async (text) => {
+  await page.focus(".agent-box");
+  await type(text);
+  await press("Enter");
+};
+const agentTitle = () => page.$eval(".agent-title-text", (e) => e.textContent);
+/** Start a conversation with an agent picked by name (more than one is on this computer). */
+const agentNewWith = async (name) => {
+  await palette("agent: new conversation with");
+  await waitFor(async () => (await pickerRows()).includes(name), `${name} offered`);
+  await type(name);
+  await waitFor(async () => (await pickerRows())[0] === name, `${name} first`);
+  await press("Enter");
+  await waitFor(async () => (await page.$eval(".agent-title-agent", (e) => e.textContent)).includes(name) && (await agentTitle()) === "New conversation", `a conversation with ${name}`);
+};
+const openConversation = async (title) => {
+  await palette("agent: open an earlier conversation");
+  await waitFor(async () => (await pickerRows()).includes(title), `${title} listed`);
+  await type(title);
+  await waitFor(async () => (await pickerRows())[0] === title, `${title} first`);
+  await press("Enter");
+  await waitFor(async () => (await agentTitle()) === title, `${title} open`);
+};
+
+await check("the agent's model menu is small, below the question box and left of Send", async () => {
+  const w = await agentFooter();
+  assert(footerPlaced(w), JSON.stringify(w));
+  assert(!(await page.$(".agent-head select")), "no menu at the top");
+});
+
+await check("the agent chat never stops in silence: a stream cut short and a full context window say so", async () => {
+  await agentNewWith("Ollama");
+  await agentAsk("Stop short");
+  await waitFor(() => agentSays(".agent-msg.error", "Ollama stopped in the middle of the answer"), "the cut reported", 8000);
+  assert(await agentSays(".agent-thinking pre", "Let me think about"), "the thinking so far kept");
+  await agentIdle();
+  await agentAsk("Run long");
+  await waitFor(() => agentSays(".agent-msg.notice.warn", "The answer was cut off: it reached the end of the"), "the full context window reported", 8000);
+  assert(await agentSays(".agent-msg.assistant .agent-text", "A long answer that"), "the answer so far kept");
+  assert((await page.$eval(".agent-usage", (e) => e.textContent)) === "25% of context", "how much of the context it used");
+  await agentIdle();
+});
+
+await check("a reload in the middle of an answer picks it up again, and the conversation is still there", async () => {
+  await agentAsk("Answer slowly");
+  await waitFor(() => agentSays(".agent-msg.assistant .agent-text", "Part one."), "the answer begun", 8000);
+  assert(await page.$(".agent-status"), "a status line while it answers");
+  await page.reload();
+  await page.waitForSelector(".app");
+  await palette("agent: show the chat");
+  await page.waitForSelector(".agent-box");
+  await waitFor(() => agentSays(".agent-msg.assistant .agent-text", "Part one. Part two. The end."), "the answer finished after the reload", 8000);
+  assert(await agentSays(".agent-msg.user", "Stop short"), "the earlier questions too");
+  assert((await agentTitle()) === "Stop short", "titled by its first question");
+  await agentIdle();
+});
+
+await check("earlier conversations: listed newest first, opened, gone on with, and deleted", async () => {
+  await palette("agent: open an earlier conversation");
+  await waitFor(async () => {
+    const rows = await pickerRows();
+    return rows[0] === "Stop short" && rows.includes("What does Gamma link to?");
+  }, "listed, newest first");
+  await press("Escape");
+  await openConversation("What does Gamma link to?");
+  await waitFor(() => page.$('.agent-msg.assistant a[href="ox-note:Gamma"]'), "with its answers, links and all");
+  const calls = ollamaCalls.length;
+  await agentAsk("And again?");
+  await waitFor(() => ollamaCalls.length > calls, "Ollama asked");
+  assert(ollamaCalls[calls].messages.some((m) => m.role === "user" && m.content === "What does Gamma link to?"), "the conversation so far sent with it");
+  await agentIdle();
+  const chats = () => readdirSync(join(vault, ".ox/chats")).filter((f) => f.endsWith(".jsonl")).length;
+  const before = chats();
+  await palette("agent: open an earlier conversation");
+  await type("Stop short");
+  await waitFor(async () => (await pickerRows())[0] === "Stop short", "found");
+  await chord(["Shift"], "Enter");
+  await page.waitForSelector(".prompt .btn.primary");
+  assert((await page.$eval(".prompt-title", (e) => e.textContent)).includes("Stop short"), "asks first");
+  await press("y");
+  await waitFor(() => chats() === before - 1, "its file gone");
+  assert((await agentTitle()) === "What does Gamma link to?", "the open conversation stays");
+});
+
+await check("a harness over ACP (as Hermes or Claude Code): thinking, a change shown and written through Ox, models and modes, Stop, and on after a reload", async () => {
+  await openNote("ACP target", "ACP target");
+  await agentNewWith("Stand-in");
+  await waitFor(() => page.$eval(".agent-model", (e) => e.value === "fast"), "its models in the menu", 15000);
+  assert(await page.$(".agent-mode"), "and its modes");
+  assert(footerPlaced(await agentFooter()), "in the same place");
+  await agentAsk("Hello there");
+  await waitFor(() => agentSays(".agent-msg.assistant .agent-text", "You said: Hello there"), "answered", 15000);
+  assert(await agentSays(".agent-thinking pre", "Thinking about: Hello there"), "its thinking shown");
+  // A change: shown as a diff, allowed with Enter, written through Ox into the open note.
+  await agentAsk("write Agent/ACP target.md");
+  await page.waitForSelector(".agent-approve .agent-diff");
+  assert((await page.$eval(".agent-approve", (e) => e.textContent)).includes("+ Written by the stand-in agent."), "the change as a diff");
+  await press("Enter");
+  await waitFor(() => disk("Agent/ACP target.md") === "# ACP target\n\nA line.\nWritten by the stand-in agent.\n", "written", 8000);
+  await waitFor(async () => (await page.$eval(".pane.active .cm-content", (e) => e.innerText)).includes("Written by the stand-in agent."), "the open note shows it");
+  assert(readFileSync(join(vault, ".ox/agents.json"), "utf8").includes("ACP target"), "recorded as the agent's change");
+  await waitFor(() => agentSays(".agent-tool", "Write Agent/ACP target.md"), "the tool call listed");
+  // Its model and mode, from the footer's menus.
+  await page.select(".agent-model", "deep");
+  await waitFor(() => configToml().includes('stand-in = "deep"'), "the model remembered for its next conversation");
+  await page.select(".agent-mode", "code");
+  await waitFor(() => page.$eval(".agent-mode", (e) => e.value === "code"), "the mode changed");
+  await agentAsk("model");
+  await waitFor(() => agentSays(".agent-msg.assistant .agent-text", "Model: deep, mode: code"), "the agent uses them", 8000);
+  // Stop.
+  await agentAsk("slow");
+  await waitFor(() => agentSays(".agent-msg.assistant .agent-text", "Working…"), "working", 8000);
+  await waitFor(async () => (await page.$eval(".agent-send", (b) => b.textContent.trim())) === "Stop", "Stop offered");
+  await page.click(".agent-send");
+  await waitFor(() => agentSays(".agent-msg.notice", "Stopped."), "stopped", 8000);
+  await agentIdle();
+  // On after a reload: the same session of the agent.
+  await page.reload();
+  await page.waitForSelector(".app");
+  await palette("agent: show the chat");
+  await waitFor(async () => (await agentTitle()) === "Hello there", "the harness's conversation again");
+  await agentAsk("history");
+  await waitFor(() => agentSays(".agent-msg.assistant .agent-text", "Earlier: Hello there | write Agent/ACP target.md | model | slow"), "it goes on", 8000);
+  await agentIdle();
+  // Settings → Agents: listed, checked; another added to this computer's settings and removed.
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="agents"]');
+  const row = (name) =>
+    page.evaluate((n) => {
+      const r = [...document.querySelectorAll(".settings .setting-row")].find((r) => r.querySelector(".setting-name")?.textContent === n);
+      return r ? { status: r.querySelector(".setting-status")?.textContent, desc: r.querySelector(".setting-desc")?.textContent ?? "" } : null;
+    }, name);
+  const button = (name, label) =>
+    page.evaluate(
+      (n, l) => [...[...document.querySelectorAll(".settings .setting-row")].find((r) => r.querySelector(".setting-name")?.textContent === n).querySelectorAll("button")].find((b) => b.textContent.trim() === l).click(),
+      name,
+      label,
+    );
+  await waitFor(async () => (await row("Stand-in"))?.status === "Found", "listed as found");
+  await button("Stand-in", "Check");
+  await waitFor(async () => (await row("Stand-in"))?.desc.includes("Stand-in agent 1.0 answers"), "checked", 8000);
+  await page.type('input[aria-label="Harness ID"]', "e2e-extra");
+  await page.type('input[aria-label="Harness command line"]', "/bin/true --acp");
+  await press("Enter");
+  await waitFor(() => deviceToml().includes("[plugins.agent.agents.e2e-extra]") && deviceToml().includes('args = ["--acp"]'), "kept in this computer's settings");
+  assert(!configToml().includes("e2e-extra"), "not in the vault's");
+  await waitFor(async () => (await row("e2e-extra"))?.status === "Found", "listed");
+  await button("e2e-extra", "Remove");
+  await waitFor(async () => !deviceToml().includes("e2e-extra") && !(await row("e2e-extra")), "removed");
+  assert(deviceToml().includes("[plugins.agent.agents.stand-in]"), "the other kept");
+  await press("Escape");
+  // Later checks use the first conversation.
+  await openConversation("What does Gamma link to?");
 });
 
 await check("tabs: drag to reorder, onto a pane's lower half to split it, and back into a tab bar", async () => {
@@ -3843,6 +4030,8 @@ await check("at phone size, a panel moves into the one pane's tabs and back by c
     await waitFor(() => page.$(".app.phone"), "the phone layout");
     await panelToTab("Agent");
     await waitFor(() => page.$(".pane.active .panel-in-tab .agent-box"), "the chat fills the pane");
+    const footer = await agentFooter();
+    assert(footerPlaced(footer), `the model menu below the box, left of Send: ${JSON.stringify(footer)}`);
     const width = await page.$eval(".pane.active .panel-in-tab", (e) => e.getBoundingClientRect().width);
     assert(width > 380, `the whole width: ${width}`);
     assert(!(await page.$(".sidebar.right")), "no drawer open");
@@ -3890,7 +4079,7 @@ await check("Git: switched on, the status bar shows the branch; sync commits and
   sh(bare, "init", "-q", "--bare", "-b", "main");
   sh(vault, "init", "-q", "-b", "main");
   for (const [k, v] of [["user.name", "E2E"], ["user.email", "e2e@example.org"], ["commit.gpgsign", "false"], ["core.hooksPath", "/dev/null"]]) sh(vault, "config", k, v);
-  sh(vault, "add", "-A", "--", ".", ":(exclude).ox/workspace.json", ":(exclude).ox/index.sqlite*", ":(exclude).ox/agents.json");
+  sh(vault, "add", "-A", "--", ".", ":(exclude).ox/workspace.json", ":(exclude).ox/index.sqlite*", ":(exclude).ox/agents.json", ":(exclude).ox/chats");
   sh(vault, "commit", "-q", "-m", "start");
   sh(vault, "remote", "add", "origin", bare);
   sh(vault, "push", "-q", "-u", "origin", "main");

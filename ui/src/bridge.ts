@@ -113,11 +113,6 @@ async function answer(method: string, params: any): Promise<unknown> {
         approved: await approveRun({ program: String(p.program ?? ""), path: String(p.path ?? ""), line: String(p.line ?? ""), cwd: String(p.cwd ?? ""), agent: String(p.agent || "An agent") }),
       };
     }
-    case "agent.approve": {
-      // The chat agent wants to change a note: the user decides.
-      const { approveAgentChange } = await import("./plugins/agent/approve");
-      return { approved: await approveAgentChange(params?.tool ?? "", params?.args ?? {}) };
-    }
     default:
       throw new Error(`unknown request ${method}`);
   }

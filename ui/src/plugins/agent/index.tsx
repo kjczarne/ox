@@ -1,61 +1,75 @@
-// The agent plugin: a chat panel for an AI agent on your notes. The model runs in Ollama (more
-// providers can follow); the core runs the conversation and the note tools
-// (crates/ox-core/src/agent.rs). The open note and selection go along as context, the answer
-// streams in, and any change to a note is asked for first.
+// The Agent plugin: a chat panel for an AI agent on your notes (proposal 18). The core keeps the
+// conversation and runs the agent (crates/ox-core/src/agent/): Ox's own on a model in Ollama, or
+// a harness such as Hermes or Claude Code over the Agent Client Protocol. The panel draws a copy,
+// kept up to date by numbered events, and fetched whole again after a reconnect or a missed
+// event. The open note and selection go along as context, the answer streams in, and anything
+// an agent wants to change is asked for first.
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
-import { createStore, produce } from "solid-js/store";
+import { createStore, produce, reconcile } from "solid-js/store";
 import { api } from "../../api";
 import { activeNoteEditor } from "../../bridge";
-import { onAgentEvent } from "../../bus";
+import { onAgentEvent, onAgentResync } from "../../bus";
+import { runCommand } from "../../commands";
+import { confirmModal, Picker, promptModal } from "../../components/modals";
+import { rank } from "../../fuzzy";
 import { followTarget, notePath, saveSettings } from "../../actions";
 import type { PluginContext, PluginSpec } from "../../plugins";
 import { showPanel } from "../../sidebars";
-import { editorTick, notify } from "../../state";
-
-interface Item {
-  kind: "user" | "assistant" | "tool" | "notice" | "error";
-  text: string;
-  html?: string;
-  thinking?: string;
-  name?: string;
-  args?: Record<string, unknown>;
-  ok?: boolean;
-  result?: string;
-}
+import { closeModal, editorTick, notify, openModal } from "../../state";
+import { askPermission, type Asking } from "./approve";
+import {
+  agentName,
+  applyEvent,
+  diffView,
+  historyRow,
+  linkify,
+  modelChoices,
+  statusText,
+  step,
+  toolLabel,
+  usableAgents,
+  usageText,
+  type AgentEvent,
+  type AgentInfo,
+  type AgentSessionEntry,
+  type AgentSnapshot,
+  type Conv,
+  type Item,
+} from "./model";
 
 // The conversation outlives the panel (switching sidebar tabs remounts it).
-const [items, setItems] = createStore<Item[]>([]);
-let history: unknown[] = [];
-const [running, setRunning] = createSignal<number | null>(null);
+const [conv, setConv] = createStore<Conv & { id: string | null }>({ id: null, state: null, items: [], seq: 0 });
+const [html, setHtml] = createStore<Record<number, string>>({});
+const [agents, setAgents] = createSignal<AgentInfo[]>([]);
 const [models, setModels] = createSignal<string[]>([]);
 const [modelError, setModelError] = createSignal("");
 const [draft, setDraft] = createSignal("");
+const [now, setNow] = createSignal(Date.now());
+let ctxRef: PluginContext | null = null;
+/** While a conversation is fetched, its events wait here. */
+let loading: { id: string; queued: [number, AgentEvent][] } | null = null;
+let asking: { id: number; dialog: Asking } | null = null;
+const backgroundAsked = new Set<number>();
 
-/** `[[Note|alias]]` as links the panel can follow. */
-function linkify(md: string): string {
-  return md.replace(/\[\[([^\]|#\n]*)(#[^\]|\n]*)?(?:\|([^\]\n]+))?\]\]/g, (_, t: string, sub: string | undefined, alias: string | undefined) => {
-    const target = `${t}${sub ?? ""}`;
-    return `[${(alias ?? target).replace(/[[\]]/g, "")}](ox-note:${encodeURIComponent(target)})`;
-  });
-}
+const settings = () => ctxRef?.settings() ?? {};
 
-let renderTimer: number | undefined;
-function renderSoon(index: number, now = false) {
-  clearTimeout(renderTimer);
+function renderSoon(index: number, at = 250) {
   const go = async () => {
-    const it = items[index];
-    if (!it || it.kind !== "assistant") return;
+    const it = conv.items[index];
+    if (!it || it.kind !== "assistant" || !it.text) return;
     try {
-      const { html } = await api.markdownHtml(linkify(it.text));
-      setItems(index, "html", html);
+      const { html: h } = await api.markdownHtml(linkify(it.text));
+      if (conv.items[index] === it || conv.items[index]?.text === it.text) setHtml(index, h);
     } catch {
       /* keep the plain text */
     }
   };
-  if (now) void go();
-  else renderTimer = window.setTimeout(go, 250);
+  const key = `r${index}`;
+  clearTimeout(timers.get(key));
+  timers.set(key, window.setTimeout(go, at));
 }
+const timers = new Map<string, number>();
 
 function contextText(includeNote: boolean): string {
   const ed = activeNoteEditor();
@@ -76,119 +90,330 @@ function contextText(includeNote: boolean): string {
   return parts.join("\n\n");
 }
 
-async function loadModels(ctx: PluginContext) {
+async function loadModels() {
   try {
-    const r = await api.agentModels(ctx.settings().url);
+    const r = await api.agentModels(settings().url);
     setModels(r.models);
     setModelError(r.models.length ? "" : "Ollama has no models yet. Pull one with: ollama pull qwen3");
-    if (!ctx.settings().model && r.models.length) await saveSettings({ "plugins.agent.model": r.models[0] });
+    if (!settings().model && r.models.length) await saveSettings({ "plugins.agent.model": r.models[0] });
   } catch (e) {
     setModels([]);
     setModelError(String((e as Error)?.message ?? e));
   }
 }
 
-async function send(ctx: PluginContext, text: string) {
-  const s = ctx.settings();
-  const q = text.trim();
-  if (!q || running() != null) return;
-  if (!s.model) {
-    notify("Choose a model first (Ollama must be running)", "warn");
-    return;
-  }
-  setDraft("");
-  setItems(produce((l) => l.push({ kind: "user", text: q })));
-  history.push({ role: "user", content: q });
-  let current = -1;
-  const assistant = () => {
-    if (current < 0 || items[current]?.kind !== "assistant") {
-      setItems(produce((l) => l.push({ kind: "assistant", text: "" })));
-      current = items.length - 1;
-    }
-    return current;
-  };
-  let run: number;
+async function loadAgents() {
   try {
-    run = (
-      await api.agentChat({
-        url: s.url,
-        model: s.model,
-        messages: history,
-        context: contextText(!!s.include_note),
-        allow_writes: !!s.allow_writes,
-        num_ctx: s.num_ctx ?? 0,
-      })
-    ).run;
+    setAgents((await api.agentAgents()).agents);
+  } catch {
+    /* the list stays as it was */
+  }
+}
+
+/** Show the conversation's request for permission, or take it away once answered. */
+function syncPermission() {
+  const p = conv.state?.permission ?? null;
+  if (asking && asking.id !== p?.id) {
+    asking.dialog.dismiss();
+    asking = null;
+  }
+  if (p && !asking && conv.id) {
+    const id = conv.id;
+    showPanel("agent");
+    asking = {
+      id: p.id,
+      dialog: askPermission(p, (option) => {
+        asking = null;
+        void api.agentPermission(id, p.id, option).catch((e) => notify(String((e as Error)?.message ?? e), "error"));
+      }),
+    };
+  }
+}
+
+function show(snap: AgentSnapshot) {
+  setHtml(reconcile({}));
+  setConv({ id: snap.state.id, state: snap.state, items: snap.items, seq: snap.seq });
+  snap.items.forEach((it, i) => it.kind === "assistant" && renderSoon(i, 0));
+  syncPermission();
+}
+
+/** Fetch a conversation whole and show it; events that come meanwhile are applied after. */
+async function openConversation(id: string) {
+  loading = { id, queued: [] };
+  try {
+    const snap = await api.agentOpen(id);
+    const queued = loading?.id === id ? loading.queued : [];
+    loading = null;
+    show(snap);
+    for (const [seq, e] of queued) apply(id, seq, e);
   } catch (e) {
-    history.pop();
-    setItems(produce((l) => l.push({ kind: "error", text: String((e as Error)?.message ?? e) })));
+    loading = null;
+    notify(String((e as Error)?.message ?? e), "error");
+  }
+}
+
+function apply(session: string, seq: number, e: AgentEvent) {
+  if (session !== conv.id) return;
+  const s = step(conv.seq, seq);
+  if (s === "stale") return;
+  if (s === "gap") {
+    void openConversation(session);
     return;
   }
-  setRunning(run);
-  const off = onAgentEvent(run, (d: any) => {
-    switch (d.kind) {
-      case "delta": {
-        const i = assistant();
-        setItems(i, "text", (t) => t + d.text);
-        renderSoon(i);
-        break;
-      }
-      case "thinking": {
-        const i = assistant();
-        setItems(i, "thinking", (t) => (t ?? "") + d.text);
-        break;
-      }
-      case "tool_call":
-        setItems(produce((l) => l.push({ kind: "tool", text: "", name: d.name, args: d.args })));
-        current = -1;
-        break;
-      case "tool_result": {
-        const i = items.map((it, k) => (it.kind === "tool" && it.name === d.name && it.ok == null ? k : -1)).filter((k) => k >= 0).pop();
-        if (i != null) {
-          setItems(i, "ok", !!d.ok);
-          setItems(i, "result", String(d.text ?? ""));
-        }
-        break;
-      }
-      case "notice":
-        setItems(produce((l) => l.push({ kind: "notice", text: d.message })));
-        break;
-      case "done":
-        history.push(...(d.messages ?? []));
-        if (current >= 0) renderSoon(current, true);
-        if (d.cancelled) setItems(produce((l) => l.push({ kind: "notice", text: "Stopped." })));
-        off();
-        setRunning(null);
-        break;
-      case "error":
-        if (history.length && (history[history.length - 1] as any)?.role === "user") history.pop();
-        setItems(produce((l) => l.push({ kind: "error", text: d.message })));
-        off();
-        setRunning(null);
-        break;
-    }
+  setConv(produce((c) => applyEvent(c, seq, e)));
+  if (e.kind === "item" || e.kind === "delta") {
+    if (conv.items[e.index]?.kind === "assistant") renderSoon(e.index, e.kind === "item" && !conv.state?.running ? 0 : 250);
+  }
+  if (e.kind === "state") {
+    syncPermission();
+    // The last answer in full once the turn is over.
+    if (!e.state.running) conv.items.forEach((it, i) => it.kind === "assistant" && i >= conv.items.length - 3 && renderSoon(i, 0));
+  }
+}
+
+function onEvent(session: string, seq: number, data: AgentEvent) {
+  if (loading?.id === session) {
+    loading.queued.push([seq, data]);
+    return;
+  }
+  if (session === conv.id) return apply(session, seq, data);
+  // Another conversation, still answering in the background, asks something.
+  if (data.kind === "state" && data.state.permission && !backgroundAsked.has(data.state.permission.id)) {
+    backgroundAsked.add(data.state.permission.id);
+    notify(`“${data.state.title}” is waiting for your approval. Open it with agent:history.`, "warn");
+  }
+}
+
+function defaultAgent(): string {
+  const want = String(settings().agent || "ollama");
+  return agents().some((a) => a.id === want && a.found) ? want : "ollama";
+}
+
+async function newConversation(agent?: string) {
+  // The default is checked against the agents found on this computer: load them first.
+  if (!agent) {
+    if (!agents().length) await loadAgents();
+    agent = defaultAgent();
+  }
+  try {
+    const model = agent === "ollama" ? String(settings().model ?? "") : "";
+    show(await api.agentNew(agent, model));
+  } catch (e) {
+    notify(String((e as Error)?.message ?? e), "error");
+  }
+}
+
+/** The conversation shown last, or the newest, or a new one. */
+async function ensureConversation() {
+  if (conv.id) return;
+  try {
+    const { sessions } = await api.agentSessions();
+    if (conv.id) return;
+    if (sessions.length) await openConversation(sessions[0].id);
+    else await newConversation();
+  } catch (e) {
+    notify(String((e as Error)?.message ?? e), "error");
+  }
+}
+
+async function send(text: string) {
+  const q = text.trim();
+  if (!q || conv.state?.running) return;
+  if (!conv.id) await ensureConversation();
+  const id = conv.id;
+  if (!id) return;
+  const s = settings();
+  setDraft("");
+  try {
+    await api.agentPrompt(id, q, contextText(!!s.include_note), {
+      url: s.url,
+      model: conv.state?.model || s.model || "",
+      allow_writes: !!s.allow_writes,
+      num_ctx: s.num_ctx ?? 0,
+      idle_timeout: s.idle_timeout ?? 0,
+    });
+  } catch (e) {
+    setDraft(q);
+    notify(String((e as Error)?.message ?? e), "warn");
+  }
+}
+
+function stop() {
+  if (conv.id && conv.state?.running) void api.agentCancel(conv.id);
+}
+
+async function chooseAgent(): Promise<AgentInfo | null> {
+  await loadAgents();
+  const list = usableAgents(agents(), defaultAgent());
+  if (list.length <= 1) return list[0] ?? null;
+  return new Promise((resolve) => {
+    openModal(
+      () => (
+        <Picker<AgentInfo>
+          placeholder="New conversation with…"
+          source={(q) => rank(list, q, (a) => a.name).map((r) => r.item)}
+          row={(a) => ({ label: a.name, detail: a.kind === "builtin" ? "Ox's own agent, on a model in Ollama" : a.command, icon: "✦" })}
+          onPick={(a) => {
+            resolve(a);
+            closeModal(false);
+          }}
+        />
+      ),
+      () => resolve(null),
+    );
   });
 }
 
-function newChat() {
-  const r = running();
-  if (r != null) void api.agentCancel(r);
-  history = [];
-  setItems([]);
+async function startNew(pick: boolean) {
+  await loadAgents();
+  if (!pick && usableAgents(agents(), defaultAgent()).length <= 1) return newConversation();
+  const a = await chooseAgent();
+  if (a) {
+    await newConversation(a.id);
+    focusInput();
+  }
 }
 
-function toolLabel(it: Item): string {
-  const a = it.args ?? {};
-  const main = a.path ?? a.query ?? a.name ?? a.folder ?? a.tag ?? "";
-  return `${it.name}${main ? ` · ${String(main).slice(0, 60)}` : ""}`;
+async function history() {
+  await loadAgents();
+  let list: AgentSessionEntry[] = [];
+  try {
+    list = (await api.agentSessions()).sessions;
+  } catch (e) {
+    notify(String((e as Error)?.message ?? e), "error");
+    return;
+  }
+  if (!list.length) {
+    notify("No conversations yet.");
+    return;
+  }
+  const t = Date.now();
+  openModal(
+    () => (
+      <Picker<AgentSessionEntry>
+        placeholder="Open a conversation… (Shift+Enter deletes it)"
+        source={(q) => rank(list, q, (e) => `${e.title} ${agentName(e.agent, agents())}`).map((r) => r.item)}
+        row={(e) => ({ ...historyRow(e, agents(), t), icon: e.running ? "●" : "✦" })}
+        onPick={(e, how) => {
+          closeModal(false);
+          if (!e) return;
+          if (how === "split") void deleteConversation(e.id, e.title);
+          else {
+            void openConversation(e.id);
+            focusInput();
+          }
+        }}
+      />
+    ),
+  );
+}
+
+async function deleteConversation(id = conv.id ?? "", title = conv.state?.title ?? "") {
+  if (!id) return;
+  if (!(await confirmModal(`Delete the conversation “${title || "Conversation"}”? It cannot be brought back.`, "Delete"))) return;
+  try {
+    await api.agentDelete(id);
+    if (id === conv.id) {
+      setConv({ id: null, state: null, items: [], seq: 0 });
+      await ensureConversation();
+    }
+  } catch (e) {
+    notify(String((e as Error)?.message ?? e), "error");
+  }
+}
+
+async function renameConversation() {
+  if (!conv.id || !conv.state) return;
+  const t = await promptModal({ title: "Rename the conversation", value: conv.state.title });
+  if (t?.trim()) await api.agentRename(conv.id, t.trim()).catch((e) => notify(String((e as Error)?.message ?? e), "error"));
+}
+
+async function setModel(value: string) {
+  const st = conv.state;
+  if (!value) return;
+  if (!st || st.agent === "ollama") await saveSettings({ "plugins.agent.model": value });
+  else await saveSettings({ [`plugins.agent.models.${st.agent}`]: value });
+  if (conv.id) {
+    const opt = st && st.agent !== "ollama" ? (st.options.find((o) => o.category === "model")?.id ?? "model") : "model";
+    await api.agentSetOption(conv.id, opt, value).catch((e) => notify(String((e as Error)?.message ?? e), "error"));
+  }
+}
+
+async function pickModel() {
+  if (!conv.state) await ensureConversation();
+  if ((conv.state?.agent ?? "ollama") === "ollama") await loadModels();
+  const choices = modelChoices(conv.state, models(), String(settings().model ?? ""));
+  if (!choices.length) {
+    notify(modelError() || "This agent offers no choice of model.", "warn");
+    return;
+  }
+  openModal(() => (
+    <Picker<{ value: string; name: string }>
+      placeholder="Model…"
+      source={(q) => rank(choices, q, (c) => c.name).map((r) => r.item)}
+      row={(c) => ({ label: c.name, detail: c.value === (conv.state?.model || settings().model) ? "current" : c.value !== c.name ? c.value : "" })}
+      onPick={(c) => {
+        closeModal();
+        if (c) void setModel(c.value);
+      }}
+    />
+  ));
+}
+
+function focusInput() {
+  showPanel("agent");
+  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".agent-box")?.focus());
+}
+
+function ToolItem(props: { it: Item }) {
+  const busy = () => props.it.status === "pending" || props.it.status === "in_progress";
+  return (
+    <details class="agent-tool" classList={{ failed: props.it.status === "failed" }}>
+      <summary>
+        <span class="agent-tool-dot" classList={{ busy: busy() }} />
+        {toolLabel(props.it)}
+      </summary>
+      <For each={props.it.diffs ?? []}>
+        {(d) => (
+          <pre class="agent-diff-lines">
+            <div class="agent-diff-path">{d.path}</div>
+            <For each={diffView(d.old, d.new).slice(0, 200)}>
+              {(l) => <div class={`agent-diff-line op-${l.op === " " ? "same" : l.op === "-" ? "del" : l.op === "+" ? "add" : "gap"}`}>{l.op === "…" ? `… ${l.text}` : `${l.op} ${l.text}`}</div>}
+            </For>
+          </pre>
+        )}
+      </For>
+      <Show when={props.it.result || !(props.it.diffs ?? []).length}>
+        <pre>{props.it.result || (busy() ? "…" : "")}</pre>
+      </Show>
+    </details>
+  );
+}
+
+function PlanItem(props: { it: Item }) {
+  const mark = (s?: string) => (s === "completed" ? "✓" : s === "in_progress" ? "◐" : "○");
+  return (
+    <div class="agent-plan">
+      <For each={props.it.entries ?? []}>
+        {(e) => (
+          <div class="agent-plan-entry" classList={{ done: e.status === "completed" }}>
+            <span class="agent-plan-mark">{mark(e.status)}</span> {e.content}
+          </div>
+        )}
+      </For>
+    </div>
+  );
 }
 
 function ChatPanel(props: { ctx: PluginContext }) {
   const s = () => props.ctx.settings();
   let list!: HTMLDivElement;
-  let input!: HTMLTextAreaElement;
+  const tick = window.setInterval(() => setNow(Date.now()), 1000);
+  onCleanup(() => clearInterval(tick));
   onMount(() => {
-    if (!models().length) void loadModels(props.ctx);
+    void loadAgents();
+    if (!models().length) void loadModels();
+    void ensureConversation();
   });
   // Keep the newest message in view while answers stream in.
   const follow = new MutationObserver(() => {
@@ -206,76 +431,98 @@ function ChatPanel(props: { ctx: PluginContext }) {
     else if (/^https?:/i.test(href)) window.open(href, "_blank", "noopener");
   };
   const note = () => {
-    void running();
+    void conv.state?.running;
     // Again when an editor opens (a tab's editor is made after the tab).
     editorTick();
     return activeNoteEditor()?.path ?? null;
   };
+  const agentLabel = () => agentName(conv.state?.agent ?? defaultAgent(), agents());
+  const builtin = () => (conv.state?.agent ?? "ollama") === "ollama";
+  const choices = () => modelChoices(conv.state, models(), String(s().model ?? ""));
+  const currentModel = () => conv.state?.model || (builtin() ? String(s().model ?? "") : "");
+  const modes = () => conv.state?.options.find((o) => o.category === "mode") ?? null;
+  const running = () => !!conv.state?.running;
+  const readonly = () => conv.state?.readonly ?? "";
 
   return (
     <div class="agent-panel">
       <div class="agent-head">
-        <select
-          class="agent-model"
-          aria-label="Model"
-          value={s().model}
-          title={modelError() || "Ollama model"}
-          onFocus={() => void loadModels(props.ctx)}
-          onChange={(e) => void saveSettings({ "plugins.agent.model": e.currentTarget.value })}
-        >
-          <Show when={s().model && !models().includes(s().model)}>
-            <option value={s().model}>{s().model}</option>
-          </Show>
-          <Show when={!s().model}>
-            <option value="">No model</option>
-          </Show>
-          <For each={models()}>{(m) => <option value={m}>{m}</option>}</For>
-        </select>
-        <button type="button" class="btn small" title="Start a new conversation (agent:new)" onClick={newChat}>
+        <button type="button" class="agent-title" title="Earlier conversations (agent:history); double-click to rename" onClick={() => void history()} onDblClick={() => void renameConversation()}>
+          <span class="agent-title-text">{conv.state?.title || "New conversation"}</span>
+          <span class="agent-title-agent">{agentLabel()}</span>
+        </button>
+        <button type="button" class="btn small" title="Start a new conversation (agent:new)" onClick={() => void startNew(false)}>
           New
         </button>
       </div>
       <div class="agent-messages" ref={list} onClick={onClick} onAuxClick={(e) => e.button === 1 && onClick(e)} onMouseDown={(e) => e.button === 1 && (e.target as HTMLElement).closest("a") && e.preventDefault()}>
-        <Show when={!items.length}>
+        <Show when={!conv.items.length}>
           <div class="agent-empty">
-            <Show when={modelError()} fallback={<p>Ask about your notes. The agent can search and read them{s().allow_writes ? ", and change them when you allow it" : ""}.</p>}>
+            <Show
+              when={builtin() && modelError()}
+              fallback={
+                <p>
+                  {builtin()
+                    ? `Ask about your notes. The agent can search and read them${s().allow_writes ? ", and change them when you allow it" : ""}.`
+                    : `Ask ${agentLabel()} about your notes. It works in the vault's folder with its own tools and Ox's, and asks before it changes anything.`}
+                </p>
+              }
+            >
               <p class="agent-error">{modelError()}</p>
-              <button type="button" class="btn small" onClick={() => void loadModels(props.ctx)}>
+              <button type="button" class="btn small" onClick={() => void loadModels()}>
                 Try again
               </button>
             </Show>
           </div>
         </Show>
-        <For each={items}>
-          {(it) => (
-            <div class={`agent-msg ${it.kind}`}>
+        <For each={conv.items}>
+          {(it, i) => (
+            <div class={`agent-msg ${it.kind}`} classList={{ warn: !!it.reason && it.reason !== "cancelled" && it.kind === "notice" }}>
               <Show when={it.kind === "tool"}>
-                <details class="agent-tool" classList={{ failed: it.ok === false }}>
-                  <summary>
-                    <span class="agent-tool-dot" classList={{ busy: it.ok == null }} />
-                    {toolLabel(it)}
-                  </summary>
-                  <pre>{it.result ?? "…"}</pre>
-                </details>
+                <ToolItem it={it} />
+              </Show>
+              <Show when={it.kind === "plan"}>
+                <PlanItem it={it} />
               </Show>
               <Show when={it.kind === "assistant"}>
                 <Show when={it.thinking}>
-                  <details class="agent-thinking">
+                  <details class="agent-thinking" open={running() && i() === conv.items.length - 1 && !it.text}>
                     <summary>Thinking</summary>
                     <pre>{it.thinking}</pre>
                   </details>
                 </Show>
-                <Show when={it.html} fallback={<div class="agent-text plain">{it.text}</div>}>
-                  <div class="agent-text" innerHTML={it.html} />
+                <Show when={html[i()] && !(running() && i() === conv.items.length - 1)} fallback={<div class="agent-text plain">{it.text}</div>}>
+                  <div class="agent-text" innerHTML={html[i()]} />
                 </Show>
               </Show>
               <Show when={it.kind === "user" || it.kind === "notice" || it.kind === "error"}>
                 <div class="agent-text plain">{it.text}</div>
+                <Show when={it.kind === "error" && it.reason === "auth"}>
+                  <button type="button" class="btn small" onClick={() => void runCommand("terminal:open")}>
+                    Open a terminal
+                  </button>
+                </Show>
               </Show>
             </div>
           )}
         </For>
       </div>
+      <Show when={conv.state?.status}>
+        {(st) => (
+          <div class="agent-status" role="status">
+            <span class="agent-tool-dot busy" />
+            {statusText(st(), agentLabel(), now())}
+          </div>
+        )}
+      </Show>
+      <Show when={readonly()}>
+        <div class="agent-readonly">
+          <span>{readonly()}</span>
+          <button type="button" class="btn small" onClick={() => void newConversation(conv.state?.agent)}>
+            New conversation
+          </button>
+        </div>
+      </Show>
       <div class="agent-input">
         <div class="agent-context">
           <Show when={note()} fallback={<span>No note open</span>}>
@@ -286,31 +533,60 @@ function ChatPanel(props: { ctx: PluginContext }) {
           </label>
         </div>
         <textarea
-          ref={input}
           class="agent-box"
           // In a tab of its own, the chat's box takes the focus when the tab does.
           data-autofocus
           rows={3}
-          placeholder="Ask about your notes… (Enter sends, Shift+Enter new line)"
+          disabled={!!readonly()}
+          placeholder={`Ask ${agentLabel()} about your notes… (Enter sends, Shift+Enter new line)`}
           value={draft()}
           onInput={(e) => setDraft(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
-              void send(props.ctx, draft());
+              void send(draft());
             }
           }}
         />
         <div class="agent-actions">
+          <select
+            class="agent-menu agent-model"
+            aria-label="Model"
+            value={currentModel()}
+            title={(builtin() && modelError()) || `Model (agent:model)`}
+            onFocus={() => builtin() && void loadModels()}
+            onChange={(e) => void setModel(e.currentTarget.value)}
+          >
+            <Show when={!currentModel()}>
+              <option value="">{builtin() ? "No model" : "Model"}</option>
+            </Show>
+            <For each={choices()}>{(m) => <option value={m.value}>{m.name}</option>}</For>
+          </select>
+          <Show when={modes()}>
+            {(m) => (
+              <select
+                class="agent-menu agent-mode"
+                aria-label={m().name}
+                title={m().name}
+                value={m().current}
+                onChange={(e) => conv.id && void api.agentSetOption(conv.id, m().id, e.currentTarget.value).catch((err) => notify(String(err?.message ?? err), "error"))}
+              >
+                <For each={m().options}>{(o) => <option value={o.value}>{o.name}</option>}</For>
+              </select>
+            )}
+          </Show>
+          <span class="agent-usage" title="How full the model's context window is">
+            {usageText(conv.state?.usage)}
+          </span>
           <Show
-            when={running() != null}
+            when={running()}
             fallback={
-              <button type="button" class="btn small primary" disabled={!draft().trim()} onClick={() => void send(props.ctx, draft())}>
+              <button type="button" class="btn small primary agent-send" disabled={!draft().trim() || !!readonly()} onClick={() => void send(draft())}>
                 Send
               </button>
             }
           >
-            <button type="button" class="btn small" onClick={() => void api.agentCancel(running()!)}>
+            <button type="button" class="btn small agent-send" onClick={stop}>
               Stop
             </button>
           </Show>
@@ -318,11 +594,6 @@ function ChatPanel(props: { ctx: PluginContext }) {
       </div>
     </div>
   );
-}
-
-function focusInput() {
-  showPanel("agent");
-  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".agent-box")?.focus());
 }
 
 /** Put a message in the chat's box for the user to send (other plugins' commands start
@@ -335,29 +606,30 @@ export function draftAgentMessage(text: string) {
 export const agentPlugin: PluginSpec = {
   id: "agent",
   name: "Agent chat",
-  description: "Chat with an AI agent about your notes, in a sidebar panel. It searches and reads notes with Ox's tools and asks before changing any. Runs on local models in Ollama.",
+  description:
+    "Chat with an AI agent about your notes, in a sidebar panel: Ox's own on local models in Ollama, or a harness such as Hermes, Claude Code or OpenCode. It searches and reads notes with Ox's tools and asks before changing any. Conversations are kept in .ox/chats/.",
   defaultEnabled: true,
   settings: [
-    { key: "provider", type: "select", name: "Provider", desc: "Where the model runs.", default: "ollama", options: [{ value: "ollama", label: "Ollama (local models)" }] },
+    { key: "agent", type: "text", name: "Agent", desc: "Who new conversations are with: ollama (Ox's own), hermes, claude-code, opencode, or one of this computer's own agents. One that is not found here falls back to Ollama.", default: "ollama", placeholder: "ollama" },
     { key: "url", type: "text", name: "Ollama address", desc: "Where Ollama listens (plain http).", default: "http://localhost:11434", placeholder: "http://localhost:11434" },
-    { key: "model", type: "text", name: "Model", desc: "An Ollama model that can call tools, e.g. qwen3 or llama3.1. The panel's menu lists the models you have.", default: "", placeholder: "qwen3:8b" },
-    { key: "allow_writes", type: "toggle", name: "Let the agent change notes", desc: "Offers the tool that writes notes. Each change is shown to you to allow or refuse.", default: true },
+    { key: "model", type: "text", name: "Model", desc: "An Ollama model that can call tools, e.g. qwen3 or llama3.1. The menu below the question box lists the models you have.", default: "", placeholder: "qwen3:8b" },
+    { key: "allow_writes", type: "toggle", name: "Let the agent change notes", desc: "Offers Ox's own agent the tool that writes notes. Each change is shown to you to allow or refuse.", default: true },
     { key: "include_note", type: "toggle", name: "Send the open note's text", desc: "With every question (the first 8,000 characters). The note's name and the selection always go along.", default: true },
     { key: "num_ctx", type: "number", name: "Context window", desc: "Tokens the model may use (Ollama's num_ctx); larger fits more notes but needs more memory. 0 uses the model's default.", default: 16384, min: 0, max: 262144, unit: "tokens" },
+    { key: "idle_timeout", type: "number", name: "Give up after", desc: "Seconds without a word from Ollama before an answer is given up (loading a large model can take a while).", default: 300, min: 10, max: 3600, unit: "s" },
   ],
   activate(ctx) {
+    ctxRef = ctx;
     ctx.registerPanel({ id: "agent", title: "Agent", render: () => <ChatPanel ctx={ctx} />, home: { side: "right", section: "top" } });
     ctx.registerCommand(
       { id: "agent:show", title: "Agent: show the chat", run: focusInput },
-      { id: "agent:new", title: "Agent: new conversation", run: newChat },
-      {
-        id: "agent:stop",
-        title: "Agent: stop answering",
-        run: () => {
-          const r = running();
-          if (r != null) void api.agentCancel(r);
-        },
-      },
+      { id: "agent:new", title: "Agent: new conversation", run: () => void startNew(false).then(focusInput) },
+      { id: "agent:new-with", title: "Agent: new conversation with…", run: () => void startNew(true) },
+      { id: "agent:history", title: "Agent: open an earlier conversation", run: () => void history() },
+      { id: "agent:model", title: "Agent: choose the model", run: () => void pickModel() },
+      { id: "agent:rename", title: "Agent: rename the conversation", run: () => void renameConversation() },
+      { id: "agent:delete", title: "Agent: delete the conversation", run: () => void deleteConversation() },
+      { id: "agent:stop", title: "Agent: stop answering", run: stop },
       {
         id: "agent:ask-selection",
         title: "Agent: ask about the selection",
@@ -369,13 +641,25 @@ export const agentPlugin: PluginSpec = {
         },
       },
     );
+    const offEvents = onAgentEvent((session, seq, data) => onEvent(session, seq, data as AgentEvent));
+    const offResync = onAgentResync(() => {
+      if (conv.id) void openConversation(conv.id);
+    });
+    ctx.onDisable(() => {
+      offEvents();
+      offResync();
+      asking?.dialog.dismiss();
+      asking = null;
+      // Harnesses stop with the plugin.
+      void api.agentShutdown().catch(() => {});
+    });
     let url = ctx.settings().url;
     ctx.onSettingsChange(() => {
       if (ctx.settings().url === url) return;
       url = ctx.settings().url;
       setModels([]);
       setModelError("");
-      void loadModels(ctx);
+      void loadModels();
     });
   },
 };

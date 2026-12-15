@@ -1587,18 +1587,7 @@ pub fn run_stdio(root: &Path) -> std::io::Result<()> {
 
 /// Where the `claude` command is: on PATH, or where its installer puts it.
 pub fn find_claude() -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        dirs.push(home.join(".local/bin"));
-        dirs.push(home.join(".claude/local"));
-        dirs.push(home.join(".npm-global/bin"));
-    }
-    dirs.into_iter()
-        .map(|d| d.join("claude"))
-        .find(|p| p.is_file())
+    crate::agent::presets::find_program("claude")
 }
 
 /// The `claude mcp add` arguments that register `exe mcp --vault root`.

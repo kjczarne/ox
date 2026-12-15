@@ -215,9 +215,14 @@ export const HELP: Record<string, string> = {
   "terminal:claude": "Opens a terminal and starts Claude Code in it. Claude Code reaches Ox through its MCP server: add it once in Settings → Agents.",
   "terminal:focus": "Moves to the terminal, opening one if there is none.",
   "terminal:send-context": "Types the open note's path, and the selected lines if any, into the last terminal, ready for a question to Claude Code.",
-  "agent:show": "Shows the Agent chat panel and moves to its question box. The agent runs on a model in Ollama and looks things up with Ox's note tools.",
-  "agent:new": "Starts a new conversation with the agent.",
-  "agent:stop": "Stops the agent's answer.",
+  "agent:show": "Shows the Agent chat panel and moves to its question box. The agent is Ox's own on a model in Ollama, or a harness such as Hermes, Claude Code or OpenCode; it looks things up with Ox's note tools and asks before changing anything.",
+  "agent:new": "Starts a new conversation. With more than one agent on this computer (Ollama, Hermes, Claude Code, OpenCode…), asks which. The conversation you leave is kept in .ox/chats/, and goes on answering if it was.",
+  "agent:new-with": "Starts a new conversation with an agent you pick: Ox's own on Ollama, or a harness found on this computer (Hermes, Claude Code, OpenCode, or one added in Settings → Agents).",
+  "agent:history": "Opens an earlier conversation, newest first, by its title, agent, model and date; Enter opens it, Shift+Enter deletes it (asking first). Conversations are kept in .ox/chats/: synced with the vault, never committed.",
+  "agent:model": "Picks the model for this conversation from a list: Ollama's models for Ox's own agent, the harness's own for Hermes, Claude Code and the like. The same as the small menu below the question box; the choice is remembered for the next conversation.",
+  "agent:rename": "Renames the conversation (the title at the top of the panel and in agent:history). Double-clicking the title does the same.",
+  "agent:delete": "Deletes the conversation shown, asking first: its file in .ox/chats/ is removed and a new or earlier conversation is shown.",
+  "agent:stop": "Stops the agent's answer at once, even while it is waiting on its model; a request for permission still open is refused. The conversation says it was stopped.",
   "agent:ask-selection": "Shows the Agent chat ready to ask about the selected text (the selection always goes along with a question).",
 
   // Plugins: calendar, templates, export

@@ -46,6 +46,12 @@ fn invalid(msg: impl Into<String>) -> RpcError {
     }
 }
 
+/// A conversation of the Agent panel.
+#[derive(Deserialize)]
+struct AgentIdP {
+    session: String,
+}
+
 fn params<T: DeserializeOwned>(v: Value) -> Result<T, RpcError> {
     let v = if v.is_null() { json!({}) } else { v };
     serde_json::from_value(v).map_err(|e| invalid(format!("bad params: {e}")))
@@ -441,6 +447,8 @@ pub fn features() -> Value {
         "pdf": desktop && !android,
         // Sending a note to another program (Pandoc…): there are none to run on a phone.
         "send_to": desktop && !android,
+        // Agent harnesses over ACP (Hermes, Claude Code…): started on a computer, not a phone.
+        "harnesses": desktop,
         "zotero": !android,
         // Changes by other apps may not reach the watcher (shared storage on Android): the UI
         // asks for a rescan when it comes back and now and then.
@@ -1757,18 +1765,90 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             })?;
             Ok(json!({ "models": models }))
         }
-        "agent.chat" => {
-            // Starts a turn; progress comes as `agent` events with this run ID.
-            let req: crate::agent::ChatRequest = params(p)?;
-            Ok(json!({ "run": crate::agent::start(v.arc(), req) }))
+        "agent.agents" => Ok(json!({ "agents": crate::agent::agents(v) })),
+        "agent.sessions" => Ok(crate::agent::sessions(v)),
+        "agent.open" => {
+            let a: AgentIdP = params(p)?;
+            crate::agent::open(&v.arc(), &a.session).map_err(invalid)
+        }
+        "agent.new" => {
+            #[derive(Deserialize)]
+            struct NewP {
+                #[serde(default)]
+                agent: String,
+                #[serde(default)]
+                model: String,
+            }
+            let n: NewP = params(p)?;
+            crate::agent::new(&v.arc(), &n.agent, &n.model).map_err(invalid)
+        }
+        "agent.prompt" => {
+            // Starts a turn; what happens comes as `agent` events for the conversation.
+            #[derive(Deserialize)]
+            struct PromptP {
+                session: String,
+                text: String,
+                #[serde(default)]
+                context: String,
+                #[serde(default)]
+                settings: crate::agent::OllamaSettings,
+            }
+            let q: PromptP = params(p)?;
+            crate::agent::prompt(&v.arc(), &q.session, &q.text, &q.context, q.settings)
+                .map_err(invalid)?;
+            Ok(json!({ "started": true }))
         }
         "agent.cancel" => {
+            let a: AgentIdP = params(p)?;
+            Ok(json!({ "cancelled": crate::agent::cancel(&v.arc(), &a.session).map_err(invalid)? }))
+        }
+        "agent.permission" => {
             #[derive(Deserialize)]
-            struct CancelP {
-                run: u64,
+            struct PermP {
+                session: String,
+                request: u64,
+                #[serde(default)]
+                option: Option<String>,
             }
-            let c: CancelP = params(p)?;
-            Ok(json!({ "cancelled": crate::agent::cancel(c.run) }))
+            let a: PermP = params(p)?;
+            Ok(
+                json!({ "answered": crate::agent::answer(&v.arc(), &a.session, a.request, a.option).map_err(invalid)? }),
+            )
+        }
+        "agent.set_option" => {
+            #[derive(Deserialize)]
+            struct OptP {
+                session: String,
+                option: String,
+                value: String,
+            }
+            let a: OptP = params(p)?;
+            crate::agent::set_option(&v.arc(), &a.session, &a.option, &a.value).map_err(invalid)
+        }
+        "agent.rename" => {
+            #[derive(Deserialize)]
+            struct RenameP {
+                session: String,
+                title: String,
+            }
+            let a: RenameP = params(p)?;
+            crate::agent::rename(&v.arc(), &a.session, &a.title).map_err(invalid)
+        }
+        "agent.delete" => {
+            let a: AgentIdP = params(p)?;
+            Ok(json!({ "deleted": crate::agent::delete(&v.arc(), &a.session).map_err(invalid)? }))
+        }
+        "agent.check" => {
+            #[derive(Deserialize)]
+            struct CheckP {
+                agent: String,
+            }
+            let a: CheckP = params(p)?;
+            crate::agent::check(&v.arc(), &a.agent).map_err(invalid)
+        }
+        "agent.shutdown" => {
+            v.agents.shutdown();
+            Ok(json!({}))
         }
         "export.render" => {
             // The note as Markdown, or as an HTML document (for HTML and PDF).

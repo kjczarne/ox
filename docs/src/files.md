@@ -17,6 +17,7 @@ Everything Ox keeps is in a `.ox/` folder in the vault, hidden from the file tre
 | `.ox/agents.json` | The notes agents changed on this device, until a commit names them ([Who wrote what](authorship.md#agents)) | Yes: the next commit names no agent |
 | `.ox/sendto.json` | The command lines this device has approved for [Send to](send-to.md#asking-first) | Yes: each is asked about again |
 | `.ox/review.toml` | When the inbox was last reviewed, for every device ([Capture and review](inbox.md)) | Yes: a review is due on the next review day |
+| `.ox/chats/` | The [Agent panel](agent-chat.md#conversations)'s conversations, a file each (`<date>-<time>-<code>.jsonl`): synced, never committed | Yes: the conversations are gone |
 
 Ox also uses:
 
@@ -32,6 +33,7 @@ If the vault is a Git repository, a `.gitignore` with these lines keeps the mach
 .ox/workspace.json
 .ox/agents.json
 .ox/sendto.json
+.ox/chats/
 ```
 
 Ox's [Git plugin](git.md) leaves them out without one. `ox logbook init` writes `.ox/.gitignore` with these files, unless there is one already, because a logbook is often kept with the `git` program, its hooks and CI as well.
@@ -44,7 +46,7 @@ While a vault is open, Ox writes a small file in `$XDG_RUNTIME_DIR/ox/` (or a pr
 
 The desktop and Android apps remember the vault they opened last in their own config folder (`~/.config/local.ox.editor/app.json` on Linux).
 
-`~/.config/ox/device.toml` (in `$XDG_CONFIG_HOME` if set) holds settings that belong to this computer rather than to any vault: the [Syncthing plugin](syncthing.md)'s address and API key, and the [Git plugin](git.md)'s HTTPS user name, token and author. Settings writes it; it holds nothing else.
+`~/.config/ox/device.toml` (in `$XDG_CONFIG_HOME` if set) holds settings that belong to this computer rather than to any vault: the [Syncthing plugin](syncthing.md)'s address and API key, and the [Git plugin](git.md)'s HTTPS user name, token and author, and the [Agent panel](agent-chat.md#harnesses-hermes-claude-code-opencode)'s harnesses that you added yourself (the programs it may start). Settings writes it; it holds nothing else.
 
 On Android, the phone's own editor and appearance settings, the Syncthing plugin's address and API key, the Git plugin's token and author, and its layout are in the app's private storage, one folder per vault (`vaults/<vault folder name>/config.toml` and `workspace.json`), not in `.ox/`. See [Ox on Android](android.md).
 

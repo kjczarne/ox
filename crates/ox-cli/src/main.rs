@@ -86,6 +86,10 @@ enum Cmd {
         #[arg(long, short)]
         vault: Option<PathBuf>,
     },
+    /// A stand-in ACP agent for Ox's own tests, on standard input and output (see
+    /// ox_core::testacp for what it does with a question).
+    #[command(hide = true)]
+    TestAcp,
     /// A stand-in Jupyter kernel for Ox's own tests: prints the code it is given; `1/0` raises
     /// an error and `fig` shows a Plotly figure. With --widgets, `widgets` shows a slider that
     /// prints into an Output widget.
@@ -466,6 +470,10 @@ fn main() -> Result<()> {
                 Some((p, _)) => println!("vimrc    {p}"),
                 None => println!("vimrc    none (create .ox/vimrc to add mappings)"),
             }
+            Ok(())
+        }
+        Cmd::TestAcp => {
+            ox_core::testacp::run();
             Ok(())
         }
         Cmd::TestKernel {

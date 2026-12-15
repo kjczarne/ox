@@ -116,10 +116,12 @@ pub enum Event {
         id: u64,
         code: Option<u32>,
     },
-    /// Progress of an agent chat turn: `data.kind` is delta, thinking, tool_call,
-    /// tool_result, notice, done or error.
+    /// A change to an agent conversation (`agent/mod.rs`): `data.kind` is item, delta,
+    /// thinking or state. `seq` counts up by one per conversation, so a window that missed
+    /// one asks for the whole conversation again.
     Agent {
-        run: u64,
+        session: String,
+        seq: u64,
         data: Value,
     },
     /// A notebook's kernel: `data.kind` is status (starting, idle, busy, dead, off) or cell
@@ -249,6 +251,8 @@ pub struct Vault {
     ui_pending: Mutex<HashMap<u64, std::sync::mpsc::Sender<std::result::Result<Value, String>>>>,
     ui_next: std::sync::atomic::AtomicU64,
     pub terminals: crate::term::Terminals,
+    /// Agent conversations and the harnesses running for them.
+    pub agents: crate::agent::Agents,
     /// Notebooks' kernels.
     pub kernels: crate::kernel::Kernels,
     /// This Ox's MCP endpoint, once the host has started it.
@@ -497,6 +501,7 @@ impl Vault {
             ui_pending: Mutex::new(HashMap::new()),
             ui_next: std::sync::atomic::AtomicU64::new(1),
             terminals: crate::term::Terminals::default(),
+            agents: crate::agent::Agents::default(),
             kernels: crate::kernel::Kernels::default(),
             mcp_url: RwLock::new(None),
             ui_windows: std::sync::atomic::AtomicIsize::new(0),

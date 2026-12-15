@@ -6,6 +6,7 @@ import type { BlameData, Commit, GitOverview, GitRepoList, GitStatus, Person } f
 import type { Acted, Action, ReviewItem, ReviewStatus, Step } from "./plugins/inbox/model";
 import type { ListedThread, Thread } from "./comments";
 import type { Listing as SendToListing, Outcome as SendToOutcome } from "./plugins/sendto/model";
+import type { AgentInfo, AgentSessionEntry, AgentSnapshot } from "./plugins/agent/model";
 
 /** A note an agent changed, recorded on this device until a commit names the agent. */
 export interface AgentChange {
@@ -404,9 +405,27 @@ export const api = {
   baseProperties: (folder: string): Promise<string[]> => call("base.properties", { folder }),
   markdownHtml: (text: string): Promise<{ html: string }> => call("markdown.html", { text }),
   agentModels: (url: string): Promise<{ models: string[] }> => call("agent.models", { url }),
-  agentChat: (req: { url: string; model: string; messages: unknown[]; context: string; allow_writes: boolean; num_ctx: number; temperature?: number }): Promise<{ run: number }> =>
-    call("agent.chat", req),
-  agentCancel: (run: number): Promise<{ cancelled: boolean }> => call("agent.cancel", { run }),
+  /** Ox's own agent and the harnesses (presets found or not, and this computer's own). */
+  agentAgents: (): Promise<{ agents: AgentInfo[] }> => call("agent.agents"),
+  /** The saved conversations, newest first. */
+  agentSessions: (): Promise<{ sessions: AgentSessionEntry[] }> => call("agent.sessions"),
+  agentOpen: (session: string): Promise<AgentSnapshot> => call("agent.open", { session }),
+  agentNew: (agent: string, model = ""): Promise<AgentSnapshot> => call("agent.new", { agent, model }),
+  /** Ask a question; the answer comes as `agent` events for the conversation. */
+  agentPrompt: (session: string, text: string, context: string, settings: Record<string, unknown>): Promise<{ started: boolean }> =>
+    call("agent.prompt", { session, text, context, settings }),
+  agentCancel: (session: string): Promise<{ cancelled: boolean }> => call("agent.cancel", { session }),
+  /** The answer to a request for permission: an option's ID, or null to refuse. */
+  agentPermission: (session: string, request: number, option: string | null): Promise<{ answered: boolean }> =>
+    call("agent.permission", { session, request, option }),
+  agentSetOption: (session: string, option: string, value: string): Promise<AgentSnapshot> => call("agent.set_option", { session, option, value }),
+  agentRename: (session: string, title: string): Promise<AgentSnapshot> => call("agent.rename", { session, title }),
+  agentDelete: (session: string): Promise<{ deleted: boolean }> => call("agent.delete", { session }),
+  /** Start a harness and say what it is. */
+  agentCheck: (agent: string): Promise<{ name: string; version?: string; protocol?: number; auth?: unknown[]; load: boolean; resume: boolean; command: string }> =>
+    call("agent.check", { agent }),
+  /** Stop every harness (the plugin was turned off). */
+  agentShutdown: (): Promise<unknown> => call("agent.shutdown"),
   /** Syncthing on this device: how the vault's folder is doing (problems are in `problem`). */
   syncthingStatus: (): Promise<SyncStatus> => call("syncthing.status"),
   /** Have Syncthing scan these notes now, or the whole vault. */

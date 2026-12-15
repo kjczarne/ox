@@ -8,7 +8,7 @@ Ctrl+, (`settings:open`) opens Settings. Every change is saved at once to `.ox/c
 | Appearance | Fonts, text and heading sizes, and the colours of each theme; see [Appearance](#appearance) |
 | Plugins | Each plugin's switch, and a link to its options |
 | Tags and schemas | The [tag registry](tags.md) and the loaded [schemas](schemas.md), and the problems list |
-| Agents | The [agent chat](agent-chat.md) and whether Ollama answers; the [MCP server](mcp.md)'s status, a button to register Ox with Claude Code, and the command it runs |
+| Agents | The [agent chat](agent-chat.md): whether Ollama answers, the agent new conversations start with, each harness found or not with a **Check** button, and harnesses you add yourself (kept on this computer); the [MCP server](mcp.md)'s status, a button to register Ox with Claude Code, and the command it runs |
 | Files and hotkeys | Opens `.ox/config.toml`, the hotkeys file and the vimrc; imports Obsidian hotkeys; reloads them all |
 | Plugin options | One page per plugin that is on |
 
