@@ -1952,6 +1952,36 @@ $$\nE = mc^2\n$$ {#eq-energy}\n\n\
     }
 
     #[test]
+    fn comments_on_code_are_left_out_kept_or_not() {
+        let mut nb: Value =
+            serde_json::from_str(&notebook(&[("code", "x = 1", "[]")], None)).unwrap();
+        nb["cells"][0]["metadata"] = json!({ "ox": { "comments": [ {
+            "id": "c1", "line": 0, "anchor": "x = 1",
+            "comment": { "author": "Ana", "time": "2026-12-07 09:00", "text": "Why one?" },
+            "replies": [] } ] } });
+        let (_d, v) = vault(&[("N.ipynb", &nb.to_string())]);
+        for comments in [false, true] {
+            for f in [Format::Gfm, Format::Html] {
+                let out = render(
+                    &v,
+                    "N.ipynb",
+                    f,
+                    &Options {
+                        comments,
+                        ..Options::default()
+                    },
+                )
+                .unwrap()
+                .text;
+                assert!(
+                    out.contains("x = 1") && !out.contains("Why one?") && !out.contains("Ana"),
+                    "{out}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn links_embeds_and_marks() {
         let (_d, v) = vault(&[
             (

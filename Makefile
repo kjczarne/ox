@@ -15,7 +15,7 @@ ox: ui
 	cargo build --release
 	@echo "Built target/release/ox. Run: target/release/ox ~/notes"
 
-# Needs the WebKitGTK development packages on Linux (see README).
+# Needs the WebKitGTK development packages on Linux (see docs/src/install.md).
 desktop: ui
 	cd desktop && cargo build --release
 	@echo "Built desktop/target/release/ox-desktop. Run: desktop/target/release/ox-desktop ~/notes"

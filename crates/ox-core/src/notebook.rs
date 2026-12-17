@@ -320,7 +320,7 @@ fn outputs_of(cell: &J) -> serde_json::Value {
         .unwrap_or_else(|| serde_json::json!([]))
 }
 
-fn kind_of(cell: &J) -> CellKind {
+pub(crate) fn kind_of(cell: &J) -> CellKind {
     match cell.get("cell_type").and_then(J::as_str) {
         Some("code") => CellKind::Code,
         Some("markdown") => CellKind::Markdown,
@@ -329,7 +329,7 @@ fn kind_of(cell: &J) -> CellKind {
 }
 
 /// A cell's key: its nbformat `id`, or its position for notebooks without ids.
-fn key_of(cell: &J, index: usize) -> String {
+pub(crate) fn key_of(cell: &J, index: usize) -> String {
     cell.get("id")
         .and_then(J::as_str)
         .map(str::to_string)
@@ -762,7 +762,7 @@ impl Notebook {
             .collect()
     }
 
-    fn cell_mut(&mut self, key: &str) -> Option<&mut J> {
+    pub(crate) fn cell_mut(&mut self, key: &str) -> Option<&mut J> {
         let J::Obj(root) = &mut self.root else {
             return None;
         };
@@ -929,6 +929,7 @@ impl Notebook {
                         .get("outputs")
                         .map(J::to_value)
                         .unwrap_or(serde_json::json!([]));
+                    with_comments(&mut v, c);
                 }
                 v
             })
@@ -1463,14 +1464,14 @@ impl Notebook {
             .collect()
     }
 
-    /// What the editor needs for a paired note: each code block of `md` (by its first line)
-    /// with the sidecar cell it matches, that cell's outputs, and whether its code changed since
-    /// they were made.
-    pub fn paired_payload(
+    /// A paired note's code blocks, each with the sidecar's code cell it matches (its index
+    /// among the sidecar's cells, and the cell), as the editor matches them: by label, text and
+    /// place.
+    pub fn matched_code_cells<'a>(
         md: &str,
-        sidecar: Option<&Notebook>,
+        sidecar: Option<&'a Notebook>,
         language: &str,
-    ) -> Vec<serde_json::Value> {
+    ) -> Vec<(MdCell, Option<(usize, &'a J)>)> {
         let blocks: Vec<MdCell> = md_cells(md, language)
             .into_iter()
             .filter(|c| c.kind == CellKind::Code)
@@ -1489,12 +1490,25 @@ impl Notebook {
         let new_src: Vec<&str> = blocks.iter().map(|b| b.source.as_str()).collect();
         let m = match_texts(&new_src, &old_ref, true);
         blocks
-            .iter()
+            .into_iter()
             .zip(m)
+            .map(|(b, m)| (b, m.map(|k| old[k])))
+            .collect()
+    }
+
+    /// What the editor needs for a paired note: each code block of `md` (by its first line)
+    /// with the sidecar cell it matches, that cell's outputs and comments, and whether its code
+    /// changed since the outputs were made.
+    pub fn paired_payload(
+        md: &str,
+        sidecar: Option<&Notebook>,
+        language: &str,
+    ) -> Vec<serde_json::Value> {
+        Self::matched_code_cells(md, sidecar, language)
+            .into_iter()
             .map(|(b, m)| {
                 let mut v = serde_json::json!({ "kind": "code", "start": b.start, "key": null });
-                if let Some(k) = m {
-                    let (i, c) = old[k];
+                if let Some((i, c)) = m {
                     let ran = c
                         .get("metadata")
                         .and_then(|m| m.get("ox"))
@@ -1513,6 +1527,7 @@ impl Notebook {
                         .map(|r| serde_json::Value::String(r.into()))
                         .unwrap_or(serde_json::Value::Null);
                     v["stale"] = serde_json::Value::Bool(ran.is_some_and(|r| r != fnv(&b.source)));
+                    with_comments(&mut v, c);
                 }
                 v
             })
@@ -1587,7 +1602,28 @@ fn updated(orig: &J, kind: CellKind, source: &str) -> J {
         _ => line_list(source),
     };
     c.set("source", src);
+    // Comments on the code follow their lines.
+    if kind == CellKind::Code && kind_of(orig) == CellKind::Code {
+        let mut threads = crate::comments::cells::of_cell(orig);
+        if !threads.is_empty() {
+            let was = text_of(orig.get("source"));
+            let a: Vec<&str> = was.split('\n').collect();
+            let b: Vec<&str> = source.split('\n').collect();
+            crate::comments::cells::moved(&mut threads, &line_map(&a, &b), b.len());
+            if threads != crate::comments::cells::of_cell(&c) {
+                crate::comments::cells::set_cell(&mut c, &threads);
+            }
+        }
+    }
     c
+}
+
+/// A code cell's comment threads in what the editor is sent, when it has any.
+fn with_comments(v: &mut serde_json::Value, cell: &J) {
+    let threads = crate::comments::cells::of_cell(cell);
+    if !threads.is_empty() {
+        v["comments"] = serde_json::to_value(threads).unwrap_or_default();
+    }
 }
 
 /// Spans in order, one per line at most (a cell whose text was deleted gives way to the next),
@@ -1617,7 +1653,7 @@ fn normalize(mut spans: Vec<CellSpan>, lines: usize) -> Vec<CellSpan> {
 }
 
 /// For each line of `a`, the line of `b` it became (or, if it was removed, where it was).
-fn line_map(a: &[&str], b: &[&str]) -> Vec<usize> {
+pub(crate) fn line_map(a: &[&str], b: &[&str]) -> Vec<usize> {
     let pre = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let suf = a[pre..]
         .iter()
@@ -1751,6 +1787,16 @@ pub fn note_text<'a>(path: &str, raw: &'a str) -> std::borrow::Cow<'a, str> {
 pub fn saved_payload(nb: &Notebook, sent: &str) -> serde_json::Value {
     let view = nb.view();
     let mut v = serde_json::json!({ "cells": view.cells });
+    // Comments on code, moved with their lines by the save.
+    let comments = crate::comments::cells::by_key(nb);
+    if !comments.is_empty() {
+        v["comments"] = serde_json::Value::Object(
+            comments
+                .into_iter()
+                .map(|(k, t)| (k, serde_json::to_value(t).unwrap_or_default()))
+                .collect(),
+        );
+    }
     if view.text != sent.replace("\r\n", "\n") {
         v["text"] = serde_json::Value::String(view.text);
     }

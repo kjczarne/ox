@@ -6,7 +6,7 @@
 import { invertedEffects } from "@codemirror/commands";
 import { Facet, StateEffect, StateField, type EditorState, type Text, type Transaction, type TransactionSpec } from "@codemirror/state";
 import type { WidgetState } from "../render/widgethost";
-import type { CellKind, CellSpan, NbOutput, NotebookPayload } from "../types";
+import type { CellKind, CellSpan, CellThread, NbOutput, NotebookPayload } from "../types";
 import { fenceLang } from "./pandoc";
 
 /** What the cell edits need from an editor (an EditorView has it all). */
@@ -134,6 +134,9 @@ export class NotebookModel {
   ran = new Map<string, string>();
   /** The widget state saved in the notebook. */
   widgets: WidgetState | null = null;
+  /** Comments on the code cells, by key; `commentsVersion` counts their changes. */
+  comments = new Map<string, CellThread[]>();
+  commentsVersion = 0;
 
   constructor(p: NotebookPayload) {
     this.update(p);
@@ -161,6 +164,17 @@ export class NotebookModel {
       }
       if (c.key && c.ran) this.ran.set(c.key, c.ran);
     }
+    this.setComments(Object.fromEntries(p.cells.filter((c) => c.key && c.comments?.length).map((c) => [c.key!, c.comments!])));
+  }
+
+  /** The code cells' comments, by key (from the file, or after a save moved them with their
+   * lines). */
+  setComments(byKey: Record<string, CellThread[]> | undefined) {
+    const next = new Map(Object.entries(byKey ?? {}));
+    const key = (m: Map<string, CellThread[]>) => JSON.stringify([...m].sort(([a], [b]) => a.localeCompare(b)));
+    if (key(next) === key(this.comments)) return;
+    this.comments = next;
+    this.commentsVersion++;
   }
 
   /** A `kernel` event from the core: the kernel's state, or a cell's progress and outputs. */

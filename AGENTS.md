@@ -10,7 +10,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 | `memory/PROPOSALS.md`, `memory/<FEATURE>.md` | Proposals: features being planned, not yet built (see below) |
 | `docs/src/` | The user guide (mdBook); `SUMMARY.md` lists its pages |
 | `docs/src/platforms.md` | The feature parity table: what works in the app window or browser, the desktop app and Android |
-| `README.md` | Status, features, commands, architecture, development |
+| `README.md` | A short overview: features (a line per area, with its guide page), quick start, architecture, test counts. The details belong in the guide |
 | `crates/ox-core/` | The core: vault and save path, parsers, index, tasks, queries, search, export, MCP, and `rpc.rs`, the one method table every client uses |
 | `crates/ox-cli/` | The `ox` binary and `ox serve` (WebSocket JSON-RPC plus the UI) |
 | `crates/ox-logbook/` | The Logbook's rules (proposal 15): record format, strict YAML, canonical writer, kinds, the gate. Depends on nothing else in Ox. Its `README.md` lists the invariants no change may break; `docs/` has the format spec and the architecture |
@@ -64,7 +64,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
   - The parity table in `docs/src/platforms.md`, for any feature that works differently, or not at all, on some platform.
   - Help text in `ui/src/help.ts` for every new command; a unit test fails without it.
   - The command list in `docs/src/commands.md`.
-  - The README: the feature table, the commands table, and the test counts under Development.
+  - The README: its feature table, when a feature adds an area or changes one's summary, and the test counts under Development. Keep it short: details go in the guide.
 - **An honest report.** Say what passed, with counts, what failed and with what output, and what you could not check.
 
 ## Principles so far

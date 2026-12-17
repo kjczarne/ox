@@ -149,4 +149,6 @@ Questions come one round at a time: a template asks what it meets, Ox renders it
 
 A template is rendered in full before any note is made. A mistake shows a notice naming the template and line (`Templates/Daily.md, line 12: filter uper is unknown`) and makes no note; a daily note whose template has a mistake is not created until the template is fixed. A template that loops over too much is stopped.
 
+An agent such as Claude Code can make a note from a template too, with `new_note_from_template` ([Claude Code and MCP](mcp.md)): it gets the template's questions back first, and answers them, or takes their defaults, on its second call.
+
 To try a template from the command line: `ox rpc template.render '{"template": "Templates/Daily.md", "path": "Daily/2026-11-28.md", "interactive": false}'`.

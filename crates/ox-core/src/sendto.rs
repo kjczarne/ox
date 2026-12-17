@@ -127,6 +127,10 @@ pub struct ProgramSettings {
     /// Its paths are globs (markdownlint-cli2's): a note is given as `:path`, which it takes
     /// literally, and a folder as `folder/**/*.md`. Set by the Lint plugin's preset.
     pub globs: bool,
+    /// The note's file goes straight after its own arguments, before the note's options
+    /// (`file_first = true`). Quarto's: `quarto render [input] [args...]` takes its input
+    /// first, and with an option before it renders nothing and still exits 0.
+    pub file_first: bool,
 }
 
 /// A linter the Lint plugin knows (`[plugins.lint] preset`): what it runs, and how it fixes.
@@ -139,10 +143,12 @@ struct LintPreset {
 
 fn lint_preset(name: &str) -> LintPreset {
     match name {
+        // Quarto's flavour: a braced code cell (```{python}) is a cell with a language, which
+        // the standard flavour flags (MD040) and its fix breaks (```text {python}).
         "rumdl" => LintPreset {
             command: "rumdl",
-            args: &["check", "--color", "never"],
-            fix: &["check", "--fix", "--color", "never"],
+            args: &["check", "--color", "never", "--flavor", "quarto"],
+            fix: &["check", "--fix", "--color", "never", "--flavor", "quarto"],
             globs: false,
         },
         "other" => LintPreset {
@@ -275,6 +281,7 @@ pub fn settings(cfg: &Config) -> Settings {
                     ask_once: flag("ask_once"),
                     hidden: flag("hidden"),
                     globs: false,
+                    file_first: flag("file_first"),
                 },
             );
         }
@@ -308,6 +315,7 @@ pub fn settings(cfg: &Config) -> Settings {
                 ..Default::default()
             });
         q.every_note = true;
+        q.file_first = true;
         q.title.get_or_insert_with(|| "Render with Quarto".into());
     }
     // The Lint plugin: its linter on any Markdown note as `lint`, and with its fix arguments as
@@ -355,6 +363,7 @@ pub fn settings(cfg: &Config) -> Settings {
                     ask_once: true,
                     hidden,
                     globs: preset.globs,
+                    file_first: false,
                 });
         }
     }
@@ -710,21 +719,28 @@ fn build(
     let (options, output) = arguments(program, opts, &vars)?;
     // Approved once for every note when the note adds nothing to the command line.
     let once = own.ask_once && options.is_empty() && extra.is_empty();
-    args.extend(options);
-    args.extend(extra.iter().cloned());
-    let approved = args.clone();
+    let mut after: Vec<String> = options;
+    after.extend(extra.iter().cloned());
+    let approved: Vec<String> = args.iter().chain(&after).cloned().collect();
     let note = if own.at_root {
         path
     } else {
         path.rsplit('/').next().unwrap_or(path)
     };
-    args.push(if own.globs {
+    let file = if own.globs {
         format!(":{note}")
     } else if note.starts_with('-') {
         format!("./{note}")
     } else {
         note.to_string()
-    });
+    };
+    if own.file_first {
+        args.push(file);
+        args.extend(after);
+    } else {
+        args.extend(after);
+        args.push(file);
+    }
     let cwd = if own.at_root {
         root.to_path_buf()
     } else {
@@ -1468,6 +1484,7 @@ mod tests {
                 timeout: Some(600),
                 every_note: true,
                 title: Some("Render with Quarto".into()),
+                file_first: true,
                 ..Default::default()
             }
         );
@@ -1592,7 +1609,21 @@ mod tests {
             inv.command,
             home().unwrap().join("bin/quarto").to_string_lossy()
         );
-        assert_eq!(inv.args, ["render", "--to", "revealjs", "Q.md"]);
+        // Quarto's file goes first, before the note's options.
+        assert_eq!(inv.args, ["render", "Q.md", "--to", "revealjs"]);
+        // Any program can ask for that (`file_first`); others get the file last.
+        let (_d, v) = vault(
+            "[plugins.sendto.programs.conv]\nargs = [\"run\"]\nfile_first = true\n[plugins.sendto.programs.pandoc]\n",
+            &[("C.md", "---\nconv: {to: x}\npandoc: {to: x}\n---\n")],
+        );
+        assert_eq!(
+            plan(&v, "C.md", "conv", &[]).unwrap().args,
+            ["run", "C.md", "--to", "x"]
+        );
+        assert_eq!(
+            plan(&v, "C.md", "pandoc", &[]).unwrap().args,
+            ["--to", "x", "C.md"]
+        );
     }
 
     #[test]
@@ -1614,7 +1645,8 @@ mod tests {
         assert_eq!(inv.line, "/opt/quarto/bin/quarto render Talk.qmd");
         assert_eq!(inv.cwd, d.path().join("Site/Posts"));
         let inv = plan(&v, "Site/Posts/Paper.md", "quarto", &[]).unwrap();
-        assert_eq!(inv.line, "/opt/quarto/bin/quarto render --to pdf Paper.md");
+        // Quarto takes the file first: with `--to pdf` before it, it renders nothing.
+        assert_eq!(inv.line, "/opt/quarto/bin/quarto render Paper.md --to pdf");
         let inv = plan_project(&v, "Site/Posts/Talk.qmd", "quarto").unwrap();
         assert_eq!(inv.line, "/opt/quarto/bin/quarto render");
         assert_eq!(inv.cwd, d.path().join("Site"));
@@ -1705,8 +1737,10 @@ mod tests {
             &[("N.md", "---\nsh: {c: true}\nauthor: {name: Me}\n---\n")],
         );
         let l = programs(&v, "N.md").unwrap();
-        assert_eq!(l.programs.len(), 1);
-        assert_eq!(l.programs[0].program, "sh");
+        // Programs for every note (a linter, Quarto) are listed too, where they are installed.
+        let own: Vec<_> = l.programs.iter().filter(|p| p.from_note).collect();
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].program, "sh");
         assert!(l.refused.is_empty());
 
         let (_d, v) = vault("[plugins.sendto]\nenabled = false\n", &[("N.md", "x")]);
@@ -1817,10 +1851,13 @@ mod tests {
         assert!(s.programs["lint-fix"].hidden && s.every_note("lint-fix"));
         let s = settings(&cfg("[plugins.lint]\npreset = \"rumdl\"\ntimeout = 5\n"));
         assert_eq!(s.programs["lint"].command.as_deref(), Some("rumdl"));
-        assert_eq!(s.programs["lint"].args, ["check", "--color", "never"]);
+        assert_eq!(
+            s.programs["lint"].args,
+            ["check", "--color", "never", "--flavor", "quarto"]
+        );
         assert_eq!(
             s.programs["lint-fix"].args,
-            ["check", "--fix", "--color", "never"]
+            ["check", "--fix", "--color", "never", "--flavor", "quarto"]
         );
         assert!(!s.programs["lint"].globs && s.programs["lint"].timeout == Some(5));
         // Another linter: its command and arguments as typed.
@@ -1914,7 +1951,14 @@ mod tests {
         let (_d, v) = vault(&cfg("rumdl", ""), &notes);
         assert_eq!(
             plan(&v, "Notes/A (draft).md", "lint", &[]).unwrap().args,
-            ["check", "--color", "never", "Notes/A (draft).md"]
+            [
+                "check",
+                "--color",
+                "never",
+                "--flavor",
+                "quarto",
+                "Notes/A (draft).md"
+            ]
         );
         assert_eq!(
             plan(&v, "-dash.md", "lint", &[])

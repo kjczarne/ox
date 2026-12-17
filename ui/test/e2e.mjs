@@ -4541,6 +4541,77 @@ await check("Comments on an HTML note: in its source, as a mark and a section of
   await palette("toggle source view");
 });
 
+const CODE_NB = "Comments/Code review.ipynb";
+const CODE_NB_TEXT = `${JSON.stringify(
+  {
+    cells: [
+      { cell_type: "markdown", id: "m1", metadata: {}, source: ["# Code review"] },
+      { cell_type: "code", execution_count: null, id: "k1", metadata: {}, outputs: [], source: ["import math\n", "x = 1\n", "print(x)"] },
+    ],
+    metadata: {},
+    nbformat: 4,
+    nbformat_minor: 5,
+  },
+  null,
+  1,
+)}\n`;
+const PAIRED_CODE = "Comments/Paired code.md";
+const PAIRED_CODE_TEXT = "---\njupyter: oxtest\n---\n\n# Paired code\n\n```python\ny = 2\n```\n\nSome text.\n";
+
+await check("Comments on code: a notebook's code cell and a paired note's block keep theirs beside the code", async () => {
+  put(CODE_NB, CODE_NB_TEXT);
+  put(PAIRED_CODE, PAIRED_CODE_TEXT);
+  await focusUnpinned();
+  await openFresh("code review", "Code review.ipynb");
+  await waitFor(async () => (await docText()).includes("x = 1"), "the notebook's text");
+  assert(await selectText("x = 1"), "the code selected");
+  await palette("comments comment on the selection");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".comment-box .comment-text-input")), "the comment box, focused");
+  assert((await page.$eval(".comment-box .prompt-title", (e) => e.textContent)) === "Comment on the code", "it says the comment is on code");
+  await type("Why one?");
+  await press("Enter");
+  const meta = () => JSON.parse(disk(CODE_NB)).cells[1].metadata?.ox?.comments ?? [];
+  await waitFor(() => meta().length === 1 && meta()[0].anchor === "x = 1" && meta()[0].line === 1 && meta()[0].comment.author === "E2E", "kept in the cell's metadata", 6000);
+  assert(!(await docText()).includes("[^c"), "no footnote in the text");
+  await waitFor(async () => (await page.$$eval(".pane.active .cm-code-comment-ref", (els) => els.map((e) => e.textContent))).join() === "E2", "your marker beside the code");
+  await waitFor(async () => (await page.$$eval(".pane.active .cm-code-comment", (els) => els.map((e) => e.textContent))).join() === "x = 1", "the words marked");
+  // The panel lists it; r replies there, x resolves, and the notebook is as it was.
+  await palette("comments show the note's comments");
+  await waitFor(async () => (await commentCards()).map((c) => `${c.id}:${c.anchor}`).join() === "c1:“x = 1”", "in the panel");
+  await waitFor(() => page.evaluate(() => document.activeElement?.dataset.comment === "c1"), "its card focused");
+  await press("r");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".comments-panel .comment-reply-box textarea")), "the reply box");
+  await type("Because.");
+  await press("Enter");
+  await waitFor(() => meta()[0]?.replies?.[0]?.text === "Because.", "the reply in the metadata", 6000);
+  await waitFor(async () => (await commentCards())[0]?.words.join("|") === "Why one?|Because.", "the card shows it");
+  await waitFor(() => page.evaluate(() => document.activeElement?.dataset.comment === "c1"), "back on the card");
+  await press("x");
+  await waitFor(() => disk(CODE_NB) === CODE_NB_TEXT, "resolved: the notebook as it was", 6000);
+  await waitFor(async () => !(await page.$(".pane.active .cm-code-comment-ref")), "the marker gone");
+  // A paired note's code block: the thread goes in its outputs notebook; the note is untouched.
+  await focusUnpinned();
+  await openFresh("paired code", "Paired code");
+  await waitFor(async () => (await docText()).includes("y = 2"), "the note");
+  assert(await selectText("y = 2"), "its code selected");
+  await palette("comments comment on the selection");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".comment-box .comment-text-input")), "the comment box");
+  await type("Two?");
+  await press("Enter");
+  const side = () => (existsSync(join(vault, "Comments/_Paired code.ipynb")) ? JSON.parse(disk("Comments/_Paired code.ipynb")).cells.filter((c) => c.cell_type === "code")[0]?.metadata?.ox?.comments ?? [] : []);
+  await waitFor(() => side()[0]?.anchor === "y = 2", "in the outputs notebook", 8000);
+  assert(disk(PAIRED_CODE) === PAIRED_CODE_TEXT, "the note untouched");
+  await waitFor(async () => (await page.$$eval(".pane.active .cm-code-comment-ref", (els) => els.length)) === 1, "its marker beside the block");
+  // A comment on the note's text is a footnote, numbered after it.
+  assert(await selectText("Some text"), "its text selected");
+  await palette("comments comment on the selection");
+  await waitFor(() => page.evaluate(() => document.activeElement?.matches(".comment-box .comment-text-input")), "the comment box again");
+  await type("And this?");
+  await press("Enter");
+  await waitFor(async () => (await docText()).includes("==Some text==[^c2]"), "a footnote, c2");
+  await waitFor(async () => (await commentCards()).map((c) => c.id).join() === "c1,c2", "both in the panel, in the note's order");
+});
+
 await check("Comments panel on a phone: in the Panels drawer", async () => {
   await page.setViewport({ width: 390, height: 800, isMobile: true, hasTouch: true });
   await waitFor(async () => !!(await page.$(".app.phone")), "the phone layout");

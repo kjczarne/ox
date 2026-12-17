@@ -12,7 +12,8 @@ import { commentKind, parseDoc, type ListedThread, type Remark, type Thread } fr
 import { activeTab, noteTab } from "../../layout";
 import { colorOf, initials } from "../../people";
 import { config, docTick, editorTick, notify } from "../../state";
-import { countText, editable, filterThreads, isMine, when } from "./model";
+import { codeThreads, codeTick } from "./code";
+import { countText, editable, filterThreads, isMine, mergeThreads, when } from "./model";
 import { applyOp, goToThread, openThread, shownEditor } from "./ops";
 
 export type Mode = "note" | "all";
@@ -64,6 +65,7 @@ export function CommentsPanel() {
     changed();
     docTick();
     editorTick();
+    codeTick();
     activeTab();
     // The note's, also while the panel is in a tab of its own.
     const ed = shownEditor(noteTab());
@@ -75,6 +77,11 @@ export function CommentsPanel() {
   const parsed = createMemo(() => {
     const n = note();
     return n ? parseDoc(n.doc, n.kind) : null;
+  });
+  // With the threads on code (a notebook's code cells, a paired note's code blocks), in place.
+  const inNote = createMemo(() => {
+    const n = note();
+    return n ? mergeThreads(parsed()?.threads ?? [], codeThreads(n.view.state).map((p) => p.thread)) : [];
   });
   // A note that takes comments but is not in an editor (an HTML note shown rendered): its threads
   // as saved, read again when notes change.
@@ -90,7 +97,7 @@ export function CommentsPanel() {
     () => (unedited() ? { path: unedited()!, n: saved() } : null),
     ({ path }) => api.commentsList(path).catch(() => [] as Thread[]),
   );
-  const threads = createMemo(() => (note() ? (parsed()?.threads ?? []) : unedited() ? (savedThreads.latest ?? []) : []));
+  const threads = createMemo(() => (note() ? inNote() : unedited() ? (savedThreads.latest ?? []) : []));
   const notePath = createMemo(() => note()?.path ?? unedited());
   // Your name, for which remarks you may edit (it can differ between repositories).
   const [me] = createResource(
@@ -114,8 +121,8 @@ export function CommentsPanel() {
     const n = note();
     if (!n || mode() !== "note") return;
     const pos = n.view.state.selection.main.head;
-    const on = parseDoc(n.doc, n.kind).refs.find((r) => pos >= (r.mark?.from ?? r.from) && pos <= r.to) ?? null;
-    if (on) setCurrent(on.id);
+    const on = parseDoc(n.doc, n.kind).refs.find((r) => pos >= (r.mark?.from ?? r.from) && pos <= r.to) ?? codeThreads(n.view.state).find((c) => pos >= c.from && pos <= c.to) ?? null;
+    if (on) setCurrent("id" in on ? on.id : on.thread.id);
   });
 
   const keyOf = (t: ListedThread) => `${t.path}#${t.id}`;

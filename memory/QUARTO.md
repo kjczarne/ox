@@ -6,7 +6,7 @@ tags:
   - proposals
   - quarto
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-17
 status: implemented
 ---
 
@@ -171,7 +171,7 @@ These stay with `quarto render`:
   - cross-references must not swallow citations. The prefix list must match Quarto's.
 - **The sidecar rename moves existing users' files.** The migration needs a test, and the release notes must say so.
 - **Two sets of outputs:** what Quarto renders and what Ox saved can differ. The guide says which is which.
-- **Checking against the real `quarto`:** it isn't installed on the development machine. Check render, preview, `_`-prefixed sidecars and the "Output created" line against a real Quarto before release.
+- **Checking against the real `quarto`:** it isn't installed on the development machine. Check render, preview, `_`-prefixed sidecars and the "Output created" line against a real Quarto before release. (Render, projects and the "Output created" line checked on 2026-12-17; see the status above.)
 
 ## 6. Progress
 
@@ -257,5 +257,6 @@ These stay with `quarto render`:
   - **Headless Chrome:** the e2e suite, twice, 148 passed each time.
   - **WebKitGTK,** off screen with GDK keys, against `ox serve`: a `.qmd` with a callout div, a cross-reference, `var` and a tabset drawn; `quarto:render` asked about and run with Enter (a stand-in `quarto`), the notice naming the file; a cell's output embedded by its label; a notebook made a note with `y` on the prompt.
   - **Android 16 emulator,** a debug build, by puppeteer over the WebView's devtools: the same drawing checks; no render or preview command, the converting commands there; a label embed; a notebook exported as HTML with its outputs (to Download); a notebook made a note, its outputs showing at once.
-  - **Not checked:** a real Quarto (not installed here), a real Jupyter kernel for a `.qmd` (the stand-in kernel ran it), the desktop app's own window (WebKitGTK was checked off screen), the user's phone.
+  - **Checked with a real Quarto** (1.11.9) on 2026-12-17, through Send to on a scratch vault: `quarto render Talk.qmd` (a cross-referenced table and section, a callout, a tabset, `kbd`), a website project with `_variables.yml` rendered whole, and the `Output created:` line as the plugin reads it. It found a bug: Send to put a note's `quarto:` options before its file (`quarto render --to typst Note.md`), and Quarto, which takes its input first, rendered nothing and exited 0. The file now goes first for Quarto (`file_first`), and the PDF was written.
+  - **Not checked:** Quarto running code cells (no Jupyter installed), the preview, a real Jupyter kernel for a `.qmd` in Ox (the stand-in kernel ran it), the desktop app's own window (WebKitGTK was checked off screen), the user's phone.
 

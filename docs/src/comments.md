@@ -85,13 +85,37 @@ HTML notes take comments in Pandoc's footnote markup, with classes that say they
 
 Comment in the note's source (`Ctrl+E`), as HTML notes are edited; the rendered note shows the marks, and the panel lists the threads. The section goes before `</body>`, and resolving the last thread takes it away.
 
-## Notebooks
+## Notebooks and code
 
-A notebook's Markdown cells take comments as notes do, with each comment's footnote at the end of its own cell, so a cell keeps its comments when it moves. Code cells take none for now: a comment there is refused, with a message.
+A notebook's Markdown cells take comments as notes do, with each comment's footnote at the end of its own cell, so a cell keeps its comments when it moves.
+
+Code has no room for a footnote, so a comment on code is kept beside it, in the cell's metadata, where Jupyter leaves room for tools:
+
+```json
+"metadata": { "ox": { "comments": [ {
+  "anchor": "df.dropna()",
+  "comment": { "author": "Ana Nowak", "text": "Why drop these rows?", "time": "2026-12-07 09:12" },
+  "id": "c3",
+  "line": 2,
+  "replies": [ { "author": "Chris Czarnecki", "text": "They have no date.", "time": "2026-12-07 10:01" } ]
+} ] } }
+```
+
+- **On a notebook's code cell:** select some code (or put the cursor on a line) and run `comment:add`, as on text. The code's words are marked in your colour, with your initials at the end of them; hover for the thread, click for the panel. The code itself is not changed.
+- **On a note that runs** (a Markdown note with `jupyter:`, or a `.qmd`; see [Notebooks](notebooks.md)), a code block's comments are kept in its outputs notebook (`_Note.ipynb`), in the cell that block matches, as its outputs are. The note itself is not changed. The outputs notebook is made, or brought up to date with the note, when the first comment goes on its code.
+- **Labels** are shared with the note's footnote comments: `c3` names one thread in the note, on its text or its code.
+- **Lines follow the code.** `line` is the line of the cell's code the thread is on, from 0. When the code changes, Ox moves the thread with its line, by comparing the code before and after; if its line was deleted, the thread stays where the line was.
+- **Replying, editing and resolving** work as for any comment, from the commands, the hover and the panel. Ox saves the note first, then changes the notebook, so a comment on code cannot be undone with `u`; resolving says so, and Git keeps the history.
+- **Exports** leave comments on code out, with or without *Keep comments*.
+
+What to know:
+
+- **Jupyter does not show them.** JupyterLab and VS Code keep a cell's metadata but do not draw it, and tools that strip metadata (`nbstripout`, `jupyter nbconvert --ClearMetadataPreprocessor`) drop the comments with it.
+- **A cell deleted, or a code block rewritten past recognition,** takes its comments with it, as it takes its outputs.
 
 ## Agents
 
-Through [MCP](mcp.md), an agent can list a note's comments (`comments`), comment on a passage it quotes (`add_comment`) and reply (`reply_comment`), under its own name (`claude-code` for Claude Code). Asked to review a note, it can leave its remarks as comments for you to answer, without changing the note's words.
+Through [MCP](mcp.md), an agent can list a note's comments (`comments`), comment on a passage it quotes (`add_comment`) and reply (`reply_comment`), under its own name (`claude-code` for Claude Code). Asked to review a note, it can leave its remarks as comments for you to answer, without changing the note's words. The same tools work on notebooks: a passage quoted from a code cell, or from a code block of a note that runs, gets a comment kept beside the code, as above.
 
 Resolving is left to people: `resolve_comment` is refused unless the plugin's setting *Agents may resolve comments* is on (`agents_resolve` in `[plugins.comments]`).
 

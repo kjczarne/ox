@@ -659,3 +659,334 @@ fn comments_work_in_every_markdown_note() {
     assert_eq!(Kind::of("page.html"), Some(Kind::Html));
     assert_eq!(Kind::of("pic.png"), None);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Comments on code (step 7): kept in a code cell's metadata.
+
+/// A notebook as Jupyter writes it: one-space indent, sorted keys, a newline at the end.
+const NB: &str = r##"{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "id": "m1",
+   "metadata": {},
+   "source": [
+    "# Report\n",
+    "\n",
+    "Some text here."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "k1",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import os\n",
+    "x = 1\n",
+    "print(x)"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "m2",
+   "metadata": {},
+   "source": [
+    "The end."
+   ]
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3",
+   "language": "python",
+   "name": "python3"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
+"##;
+
+fn cell_op_add(line: usize, anchor: &str, text: &str) -> cells::CellOp {
+    cells::CellOp::Add {
+        line,
+        anchor: Some(anchor.into()),
+        text: text.into(),
+    }
+}
+
+#[test]
+fn a_code_cells_threads_are_kept_in_its_metadata_and_leave_no_trace_when_resolved() {
+    use crate::notebook::Notebook;
+    let mut nb = Notebook::parse(NB).unwrap();
+    assert_eq!(nb.to_json(), NB, "the fixture is in Jupyter's own layout");
+    // A label the note's footnotes have is not taken.
+    let id = cells::edit(
+        &mut nb,
+        Some("k1"),
+        &cell_op_add(1, "x = 1", "Why one?\n\n  Not two?  "),
+        ME,
+        T1,
+        &["c1".into()],
+    )
+    .unwrap();
+    assert_eq!(id, "c2");
+    let json = nb.to_json();
+    assert!(
+        json.contains(
+            "   \"metadata\": {\n    \"ox\": {\n     \"comments\": [\n      {\n       \"anchor\": \"x = 1\",\n       \"comment\": {\n        \"author\": \"Chris Czarnecki\",\n        \"text\": \"Why one?\\nNot two?\",\n        \"time\": \"2026-12-06 14:03\"\n       },\n       \"id\": \"c2\",\n       \"line\": 1\n      }\n     ]\n    }\n   },"
+        ),
+        "{json}"
+    );
+    // Replies and edits find the thread by its label.
+    cells::edit(
+        &mut nb,
+        None,
+        &cells::CellOp::Reply {
+            id: "c2".into(),
+            text: "Because.".into(),
+        },
+        "Ana Nowak",
+        T2,
+        &[],
+    )
+    .unwrap();
+    cells::edit(
+        &mut nb,
+        None,
+        &cells::CellOp::Edit {
+            id: "c2".into(),
+            reply: Some(0),
+            text: "Because of the data.".into(),
+        },
+        "Ana Nowak",
+        T2,
+        &[],
+    )
+    .unwrap();
+    let t = &cells::by_key(&nb)[0];
+    assert_eq!(t.0, "k1");
+    assert_eq!(t.1[0].replies[0].author, "Ana Nowak");
+    assert_eq!(t.1[0].replies[0].text, "Because of the data.");
+    // Placed in the text view: the code begins the line after the cell's fence.
+    let view = nb.view().text;
+    let placed = cells::in_view(&nb);
+    assert_eq!(placed.len(), 1);
+    assert_eq!(placed[0].line, Some(6));
+    assert_eq!(placed[0].cell.as_deref(), Some("k1"));
+    let at = byte_at(&view, placed[0].at.unwrap()).unwrap();
+    assert!(view[at..].starts_with("x = 1"), "{view}");
+    // What is refused.
+    let err = |nb: &mut Notebook, key: Option<&str>, op: cells::CellOp| {
+        cells::edit(nb, key, &op, ME, T1, &[]).unwrap_err()
+    };
+    assert!(err(&mut nb, Some("m1"), cell_op_add(0, "x", "y")).contains("not code"));
+    assert!(err(&mut nb, Some("k1"), cell_op_add(0, "x", " ")).contains("words"));
+    assert!(err(&mut nb, Some("nope"), cell_op_add(0, "x", "y")).contains("No cell"));
+    assert!(
+        err(&mut nb, None, cells::CellOp::Resolve { id: "c9".into() }).contains("No comment c9")
+    );
+    assert!(
+        cells::edit(&mut nb, Some("k1"), &cell_op_add(0, "x", "y"), " ", T1, &[])
+            .unwrap_err()
+            .contains("your name")
+    );
+    // Resolved: the notebook as it was, byte for byte.
+    cells::edit(
+        &mut nb,
+        None,
+        &cells::CellOp::Resolve { id: "c2".into() },
+        ME,
+        T1,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(nb.to_json(), NB);
+}
+
+#[test]
+fn threads_on_code_follow_their_lines_when_the_code_changes() {
+    use crate::notebook::Notebook;
+    let mut nb = Notebook::parse(NB).unwrap();
+    cells::edit(
+        &mut nb,
+        Some("k1"),
+        &cell_op_add(1, "x = 1", "Hm"),
+        ME,
+        T1,
+        &[],
+    )
+    .unwrap();
+    let view = nb.view().text;
+    // A line above it: the thread moves down with its line.
+    let nb2 = nb.with_view(
+        &view.replace("import os\n", "import os\nimport sys\n"),
+        None,
+    );
+    assert_eq!(cells::by_key(&nb2)[0].1[0].line, 2);
+    // Its own line taken away: it stays where the line was.
+    let nb3 = nb.with_view(&view.replace("x = 1\n", ""), None);
+    assert_eq!(cells::by_key(&nb3)[0].1[0].line, 1);
+    // The cell unchanged: the file unchanged.
+    assert_eq!(nb.with_view(&view, None).to_json(), nb.to_json());
+    // What the editor gets after a save: the threads by cell, moved.
+    let saved = crate::notebook::saved_payload(&nb2, "");
+    assert_eq!(saved["comments"]["k1"][0]["line"], 2);
+    assert_eq!(nb2.payload()["cells"][1]["comments"][0]["id"], "c1");
+}
+
+#[test]
+fn comments_on_a_notebooks_code_and_text_in_the_vault() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("Report.ipynb"), NB).unwrap();
+    let v = Vault::open(d.path()).unwrap();
+    // On code: kept in the cell, on the quoted words' line.
+    let id = add_quoted(&v, "Report.ipynb", "x = 1", 0, "Why one?", "Ana").unwrap();
+    assert_eq!(id, "c1");
+    let raw = std::fs::read_to_string(d.path().join("Report.ipynb")).unwrap();
+    assert!(
+        raw.contains("\"anchor\": \"x = 1\"") && raw.contains("\"line\": 1"),
+        "{raw}"
+    );
+    // On a Markdown cell's text: a footnote at the end of that cell, under the next label.
+    let id = add_quoted(&v, "Report.ipynb", "Some text", 0, "Which?", "Ana").unwrap();
+    assert_eq!(id, "c2");
+    let view = v.read("Report.ipynb").unwrap().content;
+    assert!(
+        view.starts_with("# Report\n\n==Some text==[^c2] here.\n\n[^c2]: **Ana**, ")
+            && view.contains(": Which?\n\n```python\nimport os"),
+        "{view}"
+    );
+    // The fences are not code.
+    assert!(add_quoted(&v, "Report.ipynb", "```python", 0, "x", "Ana").is_err());
+    // Listed in the note's order, the thread on code marked with its cell.
+    let ts = note_threads(&v, "Report.ipynb").unwrap();
+    assert_eq!(
+        ts.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["c2", "c1"]
+    );
+    assert_eq!(ts[1].cell.as_deref(), Some("k1"));
+    assert_eq!(ts[1].line, Some(8));
+    // Replies and resolving go where the thread is.
+    edit_any(
+        &v,
+        "Report.ipynb",
+        &Op::Reply {
+            id: "c1".into(),
+            text: "It is.".into(),
+        },
+        "Ben",
+    )
+    .unwrap();
+    let ts = note_threads(&v, "Report.ipynb").unwrap();
+    assert_eq!(ts[1].replies[0].author, "Ben");
+    v.rescan();
+    let listed = all(&v);
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|l| l.path == "Report.ipynb"));
+    // The editor's own edit, on a cell it names.
+    let id = edit_cell(
+        &v,
+        "Report.ipynb",
+        Some("k1"),
+        None,
+        &cell_op_add(2, "print", "Log it?"),
+        "Ana",
+    )
+    .unwrap();
+    assert_eq!(id, "c3");
+    for id in ["c1", "c3"] {
+        edit_any(&v, "Report.ipynb", &Op::Resolve { id: id.into() }, "Ana").unwrap();
+    }
+    edit_any(&v, "Report.ipynb", &Op::Resolve { id: "c2".into() }, "Ana").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(d.path().join("Report.ipynb")).unwrap(),
+        NB
+    );
+}
+
+#[test]
+fn comments_on_a_paired_notes_code_are_kept_in_its_outputs_notebook() {
+    let d = tempfile::tempdir().unwrap();
+    let note = "---\njupyter: python3\n---\n\n# Paired\n\n```python\nx = 1\ny = 2\n```\n\nText.\n";
+    std::fs::write(d.path().join("Paired.md"), note).unwrap();
+    let v = Vault::open(d.path()).unwrap();
+    // The outputs notebook is made, the block's cell gets the thread.
+    let id = edit_cell(
+        &v,
+        "Paired.md",
+        None,
+        Some(0),
+        &cell_op_add(1, "y = 2", "Why two?"),
+        "Ana",
+    )
+    .unwrap();
+    assert_eq!(id, "c1");
+    let side = crate::notebook::Notebook::parse(
+        &std::fs::read_to_string(d.path().join("_Paired.ipynb")).unwrap(),
+    )
+    .unwrap();
+    assert!(!side.tampered(), "Ox's own change");
+    assert_eq!(cells::ids(&side), ["c1"]);
+    // The note is not touched.
+    assert_eq!(
+        std::fs::read_to_string(d.path().join("Paired.md")).unwrap(),
+        note
+    );
+    // An agent's quote in the code goes there too; on the text, a footnote, numbered after.
+    assert_eq!(
+        add_quoted(&v, "Paired.md", "x = 1", 0, "One?", "Bot").unwrap(),
+        "c2"
+    );
+    assert_eq!(
+        add_quoted(&v, "Paired.md", "Text", 0, "Words?", "Bot").unwrap(),
+        "c3"
+    );
+    let ts = note_threads(&v, "Paired.md").unwrap();
+    assert_eq!(
+        ts.iter()
+            .map(|t| (t.id.as_str(), t.line))
+            .collect::<Vec<_>>(),
+        [("c2", Some(7)), ("c1", Some(8)), ("c3", Some(11))]
+    );
+    // The editor is sent them with the block's outputs.
+    let payload = v.read("Paired.md").unwrap().notebook.unwrap();
+    assert_eq!(payload["cells"][0]["comments"].as_array().unwrap().len(), 2);
+    // Listed with the note, not the outputs notebook.
+    v.rescan();
+    let listed = all(&v);
+    assert_eq!(listed.len(), 3);
+    assert!(listed.iter().all(|l| l.path == "Paired.md"), "{listed:?}");
+    // A line added above them: the next sync moves them with their lines.
+    let text = std::fs::read_to_string(d.path().join("Paired.md")).unwrap();
+    let moved = text.replace("x = 1\n", "w = 0\nx = 1\n");
+    std::fs::write(d.path().join("Paired.md"), &moved).unwrap();
+    v.rescan();
+    v.sync_sidecar("Paired.md", &moved, None, None, None)
+        .unwrap();
+    let ts = note_threads(&v, "Paired.md").unwrap();
+    assert_eq!(
+        ts.iter()
+            .map(|t| (t.id.as_str(), t.line))
+            .collect::<Vec<_>>(),
+        [("c2", Some(8)), ("c1", Some(9)), ("c3", Some(12))]
+    );
+    // A note that does not run takes no comments on its code.
+    std::fs::write(d.path().join("Plain.md"), "```python\nx\n```\n").unwrap();
+    v.rescan();
+    assert!(
+        edit_cell(
+            &v,
+            "Plain.md",
+            None,
+            Some(0),
+            &cell_op_add(0, "x", "y"),
+            "Ana"
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("does not run")
+    );
+}

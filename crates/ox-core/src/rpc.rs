@@ -507,10 +507,7 @@ pub fn capture_only(root: &std::path::Path, method: &str, p: Value) -> Result<Va
 
 /// The kind of text a note's comments are in: a notebook's text view is Markdown.
 fn comment_kind(path: &str) -> Result<crate::comments::Kind, RpcError> {
-    if path.to_ascii_lowercase().ends_with(".ipynb") {
-        return Ok(crate::comments::Kind::Markdown);
-    }
-    crate::comments::Kind::of(path).ok_or_else(|| {
+    crate::comments::kind_for(path).ok_or_else(|| {
         invalid(format!(
             "{path}: comments go in Markdown and HTML notes and notebooks"
         ))
@@ -1676,8 +1673,17 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let e: EditP = params(p)?;
             let kind = comment_kind(&e.path)?;
             let me = crate::people::me(v, Some(&e.path));
-            let r = crate::comments::edit(kind, &e.text, &e.op, &me.name, &crate::comments::now())
-                .map_err(invalid)?;
+            // Labels the threads on its code already have (kept outside the text).
+            let reserved = crate::comments::code_ids(v, &e.path);
+            let r = crate::comments::edit_reserving(
+                kind,
+                &e.text,
+                &e.op,
+                &me.name,
+                &crate::comments::now(),
+                &reserved,
+            )
+            .map_err(invalid)?;
             Ok(json!({
                 "id": r.id,
                 "changes": crate::comments::for_editor(&e.text, &r.changes),
@@ -1685,13 +1691,30 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             }))
         }
         "comments.list" => {
-            // A note's threads, as saved.
+            // A note's threads, as saved: its footnotes' and its code's.
             let PathP { path } = params(p)?;
-            let kind = comment_kind(&path)?;
-            Ok(json!(crate::comments::threads(
-                kind,
-                &v.read(&path)?.content
-            )))
+            comment_kind(&path)?;
+            Ok(json!(crate::comments::note_threads(v, &path)?))
+        }
+        "comments.cell" => {
+            // A thread on code (a notebook's code cell, a paired note's code block), kept in
+            // the cell's metadata. The editor saves the note first, so `key` (a notebook's
+            // cell) or `block` (a paired note's code block, from 0) and the line are the ones
+            // on disk. You sign what you add.
+            #[derive(Deserialize)]
+            struct CellP {
+                path: String,
+                #[serde(default)]
+                key: Option<String>,
+                #[serde(default)]
+                block: Option<usize>,
+                op: crate::comments::cells::CellOp,
+            }
+            let c: CellP = params(p)?;
+            let me = crate::people::me(v, Some(&c.path));
+            let id =
+                crate::comments::edit_cell(v, &c.path, c.key.as_deref(), c.block, &c.op, &me.name)?;
+            Ok(json!({ "id": id, "who": me.name }))
         }
         "comments.all" => Ok(json!(crate::comments::all(v))),
         "git.resolve" => {

@@ -12,7 +12,7 @@ import { cellsAtLines, cellsField, cellsFromSpans, NotebookModel, refreshOutputs
 import { merge3 } from "./merge3";
 import { config, notify } from "./state";
 import { disposeWidgets, widgetEvent, widgetKernelState, type CommEvent, type WidgetSource } from "./render/widgethost";
-import type { CellSpan, NotebookPayload, OxEvent } from "./types";
+import type { CellSpan, CellThread, NotebookPayload, OxEvent } from "./types";
 
 /** Marks transactions that mirror another view or the disk, so they are not echoed back. */
 export const remoteChange = Annotation.define<boolean>();
@@ -154,10 +154,12 @@ export class Doc {
 
   /** After a notebook was saved: new cells get the keys the core gave them, and if the save
    * changed the text view (frontmatter moved into its own cell, say), the editors show it. */
-  private savedNotebook(sent: string, r: { cells: CellSpan[]; text?: string }) {
+  private savedNotebook(sent: string, r: { cells: CellSpan[]; text?: string; comments?: Record<string, CellThread[]> }) {
     const nb = this.notebook!;
     nb.spans = r.cells;
     const unchanged = this.text() === sent;
+    // Comments on code, moved with their lines by the save: taken when nothing was typed since.
+    if (unchanged) nb.setComments(r.comments);
     if (r.text != null && unchanged) {
       this.saved = r.text;
       this.replaceText(r.text, r.cells);

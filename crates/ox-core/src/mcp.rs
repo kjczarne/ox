@@ -151,6 +151,26 @@ pub fn tools() -> Vec<Value> {
             false,
         ),
         tool(
+            "list_templates",
+            "List templates",
+            "The user's note templates (in the templates folder and .ox/templates), each with the engine it uses: plain placeholders, or Jinja (ox-template: jinja) with conditions, loops and lookups into the vault. Make a note from one with new_note_from_template.",
+            json!({ "type": "object", "properties": {} }),
+            true,
+        ),
+        tool(
+            "new_note_from_template",
+            "New note from a template",
+            "Create a note from one of the user's templates, as Ox does when the user picks one: the date, title and the template's other values filled in, and a Jinja template's lookups into the vault run. A template that asks questions (a prompt, a choice from a list, the clipboard) makes nothing the first time: it answers with its questions, each with its key, its default and its options. Call again with `answers` keyed by those keys, or `defaults: true` to take the default of each one not answered. The note's title is its file name unless `title` is given.",
+            json!({ "type": "object", "properties": {
+                "template": { "type": "string", "description": "A template's path from list_templates, or its name" },
+                "path": { "type": "string", "description": "The new note's vault-relative path; .md is added when it has no extension" },
+                "title": { "type": "string" },
+                "answers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Answers to the template's questions, by their keys" },
+                "defaults": { "type": "boolean", "default": false }
+            }, "required": ["template", "path"] }),
+            false,
+        ),
+        tool(
             "capture",
             "Capture into the inbox",
             "Put a thought, task or link into the user's inbox, a note of its own for them to sort out in their next review. A line that begins with [ ] is a task. Use it for things the user should decide about later; use write_note to change a note now.",
@@ -160,14 +180,14 @@ pub fn tools() -> Vec<Value> {
         tool(
             "comments",
             "Read a note's comments",
-            "The comment threads in a Markdown or HTML note: each with its label (c1, c2…), the passage it is on, who wrote it and when, and its replies.",
+            "The comment threads in a Markdown or HTML note or a notebook: each with its label (c1, c2…), the passage it is on, who wrote it and when, and its replies. Threads on code (a notebook's code cells, the code blocks of a note that runs) are listed too.",
             json!({ "type": "object", "properties": { "path": path }, "required": ["path"] }),
             true,
         ),
         tool(
             "add_comment",
             "Comment on a note",
-            "Leave a comment on a passage of a note, under your name, for the user to read and answer, without changing the note's words: quote the passage exactly as it is written (nth: which time it occurs, from 0, if it occurs more than once). The passage is highlighted and the comment becomes a footnote labelled c1, c2…. Use it to review a note; use reply_comment to answer a thread.",
+            "Leave a comment on a passage of a note or notebook, under your name, for the user to read and answer, without changing the note's words: quote the passage exactly as it is written (nth: which time it occurs, from 0, if it occurs more than once). On text, the passage is highlighted and the comment becomes a footnote labelled c1, c2…; on code (a notebook's code cell, a code block of a note that runs), the comment is kept beside the code, in the notebook's metadata. Use it to review a note; use reply_comment to answer a thread.",
             json!({ "type": "object", "properties": { "path": path, "quote": { "type": "string", "description": "The passage, exactly as in the note, within one line" }, "nth": { "type": "integer", "minimum": 0, "default": 0 }, "text": { "type": "string" } }, "required": ["path", "quote", "text"] }),
             false,
         ),
@@ -181,7 +201,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "resolve_comment",
             "Resolve a comment thread",
-            "Take a thread away once it is dealt with: its reference, its footnote and the highlight it added. Only if the user lets agents resolve (the Comments plugin's setting); otherwise tell the user it can be resolved.",
+            "Take a thread away once it is dealt with: its reference, its footnote and the highlight it added (or, on code, the thread kept beside it). Only if the user lets agents resolve (the Comments plugin's setting); otherwise tell the user it can be resolved.",
             json!({ "type": "object", "properties": { "path": path, "id": { "type": "string" } }, "required": ["path", "id"] }),
             false,
         ),
@@ -923,6 +943,110 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
             }
             Ok(out)
         }
+        "list_templates" => {
+            let all = v.templates();
+            if all.is_empty() {
+                return Ok("No templates: the user keeps none in the templates folder (Settings → Templates) or .ox/templates.".into());
+            }
+            let mut out = format!("{} templates:", all.len());
+            for t in &all {
+                let jinja = v.read(t).is_ok_and(|r| crate::jinja::opts_in(&r.content));
+                let _ = write!(out, "\n- {t}{}", if jinja { " (Jinja)" } else { "" });
+            }
+            Ok(out)
+        }
+        "new_note_from_template" => {
+            let name = req_str(args, "template")?;
+            let template = v.find_template(name).ok_or_else(|| {
+                ToolError(format!(
+                    "No template {name:?}: list_templates gives the user's templates"
+                ))
+            })?;
+            let mut path = req_str(args, "path")?
+                .trim()
+                .trim_start_matches("./")
+                .trim_start_matches('/')
+                .to_string();
+            if !path.rsplit('/').next().unwrap_or("").contains('.') {
+                path.push_str(".md");
+            }
+            if is_hidden(&path) || FileKind::from_path(&path) != FileKind::Markdown {
+                return Err(ToolError(format!(
+                    "{path}: a note from a template is a Markdown note (.md, .qmd…) outside hidden folders"
+                )));
+            }
+            if v.logbook_of(&path).is_some() {
+                return Err(ToolError(format!(
+                    "{path} is in a logbook, whose records an agent makes with the Logbook's tools (logbook_draft_entry), which record that an agent wrote them"
+                )));
+            }
+            let answers: std::collections::HashMap<String, String> = args
+                .get("answers")
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .map(|(k, v)| {
+                            let a = v
+                                .as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| v.to_string());
+                            (k.clone(), a)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let defaults = args
+                .get("defaults")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let title = str_arg(args, "title");
+            let made = match v.new_from_template(&template, &path, title, answers, defaults) {
+                Err(Error::Exists(p)) => {
+                    return Err(ToolError(format!(
+                        "{p} already exists: choose another path, or read it and change it with write_note"
+                    )));
+                }
+                r => r?,
+            };
+            match made {
+                crate::vault::FromTemplate::Questions(qs) => {
+                    let mut out = format!(
+                        "{template} asks {} question{} first; nothing was made. Call again with `answers` by key (or `defaults: true`):",
+                        qs.len(),
+                        if qs.len() == 1 { "" } else { "s" }
+                    );
+                    for q in &qs {
+                        let what = match q.kind {
+                            "clipboard" => {
+                                "the clipboard's text (what the user copied)".to_string()
+                            }
+                            "choose" => format!(
+                                "{} (one of: {})",
+                                if q.question.is_empty() {
+                                    "a choice"
+                                } else {
+                                    q.question.as_str()
+                                },
+                                q.options.join(", ")
+                            ),
+                            _ => q.question.clone(),
+                        };
+                        let _ = write!(out, "\n- key {:?}: {what}", q.key);
+                        if !q.default.is_empty() {
+                            let _ = write!(out, "; default {:?}", q.default);
+                        }
+                    }
+                    Ok(out)
+                }
+                crate::vault::FromTemplate::Created(w) => {
+                    crate::agent_changes::record(v, agent, &w.path);
+                    Ok(format!(
+                        "Created {} from {template} (hash {})",
+                        w.path, w.hash
+                    ))
+                }
+            }
+        }
         "capture" => {
             let text = req_str(args, "text")?;
             let c = crate::inbox::capture(v, text, agent, None)?;
@@ -931,20 +1055,25 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
         }
         "comments" => {
             let path = resolve_note(v, req_str(args, "path")?)?;
-            let kind = crate::comments::Kind::of(&path).ok_or_else(|| {
-                ToolError(format!("{path}: comments are in Markdown and HTML notes"))
-            })?;
-            let threads = crate::comments::threads(kind, &v.read(&path)?.content);
+            if crate::comments::kind_for(&path).is_none() {
+                return Err(ToolError(format!(
+                    "{path}: comments are in Markdown and HTML notes and notebooks"
+                )));
+            }
+            let threads = crate::comments::note_threads(v, &path)?;
             if threads.is_empty() {
                 return Ok(format!("{path}: no comments"));
             }
             let mut out = format!("{path}: {} comment threads", threads.len());
             for t in &threads {
-                let on = match (&t.anchor, t.line) {
+                let mut on = match (&t.anchor, t.line) {
                     (Some(a), Some(l)) => format!(" on \"{a}\", line {}", l + 1),
                     (None, Some(l)) => format!(" at line {}", l + 1),
                     (_, None) => " (its place in the note is gone)".to_string(),
                 };
+                if t.cell.is_some() {
+                    on.push_str(", on code");
+                }
                 let who = |r: &crate::comments::Remark| {
                     if r.author.is_empty() {
                         "someone".to_string()
@@ -974,26 +1103,8 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
                 .filter(|q| !q.trim().is_empty())
                 .ok_or_else(|| ToolError("`quote` is required".into()))?;
             let nth = uint_arg(args, "nth").unwrap_or(0) as usize;
-            let text = req_str(args, "text")?.to_string();
-            let (id, _) = crate::comments::edit_note_with(v, &path, agent, |content| {
-                let (from, to) =
-                    crate::comments::find_quote(content, quote, nth).ok_or_else(|| {
-                        format!(
-                            "the passage {quote:?} is not in {path}{}: quote it exactly as written",
-                            if nth > 0 {
-                                format!(" {} times", nth + 1)
-                            } else {
-                                String::new()
-                            }
-                        )
-                    })?;
-                Ok(crate::comments::Op::Add {
-                    from,
-                    to,
-                    text,
-                    defs_at: None,
-                })
-            })?;
+            let text = req_str(args, "text")?;
+            let id = crate::comments::add_quoted(v, &path, quote, nth, text, agent)?;
             crate::agent_changes::record(v, agent, &path);
             Ok(format!("Commented on {path}: {id}"))
         }
@@ -1001,7 +1112,7 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
             let path = resolve_note(v, req_str(args, "path")?)?;
             let id = req_str(args, "id")?.to_string();
             let text = req_str(args, "text")?.to_string();
-            crate::comments::edit_note(
+            crate::comments::edit_any(
                 v,
                 &path,
                 &crate::comments::Op::Reply {
@@ -1021,7 +1132,7 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
                     "Agents may not resolve comments here: tell the user that {id} in {path} can be resolved (the Comments plugin's setting lets agents resolve)."
                 )));
             }
-            crate::comments::edit_note(
+            crate::comments::edit_any(
                 v,
                 &path,
                 &crate::comments::Op::Resolve { id: id.clone() },
@@ -1730,6 +1841,8 @@ mod tests {
                 "get_selection",
                 "open_note",
                 "write_note",
+                "list_templates",
+                "new_note_from_template",
                 "capture",
                 "comments",
                 "add_comment",
@@ -1835,6 +1948,137 @@ mod tests {
                 .iter()
                 .any(|c| c.path == "Review me.md")
         );
+    }
+
+    #[test]
+    fn agents_comment_on_a_notebooks_code() {
+        let (d, v) = vault();
+        let nb = json!({
+            "cells": [
+                { "cell_type": "markdown", "id": "m1", "metadata": {}, "source": ["# Fit"] },
+                { "cell_type": "code", "execution_count": null, "id": "k1", "metadata": {},
+                  "outputs": [], "source": ["model.fit(X, y)\n", "score = model.score(X, y)"] }
+            ],
+            "metadata": {}, "nbformat": 4, "nbformat_minor": 5
+        });
+        std::fs::write(d.path().join("Fit.ipynb"), nb.to_string()).unwrap();
+        v.rescan();
+        let (t, e) = call(
+            &v,
+            "add_comment",
+            json!({ "path": "Fit.ipynb", "quote": "model.score(X, y)", "text": "Scored on the training data?" }),
+        );
+        assert!(!e, "{t}");
+        assert_eq!(t, "Commented on Fit.ipynb: c1");
+        let (t, e) = call(
+            &v,
+            "reply_comment",
+            json!({ "path": "Fit.ipynb", "id": "c1", "text": "Use a held-out set." }),
+        );
+        assert!(!e, "{t}");
+        let (t, _) = call(&v, "comments", json!({ "path": "Fit.ipynb" }));
+        assert!(
+            t.contains("[c1] on \"model.score(X, y)\", line 5, on code")
+                && t.contains("Use a held-out set."),
+            "{t}"
+        );
+        // The notebook's text view is unchanged: the thread is in the cell's metadata.
+        let raw = std::fs::read_to_string(d.path().join("Fit.ipynb")).unwrap();
+        assert!(
+            raw.contains("\"comments\"") && !raw.contains("[^c1]"),
+            "{raw}"
+        );
+    }
+
+    #[test]
+    fn agents_make_notes_from_templates() {
+        let (d, v) = vault();
+        let w = |p: &str, t: &str| {
+            let full = d.path().join(p);
+            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+            std::fs::write(full, t).unwrap();
+        };
+        w(
+            ".ox/templates/Meeting.md",
+            "# {{title}}\n\nWith: {{prompt:Who?|nobody}}\n{{cursor}}\n",
+        );
+        w(
+            ".ox/templates/Project.md",
+            "---\nox-template: jinja\n---\n# {{ title }}\n\nRegion: {{ choose([\"Europe\", \"Asia\"], question=\"Region?\") }}\nStatus: {{ prompt(\"Status?\", \"new\") }}\n",
+        );
+        v.rescan();
+        let (t, e) = call(&v, "list_templates", json!({}));
+        assert!(
+            !e && t.contains("- .ox/templates/Meeting.md\n")
+                && t.contains("- .ox/templates/Project.md (Jinja)"),
+            "{t}"
+        );
+        // A question first; nothing is made until it is answered.
+        let (t, e) = call(
+            &v,
+            "new_note_from_template",
+            json!({ "template": "Meeting", "path": "Notes/Standup" }),
+        );
+        assert!(
+            !e && t.contains("nothing was made")
+                && t.contains("key \"Who?\": Who?; default \"nobody\""),
+            "{t}"
+        );
+        assert!(!d.path().join("Notes/Standup.md").exists());
+        let (t, e) = call(
+            &v,
+            "new_note_from_template",
+            json!({ "template": "Meeting", "path": "Notes/Standup", "answers": { "Who?": "Ana" } }),
+        );
+        assert!(!e, "{t}");
+        assert!(
+            t.starts_with("Created Notes/Standup.md from .ox/templates/Meeting.md"),
+            "{t}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("Notes/Standup.md")).unwrap(),
+            "# Standup\n\nWith: Ana\n\n"
+        );
+        // A Jinja template's choice, with its options; the rest by their defaults.
+        let (t, _) = call(
+            &v,
+            "new_note_from_template",
+            json!({ "template": ".ox/templates/Project.md", "path": "Projects/Gamma.md" }),
+        );
+        assert!(
+            t.contains("Region? (one of: Europe, Asia); default \"Europe\""),
+            "{t}"
+        );
+        let (t, e) = call(
+            &v,
+            "new_note_from_template",
+            json!({ "template": "Project", "path": "Projects/Gamma.md", "title": "Gamma project",
+                    "answers": { "Region?": "Asia" }, "defaults": true }),
+        );
+        assert!(!e, "{t}");
+        let note = std::fs::read_to_string(d.path().join("Projects/Gamma.md")).unwrap();
+        assert!(
+            note.contains("# Gamma project\n\nRegion: Asia\nStatus: new\n"),
+            "{note}"
+        );
+        assert!(
+            crate::agent_changes::list(&v)
+                .iter()
+                .any(|c| c.path == "Projects/Gamma.md")
+        );
+        // Never over a note that is there, and only templates there are.
+        let (t, e) = call(
+            &v,
+            "new_note_from_template",
+            json!({ "template": "Project", "path": "Projects/Gamma", "defaults": true }),
+        );
+        assert!(e && t.contains("already exists"), "{t}");
+        let (t, e) = call(
+            &v,
+            "new_note_from_template",
+            json!({ "template": "Nope", "path": "X" }),
+        );
+        assert!(e && t.contains("list_templates"), "{t}");
     }
 
     #[test]

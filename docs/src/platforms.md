@@ -34,6 +34,7 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Backlinks, graph, tags, outline | Yes | Yes | Yes, in the drawers |
 | Search and replace | Yes | Yes | Yes |
 | Daily notes and templates (with Jinja) | Yes | Yes | Yes |
+| Notes from templates made by agents over MCP (`new_note_from_template`, [Claude Code and MCP](mcp.md)) | Yes | Yes | No: Claude Code does not run on the phone |
 | Tasks, queries, deadline timeline and its month calendar ([Deadline timeline](timeline.md#the-calendar)) | Yes | Yes | Yes; at phone width the calendar's tasks are cut short, and a tap shows the whole task |
 | Reminders on tasks, `[remind:: …]` ([Reminders](reminders.md)) | Yes, while Ox is open: a notice in Ox, and from the system once the browser allows it | Yes, while Ox is open: a notice in Ox and from the system | A notice in Ox while it is open; not from the system yet, as Android's webview has no web notifications |
 | Kanban boards, databases (Bases) | Yes | Yes | Yes |
@@ -69,7 +70,7 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Review reminders ([When a review is due](inbox.md#when-a-review-is-due)) | Yes: the status bar, and a notice and a notification while Ox is open | Yes, the same | Yes: a notification from the system at the review time, whether Ox is open or not |
 | Who wrote what: a note's history, who wrote each line, `.mailmap`, agents named in commits ([Who wrote what](authorship.md)) | Yes: history and lines need the note in a repository the Git plugin syncs; agents' changes are recorded without Git | Yes, the same | Yes, through Ox's own Git; with no hover, a tap on a line of the gutter shows what its commit changed |
 | Comments in Markdown notes, HTML notes (in their source) and notebooks' Markdown cells, a Comments panel, agents' comments over MCP ([Comments](comments.md)) | Yes | Yes | Yes: the panel in the Panels drawer; with no hover, a tap on a comment's marker shows its thread there |
-| Comments on notebook code cells, kept in the cell's metadata (proposal 10, step 7) | Proposed | Proposed | Proposed |
+| Comments on code: a notebook's code cells and a paired note's code blocks, kept in the cell's metadata ([Comments](comments.md#notebooks-and-code)) | Yes | Yes | Yes |
 | Assignees, estimates and people: queries, the task editor, timeline lanes by person (proposal 14) | Proposed | Proposed | Proposed |
 | GitHub Projects and issue searches as task sources, edited both ways, with a project board (proposal 14) | Proposed: a token, or the `gh` program's | Proposed, the same | Proposed: a token kept on the device; each device keeps its own copy |
 | The Team tab: load against capacity, a queue with a forecast, triage (proposal 14) | Proposed | Proposed | Proposed: one person at a time |

@@ -71,6 +71,45 @@ test("lint: rumdl's lines, coloured or not, and its summary left out", () => {
   assert.equal(presetOf(undefined), "markdownlint-cli2");
 });
 
+// What markdownlint-cli2 0.24.2 and rumdl 0.4.2 printed for a note with Obsidian's, Ox's and
+// Quarto's syntax (linter step 1, 2026-12-17), banners and summaries included.
+const REAL_MARKDOWNLINT = [
+  "markdownlint-cli2 v0.24.2 (markdownlint v0.42.2)",
+  "Finding: :Notes/Syntax.md",
+  "Linting: 1 file",
+  "Summary: 4 issues in 1 file",
+  "Notes/Syntax.md:18 error MD028/no-blanks-blockquote Blank line inside blockquote",
+  'Notes/Syntax.md:45:13 error MD060/table-column-style Table column style [Table pipe is missing space to the right for style "compact"]',
+  'Notes/Syntax.md:62 error MD024/no-duplicate-heading Multiple headings with the same content [Context: "Log"]',
+].join("\n");
+const REAL_RUMDL = [
+  "Notes/Syntax.md:6:1: [MD071] Missing blank line after frontmatter [*]",
+  "Notes/Syntax.md:17:28: [MD059] Link text should be descriptive",
+  "Notes/Syntax.md:47:1: [MD040] Code block (```) missing language [fixed]",
+  "",
+  "Issues: Found 3 issues in 1 file (2ms)",
+  "Run `rumdl fmt` to automatically fix 1 of the 3 issues",
+].join("\n");
+
+test("lint: the lines the real linters print", () => {
+  assert.deepEqual(
+    parseOutput(REAL_MARKDOWNLINT, "markdownlint-cli2").map((p) => [p.path, p.line, p.column, p.rule]),
+    [
+      ["Notes/Syntax.md", 18, null, "MD028/no-blanks-blockquote"],
+      ["Notes/Syntax.md", 45, 13, "MD060/table-column-style"],
+      ["Notes/Syntax.md", 62, null, "MD024/no-duplicate-heading"],
+    ],
+  );
+  assert.deepEqual(
+    parseOutput(REAL_RUMDL, "rumdl").map((p) => [p.line, p.column, p.rule, p.message]),
+    [
+      [6, 1, "MD071", "Missing blank line after frontmatter"],
+      [17, 28, "MD059", "Link text should be descriptive"],
+      [47, 1, "MD040", "Code block (```) missing language"],
+    ],
+  );
+});
+
 test("lint: a pattern of one's own, with named groups", () => {
   const re = customPattern("^(?<path>[^:]+):(?<line>\\d+):(?<column>\\d+) (?<rule>\\w+) (?<message>.*)$");
   assert.ok(re instanceof RegExp);

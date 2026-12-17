@@ -21,9 +21,21 @@ export interface NbOutput {
   evalue?: string;
   traceback?: string[];
 }
+/** A thread on a code cell, kept in its metadata (crates/ox-core/src/comments/cells.rs). */
+export interface CellThread {
+  id: string;
+  /** The line of the cell's code (from 0). */
+  line: number;
+  /** The words it is on; none for a comment on the line. */
+  anchor?: string | null;
+  comment: { author: string; time: string; text: string };
+  replies?: { author: string; time: string; text: string }[];
+}
 export interface NotebookCell extends CellSpan {
   execution_count?: number | null;
   outputs?: NbOutput[];
+  /** Comments on the cell's code. */
+  comments?: CellThread[];
   /** A paired note's block: a hash of the code that made its outputs, and whether it changed. */
   ran?: string | null;
   stale?: boolean;

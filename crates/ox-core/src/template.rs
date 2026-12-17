@@ -165,6 +165,75 @@ pub fn render(text: &str, ctx: &Ctx) -> String {
         .into_owned()
 }
 
+/// A plain template's interactive placeholders filled in without the editor (for agents): a
+/// `{{prompt:Question|default}}` by its answer (keyed by the question), else its default when
+/// `defaults`, else it is asked; `{{clipboard}}` by the answer keyed `clipboard` (asked the
+/// same way); `{{selection}}` and `{{cursor}}` by nothing. Returns the text, or the questions
+/// to answer first.
+pub fn fill_interactive(
+    text: &str,
+    answers: &HashMap<String, String>,
+    defaults: bool,
+) -> Result<String, Vec<Question>> {
+    let mut asked: Vec<Question> = vec![];
+    let mut ask = |q: Question| {
+        if !asked.iter().any(|x| x.key == q.key) {
+            asked.push(q);
+        }
+    };
+    let out = INTERACTIVE.replace_all(text, |c: &Captures| {
+        let what = c[1].to_ascii_lowercase();
+        match what.as_str() {
+            "prompt" => {
+                let question = c
+                    .get(2)
+                    .map(|m| m.as_str().trim())
+                    .unwrap_or("")
+                    .to_string();
+                let default = c
+                    .get(3)
+                    .map(|m| m.as_str().trim())
+                    .unwrap_or("")
+                    .to_string();
+                if let Some(a) = answers.get(&question) {
+                    return a.clone();
+                }
+                if !defaults {
+                    ask(Question {
+                        key: question.clone(),
+                        kind: "prompt",
+                        question,
+                        default: default.clone(),
+                        options: vec![],
+                    });
+                }
+                default
+            }
+            "clipboard" => {
+                if let Some(a) = answers.get("clipboard") {
+                    return a.clone();
+                }
+                if !defaults {
+                    ask(Question {
+                        key: "clipboard".into(),
+                        kind: "clipboard",
+                        question: String::new(),
+                        default: String::new(),
+                        options: vec![],
+                    });
+                }
+                String::new()
+            }
+            _ => String::new(),
+        }
+    });
+    if asked.is_empty() {
+        Ok(out.into_owned())
+    } else {
+        Err(asked)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,5 +275,38 @@ mod tests {
             "A {{cursor}} B {{prompt:Who?|nobody}} C {{prompt:Why?}} D {{selection}} {{clipboard}}";
         assert_eq!(render(t, &ctx(true)), t);
         assert_eq!(render(t, &ctx(false)), "A  B nobody C  D  ");
+    }
+
+    #[test]
+    fn interactive_placeholders_filled_without_the_editor() {
+        let t = "A {{cursor}} B {{prompt:Who?|nobody}} C {{prompt: Why? }} D {{selection}} {{clipboard}}";
+        // Unanswered: asked, once each, with their defaults.
+        let q = fill_interactive(t, &HashMap::new(), false).unwrap_err();
+        assert_eq!(
+            q.iter()
+                .map(|q| (q.key.as_str(), q.kind, q.default.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("Who?", "prompt", "nobody"),
+                ("Why?", "prompt", ""),
+                ("clipboard", "clipboard", "")
+            ]
+        );
+        // Answered by key, the rest by their defaults.
+        let answers: HashMap<String, String> = [("Why?".to_string(), "Because".to_string())].into();
+        assert_eq!(
+            fill_interactive(t, &answers, true).unwrap(),
+            "A  B nobody C Because D  "
+        );
+        let all: HashMap<String, String> = [
+            ("Who?".to_string(), "Ana".to_string()),
+            ("Why?".to_string(), "So".to_string()),
+            ("clipboard".to_string(), "pasted".to_string()),
+        ]
+        .into();
+        assert_eq!(
+            fill_interactive(t, &all, false).unwrap(),
+            "A  B Ana C So D  pasted"
+        );
     }
 }

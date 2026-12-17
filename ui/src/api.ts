@@ -20,11 +20,18 @@ export interface AgentChange {
 export interface GitResult {
   summary: string;
 }
-import type { BaseResult, CellSpan, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { BaseResult, CellSpan, CellThread, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 /** What `comments.edit` does (crates/ox-core/src/comments.rs `Op`). */
 export type CommentOp =
   | { op: "add"; from: number; to: number; text: string; defs_at?: number }
+  | { op: "reply"; id: string; text: string }
+  | { op: "edit"; id: string; reply?: number; text: string }
+  | { op: "resolve"; id: string };
+
+/** What `comments.cell` does to a thread on code (crates/ox-core/src/comments/cells.rs). */
+export type CellCommentOp =
+  | { op: "add"; line: number; anchor?: string; text: string }
   | { op: "reply"; id: string; text: string }
   | { op: "edit"; id: string; reply?: number; text: string }
   | { op: "resolve"; id: string };
@@ -245,7 +252,7 @@ export interface WriteResult {
   written: boolean;
   created: boolean;
   /** For a notebook: the cells as saved, and the text view when the save changed it. */
-  notebook?: { cells: CellSpan[]; text?: string };
+  notebook?: { cells: CellSpan[]; text?: string; comments?: Record<string, CellThread[]> };
   /** The text written, when a check on save gave other text than was sent (a formatter's). */
   content?: string;
 }
@@ -480,6 +487,10 @@ export const api = {
   commentsEdit: (path: string, text: string, op: CommentOp): Promise<{ id: string; changes: { from: number; to: number; insert: string }[]; who: string }> =>
     call("comments.edit", { path, text, op }),
   commentsList: (path: string): Promise<Thread[]> => call("comments.list", { path }),
+  /** An edit to a thread on code, kept in the cell's metadata: a new one names the notebook's
+   * cell (`key`) or the paired note's code block (`block`, from 0). Save the note first. */
+  commentsCell: (path: string, at: { key?: string; block?: number }, op: CellCommentOp): Promise<{ id: string; who: string }> =>
+    call("comments.cell", { path, ...at, op }),
   commentsAll: (): Promise<ListedThread[]> => call("comments.all"),
   /** The repositories on the list, each one's own settings, and folders with a `.git` not on it. */
   gitRepos: (): Promise<GitRepoList> => call("git.repos"),

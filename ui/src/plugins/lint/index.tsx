@@ -338,8 +338,8 @@ export const lintPlugin: PluginSpec = {
       options: (Object.keys(PRESETS) as (keyof typeof PRESETS)[]).map((k) => ({ value: k, label: PRESETS[k].label })),
     },
     { key: "command", type: "text", name: "Command", desc: "The linter: a name on PATH or a full path. Empty: the linter's own name (markdownlint-cli2, rumdl).", default: "", placeholder: "markdownlint-cli2" },
-    { key: "args", type: "text", name: "Arguments", desc: "Before the note's path, as you would type them. Empty: the linter's usual ones (rumdl: check --color never).", default: "" },
-    { key: "fix_args", type: "text", name: "Fix arguments", desc: "To fix what can be fixed. Empty: --fix (rumdl: check --fix --color never).", default: "" },
+    { key: "args", type: "text", name: "Arguments", desc: "Before the note's path, as you would type them. Empty: the linter's usual ones (rumdl: check --color never --flavor quarto).", default: "" },
+    { key: "fix_args", type: "text", name: "Fix arguments", desc: "To fix what can be fixed. Empty: --fix (rumdl: check --fix --color never --flavor quarto).", default: "" },
     {
       key: "pattern",
       type: "text",

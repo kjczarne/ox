@@ -35,6 +35,9 @@ export interface Thread {
   def_line: number;
   comment: Remark;
   replies: Remark[];
+  /** A thread on code (a notebook's code cell, a paired note's code block): the key of the cell
+   * whose metadata keeps it. Absent for a footnote. */
+  cell?: string | null;
 }
 
 /** A thread as the vault-wide list (`comments.all`) gives it. */

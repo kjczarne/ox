@@ -54,6 +54,10 @@ pub struct Thread {
     pub def_line: usize,
     pub comment: Remark,
     pub replies: Vec<Remark>,
+    /// A thread on code (a notebook's code cell, or a paired note's code block): the key of the
+    /// cell whose metadata keeps it (`cells`). None for a footnote.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell: Option<String>,
 }
 
 impl Thread {
@@ -615,6 +619,7 @@ pub fn threads(kind: Kind, text: &str) -> Vec<Thread> {
             def_line: d.line,
             comment: remarks.next().unwrap_or_default(),
             replies: remarks.collect(),
+            cell: None,
         }
     };
     for r in &p.refs {
@@ -684,12 +689,16 @@ fn html_words(lines: &[String]) -> String {
         .join("<br>")
 }
 
-fn next_id(p: &Parsed) -> String {
+/// The next free label: past every label in the text and every one `reserved` (a notebook's
+/// code cells' threads, which share the note's numbering).
+fn next_id(p: &Parsed, reserved: &[String]) -> String {
     let n = p
         .refs
         .iter()
         .map(|r| r.id.as_str())
         .chain(p.defs.iter().map(|d| d.id.as_str()))
+        .chain(reserved.iter().map(String::as_str))
+        .filter(|id| id.starts_with('c'))
         .filter_map(|id| id[1..].parse::<u64>().ok())
         .max()
         .unwrap_or(0);
@@ -850,6 +859,7 @@ fn add_markdown(
     now: &str,
     words: &str,
     defs_at: Option<usize>,
+    reserved: &[String],
 ) -> Result<Edited> {
     let nl = newline(text);
     if in_fence_or_frontmatter(text, from)
@@ -870,7 +880,7 @@ fn add_markdown(
             n + 1
         ));
     }
-    let id = next_id(p);
+    let id = next_id(p, reserved);
     let reference = format!("[^{id}]");
     let mut changes = vec![];
     // The selection, without white space at its ends.
@@ -987,7 +997,7 @@ fn add_html(
     if p.defs.iter().any(|d| from < d.end && to > d.start) {
         return Err("A comment cannot go on a comment".into());
     }
-    let id = next_id(p);
+    let id = next_id(p, &[]);
     let reference =
         format!("<a class=\"comment-ref\" href=\"#{id}\" id=\"{id}-ref\"><sup>{id}</sup></a>");
     let sel = &text[from..to];
@@ -1187,6 +1197,19 @@ fn resolve_changes(kind: Kind, text: &str, p: &Parsed, id: &str) -> Vec<Change> 
 /// An edit to the comments in a note's text. `who` signs a new comment or reply, at `now`
 /// (`YYYY-MM-DD HH:MM`).
 pub fn edit(kind: Kind, text: &str, op: &Op, who: &str, now: &str) -> Result<Edited> {
+    edit_reserving(kind, text, op, who, now, &[])
+}
+
+/// `edit`, with labels a new comment must not take: those of a notebook's code cells, kept
+/// outside the text (`cells`).
+pub fn edit_reserving(
+    kind: Kind,
+    text: &str,
+    op: &Op,
+    who: &str,
+    now: &str,
+    reserved: &[String],
+) -> Result<Edited> {
     let p = parse(kind, text);
     let at = |u: usize| byte_at(text, u).ok_or_else(|| format!("offset {u} is not in the note"));
     let need_who = || {
@@ -1216,7 +1239,9 @@ pub fn edit(kind: Kind, text: &str, op: &Op, who: &str, now: &str) -> Result<Edi
             let (from, to) = (at(*from.min(to))?, at(*from.max(to))?);
             let defs_at = defs_at.map(at).transpose()?;
             match kind {
-                Kind::Markdown => add_markdown(text, &p, from, to, who, now, words, defs_at),
+                Kind::Markdown => {
+                    add_markdown(text, &p, from, to, who, now, words, defs_at, reserved)
+                }
                 Kind::Html => add_html(text, &p, from, to, who, now, words),
             }
         }
@@ -1372,25 +1397,120 @@ pub struct Listed {
     pub thread: Thread,
 }
 
-/// Every thread in the vault's Markdown and HTML notes, newest first.
+/// What kind of text a note's comments are in: a notebook's text view is Markdown.
+pub fn kind_for(path: &str) -> Option<Kind> {
+    if path.to_ascii_lowercase().ends_with(".ipynb") {
+        Some(Kind::Markdown)
+    } else {
+        Kind::of(path)
+    }
+}
+
+fn not_commentable(path: &str) -> crate::vault::Error {
+    crate::vault::Error::Invalid(format!(
+        "{path}: comments go in Markdown and HTML notes and notebooks"
+    ))
+}
+
+fn invalid(e: String) -> crate::vault::Error {
+    crate::vault::Error::Invalid(e)
+}
+
+/// The labels of a text's footnote comments.
+fn footnote_ids(kind: Kind, text: &str) -> Vec<String> {
+    let p = parse(kind, text);
+    p.refs
+        .into_iter()
+        .map(|r| r.id)
+        .chain(p.defs.into_iter().map(|d| d.id))
+        .collect()
+}
+
+/// The labels of a note's threads on code: a notebook's code cells', or a paired note's (kept
+/// in its outputs notebook). A new footnote comment must not take one.
+pub fn code_ids(v: &Vault, path: &str) -> Vec<String> {
+    v.outputs_notebook(path)
+        .map(|(_, nb)| cells::ids(&nb))
+        .unwrap_or_default()
+}
+
+/// A paired note's (or a `.qmd`'s) language, when it runs: the note's text read with its
+/// notebook payload.
+fn paired_language(doc: &crate::vault::ReadResult) -> Option<String> {
+    let nb = doc.notebook.as_ref()?;
+    nb.get("paired")?;
+    Some(nb.get("language")?.as_str().unwrap_or("python").to_string())
+}
+
+/// A note's threads in its order: its footnotes', and its code's (a notebook's code cells, a
+/// paired note's code blocks).
+pub fn note_threads(v: &Vault, path: &str) -> crate::vault::Result<Vec<Thread>> {
+    let kind = kind_for(path).ok_or_else(|| not_commentable(path))?;
+    let doc = v.read(path)?;
+    let footnotes = threads(kind, &doc.content);
+    let code = if path.to_ascii_lowercase().ends_with(".ipynb") {
+        v.outputs_notebook(path)
+            .map(|(_, nb)| cells::in_view(&nb))
+            .unwrap_or_default()
+    } else if let Some(lang) = paired_language(&doc) {
+        v.outputs_notebook(path)
+            .map(|(_, nb)| cells::in_paired(&doc.content, &nb, &lang))
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+    Ok(cells::merged(footnotes, code))
+}
+
+/// Every thread in the vault's Markdown and HTML notes and notebooks, newest first. A paired
+/// note's threads on code are listed with the note, not its outputs notebook.
 pub fn all(v: &Vault) -> Vec<Listed> {
-    let paths: Vec<String> = v
+    let paths: Vec<(String, bool)> = v
         .index()
         .files
-        .keys()
-        .filter(|p| Kind::of(p).is_some())
-        .cloned()
+        .values()
+        .filter(|e| kind_for(&e.path).is_some())
+        // A paired note's outputs notebook: its threads are the note's.
+        .filter(|e| e.note.as_ref().is_none_or(|n| n.paired.is_none()))
+        .map(|e| {
+            (
+                e.path.clone(),
+                e.path.to_ascii_lowercase().ends_with(".ipynb"),
+            )
+        })
         .collect();
     let mut out = vec![];
-    for path in paths {
-        let kind = Kind::of(&path).unwrap();
+    for (path, notebook) in paths {
+        let kind = kind_for(&path).unwrap();
         let Ok(text) = std::fs::read_to_string(v.root().join(&path)) else {
             continue;
         };
-        if !may_have(kind, &text) {
-            continue;
-        }
-        for t in threads(kind, &text) {
+        let found = if notebook {
+            let Ok(nb) = crate::notebook::Notebook::parse(&text) else {
+                continue;
+            };
+            let view = nb.view().text;
+            let footnotes = if may_have(kind, &view) {
+                threads(kind, &view)
+            } else {
+                vec![]
+            };
+            cells::merged(footnotes, cells::in_view(&nb))
+        } else {
+            // A note that runs may have threads on its code, in its outputs notebook.
+            let runs = kind == Kind::Markdown
+                && (text.starts_with("---") && text.contains("jupyter:")
+                    || path.to_ascii_lowercase().ends_with(".qmd"))
+                && v.root().join(crate::notebook::sidecar_path(&path)).exists();
+            if runs {
+                note_threads(v, &path).unwrap_or_default()
+            } else if may_have(kind, &text) {
+                threads(kind, &text)
+            } else {
+                vec![]
+            }
+        };
+        for t in found {
             out.push(Listed {
                 path: path.clone(),
                 thread: t,
@@ -1415,14 +1535,8 @@ pub fn edit_note(
     op: &Op,
     who: &str,
 ) -> crate::vault::Result<(String, String)> {
-    let kind = Kind::of(path).ok_or_else(|| {
-        crate::vault::Error::Invalid(format!("{path}: comments go in Markdown and HTML notes"))
-    })?;
-    let doc = v.read(path)?;
-    let e = edit(kind, &doc.content, op, who, &now()).map_err(crate::vault::Error::Invalid)?;
-    let text = apply(&doc.content, &e.changes);
-    let w = v.write(path, &text, Some(&doc.hash), false)?;
-    Ok((e.id, w.hash))
+    let op = op.clone();
+    edit_note_with(v, path, who, move |_| Ok(op))
 }
 
 /// Like `edit_note`, with the op made from the note's text as read (a quoted passage found in
@@ -1433,15 +1547,237 @@ pub fn edit_note_with(
     who: &str,
     op: impl FnOnce(&str) -> std::result::Result<Op, String>,
 ) -> crate::vault::Result<(String, String)> {
-    let kind = Kind::of(path).ok_or_else(|| {
-        crate::vault::Error::Invalid(format!("{path}: comments go in Markdown and HTML notes"))
-    })?;
+    let kind = kind_for(path).ok_or_else(|| not_commentable(path))?;
     let doc = v.read(path)?;
-    let op = op(&doc.content).map_err(crate::vault::Error::Invalid)?;
-    let e = edit(kind, &doc.content, &op, who, &now()).map_err(crate::vault::Error::Invalid)?;
+    let op = op(&doc.content).map_err(invalid)?;
+    let reserved = code_ids(v, path);
+    let e = edit_reserving(kind, &doc.content, &op, who, &now(), &reserved).map_err(invalid)?;
     let text = apply(&doc.content, &e.changes);
     let w = v.write(path, &text, Some(&doc.hash), false)?;
     Ok((e.id, w.hash))
+}
+
+/// Where a note's threads on code go: a new one on the cell `key` (a notebook's) or on the
+/// note's `block`th code block (a paired note's, counted from 0); the other edits find their
+/// thread by its label. The notebook (or the paired note's outputs notebook, brought up to date
+/// with the note first) is changed in place. Returns the thread's label.
+pub fn edit_cell(
+    v: &Vault,
+    path: &str,
+    key: Option<&str>,
+    block: Option<usize>,
+    op: &cells::CellOp,
+    who: &str,
+) -> crate::vault::Result<String> {
+    let doc = v.read(path)?;
+    let reserved = footnote_ids(Kind::Markdown, &doc.content);
+    let mut out: std::result::Result<String, String> = Err(String::new());
+    if path.to_ascii_lowercase().ends_with(".ipynb") {
+        v.update_notebook(path, |nb| {
+            out = cells::edit(nb, key, op, who, &now(), &reserved);
+            out.is_ok()
+        })?;
+        return out.map_err(invalid);
+    }
+    if paired_language(&doc).is_none() {
+        return Err(invalid(format!(
+            "{path} does not run, so its code blocks take no comments: comment on its text"
+        )));
+    }
+    let side = crate::notebook::sidecar_path(path);
+    let key = match (op, block) {
+        (cells::CellOp::Add { .. }, Some(b)) => {
+            // The outputs notebook up to date with the note, so the block has its cell.
+            let fm = crate::parse::find_frontmatter(&doc.content)
+                .and_then(|(ys, ye, _, _)| crate::parse::parse_yaml(&doc.content[ys..ye]).ok());
+            let nk = crate::notebook::note_kernel(path, fm.as_ref(), Some(&doc.content))
+                .ok_or_else(|| invalid(format!("{path} does not run")))?;
+            let k = v.kernel_for(&nk);
+            let (_, keys) = v
+                .sync_sidecar(path, &doc.content, k.as_ref(), None, None)
+                .map_err(|e| match e {
+                    crate::vault::Error::Ask(_, m) => invalid(format!(
+                        "{m} Comments on the code are kept there: run the note to settle it first."
+                    )),
+                    e => e,
+                })?;
+            Some(
+                keys.get(b)
+                    .cloned()
+                    .ok_or_else(|| invalid(format!("{path} has no code block {}", b + 1)))?,
+            )
+        }
+        (cells::CellOp::Add { .. }, None) => key.map(str::to_string),
+        _ => None,
+    };
+    if !v.root().join(&side).exists() {
+        let id = match op {
+            cells::CellOp::Reply { id, .. }
+            | cells::CellOp::Edit { id, .. }
+            | cells::CellOp::Resolve { id } => id.as_str(),
+            cells::CellOp::Add { .. } => "the comment",
+        };
+        return Err(invalid(format!("No comment {id} in {path}")));
+    }
+    v.update_notebook(&side, |nb| {
+        out = cells::edit(nb, key.as_deref(), op, who, &now(), &reserved);
+        if out.is_ok() {
+            // Ox's own change: not taken for an edit made outside Ox.
+            nb.seal();
+        }
+        out.is_ok()
+    })?;
+    out.map_err(invalid)
+}
+
+/// An agent's comment on a passage it quotes (the `nth` time it occurs): a footnote on text,
+/// or a thread in the metadata when the passage is code (a notebook's code cell, a paired
+/// note's code block). Returns the thread's label.
+pub fn add_quoted(
+    v: &Vault,
+    path: &str,
+    quote: &str,
+    nth: usize,
+    text: &str,
+    who: &str,
+) -> crate::vault::Result<String> {
+    kind_for(path).ok_or_else(|| not_commentable(path))?;
+    let doc = v.read(path)?;
+    let missing = || {
+        invalid(format!(
+            "the passage {quote:?} is not in {path}{}: quote it exactly as written",
+            if nth > 0 {
+                format!(" {} times", nth + 1)
+            } else {
+                String::new()
+            }
+        ))
+    };
+    let b = if quote.is_empty() {
+        None
+    } else {
+        doc.content.match_indices(quote).nth(nth).map(|(b, _)| b)
+    }
+    .ok_or_else(missing)?;
+    let line = line_of(&doc.content, b);
+    let add = |defs_at: Option<usize>| {
+        let text = text.to_string();
+        let quote = quote.to_string();
+        edit_note_with(v, path, who, move |content| {
+            let (from, to) = find_quote(content, &quote, nth).ok_or_else(|| {
+                format!("the passage {quote:?} is no longer in {path}: read it again")
+            })?;
+            Ok(Op::Add {
+                from,
+                to,
+                text,
+                defs_at,
+            })
+        })
+        .map(|(id, _)| id)
+    };
+    // On the code: a thread on the quoted words, at the line (of the code) they start on.
+    let with_line = |l: usize| cells::CellOp::Add {
+        line: l,
+        anchor: Some(quote.to_string()),
+        text: text.to_string(),
+    };
+    if path.to_ascii_lowercase().ends_with(".ipynb") {
+        let nb = v
+            .outputs_notebook(path)
+            .map(|(_, nb)| nb)
+            .ok_or_else(|| invalid(format!("{path} cannot be read as a notebook")))?;
+        let view = nb.view();
+        let i = view
+            .cells
+            .iter()
+            .rposition(|c| c.start as usize <= line)
+            .unwrap_or(0);
+        let sp = &view.cells[i];
+        let next = view.cells.get(i + 1).map(|n| n.start as usize);
+        return match sp.kind {
+            crate::notebook::CellKind::Markdown => {
+                // The definition at the end of the cell: the line before the blank line that
+                // ends it, unless it is the last cell.
+                let defs_at = next.map(|n| {
+                    let ends: Vec<usize> = doc
+                        .content
+                        .split_inclusive('\n')
+                        .scan(0, |at, l| {
+                            *at += l.len();
+                            Some(*at)
+                        })
+                        .collect();
+                    let last = n.saturating_sub(2).max(sp.start as usize);
+                    let end = ends.get(last).map(|e| e - 1).unwrap_or(doc.content.len());
+                    utf16_at(&doc.content, end)
+                });
+                add(defs_at)
+            }
+            crate::notebook::CellKind::Code => {
+                let code_lines = next
+                    .map(|n| n.saturating_sub(2))
+                    .unwrap_or_else(|| doc.content.split('\n').count().saturating_sub(1));
+                if line <= sp.start as usize || line >= code_lines {
+                    return Err(invalid("quote the code itself, not its fences".into()));
+                }
+                let key = sp.key.clone().unwrap_or_default();
+                edit_cell(
+                    v,
+                    path,
+                    Some(&key),
+                    None,
+                    &with_line(line - sp.start as usize - 1),
+                    who,
+                )
+            }
+            crate::notebook::CellKind::Raw => Err(invalid(
+                "that passage is in a raw cell, which takes no comments".into(),
+            )),
+        };
+    }
+    if let Some(lang) = paired_language(&doc) {
+        let blocks: Vec<_> = crate::notebook::md_cells(&doc.content, &lang)
+            .into_iter()
+            .filter(|c| c.kind == crate::notebook::CellKind::Code)
+            .collect();
+        if let Some((bi, blk)) = blocks
+            .iter()
+            .enumerate()
+            .find(|(_, c)| (c.start as usize) <= line && line <= c.end as usize)
+        {
+            if line == blk.start as usize || line == blk.end as usize {
+                return Err(invalid("quote the code itself, not its fences".into()));
+            }
+            return edit_cell(
+                v,
+                path,
+                None,
+                Some(bi),
+                &with_line(line - blk.start as usize - 1),
+                who,
+            );
+        }
+    }
+    add(None)
+}
+
+/// An agent's reply, edit or resolve: on a thread in the text, or on code.
+pub fn edit_any(v: &Vault, path: &str, op: &Op, who: &str) -> crate::vault::Result<String> {
+    let id = match op {
+        Op::Reply { id, .. } | Op::Edit { id, .. } | Op::Resolve { id } => id,
+        Op::Add { .. } => return edit_note(v, path, op, who).map(|(id, _)| id),
+    };
+    if !code_ids(v, path).contains(id) {
+        return edit_note(v, path, op, who).map(|(id, _)| id);
+    }
+    let cop = match op.clone() {
+        Op::Reply { id, text } => cells::CellOp::Reply { id, text },
+        Op::Edit { id, reply, text } => cells::CellOp::Edit { id, reply, text },
+        Op::Resolve { id } => cells::CellOp::Resolve { id },
+        Op::Add { .. } => unreachable!(),
+    };
+    edit_cell(v, path, None, None, &cop, who)
 }
 
 /// Whether agents may resolve threads (`[plugins.comments] agents_resolve`; off unless set).
@@ -1463,6 +1799,8 @@ pub fn find_quote(text: &str, quote: &str, nth: usize) -> Option<(usize, usize)>
     let b = text.match_indices(quote).nth(nth)?.0;
     Some((utf16_at(text, b), utf16_at(text, b + quote.len())))
 }
+
+pub mod cells;
 
 #[cfg(test)]
 mod tests;

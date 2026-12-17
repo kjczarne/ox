@@ -158,6 +158,13 @@ pub struct ReadResult {
     pub notebook: Option<Value>,
 }
 
+/// A note made from a template for an agent, or the questions to answer first.
+#[derive(Debug)]
+pub enum FromTemplate {
+    Created(WriteResult),
+    Questions(Vec<template::Question>),
+}
+
 #[derive(Serialize, Debug)]
 pub struct WriteResult {
     pub path: String,
@@ -2613,6 +2620,68 @@ impl Vault {
             Arc::new(TemplateLookup(self.arc()))
         })
         .map_err(Error::Invalid)
+    }
+
+    /// The template an agent names: a path from `templates()`, or a name or path looked for
+    /// where templates are kept (as `{% include %}` looks).
+    pub fn find_template(&self, name: &str) -> Option<String> {
+        let name = name.trim().trim_start_matches("./").trim_start_matches('/');
+        let all = self.templates();
+        if let Some(p) = all.iter().find(|p| p.as_str() == name) {
+            return Some(p.clone());
+        }
+        self.template_source(name).map(|(p, _)| p)
+    }
+
+    /// A new note at `path` from a template, without the editor (for agents): rendered for
+    /// today with the note's title (its file name unless given), the template's questions
+    /// answered from `answers` (keyed as the questions say), and those not answered taking their
+    /// defaults when `defaults`; otherwise they are returned, and nothing is made. The cursor
+    /// marker and the selection are left out.
+    pub fn new_from_template(
+        &self,
+        template_path: &str,
+        path: &str,
+        title: Option<&str>,
+        answers: HashMap<String, String>,
+        defaults: bool,
+    ) -> Result<FromTemplate> {
+        if self.root.join(path).exists() {
+            return Err(Error::Exists(path.to_string()));
+        }
+        let file = path.rsplit('/').next().unwrap_or(path);
+        let title = title
+            .map(str::to_string)
+            .unwrap_or_else(|| crate::index::strip_markdown_ext(file).to_string());
+        let text = self.read(template_path)?.content;
+        let inputs = template::Inputs {
+            clipboard: answers.get("clipboard").cloned(),
+            answers: answers.clone(),
+            selection: None,
+            extra: HashMap::new(),
+        };
+        let interactive = !crate::jinja::opts_in(&text) || !defaults;
+        let out = self.render_template_with(
+            template_path,
+            &title,
+            Self::today(),
+            path,
+            interactive,
+            &inputs,
+        )?;
+        if !out.questions.is_empty() {
+            return Ok(FromTemplate::Questions(out.questions));
+        }
+        let rendered = out.text.unwrap_or_default();
+        let content = if out.engine == "plain" {
+            match template::fill_interactive(&rendered, &answers, defaults) {
+                Ok(t) => t,
+                Err(q) => return Ok(FromTemplate::Questions(q)),
+            }
+        } else {
+            rendered
+        };
+        Ok(FromTemplate::Created(self.create(path, &content)?))
     }
 
     /// A template named in another (`{% include "Header" %}`): looked for in the templates

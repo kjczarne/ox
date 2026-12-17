@@ -113,3 +113,72 @@ test("the panel's logic: whose remarks, short times, the vault's list, notebook 
   assert.deepEqual(notebookPlace(doc, [], 2, 7), {});
   assert.deepEqual([0, 1, 5].map(countText), ["No comments", "1 comment", "5 comments"]);
 });
+
+test("comments on code: where a new one goes, where threads sit, the note's order, stepping", async () => {
+  const { codePlace, mergeThreads, placeCodeThreads, stepPlace } = await import("../../src/plugins/comments/model.ts");
+  const { Text } = await import("@codemirror/state");
+  // A notebook's text view: a Markdown cell, a code cell, a Markdown cell.
+  const doc = Text.of(["# Title", "", "```python", "import os", "x = 1", "```", "", "The end."]);
+  const cells = [
+    { kind: "markdown" as const, from: 0, key: "m1" },
+    { kind: "code" as const, from: doc.line(3).from, key: "k1" },
+    { kind: "markdown" as const, from: doc.line(8).from, key: "m2" },
+  ];
+  const x = doc.line(5).from;
+  // Words on a line of code: the cell, the line of its code, the words.
+  assert.deepEqual(codePlace(doc, cells, x, x + 1, false), { key: "k1", line: 1, anchor: "x" });
+  // The cursor on a line: the line, no words.
+  assert.deepEqual(codePlace(doc, cells, doc.line(4).from, doc.line(4).from, false), { key: "k1", line: 0, anchor: "" });
+  // Text is not code; a fence, or a selection out of the cell, is refused.
+  assert.equal(codePlace(doc, cells, 2, 4, false), null);
+  assert.equal(codePlace(doc, cells, doc.line(8).from, doc.line(8).to, false), null);
+  assert.ok("refuse" in codePlace(doc, cells, doc.line(3).from, doc.line(3).to, false)!);
+  assert.ok("refuse" in codePlace(doc, cells, doc.line(6).from, doc.line(6).to, false)!);
+  assert.ok("refuse" in codePlace(doc, cells, x, doc.line(8).to, false)!);
+  // A paired note: its cells are its code blocks, with their ends; text between them is not code.
+  const note = Text.of(["# Note", "", "```python", "a = 1", "```", "", "Words.", "", "```python", "b = 2", "```"]);
+  const blocks = [
+    { kind: "code" as const, from: note.line(3).from, to: note.line(5).to, key: "s1" },
+    { kind: "code" as const, from: note.line(9).from, to: note.line(11).to, key: null },
+  ];
+  assert.equal(codePlace(note, blocks, 2, 3, true), null);
+  assert.equal(codePlace(note, blocks, note.line(7).from, note.line(7).to, true), null);
+  assert.deepEqual(codePlace(note, blocks, note.line(10).from, note.line(10).to, true), { key: null, block: 1, line: 0, anchor: "b = 2" });
+  assert.ok("refuse" in codePlace(note, blocks, note.line(4).from, note.line(7).to, true)!);
+  // Threads placed: on their words while those are on their line, else on the line; a line past
+  // the code is its last line.
+  const remark = { author: "Ana", time: "2026-12-07 09:00", text: "Why?" };
+  const placed = placeCodeThreads(
+    doc,
+    cells,
+    new Map([
+      [
+        "k1",
+        [
+          { id: "c2", line: 1, anchor: "= 1", comment: remark },
+          { id: "c3", line: 0, anchor: "gone", comment: remark },
+          { id: "c4", line: 9, comment: remark },
+        ],
+      ],
+    ]),
+  );
+  assert.deepEqual(
+    placed.map((p) => [p.thread.id, doc.sliceString(p.from, p.to), p.thread.line, p.thread.cell]),
+    [
+      ["c2", "= 1", 4, "k1"],
+      ["c3", "import os", 3, "k1"],
+      ["c4", "x = 1", 4, "k1"],
+    ],
+  );
+  // In the note's order with its footnotes; stepping goes round them all.
+  const footnote = { id: "c1", anchor: null, kept: false, line: 7, at: doc.line(8).from, def_line: 9, comment: remark, replies: [] };
+  assert.deepEqual(
+    mergeThreads([footnote], placed.map((p) => p.thread)).map((t) => t.id),
+    ["c3", "c4", "c2", "c1"],
+  );
+  const places = [{ id: "c1", from: 50, to: 55 }, ...placed.map((p) => ({ id: p.thread.id, from: p.from, to: p.to }))];
+  assert.equal(stepPlace(places, 0, 1)?.id, "c3");
+  assert.equal(stepPlace(places, 60, 1)?.id, "c3");
+  assert.equal(stepPlace(places, 0, -1)?.id, "c1");
+  assert.equal(stepPlace([], 0, 1), null);
+});

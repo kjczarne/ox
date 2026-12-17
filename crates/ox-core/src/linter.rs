@@ -31,10 +31,11 @@ pub const CONFIG_FILES: &[&str] = &[
 
 /// The starting config: markdownlint's rules, with the ones that clash with notes off.
 pub const STARTING_CONFIG: &str = r#"// Markdown lint rules for these notes, written by Ox ("Lint: write a starting config").
-// markdownlint-cli2 and rumdl both read this file, for every folder below it. The rules
-// turned off or changed here fire on ordinary notes: Obsidian's syntax is not CommonMark,
-// and notes are not README files. Change any of them as you like; Ox never writes over
-// this file. The rules: https://github.com/DavidAnson/markdownlint#rules--aliases
+// markdownlint-cli2 and rumdl both read this file, for every folder below it; each skips
+// the rules it does not have. The rules turned off or changed here fire on ordinary notes:
+// Obsidian's syntax is not CommonMark, and notes are not README files. Change any of them as
+// you like; Ox never writes over this file.
+// The rules: https://github.com/DavidAnson/markdownlint#rules--aliases and https://rumdl.dev
 {
   // Every rule not named here is on.
   "default": true,
@@ -52,6 +53,13 @@ pub const STARTING_CONFIG: &str = r#"// Markdown lint rules for these notes, wri
   // A title: in the frontmatter is not a heading, so the note's # Heading is not a second one.
   "MD025": { "front_matter_title": "" },
 
+  // Two callouts one after the other are two quotes with a blank line between them.
+  "MD028": false,
+
+  // A list straight after a line of text ("To buy:"), and the replies under a comment, which
+  // Ox writes with no blank line before them.
+  "MD032": false,
+
   // HTML in a note (<mark>, <br>, <details>) is part of Markdown as notes use it.
   "MD033": false,
 
@@ -64,7 +72,17 @@ pub const STARTING_CONFIG: &str = r#"// Markdown lint rules for these notes, wri
   // In tables, a depth tag after a row's closing pipe (| dates | 2 |{d2}) and the alias of a
   // [[Note|alias]] read as one more cell.
   "MD055": false,
-  "MD056": false
+  "MD056": false,
+
+  // rumdl: a Markdown link to a note by its name alone ([Alpha](Alpha.md)), which Obsidian
+  // finds in any folder. Ox marks links that lead nowhere itself.
+  "MD057": false,
+
+  // The depth tag after a row's closing pipe again: its fix would move the tag into a cell.
+  "MD060": false,
+
+  // rumdl: text straight after the frontmatter, as Obsidian and templates write it.
+  "MD071": false
 }
 "#;
 
@@ -113,7 +131,8 @@ mod tests {
             serde_json::from_str(&without_comments(STARTING_CONFIG)).unwrap();
         assert_eq!(j["default"], true);
         for off in [
-            "MD013", "MD018", "MD033", "MD034", "MD041", "MD055", "MD056",
+            "MD013", "MD018", "MD028", "MD032", "MD033", "MD034", "MD041", "MD055", "MD056",
+            "MD057", "MD060", "MD071",
         ] {
             assert_eq!(j[off], false, "{off}");
         }

@@ -7,21 +7,24 @@
 //       - **Ana Nowak**, 2026-12-07 09:12: Fixed in the table; 5.7 is right.
 //
 // HTML notes use <mark> and <a class="comment-ref">, with the threads in a <section
-// class="comments">; a notebook's Markdown cells take them as notes do. The core writes the
-// footnotes (crates/ox-core/src/comments.rs); live preview draws the references and folds the
-// definitions (editor/livepreview.ts) while this plugin is on; the panel lists the threads.
+// class="comments">; a notebook's Markdown cells take them as notes do. Code has no room for a
+// footnote: a notebook's code cells, and a paired note's code blocks, keep theirs in the cell's
+// metadata (code.ts). The core writes them all (crates/ox-core/src/comments.rs); live preview
+// draws the references and folds the definitions (editor/livepreview.ts) while this plugin is
+// on; the panel lists the threads.
 
 import type { PluginSpec } from "../../plugins";
 import { refreshRenderedBlocks } from "../../plugins";
 import { onIndexChange } from "../../bus";
-import { commentKind, stepRef, threadSummary } from "../../comments";
+import { commentKind, threadSummary } from "../../comments";
 import { setCommentPanel } from "../../editor/livepreview";
 import { showPanel } from "../../sidebars";
 import { notify } from "../../state";
 import { api } from "../../api";
 import { commentHover } from "./hover";
-import { editable } from "./model";
-import { applyOp, commentable, commentBox, goToThread, placeFor, threadFor, threadsIn } from "./ops";
+import { codeCommentsExtension, codeThreads } from "./code";
+import { editable, stepPlace } from "./model";
+import { addOnCode, applyOp, commentable, commentBox, goToThread, placeFor, threadFor, threadsIn } from "./ops";
 import { CommentsPanel, focusCommentsPanel, loadAll, mode, pointAt, setMode } from "./panel";
 
 const noThread = () => notify("No comment at the cursor: comment:next goes to the next one", "warn");
@@ -34,9 +37,16 @@ async function add() {
   const place = placeFor(view, path, sel.from, sel.to);
   if (!place) return;
   const quote = view.state.doc.sliceString(sel.from, sel.to).trim();
-  const text = await commentBox({ title: quote ? "Comment on the selection" : "Comment here", quote: quote.length > 300 ? `${quote.slice(0, 300)}…` : quote, send: "comment" });
+  const doc = view.state.doc;
+  const onCode = "code" in place;
+  const text = await commentBox({
+    title: quote ? (onCode ? "Comment on the code" : "Comment on the selection") : onCode ? "Comment on this line of code" : "Comment here",
+    quote: quote.length > 300 ? `${quote.slice(0, 300)}…` : quote,
+    send: "comment",
+  });
   if (text == null) return;
-  const id = await applyOp(view, path, { op: "add", from: sel.from, to: sel.to, text, ...place });
+  if (onCode && view.state.doc !== doc) return notify("Not commented: the note changed meanwhile. Try again.", "warn");
+  const id = onCode ? await addOnCode(view, path, sel.from, sel.to, text) : await applyOp(view, path, { op: "add", from: sel.from, to: sel.to, text, ...place });
   if (id) pointAt(id);
 }
 
@@ -68,13 +78,19 @@ async function resolve(id?: unknown) {
   if (!c) return;
   const t = threadFor(c.view, c.path, id);
   if (!t) return noThread();
-  if (await applyOp(c.view, c.path, { op: "resolve", id: t.id })) notify(`Resolved: ${threadSummary(t)}. Undo brings it back.`, "info", 4000);
+  if (await applyOp(c.view, c.path, { op: "resolve", id: t.id }))
+    notify(`Resolved: ${threadSummary(t)}. ${t.cell ? "Git keeps its history." : "Undo brings it back."}`, "info", 4000);
 }
 
 function step(dir: 1 | -1) {
   const c = commentable();
   if (!c) return;
-  const r = stepRef(threadsIn(c.view, c.path), c.view.state.selection.main.head, dir);
+  const p = threadsIn(c.view, c.path);
+  const places = [
+    ...p.refs.filter((r) => p.threads.some((t) => t.id === r.id)).map((r) => ({ id: r.id, from: r.from, to: r.to })),
+    ...codeThreads(c.view.state).map((x) => ({ id: x.thread.id, from: x.from, to: x.to })),
+  ];
+  const r = stepPlace(places, c.view.state.selection.main.head, dir);
   if (!r) return notify("No comments in this note", "info", 2000);
   goToThread(c.view, c.path, r.id);
   pointAt(r.id);
@@ -101,7 +117,8 @@ export const commentsPlugin: PluginSpec = {
     refreshRenderedBlocks();
     ctx.registerEditorExtension(({ path }) => {
       const kind = commentKind(path);
-      return kind ? commentHover(kind) : [];
+      // Threads on code: a notebook's, or a Markdown note's that runs (it has a notebook model).
+      return kind ? [commentHover(kind), ...(kind === "md" ? [codeCommentsExtension()] : [])] : [];
     });
     // The vault's list follows saves and changes on disk.
     let soon: number | undefined;

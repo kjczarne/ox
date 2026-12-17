@@ -46,9 +46,15 @@ The linters' rules were made for READMEs and documentation, and several fire on 
 - `MD013`: lines longer than 80 characters; in most notes a paragraph is one line.
 - `MD033`, `MD034`, `MD041`: HTML in the text, bare URLs, a note that does not start with a heading.
 - `MD024`: the same heading in different sections, as in a log or a daily note.
-- `MD055`, `MD056`: in tables, a [depth tag](depth.md) after a row's last pipe, and the alias in a `[[Note|alias]]`, read as one more cell.
+- `MD028`: two callouts one after the other, which are two quotes with a blank line between them.
+- `MD032`: a list straight after a line of text (`To buy:`), and the replies under a [comment](comments.md), which have no blank line before them.
+- `MD055`, `MD056`, `MD060`: in tables, a [depth tag](depth.md) after a row's last pipe, and the alias in a `[[Note|alias]]`, read as one more cell. `MD060`'s fix would move the depth tag into a cell.
+- rumdl's `MD057`: a Markdown link to a note by its name alone (`[Alpha](Alpha.md)`), which Obsidian finds in any folder; Ox marks links that lead nowhere itself.
+- rumdl's `MD071`: text straight after the frontmatter, as Obsidian and templates write it.
 
-**Lint: write a starting config** (`lint:write-config`) writes `.markdownlint.jsonc` at the vault's root with these rules turned off (or, for `MD024` and `MD025`, changed to fit notes), with a comment on each saying why. markdownlint-cli2 and rumdl both read it, for every folder below it. It is never written over: if the vault has a linter config already, Ox says so and leaves it. Until there is one, the notice after a run with problems offers to write it.
+These were found by running markdownlint-cli2 0.24 and rumdl 0.4 on notes written with Obsidian's, Ox's and Quarto's syntax.
+
+**Lint: write a starting config** (`lint:write-config`) writes `.markdownlint.jsonc` at the vault's root with these rules turned off (or, for `MD024` and `MD025`, changed to fit notes), with a comment on each saying why. markdownlint-cli2 and rumdl both read it, for every folder below it. It is never written over: if the vault has a linter config already, Ox says so and leaves it. Until there is one, the notice after a run with problems offers to write it. A config an earlier version of Ox wrote keeps the rules it had: add the ones above by hand, or delete the file and write it again.
 
 Change the file as you like; it is the linter's own config, documented with [markdownlint's rules](https://github.com/DavidAnson/markdownlint#rules--aliases). A `.markdownlint.jsonc` in a folder applies to that folder's notes.
 
@@ -70,8 +76,8 @@ Settings → Plugin options → Lint, or `[plugins.lint]` in `.ox/config.toml` (
 | --- | --- |
 | Linter | markdownlint-cli2 (or rumdl, or Other) |
 | Command | The linter's name. A full path if the app does not find it: the app may have a different `PATH` from your terminal's |
-| Arguments | Before the note's path: none for markdownlint-cli2, `check --color never` for rumdl |
-| Fix arguments | `--fix` (rumdl: `check --fix --color never`) |
+| Arguments | Before the note's path: none for markdownlint-cli2, `check --color never --flavor quarto` for rumdl (Quarto's flavour, so that a code cell such as ` ```{python} ` is read as one) |
+| Fix arguments | `--fix` (rumdl: `check --fix --color never --flavor quarto`) |
 | Output format | The linter's own (see below) |
 | Time limit | 30 s |
 | Lint on save | Off |

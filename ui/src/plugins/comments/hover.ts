@@ -33,7 +33,7 @@ function remark(r: Remark, reply: boolean): HTMLElement {
   return d;
 }
 
-function card(t: Thread): HTMLElement {
+export function card(t: Thread): HTMLElement {
   const d = document.createElement("div");
   d.className = "comment-hover";
   d.append(remark(t.comment, false), ...t.replies.map((r) => remark(r, true)));

@@ -7,7 +7,7 @@ tags:
   - tasks
   - github
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-17
 status: proposed
 ---
 
@@ -26,7 +26,9 @@ It has three aims:
 
   The fix (reassign, reprioritise, move a date) is a key press, written back to GitHub when the task is GitHub's.
 
-Four main decisions were taken on 2026-12-08 (section 1). The rest are open, each with a recommendation. Nothing is built until the user says to start. When it is built, it becomes OX-128 onward in [the design document](DESIGN_DOC.md).
+**Deferred** on 2026-12-17: the user put it off as low priority. Nothing here is built.
+
+Four main decisions were taken on 2026-12-08 (section 1). The rest are open, each with a recommendation. Nothing is built until the user says to start. When it is built, it takes the next free IDs in [the design document](DESIGN_DOC.md) (OX-176 onward as of 2026-12-17; OX-128 to OX-175 went to other proposals meanwhile).
 
 ## 1. Decisions
 
@@ -374,7 +376,7 @@ About 17 days in all. Steps 1, 2 and 5 are useful without GitHub: assignees, est
 - **Platforms:** checked in WebKitGTK and on the Android emulator.
 - **Before release:** checked once against a real project of the user's.
 
-**When all are built:** OX-128 onward in [the design document](DESIGN_DOC.md).
+**When all are built:** the next free IDs in [the design document](DESIGN_DOC.md).
 
 ## 5. Risks
 

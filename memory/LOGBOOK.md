@@ -9,13 +9,13 @@ tags:
   - logbook
   - hydrox
 created: 2026-12-09
-updated: 2026-12-15
+updated: 2026-12-17
 status: implemented
 ---
 
 # Logbook: Hydrox's Ledger, Built into Ox
 
-**Status: implemented** on 2026-12-15 (phases A and B), and added to [the design document](DESIGN_DOC.md) as OX-139–165. Phase C is documented (3.8) for a proposal of its own; Android is left out, as decided. The guide pages are `docs/src/logbook.md` and the `ox logbook` section of `docs/src/cli.md`.
+**Status: implemented** on 2026-12-15 (phases A and B), and added to [the design document](DESIGN_DOC.md) as OX-139–165. Phase C is documented (3.8) for a proposal of its own; Android is left out, as decided. The guide pages are `docs/src/logbook.md` and the `ox logbook` section of `docs/src/cli.md`. Phase C was deferred on 2026-12-17: it stays documented here until the user takes it up.
 
 Proposal 15. Proposed on 2026-12-09 as "Ox and Hydrox", from the user's request: "Prepare another proposal on how to build and integrate Hydrox into the tool." Revised on 2026-12-11 and 2026-12-14. On 2026-12-14 the user took all its decisions and dropped the border between the two: Hydrox's ideas are built into Ox as the **Logbook**, with no product of their own. The source is Hydrox's own design document, kept outside this repository and here called *Hydrox's design*. Its requirement IDs (FR, CR, NFR) are quoted where they apply.
 

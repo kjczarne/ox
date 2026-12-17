@@ -16,7 +16,7 @@ export interface Problem {
 /** What each preset runs, for the options' placeholders (the core runs it: sendto.rs). */
 export const PRESETS: Record<Preset, { label: string; command: string; args: string; fix: string }> = {
   "markdownlint-cli2": { label: "markdownlint-cli2", command: "markdownlint-cli2", args: "", fix: "--fix" },
-  rumdl: { label: "rumdl", command: "rumdl", args: "check --color never", fix: "check --fix --color never" },
+  rumdl: { label: "rumdl", command: "rumdl", args: "check --color never --flavor quarto", fix: "check --fix --color never --flavor quarto" },
   other: { label: "Other", command: "", args: "", fix: "" },
 };
 

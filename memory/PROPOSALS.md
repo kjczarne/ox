@@ -5,17 +5,17 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-12-15
+updated: 2026-12-17
 status: proposed
 ---
 
 # Ox Proposals: Templates, Citations, 3DMD, ipywidgets, Android, Syncthing, Git, Capture, Authorship, Comments, Git Repositories, Send To, Quarto, Team Tasks, Logbook, Panels in Tabs, Markdown Lint, Agent Harnesses
 
-Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 7 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 and 7 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Proposals 8 to 10 were added on 2026-12-06, and their main decisions taken the same day; a few are still open, and 9 is built before 10. Proposal 11 was added, agreed and built on 2026-12-07, and proposals 9, 8 and 10 were built the same day (10 without comments on notebook code cells). Proposals 12 and 13 were added, agreed and built on 2026-12-08. Proposal 14, team tasks, was proposed on 2026-12-08 with four of its decisions taken that day; the rest are open. Proposal 15 was proposed on 2026-12-09 as building Hydrox with Ox as its editor, and revised on 2026-12-11 and 2026-12-14. On 2026-12-14 the border between the two was dropped, Hydrox's ideas to be built into Ox as the Logbook (one command line, the rules in a crate of their own, strictness from the folder, an audit trail of signed commits and trusted timestamps on Git alone), and with every decision taken it was agreed. Proposal 16, moving a sidebar panel into a tab, was proposed, agreed and built on 2026-12-11. Proposal 17, a Markdown linter run through Send to, was proposed on 2026-12-11; its decisions are open. Proposal 18, the Agent panel's stalls, history and model menu, and harnesses such as Hermes and Claude Code over ACP, was proposed, agreed and built on 2026-12-15 (OX-166 to OX-172). Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
+Features proposed after M4 and the first round of UI changes, kept here to pick up later. Proposals 1 to 7 are built (4 was shelved from the notebooks plan; 4 and 5 were built on 2026-12-01, 6 and 7 on 2026-12-02); proposals 6 and 7 were added on 2026-12-01. Proposals 8 to 10 were added on 2026-12-06, and their main decisions taken the same day; a few are still open, and 9 is built before 10. Proposal 11 was added, agreed and built on 2026-12-07, and proposals 9, 8 and 10 were built the same day (10 without comments on notebook code cells, which followed on 2026-12-17). Proposals 12 and 13 were added, agreed and built on 2026-12-08. Proposal 14, team tasks, was proposed on 2026-12-08 with four of its decisions taken that day; the rest are open, and on 2026-12-17 it was deferred as low priority. Proposal 15 was proposed on 2026-12-09 as building Hydrox with Ox as its editor, and revised on 2026-12-11 and 2026-12-14. On 2026-12-14 the border between the two was dropped, Hydrox's ideas to be built into Ox as the Logbook (one command line, the rules in a crate of their own, strictness from the folder, an audit trail of signed commits and trusted timestamps on Git alone), and with every decision taken it was agreed; phases A and B were built on 2026-12-15, and phase C was deferred on 2026-12-17. Proposal 16, moving a sidebar panel into a tab, was proposed, agreed and built on 2026-12-11. Proposal 17, a Markdown linter run through Send to, was proposed, agreed and built on 2026-12-11 (OX-134 to OX-138); its first step, trying the linters on real notes, followed on 2026-12-17. Proposal 18, the Agent panel's stalls, history and model menu, and harnesses such as Hermes and Claude Code over ACP, was proposed, agreed and built on 2026-12-15 (OX-166 to OX-172). Each section says what exists today, what to build, the decisions still open, the effort, and the risks. A proposal gets requirement IDs in [the design document](DESIGN_DOC.md) when it is built.
 
 | # | Proposal | Effort | Open decisions |
 | --- | --- | --- | --- |
-| 1 | A stronger template engine (MiniJinja) | built 2026-11-28 | — (now OX-52–55 in the design doc) |
+| 1 | A stronger template engine (MiniJinja) | built 2026-11-28; agents' tool built 2026-12-17 | — (now OX-52–55 and OX-175 in the design doc) |
 | 2 | Citations and Zotero | built 2026-11-28 | — (now OX-56–60 in the design doc) |
 | 3 | 3DMD (depth-tagged Markdown) | built 2026-11-28 | — (now OX-47–51 in the design doc) |
 | 4 | ipywidgets in notebooks | built 2026-12-01 | — (now OX-61–63 in the design doc) |
@@ -24,21 +24,21 @@ Features proposed after M4 and the first round of UI changes, kept here to pick 
 | 7 | A Git plugin | built 2026-12-02 | — (now OX-74–78 in the design doc) |
 | 8 | Quick capture and a review cycle | built 2026-12-07 | — (now OX-100–103 in the design doc) |
 | 9 | Authorship and collaboration | built 2026-12-07 | — (now OX-96–99 in the design doc) |
-| 10 | Comments | built 2026-12-07, except comments on notebook code cells | — (now OX-104–108 in the design doc); code cells' comments (step 7) not built yet |
+| 10 | Comments | built 2026-12-07; comments on code (step 7) built 2026-12-17 | — (now OX-104–108 and OX-173–174 in the design doc) |
 | 11 | Git: chosen folders, several repositories, and a panel | built 2026-12-07 | — (now OX-92–95 in the design doc) |
 | 12 | Send a note to a program (Pandoc options in the frontmatter) | built 2026-12-08 | — (now OX-110–114 in the design doc) |
 | 13 | Quarto: `.qmd` notes, Quarto syntax in Markdown, rendering and running; its own plan, [QUARTO.md](QUARTO.md) | 7–11 days; built 2026-12-08 | OX-122–127 (and the notebooks plan's step 5, OX-119–121) |
-| 14 | Team tasks: GitHub Projects and issue searches as task sources, edited both ways; assignees, estimates and people; capacity, a forecast and a Team tab; its own plan, [TEAM_TASKS.md](TEAM_TASKS.md) | about 17 days | Which queries see GitHub items, how notes are tied to items, new items, the token, what "my work" is, and six more, each with a recommendation |
-| 15 | The Logbook: Hydrox's ledger built into Ox. Folders of entities and sealed entries with strict schemas, kept with the editor or `ox` alone; the rules in Rust in a crate of their own (`ox-logbook`, with `ox-gate` for hooks and CI); one shared index; general features any vault can use (links by ID, links in the frontmatter, checks on save, sealed notes and locked keys) and a light plugin (commands, an entity's log, the results matrix); strictness from the folder; then a logbook shared through Git; accounts and signatures on Git alone documented for later; its own plan, [LOGBOOK.md](LOGBOOK.md) | about 23 days (phase A), about 7 more (phase B); phase C a proposal of its own; agreed 2026-12-14; built 2026-12-15 (phases A and B), as OX-139–165 | — (all taken on 2026-12-11 and 2026-12-14; the ingest log: signed commits and trusted timestamps, no central service) |
+| 14 | Team tasks: GitHub Projects and issue searches as task sources, edited both ways; assignees, estimates and people; capacity, a forecast and a Team tab; its own plan, [TEAM_TASKS.md](TEAM_TASKS.md) | about 17 days; deferred 2026-12-17 (low priority) | Which queries see GitHub items, how notes are tied to items, new items, the token, what "my work" is, and six more, each with a recommendation |
+| 15 | The Logbook: Hydrox's ledger built into Ox. Folders of entities and sealed entries with strict schemas, kept with the editor or `ox` alone; the rules in Rust in a crate of their own (`ox-logbook`, with `ox-gate` for hooks and CI); one shared index; general features any vault can use (links by ID, links in the frontmatter, checks on save, sealed notes and locked keys) and a light plugin (commands, an entity's log, the results matrix); strictness from the folder; then a logbook shared through Git; accounts and signatures on Git alone documented for later; its own plan, [LOGBOOK.md](LOGBOOK.md) | about 23 days (phase A), about 7 more (phase B); phase C a proposal of its own, deferred 2026-12-17; agreed 2026-12-14; built 2026-12-15 (phases A and B), as OX-139–165 | — (all taken on 2026-12-11 and 2026-12-14; the ingest log: signed commits and trusted timestamps, no central service) |
 | 16 | Panels in tabs: any sidebar panel (the Agent chat, the outline, the calendar…) moved into a pane as a tab that does not close, and back | about 1.5 days; built 2026-12-11 | — (now OX-128–131 in the design doc) |
-| 17 | A Markdown linter: a command-line linter (markdownlint-cli2, rumdl) run through Send to, its problems marked on the note, or a folder's in a terminal | about 2.75 days | Implemented 2026-12-11: OX-134 to OX-138 |
+| 17 | A Markdown linter: a command-line linter (markdownlint-cli2, rumdl) run through Send to, its problems marked on the note, or a folder's in a terminal | about 2.75 days | Implemented 2026-12-11: OX-134 to OX-138; step 1, the linters on real notes, done 2026-12-17 |
 | 18 | The Agent panel: turns that end with a reason instead of stalling, conversations kept in `.ox/chats/`, a small model menu below the box, and harnesses (Hermes, Claude Code, OpenCode, any ACP agent) behind the same panel over the Agent Client Protocol; its own plan, [AGENT_HARNESSES.md](AGENT_HARNESSES.md) | about 10.75 days | Implemented 2026-12-15: OX-166 to OX-172 |
 
 Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes paired with an `.ipynb` of outputs) have their own plan, [NOTEBOOKS.md](NOTEBOOKS.md). Its steps 1–3 are built; its step 4, ipywidgets, was shelved on 2026-11-28 and is proposal 4 here; its step 5 was built on 2026-12-08 as part of proposal 13, finishing the plan (OX-115–121).
 
 ## 1. A stronger template engine
 
-**Status: implemented** on 2026-11-28, and added to [the design document](DESIGN_DOC.md) as OX-52–55.
+**Status: implemented** on 2026-11-28, and added to [the design document](DESIGN_DOC.md) as OX-52–55; the agents' tool followed on 2026-12-17 as OX-175.
 
 - **Decisions,** taken from the recommendations below:
   - The opt-in is the frontmatter key `ox-template: jinja`.
@@ -54,7 +54,7 @@ Runnable notebooks (`.ipynb` files as notes, Jupyter kernels, and Markdown notes
   - A `date` filter formats dates written as text (`{{ t.due | date("D MMM") }}`), and `today` and `now` are always the real date and time, while `date()` is the note's date.
   - The Kanban board's "new note from card" now shows the template's error instead of saying it was not found.
 - **Measured:** on a copy of a real vault of a few thousand notes (release build), a whole-vault `query()` takes 173 ms, the same as the query block; `tasks()` and `files()` add nothing measurable. A daily note from a Jinja template with all three is ready in 0.2 s, against 0.05 s for the plain template.
-- **Not done:** agents have no MCP tool that makes a note from a template; they get templates through daily notes.
+- **Agents** (2026-12-17, OX-175): `list_templates`, and `new_note_from_template`, which renders a template as the editor does. A template's questions cannot be asked in rounds through MCP, so the first call makes nothing and returns them, each with its key, default and options; the agent calls again with `answers`, or `defaults: true`. The note is made through the save path's create, never over a note that exists.
 
 ### 1.1 Today
 
@@ -564,6 +564,7 @@ Proposed on 2026-12-01, from the same decision as proposal 6. A simple plugin th
   - **Automatic sync runs in the editor**, not in the core: on a timer while Ox is open, when it opens, and when its window is hidden or closed (best effort on closing: the window may be gone before the sync ends).
   - **Not done:** cloning from Ox (the repository is put on the phone once with a Git app, or copied); SSH remotes with libgit2; a repository with no commits yet is not checked out to its remote's branch.
 
+### 7.1 Today
 
 - **On the desktop** the `git` program is there; Ox has no Git code. **On Android** there is no `git` program (unless Termux is installed), and apps such as MGit keep their own clone.
 - **Pieces to build on:** the plugin API, the compare view and merging of changes from disk, `Vault::rescan` (after a pull changes many files), and the core's process handling (`term.rs`, `kernel.rs`).
@@ -795,14 +796,21 @@ Taken as recommended on 2026-12-07 (the user may overrule them):
 
 Proposed on 2026-12-06, from the user's note: "We would need a way to include comments in the notes. A smart way of doing that would be to simply rely on footnotes and an aggregate sidebar viewer for comments so you can easily respond. Highlights are already supported with custom colors in Obsidian Markdown, so this would be simply leveraging the same language. A similar system must be used for HTML notes and for Notebooks." It builds on proposal 9 for who wrote each comment.
 
-**Status: implemented** (2026-12-07), as OX-104–108 in the [design document](DESIGN_DOC.md), except step 7's comments on notebook code cells and paired notes' code blocks, which are not built yet; the guide page is `docs/src/comments.md`. Its main decisions were taken on 2026-12-06 (10.4). The five left open were taken as recommended on 2026-12-07, when the user asked for proposals 11, 9, 8 and 10 to be built in that order; the user may overrule them.
+**Status: implemented** (2026-12-07), as OX-104–108 in the [design document](DESIGN_DOC.md), and step 7's comments on code on 2026-12-17, as OX-173–174; the guide page is `docs/src/comments.md`. Its main decisions were taken on 2026-12-06 (10.4). The five left open were taken as recommended on 2026-12-07, when the user asked for proposals 11, 9, 8 and 10 to be built in that order; the user may overrule them.
 
 **Built**, with what turned out differently from the plan:
 
 - **The core** (`comments.rs`) works on the text it is given, the editor's with its unsaved edits, and returns changes in editor offsets; the editor applies them as one transaction, so undo takes a comment back. A highlight that was there before gets the reference inside it (`==words[^c1]==`), which is how resolving knows to leave it: the risk in 10.5, settled without recording anything in the comment. A selection over several lines, or one holding `==`, gets the reference alone. Refused: frontmatter, code blocks, inline code, a comment's own definition, inside an HTML tag, and a note whose code fence is never closed (where Obsidian and Ox would disagree on what is code). Checked byte for byte on scratch copies of a real vault's notes: adding and then resolving a comment at thousands of places gave each note back unchanged.
 - **The editor and the panel:** as planned, plus `comment:edit` (the panel's `e` as a command), Resolve on `x` in the panel, a click on a marker opening the panel at its thread (a phone has no hover), and *as written* on the folded definitions. The definitions fold only while the plugin is on. No default hotkey: Ctrl+Alt+M, the comment key in Google Docs and Word, is the vault's Obsidian hotkey for workspaces.
 - **The vault's list** reads the notes on disk (newest remark first), not the index, so it needs no new index table; it follows saves and changes on disk.
-- **Notebooks:** a Markdown cell's comments go at the end of that cell. **Not built:** comments on code cells (`metadata.ox.comments`) and on a paired note's code blocks; a comment there is refused with a message. They need the notebook editor to carry cell metadata through its save path and draw markers inside code, about the 2 days step 7 planned.
+- **Notebooks:** a Markdown cell's comments go at the end of that cell.
+- **Code** (step 7, built 2026-12-17): a code cell's threads are kept in `metadata.ox.comments`, as planned, each with its id, the line within the cell's code (from 0), the words it is on, and its remarks. Settled while building:
+  - **Labels are shared** with the note's footnotes (`c1`, `c2`…), so one label names one thread whether it is on text or code, and a new footnote skips the labels code holds.
+  - **A paired note's code blocks** keep theirs in the outputs notebook's matching cell (the note's blocks matched to the cells as outputs are). The first comment on a block makes the outputs notebook, or brings it up to date with the note, and the notebook is sealed again after each change.
+  - **Lines follow the code:** when a cell's source changes, each thread moves with its line (`line_map`, the one that keeps outputs), and stays where a deleted line was.
+  - **Not undoable with `u`:** a comment on code is written by the core to the notebook (the note saved first), not as a change in the editor; resolving says that Git keeps the history.
+  - **Strict when writing:** a cell whose `metadata.ox.comments` Ox cannot read is refused rather than overwritten.
+  - **Drawn** as marks in the author's colour with initials, like footnote comments, with the hover card and the panel; the panel and `comment:next` take them in the note's order with the footnote threads.
 - **Agents:** `comments`, `add_comment` (the passage quoted exactly, `nth` for which occurrence), `reply_comment` and `resolve_comment`, the last refused unless `[plugins.comments] agents_resolve` is on.
 - **Exports:** comments left out by default, with an option in the export box and the plugin's settings, and `ox export --comments`.
 
@@ -898,7 +906,7 @@ Taken as recommended on 2026-12-07 (the user may overrule them):
 | How comments are told apart | A `c` label (`[^c1]`), not a mark in the definition. |
 | Author and time | Written in the comment as `**Name**, date time:`, readable in Obsidian. |
 | Colour | By author when Ox draws the note; nothing about colour in the file. |
-| Code cells | Comments in the cell's metadata, not a comment line in the code (not built yet). |
+| Code cells | Comments in the cell's metadata, not a comment line in the code (built 2026-12-17). |
 | Exports | Without comments by default; an option keeps them, as footnotes. |
 
 ### 10.5 Risks
@@ -928,7 +936,7 @@ Proposed on 2026-12-07, from the user's note: "I would like the Git plugin to ha
   - **Commands act on the panel's repository** when the focus is in the panel, before the active note's.
   - **A folder of the outer repository** is also left alone when it is a folder (an embedded repository Git would commit as a pointer), whatever Git calls it.
   - **The sidebar's chosen tab scrolls into sight:** with Agent on, the right sidebar's tabs did not fit, and the Git tab was past the edge.
-  - **Not done:** the Android emulator check (two repositories with two tokens) waits for the end of this round of proposals (11, 9, 8, 10); the core's side is tested above.
+  - **Not done:** the Android emulator check (two repositories with two tokens), put off until proposals 11, 9, 8 and 10 were built (2026-12-07) and not run since; the core's side is tested above.
 
 ### 11.1 Today
 
@@ -1079,7 +1087,7 @@ Proposed on 2026-12-08, from the user's note: "frontmatter can contain structure
   - **`allowed` starts as `"pandoc"`.** The one program registered for you; clear it to allow nothing until you list it.
   - **A program's name** may not hold a folder or start with `-` or `.`, even with *Allow all*: a frontmatter key never names a path to run.
   - **The command line prints what it runs** (`cd FOLDER && …`) before running it, and `--dry-run` prints only that.
-  - **Not checked with a real Pandoc:** Pandoc is not installed here, and downloading its release to run was not allowed in this session. Every run was through `sh` standing in for a program.
+  - **Checked with a real Pandoc** on 2026-12-17 (Pandoc 3.7), on a scratch vault through `ox send-to`: the guide's reveal.js example with `-V` options and the `${this.stem}` and `${today}` variables, and a draft with `--citeproc` and a `.bib` file into Word, the citation and the reference list formatted. Until then every run was through `sh` standing in for a program.
 
 ```yaml
 pandoc:
@@ -1315,5 +1323,13 @@ Agreed by the user on 2026-12-11: every recommendation below.
 - **Table keys any program can use.** Running at the vault's root with the note's vault path (`at_root`), approval once for every note (`ask_once`, for the command and its arguments; a note's own options are still approved for that note) and being run by name only (`hidden`) are keys of `[plugins.sendto.programs.<name>]`, not special cases of the linter. markdownlint-cli2 takes its paths as globs, so its preset gives the note as `:path` and a folder as `folder/**/*.md` (`globs`, set by the preset only).
 - **The terminal shares the approval.** `sendto.plan_folder` builds the command line for a folder or the vault, approved with the same key as a note's run; `lint:terminal` asks there when it is new.
 - **The starting config is written by the core** (`linter.rs`), as the vault's file API refuses hidden files. Besides the rules 17.1 lists, it turns off MD034 (Obsidian links bare URLs), and changes MD024 to siblings only and MD025 to not count a frontmatter `title`, rather than turning them off.
-- **Step 1 is not done.** Neither linter was installed on the machine it was built on, and installing one was not allowed in that session. The parsers follow markdownlint-cli2's documentation and formatter source, and rumdl's documentation; the end-to-end checks use a stand-in that prints markdownlint-cli2's lines. Trying both on real notes, and settling the starting config and the default arguments on what they report, is still to do.
+- **Step 1 waited** until the linters were installed: the parsers were first written from markdownlint-cli2's documentation and formatter source and rumdl's documentation, and the end-to-end checks use a stand-in that prints markdownlint-cli2's lines.
+- **Step 1, done on 2026-12-17** with markdownlint-cli2 0.24.2 (markdownlint 0.42.2) and rumdl 0.4.2, on invented notes holding Obsidian's, Ox's and Quarto's syntax (tags, wikilinks and embeds, callouts, tasks in both formats, maths, `%%comments%%`, comments with replies, depth tags in text and after table rows, fenced divs, a Quarto code cell, shortcodes, HTML, bare URLs, a daily note). What they reported, and what was settled:
+  - **The rules the starting config turned off are right:** run with no config, each of them fires in both linters, and with the config neither reports them. rumdl reads `.markdownlint.jsonc`, and markdownlint-cli2 skips the rules only rumdl has.
+  - **Five more turned off.** `MD028` (two callouts one after the other), `MD032` (a list straight after a line of text, and a comment's replies, which Ox writes with no blank line before them), `MD060` (the depth tag after a table row again; its fix moved the tag into a cell), rumdl's `MD057` (a Markdown link to a note by its name alone, which Obsidian finds in any folder) and rumdl's `MD071` (text straight after the frontmatter; its fix adds a line to nearly every note).
+  - **rumdl runs with `--flavor quarto`.** Its standard flavour (and its Obsidian flavour) reports a Quarto code cell, ` ```{python} `, as a block with no language (`MD040`), and its fix makes it ` ```text {python} `, which no longer runs. Quarto's flavour reads the cell and changed nothing else on these notes. Changing the preset's arguments means rumdl is asked about once more.
+  - **The parsers read what they print:** markdownlint-cli2 0.24 prints the severity (`error`) before the rule, and rumdl marks a fixable problem `[*]` and a fixed one `[fixed]`, as the parsers already allowed; their real lines are now unit tests.
+  - **Through Ox,** with the new starting config written by `linter.write_config`: each linter's run reports only what it should (a heading repeated under one heading; rumdl's `MD059` on a link whose text is "link"), and each one's fix leaves the note byte for byte as it was.
+  - **Time:** one note takes 0.2 s with markdownlint-cli2 (mostly Node starting) and 0.01 s with rumdl; 4,000 notes take 2.3 s and 0.08 s (0.12 s with its cache).
+  - **A config written before** keeps its old rules, as Ox never writes over one; the guide says to add the new ones by hand or write it again.
 - **Agents** can run `lint` through `send_to` by name, under the same approval; there is no tool of its own.
