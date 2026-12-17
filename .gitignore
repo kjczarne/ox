@@ -6,3 +6,6 @@
 /ui/dist/
 /.ox/
 /.tools/
+# Notes about one machine (the vault's location, the system, the build tools); see AGENTS.md.
+/AGENTS.local.md
+/CLAUDE.local.md

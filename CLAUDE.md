@@ -4,6 +4,10 @@ The guide for working on Ox is [AGENTS.md](AGENTS.md), shared with other coding 
 
 @AGENTS.md
 
+What is particular to the user's own machine is in `AGENTS.local.md`, which Git ignores; other checkouts do not have it:
+
+@AGENTS.local.md
+
 ## For Claude Code
 
 - `memory/` in this repository is the project's design folder: the design doc and the proposals, committed with the code. It is not Claude Code's own memory directory. Keep notes about the user and the session out of it.

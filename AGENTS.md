@@ -17,6 +17,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 | `ui/` | SolidJS + CodeMirror 6 + Vim. Commands in `src/actions.ts`, default hotkeys in `src/keymap.ts`, help texts in `src/help.ts`, the plugin API in `src/plugins.ts`, built-in plugins in `src/plugins/` |
 | `ui/test/unit/`, `ui/test/e2e.mjs` | UI unit tests (node, no DOM) and end-to-end tests (headless Chrome against a throwaway vault) |
 | `desktop/` | The Tauri 2 shell: the same UI, with the core in-process. The desktop app (WebKitGTK on Linux), and the Android app: its project is `desktop/gen/android`, built with `make android`, with the core's `desktop` feature off |
+| `AGENTS.local.md` | Notes about the user's own machine: where the vault is, the system, the build tools. Git ignores it, so only that machine has it |
 
 ## How a feature goes from idea to release
 
@@ -84,21 +85,19 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 
 ## The user's vault and machine
 
-- **The live vault.** `~/notes` is in daily use.
+What is particular to the user's own machine (where the vault is, the system, where the build tools are) is in `AGENTS.local.md`, beside this file. Git ignores it, so it exists only on that machine: read it when it is there.
+
+- **The live vault** is in daily use.
   - Only read it: `grep`, `find`, and reading `.obsidian/*.json`.
   - Test on copies in a scratch directory.
   - `ox index` and `ox search` write `.ox/index.sqlite`, so they are not read-only. Ask before running anything that writes there.
 - **Nothing from the vault goes into the repository.** The vault is private; this repository is not the place for any of its structure. Proposals, docs, tests, comments and commit messages describe what vaults commonly hold, with invented examples, and never name the live vault's folders, notes, templates or tags, give its counts, list its plugins or settings, or quote its contents.
-- **The desktop.** Fedora, GNOME on Wayland.
-- **The phone.** Android, through the app in `desktop/` (proposal 5). Check phone changes at phone size in headless Chrome (the e2e tests do) and on the Android emulator (`make android ANDROID_TARGET=x86_64 ANDROID_PROFILE=--debug`; `docs/src/android.md`).
-- **WebKitGTK is not Chrome.** The desktop app runs on WebKitGTK, which behaves differently: Shift+Tab, for example, arrives with `key: "Unidentified"`.
+- **Nothing about the user's machine goes into the repository either:** the vault's location, the system, where tools are installed. Notes about them go in `AGENTS.local.md`.
+- **The phone.** Check phone changes at phone size in headless Chrome (the e2e tests do) and on the Android emulator (`make android ANDROID_TARGET=x86_64 ANDROID_PROFILE=--debug`; `docs/src/android.md`).
+- **WebKitGTK is not Chrome.** The desktop app on Linux runs on WebKitGTK, which behaves differently: Shift+Tab, for example, arrives with `key: "Unidentified"`.
   - Check desktop behaviour in WebKitGTK as well as headless Chrome.
-  - Python's `gi` with WebKit2 4.1 is installed. An off-screen `Gtk.OffscreenWindow` loading `ox serve`, with synthesised Gdk key events, works without a display.
-- **Building `desktop/`.** The WebKitGTK `-devel` packages are installed (since December 2026), so `cd desktop && cargo build` works. `sudo` needs a password; if `pkg-config` stops finding `webkit2gtk-4.1`, do not ask for it:
-  - Download the `-devel` RPMs with `dnf download --resolve` and unpack them into a sysroot with `rpm2cpio`.
-  - Point the sysroot's `.so` links at `/usr/lib64`.
-  - Build with `PKG_CONFIG_PATH` and `PKG_CONFIG_SYSROOT_DIR` set to the sysroot.
-- **Building for Android.** The SDK, NDK, emulator and a JDK 21 are in `~/.local/share` (`make android` finds them). The emulator crashes with host graphics here: start it with `-gpu guest -feature -Vulkan -no-window`. Release builds are signed with `~/.config/ox/android-release.jks`; never replace that key, or updates will not install over the app.
+  - An off-screen `Gtk.OffscreenWindow` loading `ox serve` (Python's `gi` with WebKit2 4.1), with synthesised Gdk key events, works without a display.
+- **Android release builds** are signed with the key `make android-key` made. Never replace it, or updates will not install over the app.
 
 ## Git
 
