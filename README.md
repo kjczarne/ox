@@ -11,7 +11,7 @@ A keyboard-first editor for a folder of Markdown and HTML notes, built to replac
 
 ## Features
 
-Version 1.8.0 covers milestones M1 to M4 of the design doc (editor and navigation, rendering, daily work, schemas and agents), and the proposals built since.
+Version 1.9.0 covers milestones M1 to M4 of the design doc (editor and navigation, rendering, daily work, schemas and agents), and the proposals built since.
 
 | Area | In short | Guide |
 | --- | --- | --- |
