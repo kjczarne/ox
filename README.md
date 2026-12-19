@@ -26,6 +26,7 @@ Version 1.8.0 covers milestones M1 to M4 of the design doc (editor and navigatio
 | Deadlines and reminders | A deadline timeline and calendar; reminders on tasks, with notifications | [Timeline](docs/src/timeline.md), [Reminders](docs/src/reminders.md) |
 | Capture and review | An inbox from anywhere (Alt+C, the CLI, Android's Share menu, agents), and a weekly review | [Capture and review](docs/src/inbox.md) |
 | Kanban and Bases | Obsidian Kanban boards and Obsidian Bases, read and written unchanged | [Kanban](docs/src/kanban.md), [Databases](docs/src/database.md) |
+| Team and GitHub | Assignees, estimates and people's hours; a Team tab with each person's load, a forecast and triage; GitHub Projects and issue searches as tasks, edited both ways, with a board and notes tied to items | [Team planning](docs/src/team.md), [GitHub Projects](docs/src/github.md) |
 | Notebooks and Quarto | Jupyter notebooks as notes, run in your kernels, with ipywidgets; Markdown notes and `.qmd` files that run; Quarto's syntax in every note | [Notebooks](docs/src/notebooks.md), [Quarto](docs/src/quarto.md) |
 | Comments | Comments as footnotes, in notes, HTML and notebooks, and beside code in a cell's metadata; a Comments panel; agents comment too | [Comments](docs/src/comments.md) |
 | Writing tools | 3DMD depth tags, citations from Zotero or a `.bib` file, banners | [Depth](docs/src/depth.md), [Citations](docs/src/citations.md), [Banners](docs/src/banners.md) |
@@ -73,11 +74,11 @@ The editor, the CLI and the MCP server share one save path and one index. Saves 
 
 ```sh
 make test              # everything below
-cargo test             # 486 tests: the core (364, and 3 run by hand: a real kernel, a corpus of
+cargo test             # 514 tests: the core (392, and 3 run by hand: a real kernel, a corpus of
                        # real notes, timings at scale), the Logbook's rules (104), ox-gate (4),
                        # and Hydrox's acceptance list through `ox` (14)
-cd ui && npm test      # 195 UI unit tests, in node without a DOM
-cd ui && npm run e2e   # 185 end-to-end checks in headless Chrome against a throwaway vault
+cd ui && npm test      # 205 UI unit tests, in node without a DOM
+cd ui && npm run e2e   # 194 end-to-end checks in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 make docs              # the user guide, with mdBook (installed into .tools/ on first use)
 ```

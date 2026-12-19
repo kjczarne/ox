@@ -111,7 +111,7 @@ export interface Config {
   /** `[plugins.<id>]`: `enabled` and the plugin's settings. */
   plugins: Record<string, Record<string, unknown>>;
   /** `[people."Name"]`: a person's colour, for their lines and comments. */
-  people?: Record<string, { color: string }>;
+  people?: Record<string, { color: string; aliases?: string[]; github?: string; email?: string; team?: string; capacity?: string; away?: string[] }>;
 }
 
 export interface KeymapFile {
@@ -189,7 +189,7 @@ export interface NoteMeta {
 }
 
 export interface OxEvent {
-  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection" | "ui_request" | "term" | "term_exit" | "agent" | "kernel" | "library";
+  type: "file" | "renamed" | "tree" | "config" | "resync" | "connection" | "ui_request" | "term" | "term_exit" | "agent" | "kernel" | "library" | "sources";
   path?: string;
   change?: "created" | "modified" | "removed";
   hash?: string | null;
@@ -209,6 +209,9 @@ export interface OxEvent {
   /** agent: the conversation, and the event's number in it (one more than the last) */
   session?: string;
   seq?: number;
+  /** sources: the source whose tasks or queue changed, and how many edits wait to be sent */
+  source?: string;
+  pending?: number;
 }
 
 export interface Diagnostic {
@@ -283,6 +286,72 @@ export interface TaskOut {
   heading: string | null;
   urgency: number;
   children: ChildOut[];
+  /** Who it is for, by the names the roster gives them. */
+  assignees?: string[];
+  /** `[estimate:: …]` as written, and in hours. */
+  estimate?: string | null;
+  hours?: number | null;
+  /** Other `[key:: value]` fields on the line, in order. */
+  fields?: TaskField[];
+  /** A task from a source (a GitHub project): its source, and the item. `path` is then the
+   * source's title, and `line` is 0. */
+  source?: string;
+  item?: SourceItem;
+}
+
+export interface TaskField {
+  key: string;
+  value: string;
+}
+
+/** What a task from a source adds: the item's ID, where it is, its iteration. */
+export interface SourceItem {
+  id: string;
+  url: string | null;
+  updated: string | null;
+  /** `owner/repo#12`; null for a draft. */
+  reference: string | null;
+  iteration: { id: string; title: string; start: string; end: string } | null;
+}
+
+/** What an edit to a task from a source did: whether anything changed, the edits that undo it,
+ * and how many edits wait to be sent. */
+export interface SourceEdit {
+  written: boolean;
+  undo: TaskFields;
+  pending: number;
+}
+
+/** Someone in `[people."Name"]`. */
+export interface Member {
+  name: string;
+  color: string;
+  aliases: string[];
+  github: string;
+  email: string;
+  team: string;
+  capacity: string;
+  away: string[];
+  me: boolean;
+}
+
+/** `[plugins.team]`. */
+export interface TeamSettings {
+  capacity: string;
+  day_hours: number;
+  work_days: string;
+  default_estimate: string;
+  my_work: string;
+  team: string;
+  delegated: string;
+}
+
+export interface PeopleList {
+  people: Member[];
+  /** Your name, as the roster has it; "" when unknown. */
+  me: string;
+  teams: string[];
+  settings: TeamSettings;
 }
 
 export interface TasksResult {
@@ -367,6 +436,10 @@ export interface Reminder {
 export interface TaskFields {
   description?: string;
   status?: string;
+  /** A source's own status by name (a GitHub project's `Backlog`): tasks from sources only. */
+  status_name?: string;
+  /** A source's iteration by title (null: none): tasks from sources only. */
+  iteration?: string | null;
   priority?: string;
   recurrence?: string;
   /** YYYY-MM-DD or YYYY-MM-DD HH:MM; null or "" removes the reminder. */
@@ -374,6 +447,12 @@ export interface TaskFields {
   start?: string | null;
   scheduled?: string | null;
   due?: string | null;
+  /** Who it is for; an empty list removes the field. */
+  assignees?: string[];
+  /** `4h`, `90m`, `1.5d`; null or "" removes it. */
+  estimate?: string | null;
+  /** Other fields by key: a value sets one, null or "" removes it. */
+  fields?: Record<string, string | null>;
 }
 
 export interface TimelineRow {
@@ -405,6 +484,13 @@ export interface TimelineRow {
   id: string | null;
   depends_on: string[];
   blocked_by: string[];
+  /** Who it is for, by the names the roster gives them. */
+  assignees?: string[];
+  estimate?: string | null;
+  hours?: number | null;
+  /** A task from a source: its key is `source:id`, and it has no line. */
+  source?: string;
+  item?: SourceItem;
 }
 
 export interface TimelineResult {
@@ -432,5 +518,7 @@ export interface TimelineResult {
   };
   /** What each layer has in the range, shown or not. */
   layers: { done: number; scheduled: number; recurrences: number; dependencies: number };
+  /** Sources of tasks from outside the vault, for the view's toggles. */
+  sources?: { name: string; title: string; tasks: number; iterations?: { id: string; title: string; start: string; end: string }[] }[];
   ms: number;
 }

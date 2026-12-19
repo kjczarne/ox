@@ -7,6 +7,7 @@ Ctrl+, (`settings:open`) opens Settings. Every change is saved at once to `.ox/c
 | Editor | Vim, line numbers, line wrapping, readable line length, tab size, autosave delay |
 | Appearance | Fonts, text and heading sizes, and the colours of each theme; see [Appearance](#appearance) |
 | Plugins | Each plugin's switch, and a link to its options |
+| People | Your teammates: the names they go by, their GitHub login, team, hours a week and time away; see [Team planning](team.md#people) |
 | Tags and schemas | The [tag registry](tags.md) and the loaded [schemas](schemas.md), and the problems list |
 | Agents | The [agent chat](agent-chat.md): whether Ollama answers, the agent new conversations start with, each harness found or not with a **Check** button, and harnesses you add yourself (kept on this computer); the [MCP server](mcp.md)'s status, a button to register Ox with Claude Code, and the command it runs |
 | Files and hotkeys | Opens `.ox/config.toml`, the hotkeys file and the vimrc; imports Obsidian hotkeys; reloads them all |
@@ -33,6 +34,8 @@ Plugins are optional features built into Ox. Each can be switched off, which rem
 | Citations | Citations from Zotero or a `.bib` file, shown formatted, with the reference on hover; see [Citations](citations.md) | yes |
 | Syncthing | Syncthing's status in the status bar, scans after saves, and its conflict copies in the compare view; see [Syncing with Syncthing](syncthing.md) | no |
 | Git | Commit, pull and push the vault's repository, with its changed files and conflicts in the compare view; see [Syncing with Git](git.md) | no |
+| GitHub | GitHub Projects and issue searches as tasks, edited both ways, with a project board and notes tied to items; see [GitHub Projects](github.md) | no |
+| Team | Assignees, estimates and hours a week: the Team tab with load, queue and triage, and lanes by person on the timeline; see [Team planning](team.md) | yes |
 | Templates | Inserting templates, notes from templates and folder templates; see [Templates](daily.md#templates) | yes |
 | Terminal | Terminal tabs and Claude Code beside your notes; see [Terminal](terminal.md) | yes |
 
@@ -47,7 +50,7 @@ days_after = 14
 enabled = false
 ```
 
-Each plugin's options are listed on its page and in the [configuration reference](config.md#plugins). On a plugin's options page, the ↺ button next to a changed option puts it back to the default. An option marked *Kept on this device only* (Syncthing's address and API key, Git's token and author, your name in logbooks) is saved outside the vault, so each device has its own.
+Each plugin's options are listed on its page and in the [configuration reference](config.md#plugins). On a plugin's options page, the ↺ button next to a changed option puts it back to the default. An option marked *Kept on this device only* (Syncthing's address and API key, Git's token and author, GitHub's token and address, your name in logbooks) is saved outside the vault, so each device has its own.
 
 ## Appearance
 

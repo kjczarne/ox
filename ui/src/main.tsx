@@ -25,6 +25,8 @@ import { terminalPlugin } from "./plugins/terminal";
 import { sendtoPlugin } from "./plugins/sendto";
 import { quartoPlugin } from "./plugins/quarto";
 import { lintPlugin } from "./plugins/lint";
+import { githubPlugin } from "./plugins/github";
+import { teamPlugin } from "./plugins/team";
 import { timelinePlugin } from "./plugins/timeline";
 import { logbookPlugin } from "./plugins/logbook";
 import { features, setFiles, setFolders, setModalFocusFallback, setTheme, setVault, theme } from "./state";
@@ -41,6 +43,8 @@ async function boot() {
   registerCommands();
   registerBuiltinPanels();
   registerPlugin(timelinePlugin);
+  registerPlugin(teamPlugin);
+  registerPlugin(githubPlugin);
   registerPlugin(calendarPlugin);
   registerPlugin(templatesPlugin);
   registerPlugin(exportPlugin);

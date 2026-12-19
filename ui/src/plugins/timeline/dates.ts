@@ -85,3 +85,21 @@ export function filterLine(text: string): string {
   if (/^(not |path |tags? |description |heading |priority |filename |folder |root |status|has |no |is |due |scheduled |starts? |done |happens |recurring|blocking|\(|filter by )/i.test(t)) return t;
   return `description includes ${t}`;
 }
+
+/** The filter line for whose tasks a view shows. */
+export function whoLine(who: string | undefined): string {
+  if (!who) return "";
+  if (who === "me") return "assignee is me";
+  if (who.startsWith("team:")) return `assignee in team ${who.slice(5)}`;
+  if (who.startsWith("person:")) return `assignee is ${who.slice(7)}`;
+  return "";
+}
+
+/** The source line for the sources a view shows: notes, and each source not switched off. */
+export function sourceLine(on: boolean | undefined, off: string[] | undefined, all: string[]): string {
+  if (!on) return "";
+  const shown = all.filter((s) => !off?.includes(s));
+  if (shown.length === all.length) return "source is any";
+  if (!shown.length) return "";
+  return ["(source is notes)", ...shown.map((s) => `(source is ${s})`)].join(" OR ");
+}

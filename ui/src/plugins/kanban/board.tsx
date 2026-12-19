@@ -13,7 +13,9 @@ import { pluginEnabled, pluginSettings } from "../../plugins";
 import { parseDateInput } from "../../render/dateinput";
 import { inlineHtml } from "../../render/inline";
 import { wireLinks } from "../../render/tasks";
-import { notify } from "../../state";
+import { config, notify } from "../../state";
+import { colorOf, initials } from "../../people";
+import { afterPick, pickPerson } from "../team/people";
 import { diffDays, shortDate, todayIso } from "../timeline/dates";
 import {
   addCard,
@@ -60,6 +62,19 @@ async function toggled(card: Card): Promise<Card[]> {
   const rest = card.lines.slice(1);
   // A recurring task gives two lines: the next one (open) and this one (done, keeping its sub-lines).
   return r.lines.map((l) => ({ lines: DONE.has(/\[(.)\]/.exec(l)?.[1] ?? "") ? [l, ...rest] : [l] }));
+}
+
+/** A card with its assignees set (on its first line, as the task editor writes them). */
+async function assigned(card: Card, names: string[]): Promise<Card> {
+  const r = await api.tasksPreviewFields(card.lines[0], { assignees: names });
+  return { ...card, lines: [r.lines[0], ...card.lines.slice(1)] };
+}
+
+/** Whether a list is the Team plugin's Delegated list, where a card that arrives asks who it is for. */
+function isDelegated(title: string | undefined): boolean {
+  if (!title || !pluginEnabled("team")) return false;
+  const name = String(pluginSettings("team").delegated ?? "").trim();
+  return !!name && title.trim().toLowerCase() === name.toLowerCase();
 }
 
 type Drag = { kind: "card"; from: At } | { kind: "lane"; from: number };
@@ -192,6 +207,23 @@ export function BoardView(props: { ctx: FileViewContext; plugin: PluginContext }
         }
       }
     }
+    // Into the Delegated list: who is it for?
+    if (from.lane !== to.lane && to.lane >= 0 && isDelegated(b.lanes[to.lane]?.title)) {
+      const card = (from.lane < 0 ? b.archive! : b.lanes[from.lane].cards)[from.index];
+      if (cardStatus(card) != null) {
+        const current = cardInfo(card).assignees;
+        const p = await pickPerson(`Delegated: who is “${cardLabel(card)}” for?`, { current });
+        const dest = next.lanes[to.lane].cards;
+        const idx = Math.min(to.index, dest.length - 1);
+        if (p && idx >= 0) {
+          try {
+            next = updateCard(next, { lane: to.lane, index: idx }, await assigned(dest[idx], afterPick(current, p)));
+          } catch (e) {
+            notify(`Not assigned: ${(e as Error).message}`, "warn");
+          }
+        }
+      }
+    }
     commit(next);
   };
 
@@ -258,6 +290,17 @@ export function BoardView(props: { ctx: FileViewContext; plugin: PluginContext }
       { label: info.due ? "Change due date…" : "Set due date…", run: () => void setDue(at, card) },
       ...(info.due ? [{ label: "Clear due date", run: () => void api.tasksPreviewFields(card.lines[0], { due: null }).then((r) => setCards(at, [{ lines: [r.lines[0], ...card.lines.slice(1)] }])) }] : []),
       { label: "Edit", run: () => setEditing(`${at.lane}:${at.index}`) },
+      ...(cardStatus(card) != null && pluginEnabled("team")
+        ? [
+            {
+              label: info.assignees.length ? `Assigned to ${info.assignees.join(", ")}: change…` : "Assign to…",
+              run: async () => {
+                const p = await pickPerson("Who is this card for?", { current: info.assignees });
+                if (p) setCards(at, [await assigned(card, afterPick(info.assignees, p))]);
+              },
+            },
+          ]
+        : []),
       "-",
       ...b.lanes.map((l, i) => ({ label: `Move to ${l.title}`, run: () => void move(at, { lane: i, index: l.cards.length }) })).filter((_, i) => i !== at.lane),
       "-",
@@ -433,8 +476,20 @@ export function BoardView(props: { ctx: FileViewContext; plugin: PluginContext }
                   ⋯
                 </button>
               </div>
-              <Show when={info().due || info().scheduled || info().start || info().priority || info().fields.length || info().tags.length || linkMeta().length}>
+              <Show when={info().due || info().scheduled || info().start || info().priority || info().fields.length || info().tags.length || linkMeta().length || info().assignees.length || info().estimate}>
                 <div class="kb-meta">
+                  <For each={info().assignees}>
+                    {(a) => (
+                      <span class="kb-chip kb-who" title={a} style={{ "--person": colorOf(a.replace(/^\[\[|\]\]$/g, ""), config()?.people) }}>
+                        {initials(a.replace(/^\[\[|\]\]$/g, ""))}
+                      </span>
+                    )}
+                  </For>
+                  <Show when={info().estimate}>
+                    <span class="kb-chip" title="Estimate">
+                      ⏱ {info().estimate}
+                    </span>
+                  </Show>
                   <Show when={info().due}>
                     {(d) => (
                       <span class={`kb-chip kb-due lv-${checked() ? "done" : dueLevel(d(), today(), tl().soon_days, tl().week_days)}`} title={`Due ${d()}`}>

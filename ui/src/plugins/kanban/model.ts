@@ -32,6 +32,7 @@
 //
 // No DOM here, so unit tests can import it.
 
+import { splitNames } from "../team/model";
 import { diffDays } from "../timeline/dates";
 
 export interface Card {
@@ -193,9 +194,14 @@ export interface CardInfo {
   tags: string[];
   /** The first wikilink's target: the note the card stands for. */
   link: string | null;
+  /** `[assignee:: …]`: who the card is for, as written. */
+  assignees: string[];
+  /** `[estimate:: …]`, as written. */
+  estimate: string | null;
 }
 
-const DV = /[[(]([\w-]+)::\s*([^\])]*?)\s*[\])]/g;
+/** A Dataview field; its value may hold links (`[assignee:: [[Jane Doe]]]`). */
+const DV = /[[(]([\w-]+)::\s*((?:\[\[[^\]]*\]\]|[^\])[])*?)\s*[\])]/g;
 const EMOJI: [string, keyof CardInfo][] = [
   ["📅", "due"],
   ["⏳", "scheduled"],
@@ -212,13 +218,15 @@ const PRIORITIES: [string, string][] = [
 
 export function cardInfo(c: Card): CardInfo {
   const t = cardTitle(c);
-  const info: CardInfo = { due: null, scheduled: null, start: null, done: null, priority: null, fields: [], tags: [], link: null };
+  const info: CardInfo = { due: null, scheduled: null, start: null, done: null, priority: null, fields: [], tags: [], link: null, assignees: [], estimate: null };
   for (const m of t.matchAll(DV)) {
     const k = m[1].toLowerCase();
     const v = m[2].trim();
     if (k === "due" || k === "scheduled" || k === "start") info[k] = v.slice(0, 10);
     else if (k === "completion") info.done = v.slice(0, 10);
     else if (k === "priority") info.priority = v.toLowerCase();
+    else if ((k === "assignee" || k === "assignees") && !info.assignees.length) info.assignees = splitNames(v);
+    else if (k === "estimate" && !info.estimate) info.estimate = v;
     else info.fields.push([m[1], v]);
   }
   for (const [mark, key] of EMOJI) {
@@ -229,7 +237,7 @@ export function cardInfo(c: Card): CardInfo {
   if (k && !info.due) info.due = k[1];
   for (const [mark, p] of PRIORITIES) if (!info.priority && t.includes(mark)) info.priority = p;
   for (const m of t.matchAll(/(?:^|\s)#([^\s#,.;:!?()[\]]+)/g)) info.tags.push(m[1]);
-  info.link = /\[\[([^\]|#]+)/.exec(t)?.[1]?.trim() ?? null;
+  info.link = /\[\[([^\]|#]+)/.exec(t.replace(DV, ""))?.[1]?.trim() ?? null;
   return info;
 }
 

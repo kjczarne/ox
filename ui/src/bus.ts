@@ -51,6 +51,18 @@ export function emitLibraryChange() {
   for (const f of [...librarySubs]) f();
 }
 
+// Tasks from sources (a GitHub project) changed, or the edits waiting to be sent did.
+const sourcesSubs = new Set<(e: OxEvent) => void>();
+
+export function onSourcesEvent(f: (e: OxEvent) => void): () => void {
+  sourcesSubs.add(f);
+  return () => sourcesSubs.delete(f);
+}
+
+export function emitSourcesEvent(e: OxEvent) {
+  for (const f of [...sourcesSubs]) f(e);
+}
+
 // Terminal output and exits, by session.
 const termSubs = new Map<number, (e: OxEvent) => void>();
 

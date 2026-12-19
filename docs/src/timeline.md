@@ -46,6 +46,9 @@ Apart from the lines below, a timeline block takes the [Tasks query language](ta
 - **‹ Today ›:** move through time (also `[`, `]` and `t`).
 - **Timeline, Calendar:** bars over time, or [a month calendar](#the-calendar) (also `c`).
 - **Lanes:** group by tag, note, folder, priority, or board list (a [Kanban board](kanban.md)'s lists; the same as `group by heading`).
+- **Lanes by person:** one lane for each assignee (`group by assignee` in a block). With the [Team plugin](team.md#on-the-timeline) on, each lane has a strip of that person's load week by week, and each bar a `◆` at its forecast finish, with a dashed tail when that is after its due date.
+- **Whose:** everyone's tasks, mine, a team's, or one person's ([People](team.md#people)).
+- **Sources:** with the [GitHub plugin](github.md), a switch for each project and search, to show its items beside your tasks. A project's iterations are bands behind the bars.
 - **Finished, Recurrences, Scheduled only, Dependencies:** layers to show or hide: finished tasks, the next dates of recurring tasks, tasks with a scheduled date and no due date, and the arrows between tasks. Each says how many tasks (or arrows) it has in the dates shown, and is dimmed when it has none, so you can tell an empty layer from one that is off.
 - **Filter:** text, a `#tag`, or a Tasks line such as `path includes Projects` (`/` focuses it).
 

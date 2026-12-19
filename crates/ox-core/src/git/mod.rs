@@ -269,13 +269,15 @@ pub fn machine_file(path: &str) -> bool {
 }
 
 /// The machine's own files, from the vault's root; `*` ends a prefix. The Agent panel's
-/// conversations (`.ox/chats/`) are synced by Syncthing but never committed.
-const MACHINE_FILES: [&str; 5] = [
+/// conversations (`.ox/chats/`) are synced by Syncthing but never committed; GitHub's cache
+/// (`.ox/github/`) is each device's own.
+const MACHINE_FILES: [&str; 6] = [
     ".ox/workspace.json",
     crate::agent_changes::FILE,
     crate::sendto::FILE,
     ".ox/index.sqlite*",
     ".ox/chats/*",
+    ".ox/github/*",
 ];
 
 /// `.ox/.gitignore` for the machine's own files, so the `git` program leaves them out as Ox's

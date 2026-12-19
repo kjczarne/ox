@@ -3,6 +3,7 @@
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { api } from "../api";
+import { parseHours, splitNames } from "../plugins/team/model";
 import { parseDateInput, parseWhen } from "../render/dateinput";
 import type { EditableTask } from "../render/host";
 import { closeModal, config, openModal } from "../state";
@@ -20,7 +21,7 @@ const DATES: [DateKey, string][] = [
 /** The changed fields, or an error for a date that does not parse. */
 export function fieldChanges(
   t: EditableTask,
-  v: { description: string; status: string; priority: string; recurrence: string; start: string; scheduled: string; due: string; remind?: string },
+  v: { description: string; status: string; priority: string; recurrence: string; start: string; scheduled: string; due: string; remind?: string; assignees?: string; estimate?: string },
   now = new Date(),
 ): { fields: TaskFields; error: string | null } {
   const fields: TaskFields = {};
@@ -41,6 +42,16 @@ export function fieldChanges(
     if (text && !value) error ??= "Remind: not a time (try 2026-12-10 09:00, tomorrow 9am, fri, 2h)";
     else if (value !== (t.remind ?? null)) fields.remind = value;
   }
+  if (v.assignees !== undefined) {
+    const names = splitNames(v.assignees);
+    const before = t.assignees ?? [];
+    if (names.join("\n").toLowerCase() !== before.join("\n").toLowerCase()) fields.assignees = names;
+  }
+  if (v.estimate !== undefined) {
+    const text = v.estimate.trim();
+    if (text && parseHours(text) == null) error ??= "Estimate: not hours (try 4h, 90m, 1.5d)";
+    else if (text !== (t.estimate ?? "").trim()) fields.estimate = text || null;
+  }
   return { fields, error };
 }
 
@@ -52,6 +63,24 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
   const [recurrence, setRecurrence] = createSignal(t.recurrence ?? "");
   const [dates, setDates] = createSignal<Record<DateKey, string>>({ start: t.start ?? "", scheduled: t.scheduled ?? "", due: t.due ?? "" });
   const [remind, setRemind] = createSignal(t.remind ?? "");
+  const [assignees, setAssignees] = createSignal((t.assignees ?? []).join(", "));
+  const [estimate, setEstimate] = createSignal(t.estimate ?? "");
+  const [people, setPeople] = createSignal<{ name: string; me: boolean }[]>([]);
+  void api
+    .peopleList()
+    .then((l) => {
+      const list = l.people.map((p) => ({ name: p.name, me: p.me }));
+      if (l.me && !list.some((p) => p.name === l.me)) list.unshift({ name: l.me, me: true });
+      list.sort((a, b) => Number(b.me) - Number(a.me) || a.name.localeCompare(b.name));
+      setPeople(list);
+    })
+    .catch(() => {});
+  const toggleAssignee = (name: string) => {
+    const names = splitNames(assignees());
+    const has = names.some((n) => n.toLowerCase() === name.toLowerCase());
+    setAssignees((has ? names.filter((n) => n.toLowerCase() !== name.toLowerCase()) : [...names, name]).join(", "));
+    refresh();
+  };
   const [preview, setPreview] = createSignal(t.raw.trim());
   const [error, setError] = createSignal<string | null>(null);
   const [saving, setSaving] = createSignal(false);
@@ -62,7 +91,8 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
     const list = config()?.tasks.statuses ?? [];
     return list.some((s) => s.symbol === t.status) ? list : [{ symbol: t.status, name: `[${t.status}]`, next: " ", type: "TODO" }, ...list];
   };
-  const changes = () => fieldChanges(t, { description: desc(), status: status(), priority: priority(), recurrence: recurrence(), ...dates(), remind: remind() });
+  const changes = () =>
+    fieldChanges(t, { description: desc(), status: status(), priority: priority(), recurrence: recurrence(), ...dates(), remind: t.source ? undefined : remind(), assignees: assignees(), estimate: estimate() });
 
   let timer: number | undefined;
   let seq = 0;
@@ -78,6 +108,11 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
       if (!Object.keys(c.fields).length) {
         setError(null);
         setPreview(t.raw.trim());
+        return;
+      }
+      if (t.source) {
+        setError(null);
+        setPreview(Object.keys(c.fields).join(", "));
         return;
       }
       try {
@@ -122,6 +157,13 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
     if (!text || /^\d{4}-\d{2}-\d{2}$/.test(text)) return "";
     const d = parseDateInput(text, t[k] ?? null);
     return d ? `→ ${d}` : "?";
+  };
+
+  const estimateHint = () => {
+    const text = estimate().trim();
+    if (!text) return "";
+    const h = parseHours(text);
+    return h == null ? "?" : `= ${Math.round(h * 100) / 100}h`;
   };
 
   const remindHint = () => {
@@ -194,15 +236,44 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
             </label>
           )}
         </For>
+        <Show when={!t.source}>
+          <label class="field">
+            <span>
+              Remind <em class="field-hint">{remindHint()}</em>
+            </span>
+            <input class="remind" value={remind()} placeholder="tomorrow 9am, 2h, fri" spellcheck={false} onFocus={(e) => e.currentTarget.select()} onInput={(e) => setRemind(e.currentTarget.value)} />
+          </label>
+        </Show>
         <label class="field">
           <span>
-            Remind <em class="field-hint">{remindHint()}</em>
+            Estimate <em class="field-hint">{estimateHint()}</em>
           </span>
-          <input class="remind" value={remind()} placeholder="tomorrow 9am, 2h, fri" spellcheck={false} onFocus={(e) => e.currentTarget.select()} onInput={(e) => setRemind(e.currentTarget.value)} />
+          <input class="estimate" value={estimate()} placeholder="4h, 90m, 1.5d" spellcheck={false} onFocus={(e) => e.currentTarget.select()} onInput={(e) => setEstimate(e.currentTarget.value)} />
         </label>
+        <label class="field wide">
+          <span>Assignees</span>
+          <input class="assignees" value={assignees()} placeholder="Names, separated by commas" spellcheck={false} onInput={(e) => setAssignees(e.currentTarget.value)} />
+        </label>
+        <Show when={people().length}>
+          <div class="field wide task-editor-people" role="group" aria-label="People">
+            <For each={people()}>
+              {(p) => (
+                <button
+                  type="button"
+                  class="chip"
+                  classList={{ on: splitNames(assignees()).some((n) => n.toLowerCase() === p.name.toLowerCase()) }}
+                  title={p.me ? "You" : p.name}
+                  onClick={() => toggleAssignee(p.name)}
+                >
+                  {p.me ? `${p.name} (me)` : p.name}
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
       </div>
       <div class="field wide task-editor-preview">
-        <span>Line written to {t.path}</span>
+        <span>{t.source ? `Changes sent to ${t.path}` : `Line written to ${t.path}`}</span>
         <pre class="line-preview">{preview()}</pre>
       </div>
       <Show when={error()}>

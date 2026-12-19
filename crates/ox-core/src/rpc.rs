@@ -268,9 +268,17 @@ struct QueryP {
 
 #[derive(Deserialize)]
 struct TaskLineP {
+    #[serde(default)]
     path: String,
+    #[serde(default)]
     line: u32,
+    #[serde(default)]
     raw: String,
+    /// A task from a source (proposal 14): the source and the item's ID, in place of a line.
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    id: Option<String>,
     field: Option<String>,
     date: Option<String>,
     new_raw: Option<String>,
@@ -290,8 +298,25 @@ struct FieldsP {
     path: String,
     #[serde(default)]
     line: u32,
+    #[serde(default)]
     raw: String,
     fields: crate::tasks::FieldEdits,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    id: Option<String>,
+}
+
+/// The source and item an edit names, if it names one.
+fn source_item(
+    source: &Option<String>,
+    id: &Option<String>,
+) -> Result<Option<(String, String)>, RpcError> {
+    match (source, id) {
+        (Some(s), Some(i)) => Ok(Some((s.clone(), i.clone()))),
+        (None, None) => Ok(None),
+        _ => Err(invalid("give both source and id")),
+    }
 }
 
 #[derive(Deserialize)]
@@ -317,6 +342,17 @@ struct LintP {
 #[derive(Deserialize)]
 struct IdP {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct NumIdP {
+    id: u64,
+}
+
+#[derive(Deserialize)]
+struct ProjectRefP {
+    owner: String,
+    number: u64,
 }
 
 #[derive(Deserialize)]
@@ -1079,12 +1115,14 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let cfg = v.config();
             let this_date = q.path.as_deref().and_then(|p| v.note_date(p));
             let started = Instant::now();
+            let team = v.team();
             let idx = v.index();
             let ctx = crate::taskquery::Ctx {
                 today: Vault::today(),
                 query_path: q.path.as_deref(),
                 this_date,
                 cfg: &cfg.tasks,
+                team: Some(&team),
             };
             let out = crate::taskquery::run(&idx, &q.query, &ctx);
             let mut j = serde_json::to_value(out).map_err(|e| invalid(e.to_string()))?;
@@ -1098,6 +1136,19 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
         }
         "tasks.toggle" => {
             let t: TaskLineP = params(p)?;
+            if let Some((source, id)) = source_item(&t.source, &t.id)? {
+                let st = v
+                    .index()
+                    .sources
+                    .get(&source)
+                    .and_then(|s| s.tasks.iter().find(|e| e.id == id).map(|e| e.status_type))
+                    .ok_or_else(|| invalid(format!("{source} has no item {id}")))?;
+                let edits = crate::tasks::FieldEdits {
+                    status: Some(crate::sources::toggled(st).to_string()),
+                    ..Default::default()
+                };
+                return Ok(json!(v.edit_source(&source, &id, &edits)?));
+            }
             let cfg = v.config();
             let today = Vault::today();
             ok(v.edit_line(&t.path, t.line, &t.raw, |l| {
@@ -1125,6 +1176,29 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                         .map_err(|e| invalid(format!("bad date {d}: {e}")))?,
                 ),
             };
+            if let Some((source, id)) = source_item(&t.source, &t.id)? {
+                let d = Some(t.date.clone().filter(|d| !d.is_empty()));
+                let edits = match field.as_str() {
+                    "due" => crate::tasks::FieldEdits {
+                        due: d,
+                        ..Default::default()
+                    },
+                    "start" => crate::tasks::FieldEdits {
+                        start: d,
+                        ..Default::default()
+                    },
+                    "scheduled" => crate::tasks::FieldEdits {
+                        scheduled: d,
+                        ..Default::default()
+                    },
+                    f => {
+                        return Err(invalid(format!(
+                            "{f} cannot be set on a task from a source"
+                        )));
+                    }
+                };
+                return Ok(json!(v.edit_source(&source, &id, &edits)?));
+            }
             let cfg = v.config();
             ok(v.edit_line(&t.path, t.line, &t.raw, |l| {
                 vec![crate::tasks::set_date_field(l, &field, date, &cfg.tasks)]
@@ -1132,6 +1206,9 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
         }
         "tasks.set_fields" => {
             let f: FieldsP = params(p)?;
+            if let Some((source, id)) = source_item(&f.source, &f.id)? {
+                return Ok(json!(v.edit_source(&source, &id, &f.fields)?));
+            }
             let cfg = v.config();
             let today = Vault::today();
             // Check first, so a bad value is reported without touching the file.
@@ -1164,6 +1241,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 _ => return Err(invalid("give both from and to, or neither")),
             };
             let started = Instant::now();
+            let team = v.team();
             let idx = v.index();
             let ctx = crate::timeline::Ctx {
                 today: Vault::today(),
@@ -1171,6 +1249,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 this_date,
                 cfg: &cfg,
                 range,
+                team: Some(&team),
             };
             let out = crate::timeline::run(&idx, &t.source, &ctx);
             let mut j = serde_json::to_value(out).map_err(|e| invalid(e.to_string()))?;
@@ -1632,6 +1711,319 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             }
             let m: MeP = params(p)?;
             Ok(json!(crate::people::me(v, m.path.as_deref())))
+        }
+        "people.list" => {
+            // The roster (proposal 14): everyone in `[people."Name"]`, who you are, the teams,
+            // and `[plugins.team]`.
+            let t = v.team();
+            Ok(json!({
+                "people": t.roster.members,
+                "me": t.roster.me,
+                "teams": t.roster.teams(),
+                "settings": t.settings,
+            }))
+        }
+        "people.resolve" => {
+            // The name a person goes by, for a name, an alias, a GitHub login or an address.
+            #[derive(Deserialize)]
+            struct ResolveP {
+                name: String,
+            }
+            let r: ResolveP = params(p)?;
+            let t = v.team();
+            Ok(json!({
+                "name": t.roster.resolve(&r.name),
+                "person": t.roster.find(&r.name),
+            }))
+        }
+        "people.set" => {
+            // Add, change, rename or remove one person's entry in `.ox/config.toml`.
+            #[derive(Deserialize)]
+            struct PersonP {
+                name: String,
+                #[serde(default)]
+                values: serde_json::Map<String, Value>,
+                #[serde(default)]
+                rename: Option<String>,
+                #[serde(default)]
+                remove: bool,
+            }
+            let r: PersonP = params(p)?;
+            let path = ".ox/config.toml";
+            let current = std::fs::read_to_string(v.root().join(path)).ok();
+            let text = crate::people::with_person(
+                current.as_deref(),
+                &r.name,
+                &r.values,
+                r.rename.as_deref(),
+                r.remove,
+            )
+            .map_err(invalid)?;
+            v.write(path, &text, None, true)?;
+            v.reload_config();
+            Ok(config_payload(v))
+        }
+        "team.load" => {
+            // People × weeks (or a project's iterations): capacity, load, unestimated tasks.
+            #[derive(Deserialize)]
+            struct LoadP {
+                #[serde(default)]
+                team: String,
+                #[serde(default)]
+                from: Option<String>,
+                #[serde(default)]
+                weeks: Option<usize>,
+                #[serde(default)]
+                source: Option<String>,
+            }
+            let l: LoadP = params(p)?;
+            let today = Vault::today();
+            let from = match l.from.as_deref() {
+                Some(d) if !d.is_empty() => NaiveDate::parse_from_str(d, "%Y-%m-%d")
+                    .map_err(|_| invalid(format!("not a date: {d}")))?,
+                _ => today,
+            };
+            let n = l.weeks.unwrap_or(6).clamp(1, 52);
+            let source = l.source.as_deref().filter(|s| !s.is_empty());
+            let (people, work) = crate::team::plan::scope(v, &l.team, source, today);
+            let mut columns = source
+                .map(|s| crate::team::plan::iteration_columns(v, s, from, n))
+                .unwrap_or_default();
+            let by = if columns.is_empty() {
+                "weeks"
+            } else {
+                "iterations"
+            };
+            if columns.is_empty() {
+                columns = crate::team::plan::weeks(from, n);
+            }
+            let team = v.team();
+            let load = crate::team::plan::load(&team, &people, &work, &columns, today);
+            let tasks: serde_json::Map<String, Value> = work
+                .iter()
+                .map(|w| {
+                    let mut t = json!(w.task);
+                    t["key"] = json!(w.key);
+                    t["plan_hours"] = json!(w.hours);
+                    t["estimated"] = json!(w.estimated);
+                    (w.key.clone(), t)
+                })
+                .collect();
+            Ok(json!({
+                "by": by,
+                "today": today.to_string(),
+                "columns": load.columns,
+                "rows": load.rows,
+                "unassigned": load.unassigned,
+                "tasks": tasks,
+                "teams": team.roster.teams(),
+                "me": team.roster.me,
+            }))
+        }
+        "team.forecast" => {
+            // One person's open tasks, ranked, with the day each would be done.
+            #[derive(Deserialize)]
+            struct ForecastP {
+                person: String,
+                #[serde(default)]
+                source: Option<String>,
+            }
+            let f: ForecastP = params(p)?;
+            let today = Vault::today();
+            let team = v.team();
+            let name = team.roster.resolve(&f.person);
+            let source = f.source.as_deref().filter(|s| !s.is_empty());
+            let (_, work) = crate::team::plan::scope(v, "", source, today);
+            let person = crate::team::plan::Person::named(&team, &name);
+            let tasks = crate::team::plan::forecast(&team, &person, &work, today);
+            Ok(
+                json!({ "person": name, "week_hours": person.week_hours, "today": today.to_string(), "tasks": tasks }),
+            )
+        }
+        "team.forecasts" => {
+            // Every person's forecast finish of each of their tasks, by the task's key (the
+            // timeline's marks): a shared task is done when its last part is.
+            let today = Vault::today();
+            let team = v.team();
+            let (people, work) = crate::team::plan::scope(v, "", None, today);
+            let mut out: std::collections::BTreeMap<String, Value> = Default::default();
+            for person in &people {
+                for f in crate::team::plan::forecast(&team, person, &work, today) {
+                    let later = match out.get(&f.key) {
+                        None => true,
+                        Some(prev) => match (prev["finish"].as_str(), f.finish) {
+                            (Some(a), Some(b)) => b.to_string().as_str() > a,
+                            (Some(_), None) => true,
+                            _ => false,
+                        },
+                    };
+                    if later {
+                        out.insert(
+                            f.key.clone(),
+                            json!({ "finish": f.finish, "at_risk": f.at_risk }),
+                        );
+                    }
+                }
+            }
+            Ok(json!({ "today": today.to_string(), "finishes": out }))
+        }
+        "team.free" => {
+            // Each person's free hours this week (capacity less load), for the assign picker.
+            let today = Vault::today();
+            let (people, work) = crate::team::plan::scope(v, "", None, today);
+            let team = v.team();
+            let free = crate::team::plan::free_hours(&team, &people, &work, today);
+            Ok(json!({ "free": free }))
+        }
+        "github.status" => {
+            crate::github::load_cache(v);
+            Ok(crate::github::status(v))
+        }
+        "github.sync" => {
+            // Pull (not within a minute of the last, unless `force`), then push what waits.
+            #[derive(Deserialize)]
+            struct SyncP {
+                #[serde(default)]
+                force: bool,
+            }
+            let s: SyncP = params(p)?;
+            crate::github::pull(v, s.force).map_err(github_error)?;
+            crate::github::push(v).map_err(github_error)
+        }
+        "github.push" => crate::github::push(v).map_err(github_error),
+        "github.projects" => {
+            // An owner's projects, to add one.
+            #[derive(Deserialize)]
+            struct OwnerP {
+                owner: String,
+            }
+            let o: OwnerP = params(p)?;
+            crate::github::list_projects(v, o.owner.trim()).map_err(github_error)
+        }
+        "github.fields" => {
+            // A project's fields, and the mapping Ox proposes.
+            let r: ProjectRefP = params(p)?;
+            crate::github::project_fields(v, r.owner.trim(), r.number).map_err(github_error)
+        }
+        "github.set_project" => {
+            // A project added, its mapping changed (`project`), or taken out (`remove`).
+            #[derive(Deserialize)]
+            struct SetP {
+                owner: String,
+                number: u64,
+                #[serde(default)]
+                project: Option<crate::github::ProjectConfig>,
+                #[serde(default)]
+                remove: bool,
+            }
+            let s: SetP = params(p)?;
+            if !s.remove && s.project.is_none() {
+                return Err(invalid("give the project's mapping, or remove"));
+            }
+            let project = (!s.remove).then_some(s.project).flatten();
+            crate::github::set_project(v, s.owner.trim(), s.number, project.as_ref())
+                .map_err(github_error)?;
+            Ok(config_payload(v))
+        }
+        "github.set_search" => {
+            // A search added or changed (found by `name`), or taken out.
+            #[derive(Deserialize)]
+            struct SetP {
+                name: String,
+                #[serde(default)]
+                search: Option<crate::github::SearchConfig>,
+                #[serde(default)]
+                remove: bool,
+            }
+            let s: SetP = params(p)?;
+            let search = (!s.remove).then_some(s.search).flatten();
+            if !s.remove && search.is_none() {
+                return Err(invalid("give the search, or remove"));
+            }
+            crate::github::set_search(v, s.name.trim(), search.as_ref()).map_err(github_error)?;
+            Ok(config_payload(v))
+        }
+        "github.drop" => {
+            let i: NumIdP = params(p)?;
+            let dropped = crate::github::drop_edit(v, i.id);
+            v.sources_changed(
+                "github:",
+                crate::github::status(v)["pending"]
+                    .as_array()
+                    .map_or(0, Vec::len),
+            );
+            Ok(json!({ "dropped": dropped }))
+        }
+        "github.push_mine" => {
+            // A conflict's edit, pushed whatever GitHub has now.
+            let i: NumIdP = params(p)?;
+            crate::github::push_mine(v, i.id).map_err(invalid)?;
+            crate::github::push(v).map_err(github_error)
+        }
+        "github.new_item" => {
+            // An item in a project: an issue in `repository` (else the project's), or a draft
+            // (always, with `draft`). With `line`, from a task line: its text, dates, priority,
+            // estimate and assignees.
+            #[derive(Deserialize)]
+            struct NewP {
+                source: String,
+                #[serde(default)]
+                title: String,
+                #[serde(default)]
+                line: Option<String>,
+                #[serde(default)]
+                repository: Option<String>,
+                #[serde(default)]
+                draft: bool,
+                #[serde(default)]
+                fields: crate::tasks::FieldEdits,
+            }
+            let n: NewP = params(p)?;
+            let (title, fields) = match &n.line {
+                Some(l) => crate::github::from_line(l)
+                    .ok_or_else(|| invalid("not a task line".to_string()))?,
+                None => (n.title.clone(), n.fields.clone()),
+            };
+            crate::github::new_item(
+                v,
+                &n.source,
+                &title,
+                n.repository.as_deref(),
+                n.draft,
+                &fields,
+            )
+            .map_err(github_error)
+        }
+        "github.item" => {
+            // The item a `gh_ticket` names (or a note's), with the notes and tasks tied to it.
+            #[derive(Deserialize)]
+            struct ItemP {
+                #[serde(default)]
+                ticket: Option<String>,
+                #[serde(default)]
+                path: Option<String>,
+            }
+            let i: ItemP = params(p)?;
+            let ticket = i.ticket.or_else(|| {
+                i.path
+                    .as_deref()
+                    .and_then(|p| crate::github::note_ticket(v, p))
+            });
+            let Some(ticket) = ticket else {
+                return Ok(json!({ "ticket": null, "item": null, "companions": [] }));
+            };
+            crate::github::load_cache(v);
+            let item = crate::github::find_item(v, &ticket);
+            let title = item
+                .as_ref()
+                .and_then(|e| v.index().sources.get(&e.source).map(|t| t.title.clone()));
+            Ok(json!({
+                "ticket": ticket,
+                "key": crate::github::ticket_key(&ticket),
+                "item": item,
+                "source_title": title,
+                "companions": crate::github::companions(v, &ticket),
+            }))
         }
         "agents.changes" => Ok(json!({ "changes": crate::agent_changes::list(v) })),
         "capture.add" => {
@@ -2137,6 +2529,14 @@ fn git_error(p: crate::git::Problem) -> RpcError {
 fn sendto_error(p: crate::sendto::Problem) -> RpcError {
     RpcError {
         code: p.code.into(),
+        message: p.message,
+        data: None,
+    }
+}
+
+fn github_error(p: crate::github::Problem) -> RpcError {
+    RpcError {
+        code: p.kind.into(),
         message: p.message,
         data: None,
     }

@@ -11,6 +11,9 @@ export interface TaskRef {
   line: number;
   raw: string;
   description?: string;
+  /** A task from a source (a GitHub project): edits go to the source by the item's ID. */
+  source?: string;
+  item?: { id: string } | null;
 }
 
 export interface FieldsResult {
@@ -48,8 +51,34 @@ async function undo(path: string, line: number, lines: string[], original: strin
   }
 }
 
-/** Write field changes to a task line. Returns the result, or null if nothing was written. */
+/** Change a task from a source; Undo sends the edits that take it back. */
+async function setSourceFields(t: TaskRef, fields: TaskFields, what: string): Promise<FieldsResult | null> {
+  let r: Awaited<ReturnType<typeof api.sourceSetFields>>;
+  try {
+    r = await api.sourceSetFields(t.source!, t.item!.id, fields);
+  } catch (e) {
+    reportTaskError(e);
+    return null;
+  }
+  if (r.written) {
+    const undo = r.undo;
+    last = null;
+    notify(`${what} · ${shortDescription(t.description)}`, "info", 9000, {
+      label: "Undo",
+      run: () =>
+        void api.sourceSetFields(t.source!, t.item!.id, undo).then(
+          () => notify("Undone"),
+          (e) => reportTaskError(e),
+        ),
+    });
+  }
+  return { path: t.path, line: 0, lines: [] };
+}
+
+/** Write field changes to a task line (or a task from a source). Returns the result, or null if
+ * nothing was written. */
 export async function setTaskFields(t: TaskRef, fields: TaskFields, what: string): Promise<FieldsResult | null> {
+  if (t.source && t.item) return setSourceFields(t, fields, what);
   let r: Awaited<ReturnType<typeof api.tasksSetFields>>;
   try {
     r = await api.tasksSetFields(t.path, t.line, t.raw, fields);

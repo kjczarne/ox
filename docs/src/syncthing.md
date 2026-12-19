@@ -16,6 +16,8 @@ Ox finds the vault's folder in Syncthing by its path: the folder that is the vau
 
 **The address and API key stay on this device.** The API key gives control of Syncthing, and the vault is copied to every device, so these two are never written into `.ox/config.toml`: on a computer they go in `~/.config/ox/device.toml`, on Android in the app's own storage. Put into `.ox/config.toml` by hand, they are ignored, with a warning. The plugin's switch, the folder ID and *Scan after each save* are in the vault, shared by your devices.
 
+**What to leave out.** Add `.ox/index.sqlite*` and, with the [GitHub plugin](github.md#the-cache), `.ox/github` to the folder's ignore patterns (`.stignore`): each device keeps its own, and edits waiting in one device's `.ox/github` would be pushed again by another.
+
 Syncthing's web page and API can use HTTPS with a certificate of Syncthing's own (on Android it does). Ox accepts that certificate for an address on the same device (`127.0.0.1`, `localhost`); for Syncthing on another computer, the certificate must be one your system trusts.
 
 ## The status bar

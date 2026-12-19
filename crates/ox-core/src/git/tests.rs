@@ -1016,6 +1016,8 @@ fn machine_files_at_any_depth() {
     assert!(machine_file(".ox/chats/20261215-143005-a1b2.jsonl"));
     assert!(machine_file("Team/.ox/chats/x.jsonl"));
     assert!(!machine_file(".ox/chats.toml"));
+    assert!(machine_file(".ox/github/pending.json"));
+    assert!(machine_file(".ox/github/an-org-5.json"));
 }
 
 #[test]
@@ -1032,6 +1034,7 @@ fn the_git_program_leaves_out_the_machine_files() {
         "sendto.json",
         "config.toml",
         "chats/20261215-143005-a1b2.jsonl",
+        "github/pending.json",
     ] {
         if let Some(d) = ox.join(f).parent() {
             std::fs::create_dir_all(d).unwrap();

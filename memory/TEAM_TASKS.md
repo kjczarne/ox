@@ -7,8 +7,8 @@ tags:
   - tasks
   - github
 created: 2026-12-09
-updated: 2026-12-17
-status: proposed
+updated: 2026-12-18
+status: implemented
 ---
 
 # Ox Team Tasks: GitHub Projects, People, Priority and Capacity
@@ -26,9 +26,11 @@ It has three aims:
 
   The fix (reassign, reprioritise, move a date) is a key press, written back to GitHub when the task is GitHub's.
 
-**Deferred** on 2026-12-17: the user put it off as low priority. Nothing here is built.
+**Deferred** on 2026-12-17: the user put it off as low priority. **Agreed and started** on 2026-12-18: the user accepted every open recommendation and asked for it to be built.
 
-Four main decisions were taken on 2026-12-08 (section 1). The rest are open, each with a recommendation. Nothing is built until the user says to start. When it is built, it takes the next free IDs in [the design document](DESIGN_DOC.md) (OX-176 onward as of 2026-12-17; OX-128 to OX-175 went to other proposals meanwhile).
+**Implemented** on 2026-12-18, as OX-176 to OX-186 in [the design document](DESIGN_DOC.md); what turned out differently from the plan is in section 6.
+
+Four main decisions were taken on 2026-12-08 and the other eleven on 2026-12-18 (section 1). When it is built, it takes the next free IDs in [the design document](DESIGN_DOC.md) (OX-176 onward as of 2026-12-17; OX-128 to OX-175 went to other proposals meanwhile).
 
 ## 1. Decisions
 
@@ -41,9 +43,9 @@ Four main decisions were taken on 2026-12-08 (section 1). The rest are open, eac
 | The unit of capacity | **Hours per week,** less time away. Estimates are written `[estimate:: 4h]`. |
 | Where teammates are defined | **In Ox's settings.** The `[people."Name"]` table in `.ox/config.toml`, which holds colours today, gains `aliases`, `github`, `email`, `team`, `capacity` and `away`. There are no person notes. |
 
-**Open, each with a recommendation:**
+**Taken on 2026-12-18** (the recommendations, accepted as written):
 
-| Question | Recommendation |
+| Question | Decision |
 | --- | --- |
 | Which queries see GitHub items | **Only those that ask,** with a new statement, `source is notes\|github\|<source>\|any`. A block without one sees notes only, so existing `tasks` and `timeline` blocks are unchanged. The Deadlines tab and the Team tab show every source, with a layer toggle for each. |
 | How notes are tied to items | **`gh_ticket`:** an issue URL or `owner/repo#N`, in frontmatter or inline. A note or task carrying it is the item's companion, and the two are shown together. |
@@ -403,3 +405,25 @@ About 17 days in all. Steps 1, 2 and 5 are useful without GitHub: assignees, est
   - this file;
   - row 14 in [PROPOSALS.md](PROPOSALS.md);
   - *Proposed* rows in `docs/src/platforms.md`.
+- **Steps 1 to 7, built (2026-12-18)** on the branch `team-tasks`, as OX-176 to OX-186:
+  - **Step 1:** people and the People page in Settings; assignees, estimates and fields on tasks, the new statements, the task editor's boxes, `task:assign`, `task:estimate`, the Delegated list, lanes by person and a Whose filter on the timeline.
+  - **Step 2:** sources in the index, `source` statements, edits routed to a source with Undo; tested with a source kept in memory.
+  - **Step 3:** the GitHub source in the core, tested against a stand-in for GitHub's APIs on a local port.
+  - **Step 4:** the GitHub plugin: settings, the mapping dialog, the status item and pending queue, the commands, the project board and the strip in tied notes.
+  - **Step 5:** capacity, load and the forecast (`team/plan.rs`), with `team.load`, `team.forecast`, `team.forecasts`, `team.free` and the MCP tool `team_load`.
+  - **Step 6:** the Team tab (Load, Queue, Triage) and, on the timeline, the load strips, forecast marks and iteration bands.
+  - **Step 7:** the guide's new pages, [Team planning](../docs/src/team.md) and [GitHub Projects](../docs/src/github.md), and the tasks, timeline, Kanban, commands, configuration, files, Git, Syncthing, MCP and settings pages; the parity table; the README; help texts.
+- **What turned out differently:**
+  - **GraphQL for projects.** Projects are read and changed through GraphQL's `projectV2`, page by page, which has every field type, drafts and iterations, with a mutation for each change; the REST endpoints for projects were not needed. Issue searches and issues use REST with ETags, as planned, with `X-GitHub-Api-Version: 2022-11-28`. The guide names no API version.
+  - **The board is its own view** (`ox:github-board`) drawn with the Kanban plugin's styles, not the Kanban plugin's board component, which is bound to a Markdown file.
+  - **Edits only sources have:** `status_name` (an option of the project's Status, which a board's move sets) and `iteration` (by title, `i` in the Team tab), beside the fields of 3.2.
+  - **Added commands:** `github:add-search` and `github:remove` (taking a project or search out of Ox), `task:estimate` (`e`), `team:open`. The RPC gained `team.forecasts` (each task's forecast finish, for the timeline) and `team.free` (free hours, for `task:assign`), and `github.new_item` a `line` parameter for `github:task-to-item` and a `draft` flag for `github:new-item`, which makes a draft whatever the project's repository.
+  - **The statement `assignee in team <team>`** was added, for the Deadlines filter and agents.
+  - **The API's address** (`plugins.github.api`) is a device key as well as the token, for GitHub Enterprise Server.
+  - **A draft's ticket** is its project item ID (`PVTI_…`), as drafts have no number.
+  - **Closing a pull request** from a search is refused: a pull request is merged or closed on GitHub.
+  - **Iteration bands** on the timeline show with any lanes, not only by person, as they belong to the dates.
+  - **This week's capacity** counts from today: days gone have no hours left to plan in, which the end-to-end check found (on a Friday, a day's 8 hours of work showed against the whole week's 20).
+  - **Bugs found on the way:** a pull that asked for the status while holding its own lock (a deadlock, found by a test); a view saving its state from an effect, which came to depend on the tab it wrote and ran itself without end, crashing the Team tab and the next start (fixed in the host, for every view); the People page drawing its entries again on each reload of the settings, which lost what was being typed; the Deadlines tab dropping a filter typed less than a quarter of a second before another control (Lanes, say) was changed; and the forecast marks left off when a refresh found the timeline unchanged (after an estimate changed, say).
+- **Checked:** core unit tests, UI unit tests, and end to end in headless Chrome against a pretend GitHub, at desktop and phone width.
+- **Not checked yet:** against github.com and a real project of the user's (step 7's "before release"), in WebKitGTK, and on the Android emulator.

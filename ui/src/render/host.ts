@@ -38,6 +38,12 @@ export interface EditableTask {
   recurrence: string | null;
   /** `[remind:: …]`, where the caller knows it. */
   remind?: string | null;
+  /** `[assignee:: …]` (as the roster names them) and `[estimate:: …]`, where the caller knows. */
+  assignees?: string[];
+  estimate?: string | null;
+  /** A task from a source (a GitHub project): its source and item, and no line. */
+  source?: string;
+  item?: { id: string; url?: string | null } | null;
 }
 
 export const host: Host = {

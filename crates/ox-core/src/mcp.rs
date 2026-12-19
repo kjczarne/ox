@@ -38,6 +38,16 @@ or use mode \"append\". Notes may have YAML frontmatter checked against schemas;
 // ---------------------------------------------------------------------------------------------
 // Tools
 
+/// Hours as text: `6`, `1.5`.
+fn hours_text(x: &Value) -> String {
+    let h = x.as_f64().unwrap_or(0.0);
+    if (h - h.round()).abs() < 0.005 {
+        format!("{}", h.round() as i64)
+    } else {
+        format!("{h:.2}").trim_end_matches('0').to_string()
+    }
+}
+
 fn tool(name: &str, title: &str, description: &str, schema: Value, read_only: bool) -> Value {
     json!({
         "name": name,
@@ -104,8 +114,19 @@ pub fn tools() -> Vec<Value> {
         tool(
             "query_tasks",
             "Query tasks",
-            "Run an Obsidian Tasks query, one statement per line, e.g. \"not done\\ndue before in 1 week\\nsort by due\". Tasks are listed with their file and line.",
+            "Run an Obsidian Tasks query, one statement per line, e.g. \"not done\\ndue before in 1 week\\nsort by due\". Tasks are listed with their file and line. Besides Tasks' statements: assignee is <name> (or is me), assignee in team <team>, has/no assignee, has/no estimate, estimate above 4h, field <key> is <value>, has field <key>, group by assignee. Items from GitHub projects and searches are included only with a source statement: source is github:<owner>/<number>, source includes github.",
             json!({ "type": "object", "properties": { "query": { "type": "string" }, "from_note": { "type": "string" } }, "required": ["query"] }),
+            true,
+        ),
+        tool(
+            "team_load",
+            "Team load",
+            "Each person's planned hours against their capacity, week by week, from the open tasks assigned to them ([assignee:: Name] in notes, assignees on GitHub items), their estimates ([estimate:: 4h], else the default) and dates. With person: that person's open tasks in the order they would be worked (priority, then urgency, then due date), each with the day it would be done and whether that is after its due date. Use it to see who can take more work and what is at risk.",
+            json!({ "type": "object", "properties": {
+                "team": { "type": "string", "description": "A team from the people's entries; empty: everyone" },
+                "weeks": { "type": "integer", "default": 4 },
+                "person": { "type": "string", "description": "One person's forecast instead of the load" }
+            } }),
             true,
         ),
         tool(
@@ -764,6 +785,89 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
                 for t in g["tasks"].as_array().into_iter().flatten() {
                     let _ = writeln!(out, "{}", task_line(t));
                 }
+            }
+            Ok(out)
+        }
+        "team_load" => {
+            if let Some(person) = str_arg(args, "person").filter(|p| !p.trim().is_empty()) {
+                let r = rpc::dispatch(v, "team.forecast", json!({ "person": person }))?;
+                let mut out = format!(
+                    "{}: {} hours a week. Open tasks in the order they would be worked:\n",
+                    r["person"].as_str().unwrap_or(person),
+                    hours_text(&r["week_hours"])
+                );
+                for f in r["tasks"].as_array().into_iter().flatten() {
+                    let t = &f["task"];
+                    let _ = writeln!(
+                        out,
+                        "- {} ({}h{}; due {}; done by {}){} [{}]",
+                        t["description"].as_str().unwrap_or(""),
+                        hours_text(&f["hours"]),
+                        if f["estimated"] == true {
+                            ""
+                        } else {
+                            ", not estimated"
+                        },
+                        t["due"].as_str().unwrap_or("none"),
+                        f["finish"].as_str().unwrap_or("not in sight"),
+                        if f["at_risk"] == true { " AT RISK" } else { "" },
+                        f["key"].as_str().unwrap_or(""),
+                    );
+                }
+                return Ok(out);
+            }
+            let weeks = args.get("weeks").and_then(Value::as_u64).unwrap_or(4);
+            let r = rpc::dispatch(
+                v,
+                "team.load",
+                json!({ "team": str_arg(args, "team").unwrap_or(""), "weeks": weeks }),
+            )?;
+            let cols: Vec<&str> = r["columns"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c["start"].as_str())
+                .collect();
+            let mut out = format!(
+                "Planned hours / capacity, by the week starting:\n\n| Person | {} | No end |\n|{}",
+                cols.join(" | "),
+                "---|".repeat(cols.len() + 2)
+            );
+            out.push('\n');
+            let rows = r["rows"].as_array().cloned().unwrap_or_default();
+            for row in rows.iter().chain(std::iter::once(&r["unassigned"])) {
+                let name = row["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("(nobody)");
+                let cells: Vec<String> = row["cells"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|c| {
+                        let unest = c["unestimated"].as_u64().unwrap_or(0);
+                        let more = if unest > 0 {
+                            format!(" ({unest} not estimated)")
+                        } else {
+                            String::new()
+                        };
+                        if name == "(nobody)" {
+                            format!("{}h{more}", hours_text(&c["load"]))
+                        } else {
+                            format!(
+                                "{}h / {}h{more}",
+                                hours_text(&c["load"]),
+                                hours_text(&c["capacity"])
+                            )
+                        }
+                    })
+                    .collect();
+                let _ = writeln!(
+                    out,
+                    "| {name} | {} | {}h |",
+                    cells.join(" | "),
+                    hours_text(&row["backlog"])
+                );
             }
             Ok(out)
         }
@@ -1835,6 +1939,7 @@ mod tests {
                 "backlinks",
                 "query",
                 "query_tasks",
+                "team_load",
                 "find_reference",
                 "get_reference",
                 "get_active_note",
@@ -1856,6 +1961,35 @@ mod tests {
         assert_eq!(r["error"]["code"], -32601);
         let r = handle(&v, &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "nope" } })).unwrap();
         assert_eq!(r["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn agents_see_the_teams_load_and_forecasts() {
+        let (d, v) = vault();
+        std::fs::write(
+            d.path().join("Team.md"),
+            "- [ ] Write the spec [assignee:: Ann] [estimate:: 6h] 📅 2099-01-09\n- [ ] Someday [assignee:: Ann]\n",
+        )
+        .unwrap();
+        v.rescan();
+        let (t, e) = call(&v, "team_load", json!({ "weeks": 2 }));
+        assert!(!e, "{t}");
+        assert!(t.contains("| Ann |"), "{t}");
+        assert!(t.contains("| 2h |"), "the backlog: {t}");
+        let (t, e) = call(&v, "team_load", json!({ "person": "Ann" }));
+        assert!(!e, "{t}");
+        assert!(t.starts_with("Ann: 30 hours a week"), "{t}");
+        assert!(
+            t.contains("- Write the spec (6h; due 2099-01-09; done by "),
+            "{t}"
+        );
+        assert!(t.contains("- Someday (2h, not estimated; due none"), "{t}");
+        let (t, _) = call(
+            &v,
+            "query_tasks",
+            json!({ "query": "assignee is Ann\nhas estimate" }),
+        );
+        assert!(t.starts_with("1 tasks"), "{t}");
     }
 
     #[test]

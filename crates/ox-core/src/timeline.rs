@@ -232,6 +232,17 @@ pub struct Row {
     pub blocked_by: Vec<String>,
     /// For a card on a Kanban board: the column it is in.
     pub board_lane: Option<String>,
+    /// Who it is for, by the names the roster gives them.
+    pub assignees: Vec<String>,
+    /// The estimate as written, and in hours.
+    pub estimate: Option<String>,
+    pub hours: Option<f64>,
+    /// A task from a source: the source, and the item's ID and link. Its key is
+    /// `source:id`, and it has no line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<taskquery::ItemOut>,
 }
 
 #[derive(Serialize, Debug)]
@@ -267,6 +278,19 @@ pub struct Output {
     pub options: Options,
     /// What each layer has in the window, shown or not, so a view can say when one is empty.
     pub layers: Layers,
+    /// The sources of tasks from outside the vault, for a view's toggles (proposal 14).
+    pub sources: Vec<SourceInfo>,
+}
+
+/// A source a view can show: its name, its title and how many tasks it has.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct SourceInfo {
+    pub name: String,
+    pub title: String,
+    pub tasks: usize,
+    /// Its iterations (sprints), drawn as bands behind the bars.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub iterations: Vec<crate::sources::Iteration>,
 }
 
 /// Counts for the layers a timeline can show: finished and scheduled-only tasks, tasks with
@@ -289,6 +313,8 @@ pub struct Ctx<'a> {
     /// An explicit range (the Deadlines view). Without one the window is centred on
     /// `this_date` (or today) and tasks due after it become "later" chips.
     pub range: Option<(NaiveDate, NaiveDate)>,
+    /// The roster and the team's settings (None: the defaults).
+    pub team: Option<&'a crate::team::Team>,
 }
 
 fn level(n: i64, o: &Options) -> &'static str {
@@ -341,7 +367,10 @@ fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
     };
     let days_left = (to - reference).num_days();
     Some(Row {
-        key: format!("{}:{}", t.path, t.line),
+        key: match (&t.source, &t.item) {
+            (Some(s), Some(i)) => format!("{s}:{}", i.id),
+            _ => format!("{}:{}", t.path, t.line),
+        },
         path: t.path.clone(),
         line: t.line,
         raw: t.raw.clone(),
@@ -377,6 +406,11 @@ fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
         id: task.id.clone(),
         depends_on: task.depends_on.clone(),
         blocked_by: vec![],
+        assignees: task.assignees.clone(),
+        estimate: task.estimate.clone(),
+        hours: t.hours,
+        source: t.source.clone(),
+        item: t.item.clone(),
     })
 }
 
@@ -426,6 +460,16 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
         errors,
         options: opts.clone(),
         layers: Layers::default(),
+        sources: index
+            .sources
+            .values()
+            .map(|s| SourceInfo {
+                name: s.name.clone(),
+                title: s.title.clone(),
+                tasks: s.tasks.len(),
+                iterations: s.iterations.clone(),
+            })
+            .collect(),
     };
     if !out.errors.is_empty() {
         return out;
@@ -443,6 +487,7 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
             query_path: ctx.query_path,
             this_date: ctx.this_date,
             cfg: &ctx.cfg.tasks,
+            team: ctx.team,
         },
     );
     if !tq.errors.is_empty() {
@@ -671,6 +716,7 @@ mod tests {
                 this_date: this.map(d),
                 cfg: c,
                 range: range.map(|(a, b)| (d(a), d(b))),
+                team: None,
             },
         )
     }

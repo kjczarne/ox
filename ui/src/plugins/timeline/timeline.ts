@@ -6,6 +6,8 @@
 import { host, type OpenMode } from "../../render/host";
 import { errorBox } from "../../render/tasks";
 import { escapeHtml } from "../../render/inline";
+import { colorOf, initials } from "../../people";
+import { config } from "../../state";
 import { nextStatus, setTaskFields } from "../../taskedit";
 import type { TaskFields, TimelineResult, TimelineRow } from "../../types";
 import { addDays, badge, dayDate, dayNum, dayOfMonth, diffDays, isoWeek, labelText, monthLong, monthShort, rangeLabel, shortDate, weekday } from "./dates";
@@ -28,6 +30,13 @@ export interface TimelineOptions {
 }
 
 const LANE_H = 24;
+
+/** What the Team plugin adds with lanes by person: each task's forecast finish, by its key, and
+ * each person's load week by week, drawn as a strip on their lane. */
+export interface TeamOverlay {
+  finishes: Record<string, { finish: string | null; at_risk: boolean }>;
+  capacity: Record<string, { start: string; end: string; level: string; text: string }[]>;
+}
 
 function headH(o: TimelineOptions) {
   return o.mode === "view" && o.scale === "day" ? 42 : 36;
@@ -53,6 +62,7 @@ export class Timeline {
   localEdits = false;
   private ro: ResizeObserver;
   private lastWidth = 0;
+  private team: TeamOverlay | null = null;
 
   constructor(
     readonly root: HTMLElement,
@@ -110,6 +120,13 @@ export class Timeline {
     }
     this.result = r;
     this.localEdits = false;
+    this.render();
+  }
+
+  /** The Team plugin's forecast marks and capacity strips (null: none). */
+  setTeam(t: TeamOverlay | null) {
+    if (JSON.stringify(t) === JSON.stringify(this.team)) return;
+    this.team = t;
     this.render();
   }
 
@@ -177,7 +194,15 @@ export class Timeline {
     const showLanes = r.lanes.length > 1 || (r.lanes[0]?.name ?? "") !== "";
     for (const lane of r.lanes) {
       if (showLanes) {
-        parts.push(`<div class="tl-row tl-lane" style="height:${LANE_H}px"><div class="tl-label">${escapeHtml(lane.name || "Other")}</div><div class="tl-track"></div></div>`);
+        // A person's load, week by week, as a strip on their lane.
+        let strip = "";
+        for (const w of this.team?.capacity[lane.name] ?? []) {
+          const a = Math.max(0, x(w.start));
+          const b = Math.min(days - 1, x(w.end));
+          if (b < a) continue;
+          strip += `<div class="tl-cap lv-${escapeHtml(w.level)}" style="left:${a * cw}px;width:${(b - a + 1) * cw}px" title="${escapeHtml(`Week of ${dayDate(w.start)}: ${w.text}`)}"></div>`;
+        }
+        parts.push(`<div class="tl-row tl-lane" style="height:${LANE_H}px"><div class="tl-label">${escapeHtml(lane.name || "Other")}</div><div class="tl-track">${strip}</div></div>`);
         y += LANE_H;
       }
       for (const row of lane.rows) {
@@ -205,6 +230,18 @@ export class Timeline {
       const mo = dayOfMonth(d) === 1 && i > 0;
       if (we || mo) bg += `<div class="tl-col${we ? " we" : ""}${mo ? " mo" : ""}" style="left:${i * cw}px;width:${cw}px"></div>`;
     }
+    // A source's iterations, as bands behind the bars, when its tasks are shown.
+    const shown = new Set([...this.rows.values()].map((row) => row.source).filter(Boolean));
+    const bands = new Map<string, { title: string; start: string; end: string }>();
+    for (const src of r.sources ?? []) if (shown.has(src.name)) for (const it of src.iterations ?? []) bands.set(`${it.start} ${it.title}`, it);
+    [...bands.values()]
+      .sort((p, q) => p.start.localeCompare(q.start))
+      .forEach((it, i) => {
+        const a = Math.max(0, x(it.start));
+        const b = Math.min(days - 1, x(it.end));
+        if (b < a) return;
+        bg += `<div class="tl-iter${i % 2 ? " alt" : ""}" style="left:${a * cw}px;width:${(b - a + 1) * cw}px" title="${escapeHtml(`${it.title}: ${dayDate(it.start)} to ${dayDate(it.end)}`)}"><span>${escapeHtml(it.title)}</span></div>`;
+      });
     const refX = x(reference);
     if (refX >= 0 && refX < days) bg += `<div class="tl-now" style="left:${refX * cw + cw / 2}px" title="${dayDate(reference)}"></div>`;
     const todayX = x(r.today);
@@ -283,14 +320,36 @@ export class Timeline {
       const dx = x(row.done);
       if (dx >= 0 && dx < days) marks += `<div class="tl-mark check" style="left:${dx * cw + cw / 2}px" ${title(`Done ${dayDate(row.done)}`)}>✓</div>`;
     }
+    // The forecast finish (lanes by person), with a dashed tail when it is after the due date.
+    const fc = this.team?.finishes[row.key];
+    if (fc?.finish && !done) {
+      const fx = x(fc.finish);
+      if (fc.finish > row.to && !row.scheduled_only) {
+        const ta = Math.max(0, x(row.to) + 1);
+        const tb = Math.min(days - 1, fx);
+        if (tb >= ta) marks += `<div class="tl-tail" style="left:${ta * cw}px;width:${(tb - ta + 1) * cw}px"></div>`;
+      }
+      if (fx >= 0 && fx < days) marks += `<div class="tl-mark forecast${fc.at_risk ? " risk" : ""}" style="left:${fx * cw + cw / 2}px" ${title(`Forecast done ${dayDate(fc.finish)}${fc.at_risk ? ": after its due date" : ""}`)}>◆</div>`;
+    }
     for (const occ of row.occurrences) {
       const ox = x(occ);
       if (ox >= 0 && ox < days) marks += `<div class="tl-mark ghost" style="left:${ox * cw + cw / 2}px" ${title(`Repeats: ${dayDate(occ)}`)}></div>`;
     }
     const blocked = row.blocked_by.length > 0;
-    const tip = [labelText(row.description), row.path.replace(/\.md$/, ""), blocked ? `Waiting for: ${row.blocked_by.map(labelText).join(", ")}` : ""].filter(Boolean).join("\n");
+    const who = row.assignees ?? [];
+    const tip = [
+      labelText(row.description),
+      row.item?.reference ? `${row.path} · ${row.item.reference}` : row.path.replace(/\.md$/, ""),
+      who.length ? `For ${who.join(", ")}` : "",
+      row.estimate ? `Estimate ${row.estimate}` : "",
+      blocked ? `Waiting for: ${row.blocked_by.map(labelText).join(", ")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const people = config()?.people;
+    const whoHtml = who.map((a) => `<span class="tl-who" style="--person:${escapeHtml(colorOf(a, people))}">${escapeHtml(initials(a))}</span>`).join("");
     const cls = ["tl-row", "tl-task", `lv-${row.level}`, blocked ? "blocked" : "", row.status_type === "IN_PROGRESS" ? "in-progress" : ""].filter(Boolean).join(" ");
-    return `<div class="${cls}" data-key="${escapeHtml(row.key)}" role="row" style="height:${RH}px"><div class="tl-label" ${title(tip)}>${blocked ? '<span class="tl-blocked" aria-label="blocked">⛔</span>' : ""}<span class="tl-text">${escapeHtml(labelText(row.description) || row.description)}</span>${row.board_lane ? `<span class="tl-board-lane" title="On the board ${escapeHtml(row.path.replace(/\.md$/, ""))}, in ${escapeHtml(row.board_lane)}">${escapeHtml(row.board_lane)}</span>` : ""}<span class="tl-badge">${escapeHtml(badge(row))}</span></div><div class="tl-track">${marks}</div></div>`;
+    return `<div class="${cls}" data-key="${escapeHtml(row.key)}" role="row" style="height:${RH}px"><div class="tl-label" ${title(tip)}>${blocked ? '<span class="tl-blocked" aria-label="blocked">⛔</span>' : ""}<span class="tl-text">${escapeHtml(labelText(row.description) || row.description)}</span>${whoHtml}${row.source ? '<span class="tl-source" aria-label="from a source">⧉</span>' : ""}${row.board_lane ? `<span class="tl-board-lane" title="On the board ${escapeHtml(row.path.replace(/\.md$/, ""))}, in ${escapeHtml(row.board_lane)}">${escapeHtml(row.board_lane)}</span>` : ""}<span class="tl-badge">${escapeHtml(badge(row))}</span></div><div class="tl-track">${marks}</div></div>`;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -313,7 +372,10 @@ export class Timeline {
 
   private open(key: string, mode: OpenMode = this.opts.openMode) {
     const row = this.rows.get(key);
-    if (row) host.open(row.path, { line: row.line, mode });
+    if (row?.source) {
+      // A task from a source: the item on the web.
+      if (row.item?.url) window.open(row.item.url, "_blank", "noopener");
+    } else if (row) host.open(row.path, { line: row.line, mode });
   }
 
   /** The middle button on a task or chip: its note in a new tab. */
@@ -388,6 +450,9 @@ export class Timeline {
         break;
       case "x":
         if (row) this.toggle(row);
+        break;
+      case "a":
+        if (row) host.command("task:assign", row);
         break;
       case "o":
         if (row) this.open(row.key);

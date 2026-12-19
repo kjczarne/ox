@@ -24,12 +24,30 @@ pub struct Config {
     pub people: std::collections::BTreeMap<String, PersonConfig>,
 }
 
-/// One person's settings.
+/// One person's settings: their colour, and for team tasks (proposal 14) the other names they
+/// go by, their GitHub login and address, their team, their hours a week and their time away.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct PersonConfig {
     /// For their lines and comments, as `#rrggbb`; empty: one picked from their name.
     pub color: String,
+    /// Other names for them in `[assignee:: …]` (`Jane`, `jdoe`), matched without regard to case.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    /// Their GitHub login.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub github: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub email: String,
+    /// The team they are in, for the Team tab.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub team: String,
+    /// Hours a week (`30h`, `4d`); empty: `[plugins.team] capacity`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub capacity: String,
+    /// Time away: dates (`2026-12-24`) and ranges (`2026-12-22..2027-01-02`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub away: Vec<String>,
 }
 
 /// Fonts and colours. Empty values keep the built-in theme's.
@@ -653,6 +671,10 @@ pub const DEVICE_KEYS: &[&str] = &[
     // Harnesses for the Agent panel, `[plugins.agent.agents.<id>]`: programs on this computer,
     // so a vault that syncs in cannot make Ox run one.
     "plugins.agent.agents",
+    // The GitHub plugin's token, and the API's address: a synced vault must not send this
+    // device's token to a server of its choosing.
+    "plugins.github.token",
+    "plugins.github.api",
 ];
 
 /// Whether a dotted setting name is one of `DEVICE_KEYS`, or inside one of them (such as
@@ -809,6 +831,7 @@ pub fn load(root: &Path, local: &Local) -> (Config, Vec<String>) {
                     ));
                     p.color.clear();
                 }
+                warnings.extend(crate::people::check_person(name, p));
             }
             (c, warnings)
         }
@@ -890,6 +913,12 @@ pub fn with_values(
         return Err(e);
     }
     if let (_, Some(e)) = crate::inbox::Settings::from_config(&cfg) {
+        return Err(e);
+    }
+    if let (_, Some(e)) = crate::team::Settings::from_config(&cfg) {
+        return Err(e);
+    }
+    if let (_, Some(e)) = crate::github::Settings::from_config(&cfg) {
         return Err(e);
     }
     if let Some(e) = cfg.appearance.check().into_iter().next() {

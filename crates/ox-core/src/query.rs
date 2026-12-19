@@ -1687,6 +1687,9 @@ fn task_out(cfg: &Config, today: NaiveDate, e: &FileEntry, item: &ListItem) -> T
         task: t,
         heading: item.heading.clone(),
         children: vec![],
+        hours: None,
+        source: None,
+        item: None,
     }
 }
 

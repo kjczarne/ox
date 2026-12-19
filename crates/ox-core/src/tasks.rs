@@ -102,6 +102,47 @@ pub struct Task {
     pub depends_on: Vec<String>,
     pub block_id: Option<String>,
     pub format: TaskFormat,
+    /// Who the task is for (`[assignee:: Jane, Joe]`, or `assignees`), as written; links are
+    /// allowed (`[[Jane Doe]]`). Ox's own field: it does not make the line Dataview-format.
+    pub assignees: Vec<String>,
+    /// How long it will take (`[estimate:: 4h]`), as written: `90m`, `4h`, `1.5d`, `1d 2h`.
+    pub estimate: Option<String>,
+    /// Every other `[key:: value]` on the line, in order (`project`, `gh_ticket`…). They stay in
+    /// the description as well, so edits leave them where they are.
+    pub fields: Vec<Field>,
+}
+
+/// A `[key:: value]` field Ox does not read itself.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Field {
+    pub key: String,
+    pub value: String,
+}
+
+/// Split a list of names (`Jane, [[Joe Bloggs]]`), keeping links whole.
+pub fn split_names(s: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut depth = 0;
+    for c in s.chars() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            ',' | ';' if depth <= 0 => {
+                if !cur.trim().is_empty() {
+                    out.push(cur.trim().to_string());
+                }
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
 }
 
 /// A list item that is a task, or sits under one (for `show tree`).
@@ -124,8 +165,11 @@ static TASK_LINE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static LIST_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\s*(?:>\s*)*)([-*+]|\d+[.)])(?:\s+(.*?))?\s*$").unwrap());
-static DV_FIELD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[\[(]([A-Za-z][\w-]*)::\s*([^\])]*?)\s*[\])]").unwrap());
+/// A Dataview field, `[key:: value]` or `(key:: value)`; its value may hold links
+/// (`[assignee:: [[Jane Doe]]]`).
+static DV_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\[(]([A-Za-z][\w-]*)::\s*((?:\[\[[^\]]*\]\]|[^\])\[])*?)\s*[\])]").unwrap()
+});
 static BLOCK_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s\^([A-Za-z0-9-]+)\s*$").unwrap());
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|\s)#([^\s#\[\](),;]+)").unwrap());
@@ -217,18 +261,46 @@ pub fn parse_fields(status: char, body: &str) -> Task {
                 true
             }
             "oncompletion" => true,
-            // Ox's own field, which the Tasks plugin keeps as text: it does not make the line
-            // a Dataview-format task.
-            "remind" => {
-                t.remind = parse_remind(val);
-                if t.remind.is_some() {
+            // Ox's own fields, which the Tasks plugin keeps as text: they do not make the line
+            // a Dataview-format task. One that does not read, or comes twice, stays as text.
+            "remind" | "assignee" | "assignees" | "estimate" => {
+                let ok = match key.as_str() {
+                    "remind" if t.remind.is_none() => {
+                        t.remind = parse_remind(val);
+                        t.remind.is_some()
+                    }
+                    "estimate" if t.estimate.is_none() => {
+                        let ok = crate::team::parse_hours(val, 8.0).is_some();
+                        if ok {
+                            t.estimate = Some(val.to_string());
+                        }
+                        ok
+                    }
+                    "assignee" | "assignees" if t.assignees.is_empty() => {
+                        t.assignees = split_names(val);
+                        true
+                    }
+                    _ => false,
+                };
+                if ok {
                     kept.push_str(&body[last..m.start()]);
                     last = m.end();
                     any_field = true;
+                } else {
+                    t.fields.push(Field {
+                        key: cap[1].to_string(),
+                        value: val.to_string(),
+                    });
                 }
                 continue;
             }
-            _ => false,
+            _ => {
+                t.fields.push(Field {
+                    key: cap[1].to_string(),
+                    value: val.to_string(),
+                });
+                false
+            }
         };
         if known {
             dv = true;
@@ -990,6 +1062,9 @@ pub struct FieldEdits {
     pub description: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    /// A source's own status by name (a project's `Backlog`), for tasks from sources.
+    #[serde(default)]
+    pub status_name: Option<String>,
     #[serde(default)]
     pub priority: Option<String>,
     #[serde(default)]
@@ -1003,6 +1078,100 @@ pub struct FieldEdits {
     /// `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`; `null` or "" removes the reminder.
     #[serde(default, deserialize_with = "present")]
     pub remind: Option<Option<String>>,
+    /// Who the task is for (`[assignee:: …]`); an empty list removes the field.
+    #[serde(default)]
+    pub assignees: Option<Vec<String>>,
+    /// `4h`, `90m`, `1.5d`; `null` or "" removes the estimate.
+    #[serde(default, deserialize_with = "present")]
+    pub estimate: Option<Option<String>>,
+    /// Other `[key:: value]` fields by key: a value sets one, `null` or "" removes it.
+    #[serde(default)]
+    pub fields: Option<std::collections::BTreeMap<String, Option<String>>>,
+    /// A source's iteration by title (`null` or "" takes it out of one): tasks from sources.
+    #[serde(default, deserialize_with = "present")]
+    pub iteration: Option<Option<String>>,
+}
+
+impl FieldEdits {
+    /// Whether nothing would change.
+    pub fn is_empty(&self) -> bool {
+        self.description.is_none()
+            && self.status.is_none()
+            && self.status_name.is_none()
+            && self.priority.is_none()
+            && self.recurrence.is_none()
+            && self.start.is_none()
+            && self.scheduled.is_none()
+            && self.due.is_none()
+            && self.remind.is_none()
+            && self.assignees.is_none()
+            && self.estimate.is_none()
+            && self.fields.as_ref().is_none_or(|f| f.is_empty())
+            && self.iteration.is_none()
+    }
+}
+
+/// Fields `set_field` does not write, since Ox reads them as something else.
+const OWN_KEYS: [&str; 15] = [
+    "due",
+    "scheduled",
+    "start",
+    "created",
+    "completion",
+    "cancelled",
+    "priority",
+    "repeat",
+    "id",
+    "dependson",
+    "oncompletion",
+    "remind",
+    "assignee",
+    "assignees",
+    "estimate",
+];
+
+/// A value that a field can hold and read back: no `]` or `)` outside links, no line breaks.
+fn field_value_ok(v: &str) -> bool {
+    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[[^\]]*\]\]").unwrap());
+    let bare = LINK.replace_all(v, "");
+    !bare.contains([']', ')', '[', '\n', '\r'])
+}
+
+/// Set, replace or remove a `[key:: value]` field (any of `keys`, without regard to case). A
+/// field the line has is changed where it stands, and others of the same key are removed; a
+/// new one goes at the end, before a block ID.
+pub fn set_field(line: &str, keys: &[&str], value: Option<&str>, cfg: &TasksConfig) -> String {
+    let Some(task) = parse_task_line(line) else {
+        return line.to_string();
+    };
+    let alt = keys
+        .iter()
+        .map(|k| regex::escape(k))
+        .collect::<Vec<_>>()
+        .join("|");
+    let re = Regex::new(&format!(
+        r"(?i)(\s*)([\[(](?:{alt})::\s*)((?:\[\[[^\]]*\]\]|[^\])\[])*?)(\s*[\])])"
+    ))
+    .unwrap();
+    let value = value.map(str::trim).filter(|v| !v.is_empty());
+    match value {
+        Some(v) if re.is_match(line) => {
+            let mut first = true;
+            re.replace_all(line, |c: &regex::Captures| {
+                if std::mem::take(&mut first) {
+                    format!("{}{}{v}{}", &c[1], &c[2], &c[4])
+                } else {
+                    String::new()
+                }
+            })
+            .into_owned()
+        }
+        Some(v) => match line_format(&task, cfg) {
+            TaskFormat::Emoji => append_field(line, &format!(" [{}:: {v}]", keys[0])),
+            _ => append_field(line, &format!("  [{}:: {v}]", keys[0])),
+        },
+        None => re.replace_all(line, "").trim_end().to_string(),
+    }
 }
 
 /// Apply several field changes to a task line, keeping its format. A status change to done
@@ -1016,6 +1185,12 @@ pub fn set_fields(
     let Some(task) = parse_task_line(line) else {
         return Err("not a task line".into());
     };
+    if e.status_name.is_some() {
+        return Err("a status name is for tasks from sources; a line takes a status".into());
+    }
+    if e.iteration.is_some() {
+        return Err("an iteration is for tasks from sources".into());
+    }
     let mut l = line.to_string();
     if let Some(d) = &e.description {
         if d.trim().is_empty() {
@@ -1061,6 +1236,58 @@ pub fn set_fields(
         };
         if r != task.remind || r.is_none() {
             l = set_remind(&l, r.as_deref(), cfg);
+        }
+    }
+    if let Some(names) = &e.assignees {
+        let names: Vec<String> = names
+            .iter()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .collect();
+        if let Some(bad) = names
+            .iter()
+            .find(|n| !field_value_ok(n) || (!n.starts_with("[[") && n.contains([',', ';'])))
+        {
+            return Err(format!("not a name for an assignee: {bad:?}"));
+        }
+        if names != task.assignees {
+            let joined = names.join(", ");
+            l = set_field(&l, &["assignee", "assignees"], Some(&joined), cfg);
+        }
+    }
+    if let Some(value) = &e.estimate {
+        let v = value.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        if let Some(v) = v
+            && crate::team::parse_hours(v, 8.0).is_none()
+        {
+            return Err(format!("not an estimate (try 4h, 90m, 1.5d): {v:?}"));
+        }
+        if v != task.estimate.as_deref() {
+            l = set_field(&l, &["estimate"], v, cfg);
+        }
+    }
+    if let Some(fields) = &e.fields {
+        static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z][\w-]*$").unwrap());
+        for (k, v) in fields {
+            if !KEY.is_match(k) || OWN_KEYS.contains(&k.to_lowercase().as_str()) {
+                return Err(format!("not a field Ox can set this way: {k:?}"));
+            }
+            let v = v.as_deref().map(str::trim).filter(|v| !v.is_empty());
+            if let Some(v) = v
+                && !field_value_ok(v)
+            {
+                return Err(format!(
+                    "{k}: a value cannot hold ] or ) outside a link: {v:?}"
+                ));
+            }
+            let current = task
+                .fields
+                .iter()
+                .find(|f| f.key.eq_ignore_ascii_case(k))
+                .map(|f| f.value.as_str());
+            if v != current {
+                l = set_field(&l, &[k.as_str()], v, cfg);
+            }
         }
     }
     if let Some(s) = &e.status {
@@ -1511,6 +1738,115 @@ mod tests {
         assert_eq!(
             lines[0],
             "- [ ] Stretch 🔁 every day when done [remind:: 2026-12-08 18:00]"
+        );
+    }
+
+    #[test]
+    fn assignees_estimates_and_other_fields() {
+        let t = parse_task_line(
+            "- [ ] Draft the brief [assignee:: Jane, [[Joe Bloggs]]] [estimate:: 1d 2h] [project:: Atlas] 📅 2026-12-01",
+        )
+        .unwrap();
+        assert_eq!(t.assignees, vec!["Jane", "[[Joe Bloggs]]"]);
+        assert_eq!(t.estimate.as_deref(), Some("1d 2h"));
+        assert_eq!(
+            t.fields,
+            vec![Field {
+                key: "project".into(),
+                value: "Atlas".into()
+            }]
+        );
+        // Ox's fields leave the description; others stay in it, and the line stays emoji-format.
+        assert_eq!(t.description, "Draft the brief [project:: Atlas]");
+        assert_eq!(t.format, TaskFormat::Emoji);
+        // An estimate that does not read, and a second assignee field, stay as text and fields.
+        let t =
+            parse_task_line("- [ ] A [estimate:: soon] [assignee:: X] [assignees:: Y]").unwrap();
+        assert_eq!(t.estimate, None);
+        assert_eq!(t.assignees, vec!["X"]);
+        assert_eq!(t.description, "A [estimate:: soon] [assignees:: Y]");
+        assert_eq!(t.fields.len(), 2);
+        assert_eq!(t.format, TaskFormat::None);
+        assert_eq!(split_names("a; b ,, [[c, d]]"), vec!["a", "b", "[[c, d]]"]);
+    }
+
+    #[test]
+    fn setting_assignees_estimates_and_fields_keeps_the_line() {
+        let today = d("2026-12-01");
+        let set = |line: &str, json: &str, format: &str| {
+            let e: FieldEdits = serde_json::from_str(json).unwrap();
+            set_fields(line, &e, today, &cfg(format)).map(|v| v.join("\n"))
+        };
+        // New fields go at the end, before a block ID, in the line's spacing.
+        assert_eq!(
+            set(
+                "- [ ] A 📅 2026-12-03 ^b1",
+                r#"{"assignees":["Jane"],"estimate":"4h"}"#,
+                "emoji"
+            )
+            .unwrap(),
+            "- [ ] A 📅 2026-12-03 [assignee:: Jane] [estimate:: 4h] ^b1"
+        );
+        assert_eq!(
+            set(
+                "- [ ] A [due:: 2026-12-03]",
+                r#"{"assignees":["Jane","Joe"]}"#,
+                "dataview"
+            )
+            .unwrap(),
+            "- [ ] A [due:: 2026-12-03]  [assignee:: Jane, Joe]"
+        );
+        // Changed where they stand, links and all; `assignees` is the same field.
+        let line = "- [ ] A [assignees:: [[Jane Doe]]] [estimate:: 2h] [project:: x] ⏫";
+        assert_eq!(
+            set(
+                line,
+                r#"{"assignees":["Joe"],"estimate":"1.5d","fields":{"project":"y"}}"#,
+                "emoji"
+            )
+            .unwrap(),
+            "- [ ] A [assignees:: Joe] [estimate:: 1.5d] [project:: y] ⏫"
+        );
+        // Removed with null, "" or an empty list.
+        assert_eq!(
+            set(
+                line,
+                r#"{"assignees":[],"estimate":null,"fields":{"project":""}}"#,
+                "emoji"
+            )
+            .unwrap(),
+            "- [ ] A ⏫"
+        );
+        // A new field of any key.
+        assert_eq!(
+            set(
+                "- [ ] A",
+                r#"{"fields":{"gh_ticket":"an-org/app#12"}}"#,
+                "dataview"
+            )
+            .unwrap(),
+            "- [ ] A  [gh_ticket:: an-org/app#12]"
+        );
+        // Values that would not read back, and keys Ox reads as something else, are refused.
+        for bad in [
+            r#"{"estimate":"soon"}"#,
+            r#"{"assignees":["a]b"]}"#,
+            r#"{"assignees":["a, b"]}"#,
+            r#"{"fields":{"due":"2026-12-01"}}"#,
+            r#"{"fields":{"x":"a)b"}}"#,
+            r#"{"fields":{"bad key":"v"}}"#,
+        ] {
+            assert!(set("- [ ] A", bad, "emoji").is_err(), "{bad}");
+        }
+        // Unchanged values leave the line alone.
+        assert_eq!(
+            set(
+                line,
+                r#"{"estimate":"2h","assignees":["[[Jane Doe]]"]}"#,
+                "emoji"
+            )
+            .unwrap(),
+            line
         );
     }
 }

@@ -256,13 +256,93 @@ const syncthing = createServer((req, res) => {
   answer(404, "not found");
 });
 await new Promise((r) => syncthing.listen(0, "127.0.0.1", r));
+
+// A pretend GitHub (its GraphQL API, as crates/ox-core/src/github/ calls it): the organisation
+// an-org's project 5, with a status, a priority, hours, a due date and a sprint. Its token is
+// "e2e-gh". It keeps every call, and mutations change the items as GitHub would.
+const ghCalls = [];
+const monday = (() => {
+  const d = new Date();
+  return plus(-((d.getDay() + 6) % 7));
+})();
+const ghFields = [
+  { __typename: "ProjectV2Field", id: "F_title", name: "Title", dataType: "TITLE" },
+  { __typename: "ProjectV2Field", id: "F_who", name: "Assignees", dataType: "ASSIGNEES" },
+  { __typename: "ProjectV2SingleSelectField", id: "F_status", name: "Status", dataType: "SINGLE_SELECT", options: [{ id: "o_todo", name: "Todo" }, { id: "o_ip", name: "In Progress" }, { id: "o_done", name: "Done" }] },
+  { __typename: "ProjectV2SingleSelectField", id: "F_prio", name: "Priority", dataType: "SINGLE_SELECT", options: [{ id: "p0", name: "P0" }, { id: "p1", name: "P1" }, { id: "p2", name: "P2" }] },
+  { __typename: "ProjectV2Field", id: "F_hours", name: "Hours", dataType: "NUMBER" },
+  { __typename: "ProjectV2Field", id: "F_due", name: "Due", dataType: "DATE" },
+  { __typename: "ProjectV2IterationField", id: "F_sprint", name: "Sprint", dataType: "ITERATION", configuration: { iterations: [{ id: "it1", title: "Sprint 1", startDate: monday, duration: 14 }], completedIterations: [] } },
+];
+const ghSelect = (field, name, optionId) => ({ __typename: "ProjectV2ItemFieldSingleSelectValue", name, optionId, field: { name: field } });
+const ghIssue = (id, n, title, login, values) => ({
+  id,
+  type: "ISSUE",
+  isArchived: false,
+  updatedAt: `${TODAY}T08:00:00Z`,
+  fieldValues: { nodes: [{ __typename: "ProjectV2ItemFieldTextValue", text: title, field: { name: "Title" } }, ...values] },
+  content: { __typename: "Issue", id: `I_${n}`, number: n, title, url: `https://github.com/an-org/app/issues/${n}`, state: "OPEN", repository: { nameWithOwner: "an-org/app" }, assignees: { nodes: login ? [{ login }] : [] }, labels: { nodes: [] } },
+});
+const ghItems = [
+  ghIssue("PVTI_12", 12, "Fix the login", "ann-gh", [
+    ghSelect("Status", "In Progress", "o_ip"),
+    ghSelect("Priority", "P1", "p1"),
+    { __typename: "ProjectV2ItemFieldNumberValue", number: 4, field: { name: "Hours" } },
+    { __typename: "ProjectV2ItemFieldDateValue", date: plus(3), field: { name: "Due" } },
+    { __typename: "ProjectV2ItemFieldIterationValue", title: "Sprint 1", iterationId: "it1", startDate: monday, duration: 14, field: { name: "Sprint" } },
+  ]),
+  ghIssue("PVTI_14", 14, "Update the docs", "bo-gh", [ghSelect("Status", "In Progress", "o_ip"), { __typename: "ProjectV2ItemFieldNumberValue", number: 3, field: { name: "Hours" } }, { __typename: "ProjectV2ItemFieldDateValue", date: plus(5), field: { name: "Due" } }]),
+  { id: "PVTI_20", type: "DRAFT_ISSUE", isArchived: false, updatedAt: `${TODAY}T09:00:00Z`, fieldValues: { nodes: [ghSelect("Status", "Todo", "o_todo")] }, content: { __typename: "DraftIssue", id: "DI_20", title: "Write the plan", assignees: { nodes: [] } } },
+];
+const github = createServer((req, res) => {
+  let body = "";
+  req.on("data", (d) => (body += d));
+  req.on("end", () => {
+    const answer = (code, v) => {
+      res.writeHead(code, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(v));
+    };
+    const call = { method: req.method, url: req.url, body: body ? JSON.parse(body) : null };
+    ghCalls.push(call);
+    if (req.headers.authorization !== "Bearer e2e-gh") return answer(401, { message: "Bad credentials" });
+    if (req.url !== "/graphql") return answer(404, { message: "Not Found" });
+    const q = call.body.query;
+    const vars = call.body.variables ?? {};
+    if (q.includes("repositoryOwner")) return answer(200, { data: { repositoryOwner: { __typename: "Organization" } } });
+    if (q.includes("projectV2(number")) {
+      if (vars.n !== 5) return answer(200, { data: { organization: { projectV2: null } } });
+      const proj = { id: "PVT_5", title: "Roadmap", url: "https://github.com/orgs/an-org/projects/5", fields: { nodes: ghFields } };
+      if (q.includes("items(")) proj.items = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: ghItems };
+      return answer(200, { data: { organization: { projectV2: proj } } });
+    }
+    if (q.includes("node(id")) return answer(200, { data: { node: ghItems.find((i) => i.id === vars.id) ?? null } });
+    if (q.includes("updateProjectV2ItemFieldValue")) {
+      const field = ghFields.find((f) => f.id === vars.f);
+      const item = ghItems.find((i) => i.id === vars.i);
+      const opt = field.options?.find((o) => o.id === vars.v.singleSelectOptionId);
+      if (!field || !item || !opt) return answer(200, { errors: [{ message: "the pretend GitHub only changes single-select fields" }] });
+      item.fieldValues.nodes = [...item.fieldValues.nodes.filter((n) => n.field.name !== field.name), ghSelect(field.name, opt.name, opt.id)];
+      item.updatedAt = new Date().toISOString();
+      return answer(200, { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id: item.id } } } });
+    }
+    answer(200, { errors: [{ message: `the pretend GitHub has no answer to ${q.slice(0, 80)}` }] });
+  });
+});
+await new Promise((r) => github.listen(0, "127.0.0.1", r));
+const ghMutations = () => ghCalls.filter((c) => c.body?.query?.trim().startsWith("mutation"));
+
 // This computer's settings (where Syncthing's key goes) and Syncthing's own (none) are kept
 // out of the user's home.
 const xdgDir = mkdtempSync(join(tmpdir(), "ox-e2e-xdg-"));
 const deviceToml = () => (existsSync(join(xdgDir, "config/ox/device.toml")) ? readFileSync(join(xdgDir, "config/ox/device.toml"), "utf8") : "");
 // A harness for the Agent panel on this computer: Ox's own stand-in ACP agent (`ox test-acp`).
 mkdirSync(join(xdgDir, "config/ox"), { recursive: true });
-writeFileSync(join(xdgDir, "config/ox/device.toml"), `[plugins.agent.agents.stand-in]\nname = "Stand-in"\ncommand = ${JSON.stringify(OX)}\nargs = ["test-acp"]\n`);
+// GitHub's address and token on this computer, written before the plugin is switched on, so the
+// first pull goes to the pretend GitHub and never to github.com.
+writeFileSync(
+  join(xdgDir, "config/ox/device.toml"),
+  `[plugins.agent.agents.stand-in]\nname = "Stand-in"\ncommand = ${JSON.stringify(OX)}\nargs = ["test-acp"]\n\n[plugins.github]\napi = "http://127.0.0.1:${github.address().port}"\ntoken = "e2e-gh"\n`,
+);
 put("Agent/ACP target.md", "# ACP target\n\nA line.\n");
 // Two notes Syncthing could not reconcile: one with its note, one whose note is gone.
 put("Synced/Shared.md", "# Shared\n\nThe quokka meeting is on Monday.\n\nBring the slides.\n");
@@ -323,7 +403,7 @@ exit $found
 chmodSync(fakeLint, 0o755);
 put(
   ".ox/config.toml",
-  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[plugins.sendto]\nallowed = "pandoc\\nfake"\n\n[plugins.sendto.programs.fake]\ncommand = "sh"\nargs = ["-c", "printf '%s\\\\n' \\"$@\\" > sent-args.txt; echo made > made.txt; echo sent", "sh"]\n\n[plugins.quarto]\ncommand = "${fakeQuarto}"\n\n[plugins.lint]\ncommand = "${fakeLint}"\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n\n[links]\nid_key = "id"\nproperty_keys = ["derived_from", "subjects"]\n`,
+  `[plugins.terminal]\nshell = "/bin/sh"\nclaude_command = "echo claude-would-start-here"\n\n[plugins.agent]\nurl = "http://127.0.0.1:${ollama.address().port}"\nmodel = "fake:1b"\n\n[plugins.export]\nfolder = "${exportDir}"\n\n[plugins.templates]\nfolder_templates = "People = Templates/Person"\n\n[plugins.sendto]\nallowed = "pandoc\\nfake"\n\n[plugins.sendto.programs.fake]\ncommand = "sh"\nargs = ["-c", "printf '%s\\\\n' \\"$@\\" > sent-args.txt; echo made > made.txt; echo sent", "sh"]\n\n[plugins.quarto]\ncommand = "${fakeQuarto}"\n\n[plugins.lint]\ncommand = "${fakeLint}"\n\n[citations]\nlibrary = "refs.json"\nzotero = "off"\nnotes_folder = "Literature"\n\n[links]\nid_key = "id"\nproperty_keys = ["derived_from", "subjects"]\n\n[plugins.github]\n\n[[plugins.github.projects]]\nowner = "an-org"\nnumber = 5\ndue = "Due"\niteration = "Sprint"\npriority = { field = "Priority", P0 = "highest", P1 = "high", P2 = "medium" }\nestimate = { field = "Hours" }\n\n[people."Ann Lee"]\ngithub = "ann-gh"\nteam = "Platform"\ncapacity = "20h"\n\n[people."Bo Chen"]\ngithub = "bo-gh"\nteam = "Platform"\n`,
 );
 // Links by ID and typed links in the frontmatter (OX-139, OX-140): invented samples and a run.
 put("Samples/Sample B7.md", "---\nid: SMP-01JD7\ntitle: Sample B7 of the trial\nderived_from: [SMP-01JD6]\n---\n# Sample B7\n");
@@ -5489,6 +5569,225 @@ await check("Logbook: a plate export imported in its view: columns guessed and c
   await clearNotices();
 });
 
+// Team tasks (proposal 14): people, assignees and estimates, a GitHub project from the pretend
+// GitHub above, the Team tab, and the timeline's lanes by person. The project and two people are
+// in the config from the start; the GitHub plugin is off until the first check.
+put("Crew/Login fix.md", "---\ngh_ticket: an-org/app#12\n---\n# Login fix\n\nNotes on the login.\n");
+const ghItem = () => page.$eval('.status-item[data-status="github"]', (e) => e.textContent).catch(() => null);
+const teamRows = () =>
+  page.$$eval(".pane.active .team-grid tbody tr:not(.team-group)", (rs) =>
+    rs.map((r) => ({ name: r.querySelector(".team-person")?.textContent ?? "", cells: [...r.querySelectorAll(".team-cell .team-hours")].map((c) => c.textContent), backlog: r.querySelector(".team-backlog")?.textContent ?? "" })),
+  );
+const teamRow = async (name) => (await teamRows()).find((r) => r.name.includes(name));
+const teamTasks = () => page.$$eval(".pane.active .team-task .team-desc", (ds) => ds.map((d) => d.textContent.replace(/ #crew$/, "").trim()));
+const crewLine = (start) => disk("Crew/Work.md").split("\n").find((l) => l.startsWith(`- [ ] ${start}`)) ?? "";
+/** Select a task in Queue or Triage, with the view focused for its keys (a click from a script
+ * moves no focus). */
+const pickTeamTask = async (start) => {
+  await page.evaluate((start) => [...document.querySelectorAll(".pane.active .team-task")].find((r) => r.querySelector(".team-desc").textContent.startsWith(start))?.click(), start);
+  await waitFor(() => page.$eval(".pane.active .team-task.selected .team-desc", (d, start) => d.textContent.startsWith(start), start).catch(() => false), `${start} selected`);
+  await page.focus(".pane.active .team-view");
+};
+
+await check("People: the roster in Settings; someone added, with a team and time away", async () => {
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="people"]');
+  const heads = () => page.$$eval(".person-head", (hs) => hs.map((h) => `${h.querySelector(".person-name").textContent}: ${h.querySelector(".person-detail").textContent}`));
+  await waitFor(async () => (await heads()).join(" | ") === "Ann Lee: Platform · @ann-gh · 20h | Bo Chen: Platform · @bo-gh", `both listed (${await heads()})`);
+  await page.click(".person-add input");
+  await type("Cy Dee");
+  await press("Enter");
+  await waitFor(() => configToml().includes('[people."Cy Dee"]'), "the entry written");
+  const set = async (key, value) => {
+    const input = await page.waitForSelector(`.person-entry.open input[data-person-key="${key}"]`);
+    await input.click();
+    await type(value);
+    await press("Enter");
+  };
+  await set("team", "Platform");
+  await waitFor(() => /\[people\."Cy Dee"\]\s*\nteam = "Platform"/.test(configToml()), `the team written: ${configToml().slice(-200)}`);
+  await waitFor(() => page.$eval(".person-entry.open .person-detail", (d) => d.textContent === "Platform"), "the entry shows it");
+  await set("away", `${plus(7)}..${plus(60)}`);
+  await waitFor(() => configToml().includes(`"${plus(7)}..${plus(60)}"`), "the time away written");
+  await press("Escape");
+});
+
+await check("GitHub: switched on with this device's token; the project pulled, and the status bar says so", async () => {
+  assert(!ghCalls.length, "nothing asked of GitHub while the plugin is off");
+  assert(!(await ghItem()), "no status item while it is off");
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="plugins"]');
+  await page.$eval('.plugin-row[data-plugin="github"] .switch', (s) => s.click());
+  await waitFor(() => /\[plugins\.github\][^[]*enabled = true/.test(configToml()), "enabled = true written");
+  await page.waitForSelector('.settings-nav-item[data-section="plugin:github"]');
+  await page.click('.settings-nav-item[data-section="plugin:github"]');
+  assert((await (await settingRow("Token")).$eval("input", (i) => i.type)) === "password", "the token is shown as dots");
+  assert((await (await settingRow("API address")).$eval("input", (i) => i.value)) === `http://127.0.0.1:${github.address().port}`, "this device's address");
+  assert(!configToml().includes("e2e-gh") && !configToml().includes(String(github.address().port)), "neither in the vault");
+  await press("Escape");
+  await waitFor(() => ghCalls.some((c) => c.body?.query?.includes("items(")), "the project pulled", 8000);
+  await waitFor(async () => (await ghItem()) === "GitHub", `the status bar (${await ghItem()})`, 6000);
+  const title = await page.$eval('.status-item[data-status="github"]', (e) => e.title);
+  assert(title.startsWith("GitHub: Last pull:"), title);
+  assert(existsSync(join(vault, ".ox/github/an-org-5.json")), "the project kept in this device's cache");
+});
+
+await check("GitHub: the project as a board; a card moved to the next list is pushed after a check", async () => {
+  await palette("github a project as a board");
+  await page.waitForSelector(".pane.active .gh-board .kb-lane-title", { timeout: 8000 });
+  const lanes = await page.$$eval(".pane.active .gh-board .kb-lane-title", (els) => els.map((e) => e.textContent));
+  assert(JSON.stringify(lanes) === '["Todo","In Progress","Done"]', JSON.stringify(lanes));
+  const cards = () => page.$$eval(".pane.active .gh-board .kb-lane", (ls) => ls.map((l) => [...l.querySelectorAll(".kb-card .kb-text")].map((t) => t.textContent).sort()));
+  await waitFor(async () => JSON.stringify(await cards()) === JSON.stringify([["Write the plan"], ["Fix the login", "Update the docs"], []]), `the cards (${JSON.stringify(await cards())})`);
+  const chips = await page.$$eval(".pane.active .gh-board .kb-card", (cs) => cs.map((c) => c.textContent));
+  assert(chips.some((c) => c.includes("Fix the login") && c.includes("#12")), `the issue's number on its card: ${chips}`);
+  await page.focus(".pane.active .gh-board");
+  await press("L");
+  await waitFor(async () => JSON.stringify(await cards()) === JSON.stringify([[], ["Fix the login", "Update the docs", "Write the plan"], []]), `moved at once (${JSON.stringify(await cards())})`);
+  await waitFor(
+    () => ghMutations().some((c) => c.body.query.includes("updateProjectV2ItemFieldValue") && c.body.variables.i === "PVTI_20" && c.body.variables.v.singleSelectOptionId === "o_ip"),
+    "the move pushed to GitHub",
+    8000,
+  );
+  const read = ghCalls.findIndex((c) => c.body?.query?.includes("node(id") && c.body.variables.id === "PVTI_20");
+  const wrote = ghCalls.findIndex((c) => c.body?.variables?.i === "PVTI_20");
+  assert(read >= 0 && read < wrote, "GitHub's value read before the write");
+  await waitFor(async () => (await ghItem()) === "GitHub", `nothing left waiting (${await ghItem()})`, 6000);
+});
+
+await check("GitHub: a note tied to an item shows the item in a strip at its top", async () => {
+  await openNote("Login fix", "Login fix");
+  const strip = () => page.$eval(".pane.active .ox-gh-strip", (s) => s.textContent).catch(() => "");
+  await waitFor(async () => {
+    const t = await strip();
+    return t.includes("Roadmap") && t.includes("In Progress") && t.includes("Sprint 1") && t.includes(plus(3));
+  }, `the strip (${await strip()})`, 6000);
+});
+
+await check("the Team tab: each person's load by week against their hours, from notes and from GitHub", async () => {
+  put("Crew/Work.md", `# Work\n\n- [ ] Draft the budget #crew [assignee:: Ann Lee] [estimate:: 6h] [due:: ${plus(2)}]\n- [ ] Review the slides #crew [assignee:: Bo Chen] [estimate:: 1d] [due:: ${plus(3)}]\n- [ ] Plan the offsite #crew [assignee:: Ann Lee]\n`);
+  await palette("open the team tab");
+  await waitTab("Team");
+  await page.waitForSelector('.pane.active .team-head select[aria-label="Team"] option[value="Platform"]', { timeout: 8000 });
+  await page.select('.pane.active .team-head select[aria-label="Team"]', "Platform");
+  // Each cell's hours are rounded for showing.
+  const sum = (r) => r.cells.reduce((n, c) => n + Number(c.split("/")[0]), 0);
+  const near = (a, b) => Math.abs(a - b) < 0.15;
+  // Ann: the budget (6h) and the login (4h, from GitHub); the offsite has no end, so it waits in
+  // the last column at the default estimate. Bo: the slides (a day) and the docs (3h).
+  await waitFor(async () => {
+    const [ann, bo, cy] = [await teamRow("Ann Lee"), await teamRow("Bo Chen"), await teamRow("Cy Dee")];
+    return ann && bo && cy && near(sum(ann), 10) && ann.backlog === "2h" && near(sum(bo), 11) && sum(cy) === 0;
+  }, `the loads (${JSON.stringify(await teamRows())})`, 8000);
+  // This week from today: Ann's 4 hours for each work day left.
+  const left = Math.max(0, 6 - (new Date().getDay() || 7));
+  const annNow = (await teamRow("Ann Lee")).cells[0].split("/")[1];
+  assert(annNow === `${4 * left}h`, `this week's hours from today: ${annNow}, not ${4 * left}h`);
+  // Three weeks on: Ann's 20 hours, Bo's 30 (the plugin's default), and Cy away.
+  const third = async (name) => (await teamRow(name)).cells[2];
+  assert((await third("Ann Lee")) === "0/20h" && (await third("Bo Chen")) === "0/30h" && (await third("Cy Dee")) === "0/0h", `week three: ${await third("Ann Lee")}, ${await third("Bo Chen")}, ${await third("Cy Dee")}`);
+  assert(!(await teamRows()).some((r) => r.name.includes("E2E")), "only the team's people");
+});
+
+await check("the Team tab: a person's queue in forecast order; priority and the task editor's assignees and estimate", async () => {
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .team-person")].find((p) => p.textContent.includes("Ann Lee")).click());
+  await waitFor(async () => JSON.stringify(await teamTasks()) === JSON.stringify(["Fix the login", "Draft the budget", "Plan the offsite"]), `Ann's queue (${await teamTasks()})`, 6000);
+  const finishes = await page.$$eval(".pane.active .team-finish", (fs) => fs.map((f) => f.textContent));
+  assert(finishes.every((f) => f.startsWith("done ")), `a finish for each: ${finishes}`);
+  await pickTeamTask("Draft the budget");
+  await press("+");
+  await waitFor(() => /🔼|\[priority:: medium\]/.test(crewLine("Draft the budget")), `a step up in priority (${crewLine("Draft the budget")})`);
+  await waitFor(async () => (await notices()).includes("priority medium"), "said, with Undo");
+  // Enter edits it: Bo added beside Ann, and a day instead of six hours. (Once the queue has the
+  // line as it is now: the editor writes only over the line it was given.)
+  await waitFor(
+    () => page.evaluate(() => [...document.querySelectorAll(".pane.active .team-task")].some((r) => r.textContent.includes("Draft the budget") && r.querySelector(".team-prio.p-medium"))),
+    "the queue shows the new priority",
+  );
+  await pickTeamTask("Draft the budget");
+  await press("Enter");
+  await page.waitForSelector(".task-editor input.assignees");
+  assert((await page.$eval(".task-editor input.assignees", (i) => i.value)) === "Ann Lee", "its assignee");
+  assert((await page.$eval(".task-editor input.estimate", (i) => i.value)) === "6h", "its estimate");
+  // The people come a moment after the editor opens.
+  const chipsNow = () => page.$$eval(".task-editor-people .chip", (cs) => cs.map((c) => c.textContent));
+  await waitFor(async () => {
+    const chips = await chipsNow();
+    return ["Ann Lee", "Bo Chen", "Cy Dee"].every((n) => chips.some((c) => c.startsWith(n)));
+  }, `everyone to pick from (${await chipsNow()})`);
+  await page.evaluate(() => [...document.querySelectorAll(".task-editor-people .chip")].find((c) => c.textContent === "Bo Chen").click());
+  await page.click(".task-editor input.estimate", { clickCount: 3 });
+  await type("1d");
+  await waitFor(() => page.$eval(".task-editor .line-preview", (e) => e.textContent.includes("[assignee:: Ann Lee, Bo Chen]") && e.textContent.includes("[estimate:: 1d]")), "the preview");
+  await press("Enter");
+  await waitFor(() => crewLine("Draft the budget").includes("[assignee:: Ann Lee, Bo Chen]") && crewLine("Draft the budget").includes("[estimate:: 1d]"), `saved (${crewLine("Draft the budget")})`);
+  await waitFor(async () => !(await page.$(".modal")), "editor closed");
+  await clearNotices();
+});
+
+await check("the Team tab: triage lists what tasks lack; e sets an estimate", async () => {
+  await page.focus(".pane.active .team-view");
+  await press("3");
+  const lacks = () =>
+    page.$$eval(".pane.active .team-task", (rs) => Object.fromEntries(rs.map((r) => [r.querySelector(".team-desc").textContent.replace(/ #crew$/, ""), [...r.querySelectorAll(".team-lacks")].map((l) => l.className.replace(/.*m-/, "")).join(" ")])));
+  await waitFor(async () => {
+    const l = await lacks();
+    return l["Plan the offsite"] === "priority estimate due" && l["Write the plan"] === "assignee priority estimate due" && !("Draft the budget" in l);
+  }, `triage (${JSON.stringify(await lacks())})`, 6000);
+  await pickTeamTask("Plan the offsite");
+  await press("e");
+  await page.waitForSelector(".modal .prompt input");
+  await type("3h");
+  await press("Enter");
+  await waitFor(() => crewLine("Plan the offsite").includes("[estimate:: 3h]"), `the estimate written (${crewLine("Plan the offsite")})`);
+  await waitFor(async () => (await lacks())["Plan the offsite"] === "priority due", "it lacks less", 6000);
+  await clearNotices();
+});
+
+await check("the Team tab at phone size: one person's weeks at a time", async () => {
+  try {
+    await page.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: true });
+    await waitFor(() => page.$(".app.phone"), "the phone layout");
+    await waitTab("Team");
+    await page.waitForSelector(".pane.active .team-layouts button");
+    await page.evaluate(() => [...document.querySelectorAll(".pane.active .team-layouts button")].find((b) => b.textContent.startsWith("Load")).click());
+    await page.waitForSelector('.pane.active .team-narrow select[aria-label="Person"]', { timeout: 6000 });
+    const names = await page.$$eval('.pane.active .team-narrow select[aria-label="Person"] option', (os) => os.map((o) => o.textContent));
+    assert(["Ann Lee", "Bo Chen", "Cy Dee"].every((n) => names.includes(n)), `a person at a time: ${names}`);
+    const weeks = await page.$$eval(".pane.active .team-narrow .team-grid tr", (rs) => rs.length);
+    assert(weeks === 6, `six weeks, one to a row: ${weeks}`);
+    const wide = await page.$eval(".pane.active .team-view", (v) => v.scrollWidth <= v.clientWidth + 1);
+    assert(wide, "nothing wider than the phone");
+  } finally {
+    await page.setViewport({ width: 1400, height: 900 });
+    await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+  }
+  await page.waitForSelector(".app:not(.phone) .pane.active");
+});
+
+await check("the timeline with lanes by person: forecast marks and each person's load", async () => {
+  await palette("open deadlines view");
+  await waitTab("Deadlines");
+  await page.click('.pane.active [data-zoom="week"]');
+  await setDlFilter("#crew");
+  await page.select(".pane.active .dl-lanes", "person");
+  await page.focus(".pane.active .ox-deadlines .ox-tl-frame");
+  await press("t");
+  const lanes = () => page.$$eval(".pane.active .ox-deadlines .tl-lane", (ls) => ls.map((l) => l.textContent));
+  await waitFor(async () => (await lanes()).some((l) => l.includes("Ann Lee")) && (await lanes()).some((l) => l.includes("Bo Chen")), `lanes by person (${await lanes()})`, 6000);
+  // A forecast mark on each task with dates (the budget, shared, may be drawn in both lanes).
+  const marked = () =>
+    page.$$eval(".pane.active .ox-deadlines .tl-task", (rs) => [...new Set(rs.filter((r) => r.querySelector(".tl-mark.forecast")).map((r) => r.querySelector(".tl-text")?.textContent.replace(/ #crew.*/, "").trim()))].sort());
+  await waitFor(async () => JSON.stringify(await marked()) === JSON.stringify(["Draft the budget", "Review the slides"]), `forecast marks (on ${JSON.stringify(await marked())})`, 10000);
+  const caps = await page.$$eval(".pane.active .tl-cap", (cs) => cs.map((c) => c.title));
+  assert(caps.some((t) => t.includes("of 20h")), `Ann's weeks against her hours: ${caps.slice(0, 4)}`);
+  // Back as the view was.
+  await page.select(".pane.active .dl-lanes", "tag");
+  await setDlFilter("#proj/a");
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));
@@ -5502,6 +5801,7 @@ server.kill();
 ollama.close();
 tsa.close();
 syncthing.close();
+github.close();
 rmSync(exportDir, { recursive: true, force: true });
 rmSync(quartoDir, { recursive: true, force: true });
 rmSync(xdgDir, { recursive: true, force: true });

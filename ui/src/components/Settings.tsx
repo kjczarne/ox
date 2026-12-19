@@ -4,7 +4,7 @@
 
 import { createMemo, createRenderEffect, createSignal, For, type JSX, Match, onMount, Show, Switch } from "solid-js";
 import { api, call } from "../api";
-import { openPath, runCommand, saveSettings } from "../actions";
+import { openPath, runCommand, savePerson, saveSettings } from "../actions";
 import type { McpStatus, TagRegistryInfo } from "../types";
 import type { AgentInfo } from "../plugins/agent/model";
 import { allPlugins, getPlugin, pluginEnabled, pluginSettings, type SettingSpec } from "../plugins";
@@ -387,6 +387,114 @@ function PluginOptions(props: { id: string }) {
   );
 }
 
+/** The keys of a person's entry the page edits, with their labels and hints. */
+const PERSON_FIELDS: [key: string, name: string, placeholder: string, desc: string][] = [
+  ["aliases", "Other names", "Jane, jdoe", "Names they go by in [assignee:: …], separated by commas."],
+  ["github", "GitHub login", "janedoe", "Their GitHub items' assignee."],
+  ["email", "Address", "jane@example.com", "Joins them to Git and .mailmap."],
+  ["team", "Team", "Platform", "For the Team tab and the Deadlines filter."],
+  ["capacity", "Hours a week", "30h", "Empty: the Team plugin's default."],
+  ["away", "Away", "2026-12-22..2027-01-02, 2026-12-10", "Days and ranges, separated by commas."],
+  ["color", "Colour", "#2a9d8f", "For their lines, comments and tasks; empty: one from their name."],
+];
+
+/** People (proposal 14): the roster in `[people."Name"]`, edited one entry at a time. */
+function PeopleSection() {
+  // By name, so a reload of the settings (a save, a change from another device) keeps each
+  // entry's inputs, and the one being typed in, rather than drawing them again.
+  const names = () => Object.keys(config()?.people ?? {}).sort((a, b) => a.localeCompare(b));
+  const entry = (name: string) => (config()?.people?.[name] ?? {}) as Record<string, unknown>;
+  const [open, setOpen] = createSignal<string | null>(null);
+  /** Remove asks twice, in place (a dialog would close Settings). */
+  const [removing, setRemoving] = createSignal<string | null>(null);
+  let newName!: HTMLInputElement;
+  const add = async () => {
+    const name = newName.value.trim();
+    if (!name) return;
+    if (await savePerson(name, {})) {
+      newName.value = "";
+      setOpen(name);
+    }
+  };
+  const valueOf = (p: Record<string, unknown>, key: string) => {
+    const v = p[key];
+    return Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : "";
+  };
+  return (
+    <>
+      <h2>People</h2>
+      <p class="settings-note">
+        Your teammates, for tasks with <code>[assignee:: …]</code>: the names they go by, their GitHub login, their team and their hours. They are kept in <code>.ox/config.toml</code> as <code>[people."Name"]</code>, so
+        they travel with the vault.
+      </p>
+      <div class="people-list">
+        <For each={names()} fallback={<p class="settings-note">Nobody yet.</p>}>
+          {(name) => (
+            <div class="person-entry" classList={{ open: open() === name }}>
+              <button type="button" class="person-head" aria-expanded={open() === name} onClick={() => setOpen(open() === name ? null : name)}>
+                <span class="person-name">{name}</span>
+                <span class="person-detail">{[entry(name).team, entry(name).github && `@${entry(name).github}`, entry(name).capacity].filter(Boolean).join(" · ")}</span>
+              </button>
+              <Show when={open() === name}>
+                <div class="person-fields">
+                  <Row name="Name" desc="Renaming changes this entry only; tasks keep the names written on them.">
+                    <input
+                      type="text"
+                      value={name}
+                      spellcheck={false}
+                      aria-label="Name"
+                      onChange={(e) => {
+                        const v = e.currentTarget.value.trim();
+                        if (v && v !== name) void savePerson(name, {}, { rename: v }).then((ok) => ok && setOpen(v));
+                      }}
+                    />
+                  </Row>
+                  <For each={PERSON_FIELDS}>
+                    {([key, label, placeholder, desc]) => (
+                      <Row name={label} desc={desc}>
+                        <input
+                          type="text"
+                          data-person-key={key}
+                          ref={(el) => fieldValue(el, () => valueOf(entry(name), key))}
+                          placeholder={placeholder}
+                          spellcheck={false}
+                          aria-label={label}
+                          onChange={(e) => void savePerson(name, { [key]: e.currentTarget.value })}
+                          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                        />
+                      </Row>
+                    )}
+                  </For>
+                  <div class="person-actions">
+                    <button
+                      type="button"
+                      class="btn danger"
+                      onClick={() => {
+                        if (removing() !== name) return setRemoving(name);
+                        setRemoving(null);
+                        void savePerson(name, {}, { remove: true });
+                      }}
+                      onBlur={() => setRemoving(null)}
+                    >
+                      {removing() === name ? `Take ${name} off the list? Tasks keep their names. Click again` : `Remove ${name}`}
+                    </button>
+                  </div>
+                </div>
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+      <div class="person-add">
+        <input ref={newName} type="text" placeholder="Add someone: their name" spellcheck={false} aria-label="New person's name" onKeyDown={(e) => e.key === "Enter" && void add()} />
+        <button type="button" class="btn" onClick={() => void add()}>
+          Add
+        </button>
+      </div>
+    </>
+  );
+}
+
 function FilesSection() {
   const go = (id: string) => {
     closeModal(false);
@@ -713,6 +821,7 @@ function SettingsDialog(props: { initial?: string }) {
         <NavButton id="appearance" label="Appearance" />
         <NavButton id="plugins" label="Plugins" />
         <NavButton id="tags" label="Tags and schemas" />
+        <NavButton id="people" label="People" />
         <NavButton id="agents" label="Agents" />
         <NavButton id="files" label="Files and hotkeys" />
         <Show when={options().length}>
@@ -737,6 +846,9 @@ function SettingsDialog(props: { initial?: string }) {
           <Match when={section() === "tags"}>
             <TagsSchemasSection />
           </Match>
+          <Match when={section() === "people"}>
+            <PeopleSection />
+          </Match>
           <Match when={section() === "agents"}>
             <AgentsSection open={go} />
           </Match>
@@ -754,7 +866,7 @@ function SettingsDialog(props: { initial?: string }) {
   );
 }
 
-/** Open Settings at a section: "editor", "plugins", "files" or "plugin:<id>". */
+/** Open Settings at a section: "editor", "plugins", "files", "people" or "plugin:<id>". */
 export function showSettings(section?: string) {
   openModal(() => <SettingsDialog initial={section} />, undefined, { cls: "wide" });
 }

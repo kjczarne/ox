@@ -14,7 +14,7 @@ import { linkAt } from "./editor/links";
 import { checklistAction, lineChanges, type Change } from "./editor/checklist";
 import { docKind, markdownLike, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
 import { linkHandlersList } from "./editor/pluginext";
-import { emitAgentEvent, emitAgentResync, emitFileEvent, emitIndexChange, emitLibraryChange, emitTermEvent } from "./bus";
+import { emitAgentEvent, emitAgentResync, emitFileEvent, emitIndexChange, emitLibraryChange, emitSourcesEvent, emitTermEvent } from "./bus";
 import { handleUiRequest, noteFocused } from "./bridge";
 import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
 import { openLintPanel } from "@codemirror/lint";
@@ -570,6 +570,19 @@ export async function saveSettings(values: Record<string, unknown>) {
   }
 }
 
+/** Add, change, rename or remove someone in `[people."Name"]` (proposal 14). Returns whether
+ * it was saved. */
+export async function savePerson(name: string, values: Record<string, unknown>, opts: { rename?: string; remove?: boolean } = {}): Promise<boolean> {
+  quietConfigUntil = Date.now() + 3000;
+  try {
+    applyConfigPayload(await api.peopleSet(name, values, opts));
+    return true;
+  } catch (e) {
+    notify(`Not saved: ${(e as Error)?.message ?? e}`, "error");
+    return false;
+  }
+}
+
 /** Open a plugin view (`ox:<id>`), or switch to it if a tab already shows it. */
 export async function openView(id: string, mode: OpenMode = "tab") {
   const path = `ox:${id}`;
@@ -804,6 +817,10 @@ export async function handleEvent(e: OxEvent) {
       break;
     case "library":
       emitLibraryChange();
+      break;
+    case "sources":
+      emitIndexChange();
+      emitSourcesEvent(e);
       break;
   }
 }

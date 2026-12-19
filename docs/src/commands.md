@@ -113,6 +113,26 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `database:insert-block` | Insert database block | |
 | `database:freeze-columns` | Database: freeze columns (the Freeze menu of the table in the active tab) | |
 
+## Team and GitHub
+
+| ID | Title | Default keys |
+| --- | --- | --- |
+| `team:open` | Open the Team tab: load, queue and triage | |
+| `task:assign` | Assign this task to someone (each listed with their free hours that week) | `a` in the Team tab and on boards |
+| `task:estimate` | Set this task's estimate | `e` in the Team tab and on boards |
+| `github:sync` | GitHub: pull and push now | |
+| `github:add-project` | GitHub: add a project, with how its fields map to Ox's | |
+| `github:add-search` | GitHub: add an issue search | |
+| `github:remove` | GitHub: take a project or search out of Ox (nothing changes on GitHub) | |
+| `github:open-board` | GitHub: a project as a board | |
+| `github:open-item` | GitHub: open the item at the cursor, or the note's, on GitHub | |
+| `github:new-item` | GitHub: new item in a project | |
+| `github:task-to-item` | GitHub: turn the task at the cursor into an item | |
+| `github:link-note` | GitHub: tie this note to an item (`gh_ticket`) | |
+| `github:pending` | GitHub: edits not pushed yet, and conflicts | |
+
+The Team commands need the Team plugin ([Team planning](team.md)); the GitHub ones need the GitHub plugin ([GitHub Projects](github.md)).
+
 ## Comments
 
 | ID | Title | Default keys |

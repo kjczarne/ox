@@ -7,6 +7,21 @@ import type { Acted, Action, ReviewItem, ReviewStatus, Step } from "./plugins/in
 import type { ListedThread, Thread } from "./comments";
 import type { Listing as SendToListing, Outcome as SendToOutcome } from "./plugins/sendto/model";
 import type { AgentInfo, AgentSessionEntry, AgentSnapshot } from "./plugins/agent/model";
+import type { GhStatus, ProjectConfig, ProjectMeta } from "./plugins/github/model";
+import type { ForecastResult, TeamLoad } from "./plugins/team/model";
+
+/** An item from GitHub as the core holds it (`sources::ExternalTask`). */
+export interface GhItem {
+  source: string;
+  id: string;
+  url: string | null;
+  updated: string | null;
+  status_name: string;
+  status_type: string;
+  iteration: { id: string; title: string; start: string; end: string } | null;
+  reference: string | null;
+  task: { description: string; assignees: string[]; due: string | null; start: string | null; priority: string; estimate: string | null };
+}
 
 /** A note an agent changed, recorded on this device until a commit names the agent. */
 export interface AgentChange {
@@ -20,7 +35,7 @@ export interface AgentChange {
 export interface GitResult {
   summary: string;
 }
-import type { BaseResult, CellSpan, CellThread, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { BaseResult, CellSpan, CellThread, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, Member, PeopleList, SourceEdit, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 /** What `comments.edit` does (crates/ox-core/src/comments.rs `Op`). */
 export type CommentOp =
@@ -369,6 +384,10 @@ export const api = {
   tasksDeleteLine: (path: string, line: number, raw: string): Promise<WriteResult> => call("tasks.update", { path, line, raw, delete: true }),
   tasksSetFields: (path: string, line: number, raw: string, fields: TaskFields): Promise<WriteResult & { line: number; lines: string[] }> =>
     call("tasks.set_fields", { path, line, raw, fields }),
+  /** Complete or reopen a task from a source (proposal 14). */
+  sourceToggle: (source: string, id: string): Promise<SourceEdit> => call("tasks.toggle", { source, id }),
+  /** Change a task from a source: its source updates it at once and sends the change on. */
+  sourceSetFields: (source: string, id: string, fields: TaskFields): Promise<SourceEdit> => call("tasks.set_fields", { source, id, fields }),
   reminders: (): Promise<{ reminders: Reminder[] }> => call("reminders.list", {}),
   tasksPreviewFields: (raw: string, fields: TaskFields): Promise<{ lines: string[] }> => call("tasks.preview_fields", { raw, fields }),
   timeline: (source: string, path: string | null, range?: { from: string; to: string }): Promise<TimelineResult> =>
@@ -469,6 +488,39 @@ export const api = {
   gitBlame: (path: string): Promise<BlameData> => call("git.blame", { path }),
   /** Who you are: for a note (its repository's Git settings), or for the vault. */
   peopleMe: (path?: string): Promise<Person> => call("people.me", path ? { path } : {}),
+  peopleList: (): Promise<PeopleList> => call("people.list", {}),
+  peopleResolve: (name: string): Promise<{ name: string; person: Member | null }> => call("people.resolve", { name }),
+  peopleSet: (name: string, values: Record<string, unknown>, opts: { rename?: string; remove?: boolean } = {}): Promise<ConfigPayload> =>
+    call("people.set", { name, values, ...opts }),
+  /** People × weeks (or a project's iterations): capacity, load and the tasks counted. */
+  teamLoad: (q: { team?: string; from?: string; weeks?: number; source?: string }): Promise<TeamLoad> => call("team.load", q),
+  /** One person's open tasks, ranked as they would be worked, with forecast finishes. */
+  teamForecast: (person: string, source?: string): Promise<ForecastResult> => call("team.forecast", { person, source }),
+  /** Every task's forecast finish, by its key (`path:line`, `source:id`). */
+  teamForecasts: (): Promise<{ today: string; finishes: Record<string, { finish: string | null; at_risk: boolean }> }> => call("team.forecasts"),
+  /** Each person's free hours this week. */
+  teamFree: (): Promise<{ free: Record<string, number> }> => call("team.free"),
+  githubStatus: (): Promise<GhStatus> => call("github.status"),
+  /** Pull (not within a minute of the last, unless `force`), then push what waits. */
+  githubSync: (force: boolean): Promise<GhStatus> => call("github.sync", { force }),
+  githubPush: (): Promise<GhStatus> => call("github.push"),
+  githubProjects: (owner: string): Promise<{ number: number; title: string; url: string }[]> => call("github.projects", { owner }),
+  githubFields: (owner: string, number: number): Promise<{ meta: ProjectMeta; proposed: ProjectConfig }> => call("github.fields", { owner, number }),
+  githubSetProject: (owner: string, number: number, project: ProjectConfig | null): Promise<ConfigPayload> =>
+    call("github.set_project", project ? { owner, number, project } : { owner, number, remove: true }),
+  githubSetSearch: (name: string, search: { name: string; query: string } | null): Promise<ConfigPayload> =>
+    call("github.set_search", search ? { name, search } : { name, remove: true }),
+  githubDrop: (id: number): Promise<{ dropped: boolean }> => call("github.drop", { id }),
+  githubPushMine: (id: number): Promise<GhStatus> => call("github.push_mine", { id }),
+  /** A draft in a project, with its fields. */
+  githubNewDraft: (source: string, title: string, fields: TaskFields): Promise<{ id: string; reference: string | null; url: string | null; skipped: string[]; error: string | null }> =>
+    call("github.new_item", { source, title, draft: true, fields }),
+  /** An item made from a task line: its text, dates, priority, estimate and assignees. */
+  githubItemFromLine: (source: string, line: string): Promise<{ id: string; reference: string | null; url: string | null; skipped: string[]; error: string | null }> =>
+    call("github.new_item", { source, line }),
+  /** The item a ticket names (or a note's `gh_ticket`), and the notes and tasks tied to it. */
+  githubItem: (q: { ticket?: string; path?: string }): Promise<{ ticket: string | null; key?: string | null; item: GhItem | null; source_title?: string | null; companions: { path: string; line?: number; text: string }[] }> =>
+    call("github.item", q),
   /** The notes agents changed (through MCP or the agent chat) that are not committed yet. */
   agentsChanges: (): Promise<{ changes: AgentChange[] }> => call("agents.changes"),
   /** Into the inbox: text, and a picture or file (base64, with its extension). */

@@ -3,15 +3,20 @@
 // tasks, recurrences and scheduled-only tasks; or see a month as a calendar. Its settings are
 // saved with the tab.
 
+import { createEffect, createRoot, on } from "solid-js";
 import { api } from "../../api";
+import { config } from "../../state";
 import { onIndexChange } from "../../bus";
-import { type PluginContext, pluginSettings, type ViewContext } from "../../plugins";
+import { escapeHtml } from "../../render/inline";
+import type { PeopleList } from "../../types";
+import { type PluginContext, pluginEnabled, pluginSettings, type ViewContext } from "../../plugins";
+import { hoursText, loadLevel } from "../team/model";
 import { errorBox } from "../../render/tasks";
 import { monthStart, shiftMonth } from "../calendar/grid";
 import { DeadlineCalendar } from "./calendar";
 import { calendarCount, calendarRange } from "./calendar-model";
-import { addDays, filterLine, monthLong, rangeLabel, todayIso } from "./dates";
-import { Timeline, type Scale } from "./timeline";
+import { addDays, filterLine, monthLong, rangeLabel, sourceLine, todayIso, whoLine } from "./dates";
+import { Timeline, type Scale, type TeamOverlay } from "./timeline";
 
 const SCALES: Record<Scale, { colW: number; days: number; back: number; step: number; label: string }> = {
   day: { colW: 28, days: 42, back: 7, step: 7, label: "Days" },
@@ -23,6 +28,7 @@ const LANES: [string, string, string][] = [
   ["note", "Note", "group by filename"],
   ["folder", "Folder", "group by folder"],
   ["priority", "Priority", "group by priority"],
+  ["person", "Person", "group by assignee"],
   ["column", "Board list", "group by heading"],
   ["none", "None", ""],
 ];
@@ -48,11 +54,16 @@ interface State {
   sched: boolean;
   deps: boolean;
   filter: string;
+  /** Whose tasks: "" everyone's, "me", "team:<name>" or "person:<name>". */
+  who?: string;
+  /** Tasks from sources (GitHub projects), and the sources switched off. */
+  src?: boolean;
+  srcOff?: string[];
 }
 
 /** The query a view state stands for (exported for tests). */
-export function viewSource(s: State): string {
-  const lines = [filterLine(s.filter), LANES.find((l) => l[0] === s.lanes)?.[2] ?? ""];
+export function viewSource(s: State, sources: string[] = []): string {
+  const lines = [filterLine(s.filter), whoLine(s.who), sourceLine(s.src, s.srcOff, sources), LANES.find((l) => l[0] === s.lanes)?.[2] ?? ""];
   if (s.done) lines.push("show done");
   if (s.rec) lines.push("show recurrences");
   if (s.sched) lines.push("show scheduled");
@@ -74,7 +85,13 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     sched: saved.sched ?? false,
     deps: saved.deps ?? true,
     filter: typeof saved.filter === "string" ? saved.filter : "",
+    who: typeof saved.who === "string" ? saved.who : "",
+    src: saved.src ?? true,
+    srcOff: Array.isArray(saved.srcOff) ? saved.srcOff.filter((x): x is string => typeof x === "string") : [],
   };
+  /** The sources the last result listed. */
+  let sources: { name: string; title: string; tasks: number }[] = [];
+  let people: PeopleList | null = null;
 
   el.classList.add("ox-deadlines");
   el.innerHTML = `
@@ -86,17 +103,51 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       </span>
       <span class="dl-range"></span>
       <label class="dl-field dl-lanes-field">Lanes <select class="dl-lanes">${LANES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
+      <label class="dl-field dl-who-field">Whose <select class="dl-who"><option value="">Everyone's</option><option value="me">Mine</option></select></label>
+      <span class="dl-sources" hidden><label class="dl-field dl-layer" data-tip="Tasks from sources, such as GitHub projects"><input type="checkbox" data-src-all> Sources</label><span class="dl-source-list"></span></span>
       ${LAYERS.map(([k, l, t]) => `<label class="dl-field dl-layer" data-tip="${t}"><input type="checkbox" data-layer="${k}"> ${l} <span class="dl-n" data-layer-count="${k}"></span></label>`).join("")}
       <input type="search" class="dl-filter" placeholder="Filter: text, #tag or a Tasks line (/)" spellcheck="false" aria-label="Filter">
       <span class="dl-count"></span>
     </div>
     <div class="dl-body"></div>
     <div class="dl-keys dl-keys-cal"><span><kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd> day</span><span><kbd>Enter</kbd> its tasks</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>o</kbd> open</span><span><kbd>Esc</kbd> back to the days</span><span><kbd>[</kbd><kbd>]</kbd> month</span><span><kbd>t</kbd> today</span><span><kbd>c</kbd> timeline</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>
-    <div class="dl-keys dl-keys-tl"><span><kbd>j</kbd><kbd>k</kbd> select</span><span><kbd>h</kbd><kbd>l</kbd> due ∓1 day</span><span><kbd>H</kbd><kbd>L</kbd> start ∓1</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>o</kbd> open</span><span><kbd>[</kbd><kbd>]</kbd> earlier, later</span><span><kbd>t</kbd> today</span><span><kbd>+</kbd><kbd>-</kbd> zoom</span><span><kbd>c</kbd> calendar</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>`;
+    <div class="dl-keys dl-keys-tl"><span><kbd>j</kbd><kbd>k</kbd> select</span><span><kbd>h</kbd><kbd>l</kbd> due ∓1 day</span><span><kbd>H</kbd><kbd>L</kbd> start ∓1</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>a</kbd> assign</span><span><kbd>o</kbd> open</span><span><kbd>[</kbd><kbd>]</kbd> earlier, later</span><span><kbd>t</kbd> today</span><span><kbd>+</kbd><kbd>-</kbd> zoom</span><span><kbd>c</kbd> calendar</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>`;
   const $ = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
   const body = $<HTMLDivElement>(".dl-body");
   const filter = $<HTMLInputElement>(".dl-filter");
   const lanesSel = $<HTMLSelectElement>(".dl-lanes");
+  const whoSel = $<HTMLSelectElement>(".dl-who");
+  /** The person filter's options: everyone, me, each team, each person. */
+  const fillWho = () => {
+    const teams = people?.teams ?? [];
+    const names = (people?.people ?? []).map((p) => p.name);
+    const opts = [`<option value="">Everyone's</option>`, `<option value="me">Mine</option>`];
+    if (teams.length) opts.push(`<optgroup label="Teams">${teams.map((t) => `<option value="team:${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("")}</optgroup>`);
+    if (names.length) opts.push(`<optgroup label="People">${names.map((n) => `<option value="person:${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("")}</optgroup>`);
+    if (st.who && ![...teams.map((t) => `team:${t}`), ...names.map((n) => `person:${n}`), "me"].includes(st.who)) opts.push(`<option value="${escapeHtml(st.who)}">${escapeHtml(st.who.replace(/^\w+:/, ""))}</option>`);
+    whoSel.innerHTML = opts.join("");
+    whoSel.value = st.who ?? "";
+  };
+  const loadPeople = () =>
+    void api
+      .peopleList()
+      .then((l) => {
+        people = l;
+        fillWho();
+      })
+      .catch(() => {});
+  /** A box for each source, once the core has said which there are. */
+  const showSources = () => {
+    const box = $<HTMLElement>(".dl-sources");
+    box.hidden = !sources.length;
+    $<HTMLInputElement>("[data-src-all]").checked = !!st.src;
+    $<HTMLElement>(".dl-source-list").innerHTML =
+      sources.length > 1 && st.src
+        ? sources
+            .map((s) => `<label class="dl-field dl-layer" title="${escapeHtml(s.name)}: ${s.tasks} tasks"><input type="checkbox" data-src="${escapeHtml(s.name)}"${st.srcOff?.includes(s.name) ? "" : " checked"}> ${escapeHtml(s.title)}</label>`)
+            .join("")
+        : "";
+  };
 
   const s = plugin.settings();
   const tl = new Timeline(body, {
@@ -166,21 +217,58 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     $(".dl-range").textContent = calendar ? `${monthLong(first)} ${first.slice(0, 4)}` : rangeLabel(rg.from, rg.to, false);
     try {
       // A calendar has no lanes: each task once.
-      const r = await api.timeline(viewSource(calendar ? { ...st, lanes: "none" } : st), null, rg);
+      const r = await api.timeline(viewSource(calendar ? { ...st, lanes: "none" } : st, sources.map((x) => x.name)), null, rg);
       if (disposed || my !== seq) return;
+      const listed = r.sources ?? [];
+      if (JSON.stringify(listed.map((x) => x.name)) !== JSON.stringify(sources.map((x) => x.name))) {
+        sources = listed;
+        showSources();
+        // The query named the sources it knew of: ask again with these.
+        if (st.src && st.srcOff?.length) return void run();
+      }
+      sources = listed;
       const { ms: _ms, ...rest } = r;
       const j = `${st.layout} ${first} ${JSON.stringify(rest)}`;
-      if (j === lastJson && !tl.localEdits) return;
+      if (j === lastJson && !tl.localEdits) {
+        // The same timeline, but forecasts can change without it (an estimate), and an earlier
+        // run's overlay was dropped for this one.
+        if (!calendar) void overlay(my, rg);
+        return;
+      }
       lastJson = j;
       let n = r.total;
       if (calendar) {
         cal.set(first, weekStart(), r);
         n = calendarCount(cal.shown);
-      } else tl.set(r);
+      } else {
+        tl.set(r);
+        void overlay(my, rg);
+      }
       $(".dl-count").textContent = r.errors.length ? "" : `${n} task${n === 1 ? "" : "s"}`;
       showLayers(r.layers);
     } catch (e) {
       if (!disposed) (calendar ? cal.frame : tl.frame).replaceChildren(errorBox([(e as Error).message], "Timeline error"));
+    }
+  };
+
+  /** With lanes by person and the Team plugin on: forecast marks and each lane's load. */
+  const overlay = async (my: number, rg: { from: string; to: string }) => {
+    if (st.lanes !== "person" || !pluginEnabled("team")) return tl.setTeam(null);
+    try {
+      const weeks = Math.ceil((Date.parse(rg.to) - Date.parse(rg.from)) / (7 * 86400000)) + 2;
+      const [f, l] = await Promise.all([api.teamForecasts(), api.teamLoad({ from: rg.from, weeks })]);
+      if (disposed || my !== seq) return;
+      const capacity: TeamOverlay["capacity"] = {};
+      for (const row of l.rows)
+        capacity[row.name] = row.cells.map((c, i) => ({
+          start: l.columns[i].start,
+          end: l.columns[i].end,
+          level: loadLevel(c),
+          text: `${hoursText(c.load)}h of ${hoursText(c.capacity)}h`,
+        }));
+      tl.setTeam({ finishes: f.finishes, capacity });
+    } catch {
+      tl.setTeam(null);
     }
   };
 
@@ -200,9 +288,20 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     for (const b of el.querySelectorAll<HTMLButtonElement>("[data-zoom]")) b.setAttribute("aria-pressed", String(b.dataset.zoom === st.zoom));
     for (const c of el.querySelectorAll<HTMLInputElement>("[data-layer]")) c.checked = !!st[c.dataset.layer as "done"];
     lanesSel.value = st.lanes;
+    whoSel.value = st.who ?? "";
+    showSources();
     if (document.activeElement !== filter) filter.value = st.filter;
   };
+  // A filter typed in the last moment, not applied yet: any other change takes it along, as
+  // drawing the controls again would put the box back to the filter in use.
+  let filterTimer: number | undefined;
+  let filterPending = false;
   const update = (patch: Partial<State>) => {
+    if (filterPending) {
+      filterPending = false;
+      clearTimeout(filterTimer);
+      if (!("filter" in patch)) patch = { ...patch, filter: filter.value };
+    }
     Object.assign(st, patch);
     vctx.setState({ ...st });
     syncControls();
@@ -253,10 +352,18 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     const t = e.target as HTMLInputElement;
     if (t.dataset.layer) update({ [t.dataset.layer]: t.checked } as Partial<State>);
     else if (t === (lanesSel as unknown)) update({ lanes: lanesSel.value });
+    else if (t === (whoSel as unknown)) update({ who: whoSel.value });
+    else if (t.dataset.srcAll != null) update({ src: t.checked });
+    else if (t.dataset.src) {
+      const off = new Set(st.srcOff ?? []);
+      if (t.checked) off.delete(t.dataset.src);
+      else off.add(t.dataset.src);
+      update({ srcOff: [...off] });
+    }
   });
-  let filterTimer: number | undefined;
   filter.addEventListener("input", () => {
     clearTimeout(filterTimer);
+    filterPending = true;
     filterTimer = window.setTimeout(() => update({ filter: filter.value }), 250);
   });
   filter.addEventListener("keydown", (e) => {
@@ -272,6 +379,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
 
   showLayout();
   syncControls();
+  loadPeople();
   void run();
   const offIndex = onIndexChange(run);
   const offSettings = plugin.onSettingsChange(() => {
@@ -281,7 +389,13 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     lastJson = "";
     void run();
   });
+  // The roster is in the settings: read it again when they change.
+  const offPeople = createRoot((dispose) => {
+    createEffect(on(() => config()?.people, loadPeople, { defer: true }));
+    return dispose;
+  });
   return () => {
+    offPeople();
     disposed = true;
     clearTimeout(filterTimer);
     offIndex();

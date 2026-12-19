@@ -134,6 +134,12 @@ pub enum Event {
     Library {
         count: usize,
     },
+    /// A source's tasks changed (a pull, or an edit), or its queue of edits to send did
+    /// (proposal 14).
+    Sources {
+        source: String,
+        pending: usize,
+    },
 }
 
 #[derive(Default)]
@@ -276,6 +282,12 @@ pub struct Vault {
     guards: RwLock<Vec<Arc<dyn crate::guard::Guard>>>,
     /// The logbooks in the vault and their tables in the index (logbook.rs).
     pub(crate) logbook: crate::logbook::State,
+    /// The roster and the team's settings, made again after the settings change (team.rs).
+    team: Mutex<Option<Arc<crate::team::Team>>>,
+    /// What serves tasks from outside the vault (sources/).
+    sources: RwLock<Vec<Arc<dyn crate::sources::Source>>>,
+    /// The GitHub plugin's queue, conflicts and what it learnt of projects (github/).
+    pub(crate) github: crate::github::State,
 }
 
 #[derive(Default)]
@@ -516,6 +528,9 @@ impl Vault {
             cite_style: Mutex::new(None),
             guards: RwLock::new(Vec::new()),
             logbook: crate::logbook::State::default(),
+            team: Mutex::new(None),
+            sources: RwLock::new(Vec::new()),
+            github: crate::github::State::default(),
             root,
         });
         // Their records are read when first asked for; their guard is always there.
@@ -535,6 +550,9 @@ impl Vault {
         // The Syncthing plugin's scans after Ox writes a note.
         let weak = Arc::downgrade(&vault);
         vault.subscribe(move |e| crate::syncthing::on_event(&weak, e));
+        // GitHub's tasks, as last pulled on this device.
+        vault.add_source(Arc::new(crate::github::GithubSource));
+        crate::github::load_cache(&vault);
         Ok(vault)
     }
 
@@ -560,6 +578,23 @@ impl Vault {
 
     pub fn config(&self) -> Config {
         self.config.read().clone()
+    }
+
+    /// The roster (with who you are, from Git, joined to it) and `[plugins.team]`.
+    pub fn team(&self) -> Arc<crate::team::Team> {
+        if let Some(t) = self.team.lock().clone() {
+            return t;
+        }
+        let cfg = self.config();
+        let me = crate::people::me(self, None);
+        let top = crate::git::identity(self, None).top;
+        let mailmap = crate::people::mailmap(self, top.as_deref());
+        let t = Arc::new(crate::team::Team {
+            roster: crate::people::Roster::new(&cfg, &me, mailmap),
+            settings: crate::team::Settings::from_config(&cfg).0,
+        });
+        *self.team.lock() = Some(t.clone());
+        t
     }
 
     pub fn config_warnings(&self) -> Vec<String> {
@@ -612,6 +647,8 @@ impl Vault {
             idx.version += 1;
         }
         *self.config.write() = c;
+        *self.team.lock() = None;
+        crate::github::on_config(self);
         // `[links]`, with what logbooks add (`logbook::links_with_logbooks`).
         self.apply_links();
         if citations_changed {
@@ -1644,6 +1681,133 @@ impl Vault {
             String::from_utf8_lossy(&bytes).into_owned()
         };
         self.commit(rel, &abs, Some(bytes), &json, None, true, None)
+    }
+
+    /// Serve tasks from outside the vault (sources/).
+    pub fn add_source(&self, s: Arc<dyn crate::sources::Source>) {
+        self.sources.write().push(s);
+    }
+
+    /// Put a source's tasks in the index, in place of those it had (None: take them out).
+    pub fn set_source_tasks(&self, name: &str, tasks: Option<crate::sources::SourceTasks>) {
+        {
+            let mut idx = self.index.write();
+            match tasks {
+                Some(t) => {
+                    idx.sources.insert(name.to_string(), Arc::new(t));
+                }
+                None => {
+                    idx.sources.remove(name);
+                }
+            }
+            idx.version += 1;
+        }
+        self.emit(Event::Sources {
+            source: name.to_string(),
+            pending: 0,
+        });
+    }
+
+    /// Tell windows a source's queue of edits changed.
+    pub fn sources_changed(&self, name: &str, pending: usize) {
+        self.emit(Event::Sources {
+            source: name.to_string(),
+            pending,
+        });
+    }
+
+    /// Change a task from a source: its copy in the index changes at once, and the source
+    /// queues the change to send on.
+    pub fn edit_source(
+        &self,
+        source: &str,
+        id: &str,
+        edits: &crate::tasks::FieldEdits,
+    ) -> Result<crate::sources::Edited> {
+        let invalid = |m: String| Error::Invalid(m);
+        let src = self
+            .sources
+            .read()
+            .iter()
+            .find(|s| s.handles(source))
+            .cloned()
+            .ok_or_else(|| invalid(format!("no source called {source}")))?;
+        let cfg = self.config();
+        // The task is changed on a copy, outside the index's lock: the source may read the
+        // index to name a status.
+        let before = self
+            .index
+            .read()
+            .sources
+            .get(source)
+            .ok_or_else(|| invalid(format!("no tasks from {source} (pull it first)")))?
+            .tasks
+            .iter()
+            .find(|e| e.id == id)
+            .cloned()
+            .ok_or_else(|| invalid(format!("{source} has no item {id}")))?;
+        let iterations = self
+            .index
+            .read()
+            .sources
+            .get(source)
+            .map(|t| t.iterations.clone())
+            .unwrap_or_default();
+        let mut copy = before.clone();
+        let changes = crate::sources::apply(
+            &mut copy,
+            edits,
+            &cfg.tasks,
+            &|st| src.status_option(self, source, st),
+            &|o| src.status_type_of(self, source, o),
+            &iterations,
+        )
+        .map_err(invalid)?;
+        if let Some(c) = changes
+            .iter()
+            .find(|c| !src.can_change(self, source, &c.field))
+        {
+            return Err(invalid(format!(
+                "{} cannot be changed in {source}",
+                c.field.trim_start_matches("field:")
+            )));
+        }
+        if changes.is_empty() {
+            return Ok(crate::sources::Edited::default());
+        }
+        let put = |e: &crate::sources::ExternalTask| {
+            let mut idx = self.index.write();
+            if let Some(tasks) = idx.sources.get_mut(source) {
+                let tasks = Arc::make_mut(tasks);
+                if let Some(slot) = tasks.tasks.iter_mut().find(|x| x.id == id) {
+                    *slot = e.clone();
+                }
+            }
+            idx.version += 1;
+        };
+        put(&copy);
+        let pending = match src.queue(self, source, id, &changes) {
+            Ok(n) => n,
+            Err(m) => {
+                // Not queued: the task is as it was.
+                put(&before);
+                self.emit(Event::Sources {
+                    source: source.to_string(),
+                    pending: 0,
+                });
+                return Err(invalid(m));
+            }
+        };
+        self.emit(Event::Sources {
+            source: source.to_string(),
+            pending,
+        });
+        Ok(crate::sources::Edited {
+            written: true,
+            undo: crate::sources::undo_edits(&changes),
+            pending,
+            changes,
+        })
     }
 
     /// Register a guard (guard.rs): it is asked about every write, rename and trash of the

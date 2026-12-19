@@ -82,7 +82,7 @@ Hover the item for the details: with one repository, the branch it follows, what
 
 `git:sync-repo` syncs one repository. It, `git:commit` (with a message you write), `git:pull` (commit your changes first) and `git:push` act on the repository the Git panel's focus is in, else the active note's; with several and neither, they ask which.
 
-Ox's own files for each machine, `.ox/index.sqlite`, `.ox/workspace.json`, `.ox/agents.json` and `.ox/sendto.json`, and the Agent panel's conversations in `.ox/chats/`, are never committed, wherever they are. Add them to `.gitignore` too, so `git` on the command line leaves them alone:
+Ox's own files for each machine, `.ox/index.sqlite`, `.ox/workspace.json`, `.ox/agents.json`, `.ox/sendto.json` and the [GitHub plugin](github.md#the-cache)'s `.ox/github/`, and the Agent panel's conversations in `.ox/chats/`, are never committed, wherever they are. Add them to `.gitignore` too, so `git` on the command line leaves them alone:
 
 ```text
 .ox/index.sqlite*
@@ -90,6 +90,7 @@ Ox's own files for each machine, `.ox/index.sqlite`, `.ox/workspace.json`, `.ox/
 .ox/agents.json
 .ox/sendto.json
 .ox/chats/
+.ox/github/
 ```
 
 A commit of notes an agent changed names the agent in a `Co-authored-by:` line and lists the notes in its message ([Agents](authorship.md#agents)).

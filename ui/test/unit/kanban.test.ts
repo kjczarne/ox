@@ -72,7 +72,8 @@ test("cards: status, label and fields in Dataview, emoji and Kanban form", () =>
   assert.equal(cardLabel(a), "Write the abstract #conf");
   const ia = cardInfo(a);
   assert.equal(ia.due, "2026-12-01");
-  assert.deepEqual(ia.fields, [["assignee", "Ann"]]);
+  assert.deepEqual(ia.fields, []);
+  assert.deepEqual(ia.assignees, ["Ann"]);
   assert.deepEqual(ia.tags, ["conf"]);
   assert.equal(cardInfo(b).due, "2026-12-10");
   assert.equal(cardLabel(b), "Book flights");

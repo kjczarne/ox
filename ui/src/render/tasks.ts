@@ -4,6 +4,9 @@ import { api, RpcError } from "../api";
 import { onIndexChange } from "../bus";
 import { urlHandlerFor } from "../editor/pluginext";
 import type { ChildOut, TaskOut, TasksResult } from "../types";
+import { colorOf, initials } from "../people";
+import { config } from "../state";
+import { withoutFields } from "../plugins/team/model";
 import { host } from "./host";
 import { parseDateInput } from "./dateinput";
 import { escapeHtml, inlineHtml } from "./inline";
@@ -67,7 +70,27 @@ async function postpone(t: TaskOut) {
     host.notify(`Not a date: ${v}`, "warn");
     return;
   }
-  await api.tasksSetDate(t.path, t.line, t.raw, field, date).catch(reportError);
+  if (t.source && t.item) await api.sourceSetFields(t.source, t.item.id, { [field]: date }).catch(reportError);
+  else await api.tasksSetDate(t.path, t.line, t.raw, field, date).catch(reportError);
+}
+
+/** Complete or reopen a task: a line in a note, or an item in its source. */
+export function toggleTask(t: { path: string; line: number; raw: string; source?: string; item?: { id: string } | null }) {
+  const p = t.source && t.item ? api.sourceToggle(t.source, t.item.id) : api.tasksToggle(t.path, t.line, t.raw);
+  return p.catch(reportError);
+}
+
+/** Chips for a task's assignees (initials in their colours), estimate and other fields. */
+export function teamChips(t: { assignees?: string[]; estimate?: string | null; fields?: { key: string; value: string }[] }, hide: Set<string> = new Set()): string {
+  let html = "";
+  const people = config()?.people;
+  if (!hide.has("assignee"))
+    for (const a of t.assignees ?? [])
+      html += ` <span class="ox-task-field ox-assignee" title="${escapeHtml(a)}" style="--person:${escapeHtml(colorOf(a, people))}">${escapeHtml(initials(a))}</span>`;
+  if (t.estimate && !hide.has("estimate")) html += ` <span class="ox-task-field ox-estimate" title="estimate">⏱ ${escapeHtml(t.estimate)}</span>`;
+  if (!hide.has("fields"))
+    for (const f of t.fields ?? []) html += ` <span class="ox-task-field ox-field" title="${escapeHtml(f.key)}"><b>${escapeHtml(f.key)}</b> ${inlineHtml(f.value)}</span>`;
+  return html;
 }
 
 function edit(t: TaskOut) {
@@ -114,10 +137,11 @@ function childItem(c: ChildOut, path: string): HTMLLIElement {
 export function taskItem(t: TaskOut, hide: Set<string>, opts: { short?: boolean } = {}): HTMLLIElement {
   const li = document.createElement("li");
   li.className = `ox-task status-${t.status_type.toLowerCase()}`;
-  li.append(checkbox(t.status, t.status_type, () => api.tasksToggle(t.path, t.line, t.raw).catch(reportError)));
+  if (t.source) li.classList.add("ox-task-external");
+  li.append(checkbox(t.status, t.status_type, () => void toggleTask(t)));
   const body = document.createElement("span");
   body.className = "ox-task-text";
-  let html = inlineHtml(t.description);
+  let html = inlineHtml(hide.has("fields") ? t.description : withoutFields(t.description, t.fields));
   if (!hide.has("priority") && PRIORITY_ICON[t.priority]) html += ` <span class="ox-task-field" title="${t.priority} priority">${PRIORITY_ICON[t.priority]}</span>`;
   if (!hide.has("recurrence rule") && t.recurrence) html += ` <span class="ox-task-field">🔁 ${escapeHtml(t.recurrence)}</span>`;
   for (const [field, icon, name] of DATE_FIELDS) {
@@ -125,9 +149,21 @@ export function taskItem(t: TaskOut, hide: Set<string>, opts: { short?: boolean 
     if (v && !hide.has(name)) html += ` <span class="ox-task-field ox-date-${String(field)}" title="${name}">${icon} ${v}</span>`;
   }
   if (t.remind && !hide.has("reminder")) html += ` <span class="ox-task-field ox-remind" title="reminder">⏰ ${escapeHtml(t.remind)}</span>`;
+  html += teamChips(t, hide);
   body.innerHTML = html;
   li.append(body);
-  if (!hide.has("backlink") && !opts.short) {
+  if (t.source && !hide.has("backlink") && !opts.short) {
+    // A task from a source: where it is, linked to the item on the web.
+    const back = document.createElement("a");
+    back.className = "ox-task-backlink ox-task-source external";
+    back.textContent = t.item?.reference ? `${t.path} · ${t.item.reference}` : t.path;
+    if (t.item?.url) {
+      back.href = t.item.url;
+      back.target = "_blank";
+      back.rel = "noopener";
+    }
+    li.append(" ", back);
+  } else if (!hide.has("backlink") && !opts.short) {
     const name = t.path.replace(/^.*\//, "").replace(/\.md$/, "");
     const back = document.createElement("a");
     back.className = "ox-task-backlink";

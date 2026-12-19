@@ -1,5 +1,5 @@
 import { isMarkdownPath } from "../notekind";
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
 import { api } from "../api";
 import { acquireDoc, getDoc, releaseDoc, type Doc } from "../docs";
 import { editorFor } from "../editor/tabeditor";
@@ -287,10 +287,13 @@ function ViewHost(props: { tab: Tab; view: ViewSpec }) {
     const dispose = props.view.mount(el, {
       tabId: props.tab.id,
       state: { ...(props.tab.view ?? {}) },
-      setState: (patch) => {
-        const l = leafOfTab(props.tab.id);
-        if (l) setTab(l.id, props.tab.id, { view: { ...(props.tab.view ?? {}), ...patch } });
-      },
+      // Untracked: a view that saves its state from an effect must not come to depend on the
+      // tab it writes, or the effect would run itself again without end.
+      setState: (patch) =>
+        untrack(() => {
+          const l = leafOfTab(props.tab.id);
+          if (l) setTab(l.id, props.tab.id, { view: { ...(props.tab.view ?? {}), ...patch } });
+        }),
       isActive: () => {
         const l = activeLeaf();
         return !!l && l.tabs[l.active]?.id === props.tab.id;
@@ -310,10 +313,13 @@ function FileViewHost(props: { tab: Tab; view: FileViewSpec; path: string }) {
       tabId: props.tab.id,
       path: props.path,
       state: { ...(props.tab.view ?? {}) },
-      setState: (patch) => {
-        const l = leafOfTab(props.tab.id);
-        if (l) setTab(l.id, props.tab.id, { view: { ...(props.tab.view ?? {}), ...patch } });
-      },
+      // Untracked: a view that saves its state from an effect must not come to depend on the
+      // tab it writes, or the effect would run itself again without end.
+      setState: (patch) =>
+        untrack(() => {
+          const l = leafOfTab(props.tab.id);
+          if (l) setTab(l.id, props.tab.id, { view: { ...(props.tab.view ?? {}), ...patch } });
+        }),
       isActive: () => {
         const l = activeLeaf();
         return !!l && l.tabs[l.active]?.id === props.tab.id;

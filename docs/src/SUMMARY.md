@@ -46,6 +46,8 @@
   - [Example: a timeline from a query](examples/deadline-timeline-query.md)
 - [Deadline timeline](timeline.md)
 - [Kanban boards](kanban.md)
+- [Team planning](team.md)
+- [GitHub Projects](github.md)
 - [Databases](database.md)
 
 # Structure

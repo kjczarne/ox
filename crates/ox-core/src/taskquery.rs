@@ -7,7 +7,9 @@ use crate::config::TasksConfig;
 use crate::dates;
 use crate::index::{Index, link_name, parent};
 use crate::parse::ParsedNote;
+use crate::sources::{ExternalTask, Iteration, source_matches};
 use crate::tasks::{ListItem, Priority, StatusType, Task, status_of, urgency};
+use crate::team::Team;
 use chrono::{Datelike, Duration, Months, NaiveDate, Weekday};
 use regex::Regex;
 use serde::Serialize;
@@ -21,6 +23,8 @@ pub struct Ctx<'a> {
     /// The query note's date: its daily-note date or frontmatter `date`.
     pub this_date: Option<NaiveDate>,
     pub cfg: &'a TasksConfig,
+    /// The roster and the team's settings, for assignees and estimates (None: the defaults).
+    pub team: Option<&'a Team>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -48,6 +52,38 @@ pub struct TaskOut {
     pub heading: Option<String>,
     pub urgency: f64,
     pub children: Vec<ChildOut>,
+    /// The estimate in hours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hours: Option<f64>,
+    /// The source of a task from outside the vault (None: a note's). Its `path` is then the
+    /// source's title, and it has no line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<ItemOut>,
+}
+
+/// What a task from a source adds: the item's ID and where it is.
+#[derive(Serialize, Clone, Debug)]
+pub struct ItemOut {
+    pub id: String,
+    pub url: Option<String>,
+    pub updated: Option<String>,
+    /// `owner/repo#12`; None for a draft.
+    pub reference: Option<String>,
+    pub iteration: Option<Iteration>,
+}
+
+impl ItemOut {
+    pub fn of(e: &ExternalTask) -> ItemOut {
+        ItemOut {
+            id: e.id.clone(),
+            url: e.url.clone(),
+            updated: e.updated.clone(),
+            reference: e.reference.clone(),
+            iteration: e.iteration.clone(),
+        }
+    }
 }
 
 #[derive(Serialize, Debug)]
@@ -301,6 +337,19 @@ enum Filter {
     StatusType(StatusType, bool),
     Symbol(char, bool),
     SameFolder(bool),
+    /// `assignee is <name>` (a resolved name), `has assignee` (None).
+    Assignee(Option<String>, bool),
+    AssigneeText(TextMatch),
+    /// `assignee in team <team>`: someone in that team (`[people."Name"] team`).
+    AssigneeTeam(String),
+    /// `estimate above|below <hours>` (above: Greater), `has estimate` (None).
+    Estimate(Option<(Ordering, f64)>, bool),
+    /// `field <key> is <value>`, `has field <key>` (None).
+    Field(String, Option<String>, bool),
+    FieldText(String, TextMatch),
+    /// `source is notes|github|<source>|any`.
+    Source(String, bool),
+    SourceText(TextMatch),
     ExcludeSubItems,
     And(Box<Filter>, Box<Filter>),
     Or(Box<Filter>, Box<Filter>),
@@ -327,6 +376,10 @@ enum Key {
     Recurring,
     Recurrence,
     Id,
+    Assignee,
+    Estimate,
+    Source,
+    Field(String),
 }
 
 impl Key {
@@ -348,7 +401,13 @@ impl Key {
             "recurring" => Key::Recurring,
             "recurrence" => Key::Recurrence,
             "id" => Key::Id,
-            other => Key::Date(DateField::parse(other)?),
+            "assignee" | "assignees" => Key::Assignee,
+            "estimate" => Key::Estimate,
+            "source" => Key::Source,
+            other => match other.strip_prefix("field ") {
+                Some(k) if !k.trim().is_empty() => Key::Field(k.trim().to_string()),
+                _ => Key::Date(DateField::parse(other)?),
+            },
         })
     }
 }
@@ -365,9 +424,15 @@ struct Query {
     short: bool,
     explain: bool,
     exclude_sub_items: bool,
+    /// A filter says which sources to look in; without one, only notes.
+    names_source: bool,
 }
 
-const HIDEABLE: [&str; 21] = [
+const HIDEABLE: [&str; 25] = [
+    "assignee",
+    "estimate",
+    "fields",
+    "source",
     "due date",
     "scheduled date",
     "start date",
@@ -631,6 +696,9 @@ fn parse_filter(line: &str, ctx: &Ctx) -> Result<Filter, String> {
         };
         return Ok(Filter::Tags(text_match(op, value)?));
     }
+    if let Some(f) = parse_team_filter(l, &lower, ctx)? {
+        return Ok(f);
+    }
     if let Some(rest) = lower.strip_prefix("priority is ") {
         let words: Vec<&str> = rest.split_whitespace().collect();
         let (ord, neg, p) = match words.as_slice() {
@@ -662,6 +730,135 @@ fn parse_filter(line: &str, ctx: &Ctx) -> Result<Filter, String> {
         return Err(format!("JavaScript filters are not supported in Ox: {l}"));
     }
     Err(format!("do not understand query: {l}"))
+}
+
+/// Ox's own statements for team tasks (proposal 14): assignees, estimates, other fields, and
+/// sources. None: not one of them.
+fn parse_team_filter(l: &str, lower: &str, ctx: &Ctx) -> Result<Option<Filter>, String> {
+    let default_team = Team::default();
+    let team = ctx.team.unwrap_or(&default_team);
+    // The original text after a prefix of `lower` (names and values keep their case).
+    let orig = |rest: &str| l[l.len() - rest.len()..].trim().to_string();
+    match lower {
+        "has assignee" => return Ok(Some(Filter::Assignee(None, true))),
+        "no assignee" => return Ok(Some(Filter::Assignee(None, false))),
+        "has estimate" => return Ok(Some(Filter::Estimate(None, true))),
+        "no estimate" => return Ok(Some(Filter::Estimate(None, false))),
+        _ => {}
+    }
+    if let Some(rest) = lower.strip_prefix("assignee ") {
+        let rest = rest.trim_start();
+        if let Some(name) = rest.strip_prefix("is not ") {
+            let n = team.roster.resolve(&orig(name));
+            return Ok(Some(Filter::Assignee(Some(n), false)));
+        }
+        if let Some(t) = rest.strip_prefix("in team ") {
+            return Ok(Some(Filter::AssigneeTeam(t.trim().to_string())));
+        }
+        if let Some(name) = rest.strip_prefix("is ") {
+            let n = team.roster.resolve(&orig(name));
+            return Ok(Some(Filter::Assignee(Some(n), true)));
+        }
+        for op in [
+            "includes",
+            "does not include",
+            "regex matches",
+            "regex does not match",
+        ] {
+            if let Some(v) = rest.strip_prefix(op) {
+                return Ok(Some(Filter::AssigneeText(text_match(op, &orig(v))?)));
+            }
+        }
+        return Err(format!(
+            "do not understand assignee filter (try assignee is me, assignee includes jane): {l}"
+        ));
+    }
+    if let Some(rest) = lower.strip_prefix("estimate ") {
+        let (ord, v) = if let Some(v) = rest.trim_start().strip_prefix("above ") {
+            (Ordering::Greater, v)
+        } else if let Some(v) = rest.trim_start().strip_prefix("below ") {
+            (Ordering::Less, v)
+        } else {
+            return Err(format!(
+                "do not understand estimate filter (try estimate above 4h): {l}"
+            ));
+        };
+        let h = team
+            .hours(v)
+            .ok_or_else(|| format!("not hours (try 4h, 90m, 1d) in: {l}"))?;
+        return Ok(Some(Filter::Estimate(Some((ord, h)), true)));
+    }
+    for (prefix, want) in [("has field ", true), ("no field ", false)] {
+        if let Some(k) = lower.strip_prefix(prefix) {
+            let k = k.trim();
+            if k.is_empty() || k.contains(char::is_whitespace) {
+                return Err(format!("expected a field's key in: {l}"));
+            }
+            return Ok(Some(Filter::Field(k.to_string(), None, want)));
+        }
+    }
+    if let Some(rest) = lower.strip_prefix("field ") {
+        let rest = rest.trim_start();
+        let (key, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let after = after.trim_start();
+        if let Some(v) = after.strip_prefix("is not ") {
+            return Ok(Some(Filter::Field(key.into(), Some(orig(v)), false)));
+        }
+        if let Some(v) = after.strip_prefix("is ") {
+            return Ok(Some(Filter::Field(key.into(), Some(orig(v)), true)));
+        }
+        for op in [
+            "includes",
+            "does not include",
+            "regex matches",
+            "regex does not match",
+        ] {
+            if let Some(v) = after.strip_prefix(op) {
+                return Ok(Some(Filter::FieldText(
+                    key.into(),
+                    text_match(op, &orig(v))?,
+                )));
+            }
+        }
+        return Err(format!(
+            "do not understand field filter (try field project is Atlas): {l}"
+        ));
+    }
+    if let Some(rest) = lower.strip_prefix("source ") {
+        let rest = rest.trim_start();
+        if let Some(v) = rest.strip_prefix("is not ") {
+            return Ok(Some(Filter::Source(v.trim().to_string(), false)));
+        }
+        if let Some(v) = rest.strip_prefix("is ") {
+            return Ok(Some(Filter::Source(v.trim().to_string(), true)));
+        }
+        for op in [
+            "includes",
+            "does not include",
+            "regex matches",
+            "regex does not match",
+        ] {
+            if let Some(v) = rest.strip_prefix(op) {
+                return Ok(Some(Filter::SourceText(text_match(op, &orig(v))?)));
+            }
+        }
+        return Err(format!(
+            "do not understand source filter (try source is github, source is any): {l}"
+        ));
+    }
+    Ok(None)
+}
+
+/// Whether a filter says which sources to look in.
+fn names_source(f: &Filter) -> bool {
+    match f {
+        Filter::Source(..) | Filter::SourceText(_) => true,
+        Filter::And(a, b) | Filter::Or(a, b) | Filter::Xor(a, b) => {
+            names_source(a) || names_source(b)
+        }
+        Filter::Not(a) => names_source(a),
+        _ => false,
+    }
 }
 
 fn placeholders(line: &str, ctx: &Ctx) -> Result<String, String> {
@@ -835,7 +1032,10 @@ fn parse_query(source: &str, ctx: &Ctx) -> (Query, Vec<String>) {
         } else {
             match parse_filter(&line, ctx) {
                 Ok(Filter::ExcludeSubItems) => q.exclude_sub_items = true,
-                Ok(f) => q.filters.push(f),
+                Ok(f) => {
+                    q.names_source |= names_source(&f);
+                    q.filters.push(f)
+                }
                 Err(e) => errors.push(e),
             }
         }
@@ -850,10 +1050,59 @@ struct TaskRef<'a> {
     path: &'a str,
     item: &'a ListItem,
     task: &'a Task,
-    note: &'a ParsedNote,
+    /// The note it is in (None: a task from a source).
+    note: Option<&'a ParsedNote>,
+    ext: Option<&'a ExternalTask>,
     status: StatusType,
     status_name: String,
     urgency: f64,
+    /// Who it is for, by the names the roster gives them: the task's own, else its note's.
+    assignees: Vec<String>,
+    hours: Option<f64>,
+}
+
+impl TaskRef<'_> {
+    fn source(&self) -> Option<&str> {
+        self.ext.map(|e| e.source.as_str())
+    }
+
+    fn field(&self, key: &str) -> Option<&str> {
+        self.task
+            .fields
+            .iter()
+            .find(|f| f.key.eq_ignore_ascii_case(key))
+            .map(|f| f.value.as_str())
+    }
+}
+
+/// A note's assignees, from frontmatter `assignee:` or `assignees:` (a name or a list).
+fn note_assignees(note: &ParsedNote) -> Vec<String> {
+    let Some(fm) = note.frontmatter.as_ref() else {
+        return vec![];
+    };
+    let v = fm.get("assignees").or_else(|| fm.get("assignee"));
+    match v {
+        Some(serde_json::Value::String(s)) => crate::tasks::split_names(s),
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str())
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// The names the roster gives a task's assignees, each once.
+fn resolve_all(team: &Team, names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for n in names {
+        let r = team.roster.resolve(n);
+        if !r.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&r)) {
+            out.push(r);
+        }
+    }
+    out
 }
 
 struct Facts {
@@ -941,7 +1190,39 @@ fn matches(f: &Filter, t: &TaskRef, ctx: &Ctx, facts: &Facts) -> bool {
         }
         Filter::StatusType(st, want) => (t.status == *st) == *want,
         Filter::Symbol(c, want) => (t.task.status == *c) == *want,
-        Filter::SameFolder(want) => (ctx.query_path.map(parent) == Some(parent(t.path))) == *want,
+        Filter::SameFolder(want) => {
+            t.note.is_some() && (ctx.query_path.map(parent) == Some(parent(t.path))) == *want
+        }
+        Filter::Assignee(None, want) => !t.assignees.is_empty() == *want,
+        Filter::Assignee(Some(n), want) => {
+            t.assignees.iter().any(|a| a.eq_ignore_ascii_case(n)) == *want
+        }
+        Filter::AssigneeText(m) => match m {
+            TextMatch::Includes(_) | TextMatch::Regex(_) => t.assignees.iter().any(|a| m.test(a)),
+            _ => t.assignees.iter().all(|a| m.test(a)),
+        },
+        Filter::AssigneeTeam(name) => {
+            let default_team = Team::default();
+            let team = ctx.team.unwrap_or(&default_team);
+            t.assignees.iter().any(|a| {
+                team.roster
+                    .find(a)
+                    .is_some_and(|m| m.team.eq_ignore_ascii_case(name))
+            })
+        }
+        Filter::Estimate(None, want) => t.hours.is_some() == *want,
+        Filter::Estimate(Some((ord, h)), _) => {
+            t.hours.is_some_and(|x| x.partial_cmp(h) == Some(*ord))
+        }
+        Filter::Field(k, None, want) => t.field(k).is_some() == *want,
+        Filter::Field(k, Some(v), want) => {
+            t.field(k)
+                .is_some_and(|x| x.trim().eq_ignore_ascii_case(v.trim()))
+                == *want
+        }
+        Filter::FieldText(k, m) => m.test(t.field(k).unwrap_or("")),
+        Filter::Source(name, want) => source_matches(t.source(), name) == *want,
+        Filter::SourceText(m) => m.test(t.source().unwrap_or("notes")),
         Filter::ExcludeSubItems => t.item.parent.is_none(),
         Filter::And(a, b) => matches(a, t, ctx, facts) && matches(b, t, ctx, facts),
         Filter::Or(a, b) => matches(a, t, ctx, facts) || matches(b, t, ctx, facts),
@@ -995,6 +1276,19 @@ fn compare(key: &Key, a: &TaskRef, b: &TaskRef) -> Ordering {
             .cmp(&a.task.recurrence.is_some()),
         Key::Recurrence => a.task.recurrence.cmp(&b.task.recurrence),
         Key::Id => a.task.id.cmp(&b.task.id),
+        Key::Assignee => cmp_opt(
+            a.assignees.first().map(|x| x.to_lowercase()),
+            b.assignees.first().map(|x| x.to_lowercase()),
+        ),
+        Key::Estimate => match (a.hours, b.hours) {
+            (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+            (x, y) => cmp_opt(x.map(|_| 0), y.map(|_| 0)),
+        },
+        Key::Source => a.source().unwrap_or("").cmp(b.source().unwrap_or("")),
+        Key::Field(k) => cmp_opt(
+            a.field(k).map(str::to_lowercase),
+            b.field(k).map(str::to_lowercase),
+        ),
     }
 }
 
@@ -1071,6 +1365,29 @@ fn group_names(key: &Key, t: &TaskRef) -> Vec<(String, String)> {
             Some(i) => one(format!("0{i}"), i.clone()),
             None => one("9".into(), "No id".into()),
         },
+        // A task with two assignees appears under each, as one with two tags does.
+        Key::Assignee => {
+            if t.assignees.is_empty() {
+                one("9".into(), "(No assignee)".into())
+            } else {
+                t.assignees
+                    .iter()
+                    .map(|a| (format!("0{}", a.to_lowercase()), a.clone()))
+                    .collect()
+            }
+        }
+        Key::Estimate => match t.hours {
+            Some(h) => one(format!("0{:012.3}", h), crate::team::format_hours(h)),
+            None => one("9".into(), "(No estimate)".into()),
+        },
+        Key::Source => match t.ext {
+            Some(e) => one(format!("1{}", e.source.to_lowercase()), t.path.to_string()),
+            None => one("0".into(), "Notes".into()),
+        },
+        Key::Field(k) => match t.field(k) {
+            Some(v) => one(format!("0{}", v.to_lowercase()), v.to_string()),
+            None => one("9".into(), format!("(No {k})")),
+        },
     }
 }
 
@@ -1103,7 +1420,14 @@ fn is_ancestor(note: &ParsedNote, ancestor: u32, mut line: u32) -> bool {
 
 /// Run a `tasks` query over the index.
 pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
-    let (q, errors) = parse_query(source, ctx);
+    run_over(index, source, ctx, false)
+}
+
+/// Run a query over the tasks in notes and, with `sources`, every source's as well (as if it
+/// named them): for the Team tab's load and forecast (team.rs).
+pub fn run_over(index: &Index, source: &str, ctx: &Ctx, sources: bool) -> Output {
+    let (mut q, errors) = parse_query(source, ctx);
+    q.names_source |= sources;
     let mut out = Output {
         errors,
         hide: q.hide.clone(),
@@ -1115,26 +1439,58 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
         return out;
     }
     let gf = ctx.cfg.global_filter.trim();
+    let default_team = Team::default();
+    let team = ctx.team.unwrap_or(&default_team);
     let mut all: Vec<TaskRef> = Vec::new();
     for (path, entry) in &index.files {
         let Some(note) = entry.note.as_deref() else {
             continue;
         };
+        let mut from_note: Option<Vec<String>> = None;
         for item in &note.items {
             let Some(task) = &item.task else { continue };
             if !gf.is_empty() && !item.raw.contains(gf) {
                 continue;
             }
             let (status, status_name, _) = status_of(ctx.cfg, task.status);
+            let assignees = if task.assignees.is_empty() {
+                from_note
+                    .get_or_insert_with(|| resolve_all(team, &note_assignees(note)))
+                    .clone()
+            } else {
+                resolve_all(team, &task.assignees)
+            };
             all.push(TaskRef {
                 path,
                 item,
                 task,
-                note,
+                note: Some(note),
+                ext: None,
                 status,
                 status_name,
                 urgency: urgency(task, ctx.today),
+                assignees,
+                hours: task.estimate.as_deref().and_then(|e| team.hours(e)),
             });
+        }
+    }
+    // Tasks from sources, for a query that asks for them (`source is …`).
+    if q.names_source {
+        for src in index.sources.values() {
+            for e in &src.tasks {
+                all.push(TaskRef {
+                    path: &src.title,
+                    item: &e.item,
+                    task: &e.task,
+                    note: None,
+                    ext: Some(e),
+                    status: e.status_type,
+                    status_name: e.status_name.clone(),
+                    urgency: urgency(&e.task, ctx.today),
+                    assignees: resolve_all(team, &e.task.assignees),
+                    hours: e.task.estimate.as_deref().and_then(|x| team.hours(x)),
+                });
+            }
         }
     }
     let facts = Facts {
@@ -1151,6 +1507,7 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
     let mut hits: Vec<TaskRef> = all
         .into_iter()
         .filter(|t| !(q.exclude_sub_items && t.item.parent.is_some()))
+        .filter(|t| q.names_source || t.ext.is_none())
         .filter(|t| q.filters.iter().all(|f| matches(f, t, ctx, &facts)))
         .collect();
     let defaults = [
@@ -1213,12 +1570,17 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
         }
     }
     for (_, (names, tasks)) in groups {
-        let lines: HashSet<(&str, u32)> = tasks.iter().map(|t| (t.path, t.item.line)).collect();
+        let lines: HashSet<(&str, u32)> = tasks
+            .iter()
+            .filter(|t| t.note.is_some())
+            .map(|t| (t.path, t.item.line))
+            .collect();
         let mut list: Vec<TaskOut> = Vec::new();
         for t in tasks {
             if q.tree
+                && let Some(note) = t.note
                 && lines.iter().any(|(p, l)| {
-                    *p == t.path && *l != t.item.line && is_ancestor(t.note, *l, t.item.line)
+                    *p == t.path && *l != t.item.line && is_ancestor(note, *l, t.item.line)
                 })
             {
                 continue;
@@ -1235,14 +1597,19 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
                 status: t.task.status.to_string(),
                 status_type: t.status,
                 status_name: t.status_name.clone(),
-                task: t.task.clone(),
+                task: Task {
+                    assignees: t.assignees.clone(),
+                    ..t.task.clone()
+                },
                 heading: t.item.heading.clone(),
                 urgency: t.urgency,
-                children: if q.tree {
-                    children_of(t.note, t.item.line, ctx.cfg)
-                } else {
-                    vec![]
+                children: match t.note {
+                    Some(note) if q.tree => children_of(note, t.item.line, ctx.cfg),
+                    _ => vec![],
                 },
+                hours: t.hours,
+                source: t.ext.map(|e| e.source.clone()),
+                item: t.ext.map(ItemOut::of),
             });
         }
         out.groups.push(Group { names, tasks: list });
@@ -1284,6 +1651,7 @@ mod tests {
                 query_path: path,
                 this_date: None,
                 cfg: &cfg,
+                team: None,
             },
         )
     }
@@ -1412,6 +1780,7 @@ mod tests {
             query_path: None,
             this_date: this,
             cfg: &cfg,
+            team: None,
         };
         let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
         assert_eq!(
@@ -1446,5 +1815,192 @@ mod tests {
             date_range("2026-11-01 2026-11-03", &ctx),
             Some((d("2026-11-01"), d("2026-11-03")))
         );
+    }
+
+    fn team_index() -> Index {
+        let mut idx = index(&[
+            (
+                "Work.md",
+                "- [ ] Draft [assignee:: jane] [estimate:: 4h] [project:: Atlas]\n\
+                 - [ ] Review [assignee:: Jane Doe, joe] [estimate:: 1d]\n\
+                 - [ ] Loose end\n\
+                 - [ ] Mine [assignee:: me] [estimate:: 30m] [project:: Beacon]\n",
+            ),
+            (
+                "Handover.md",
+                "---\nassignee: \"[[Joe Bloggs]]\"\n---\n- [ ] Pack the boxes\n- [ ] Ship [assignee:: Jane]\n",
+            ),
+        ]);
+        let mut t = crate::tasks::Task {
+            description: "Fix the login page".into(),
+            assignees: vec!["janedoe".into()],
+            estimate: Some("2h".into()),
+            ..Default::default()
+        };
+        t.due = NaiveDate::from_ymd_opt(2026, 11, 30);
+        let e = ExternalTask::new("github:an-org/5", "PVTI_1", t, StatusType::InProgress);
+        idx.sources.insert(
+            "github:an-org/5".into(),
+            std::sync::Arc::new(crate::sources::SourceTasks {
+                name: "github:an-org/5".into(),
+                title: "Roadmap".into(),
+                tasks: vec![e],
+                ..Default::default()
+            }),
+        );
+        idx
+    }
+
+    fn team() -> Team {
+        let cfg: crate::config::Config = toml::from_str(
+            "[people.\"Jane Doe\"]\naliases = [\"Jane\"]\ngithub = \"janedoe\"\nteam = \"Platform\"\n\n\
+             [people.\"Joe Bloggs\"]\naliases = [\"joe\"]\n",
+        )
+        .unwrap();
+        let mut t = Team::from_config(&cfg);
+        t.roster = t.roster.with_me("Joe Bloggs");
+        t
+    }
+
+    fn run_t(idx: &Index, q: &str) -> Output {
+        let cfg = TasksConfig::default();
+        let team = team();
+        run(
+            idx,
+            q,
+            &Ctx {
+                today: NaiveDate::from_ymd_opt(2026, 11, 26).unwrap(),
+                query_path: None,
+                this_date: None,
+                cfg: &cfg,
+                team: Some(&team),
+            },
+        )
+    }
+
+    fn tdescs(o: &Output) -> Vec<String> {
+        assert!(o.errors.is_empty(), "{:?}", o.errors);
+        o.groups
+            .iter()
+            .flat_map(|g| g.tasks.iter().map(|t| t.task.description.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn assignees_resolve_through_the_roster() {
+        let idx = team_index();
+        let mut d = tdescs(&run_t(&idx, "assignee is Jane Doe\nsort by description"));
+        d.sort();
+        assert_eq!(d, vec!["Draft [project:: Atlas]", "Review", "Ship"]);
+        // `me`, an alias, and the note's frontmatter for a task with none of its own.
+        let mut d = tdescs(&run_t(&idx, "assignee is me"));
+        d.sort();
+        assert_eq!(
+            d,
+            vec!["Mine [project:: Beacon]", "Pack the boxes", "Review"]
+        );
+        assert_eq!(tdescs(&run_t(&idx, "no assignee")), vec!["Loose end"]);
+        assert_eq!(tdescs(&run_t(&idx, "assignee in team platform")).len(), 3);
+        assert_eq!(
+            tdescs(&run_t(
+                &idx,
+                "assignee includes bloggs\nassignee is not jane"
+            ))
+            .len(),
+            2
+        );
+        // Names come out as the roster has them; a task with two is in both groups.
+        let o = run_t(&idx, "has assignee\ngroup by assignee");
+        let names: Vec<_> = o
+            .groups
+            .iter()
+            .map(|g| (g.names[0].clone(), g.tasks.len()))
+            .collect();
+        assert_eq!(
+            names,
+            vec![("Jane Doe".into(), 3), ("Joe Bloggs".into(), 3)]
+        );
+        let review = &o.groups[0]
+            .tasks
+            .iter()
+            .find(|t| t.task.description == "Review")
+            .unwrap();
+        assert_eq!(review.task.assignees, vec!["Jane Doe", "Joe Bloggs"]);
+    }
+
+    #[test]
+    fn estimates_and_fields() {
+        let idx = team_index();
+        assert_eq!(tdescs(&run_t(&idx, "estimate above 4h")), vec!["Review"]);
+        assert_eq!(
+            tdescs(&run_t(&idx, "estimate below 1h")),
+            vec!["Mine [project:: Beacon]"]
+        );
+        assert_eq!(tdescs(&run_t(&idx, "no estimate")).len(), 3);
+        let o = run_t(&idx, "has estimate\nsort by estimate reverse");
+        assert_eq!(o.groups[0].tasks[0].hours, Some(8.0));
+        assert_eq!(tdescs(&o)[0], "Review");
+        assert_eq!(
+            tdescs(&run_t(&idx, "field project is atlas")),
+            vec!["Draft [project:: Atlas]"]
+        );
+        assert_eq!(tdescs(&run_t(&idx, "has field project")).len(), 2);
+        assert_eq!(tdescs(&run_t(&idx, "no field project")).len(), 4);
+        assert_eq!(tdescs(&run_t(&idx, "field project includes eac")).len(), 1);
+        let o = run_t(&idx, "has field project\ngroup by field project");
+        assert_eq!(
+            o.groups
+                .iter()
+                .map(|g| g.names[0].as_str())
+                .collect::<Vec<_>>(),
+            ["Atlas", "Beacon"]
+        );
+        assert!(!run_t(&idx, "estimate above soon").errors.is_empty());
+        assert!(!run_t(&idx, "assignee was jane").errors.is_empty());
+    }
+
+    #[test]
+    fn sources_only_when_asked() {
+        let idx = team_index();
+        // Without a source statement: notes only, so existing blocks are unchanged.
+        assert!(
+            !tdescs(&run_t(&idx, "assignee is jane")).contains(&"Fix the login page".to_string())
+        );
+        assert_eq!(
+            tdescs(&run_t(&idx, "source is github")),
+            vec!["Fix the login page"]
+        );
+        assert_eq!(
+            tdescs(&run_t(&idx, "source is github:an-org/5")),
+            vec!["Fix the login page"]
+        );
+        assert_eq!(tdescs(&run_t(&idx, "source is notes")).len(), 6);
+        assert_eq!(tdescs(&run_t(&idx, "source is any")).len(), 7);
+        assert_eq!(tdescs(&run_t(&idx, "source is not notes")).len(), 1);
+        assert_eq!(
+            tdescs(&run_t(
+                &idx,
+                "(source is github) OR (path includes Handover)"
+            ))
+            .len(),
+            3
+        );
+        // The login resolves to the person; the item says where it is.
+        let o = run_t(&idx, "source is any\nassignee is Jane Doe\ngroup by source");
+        assert_eq!(
+            o.groups
+                .iter()
+                .map(|g| g.names[0].as_str())
+                .collect::<Vec<_>>(),
+            ["Notes", "Roadmap"]
+        );
+        let t = &o.groups[1].tasks[0];
+        assert_eq!(
+            (t.path.as_str(), t.source.as_deref(), t.status_type),
+            ("Roadmap", Some("github:an-org/5"), StatusType::InProgress)
+        );
+        assert_eq!(t.item.as_ref().unwrap().id, "PVTI_1");
+        assert_eq!(t.task.assignees, vec!["Jane Doe"]);
+        assert_eq!(t.hours, Some(2.0));
     }
 }

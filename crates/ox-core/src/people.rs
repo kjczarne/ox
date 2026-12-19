@@ -117,6 +117,30 @@ impl Mailmap {
         }
     }
 
+    /// A name with no address (`[assignee:: joe]`): the name and address a line naming it as
+    /// the commit's name shows, else the line whose proper name it is. Empty: none knows it.
+    pub fn resolve_name(&self, name: &str) -> (String, String) {
+        let n = name.trim().to_lowercase();
+        let by_commit = self
+            .entries
+            .iter()
+            .rev()
+            .find(|x| x.commit_name.as_deref() == Some(n.as_str()));
+        let by_proper = || {
+            self.entries
+                .iter()
+                .rev()
+                .find(|x| x.name.as_ref().is_some_and(|p| p.to_lowercase() == n))
+        };
+        match by_commit.or_else(by_proper) {
+            Some(x) => (
+                x.name.clone().unwrap_or_else(|| name.to_string()),
+                x.email.clone().unwrap_or_else(|| x.commit_email.clone()),
+            ),
+            None => (String::new(), String::new()),
+        }
+    }
+
     /// `Name <email>` as the mailmap shows it.
     pub fn resolve_line(&self, who: &str) -> String {
         match who.rsplit_once('<') {
@@ -176,6 +200,341 @@ pub fn me(v: &Vault, path: Option<&str>) -> Person {
     };
     let (name, email) = m.resolve(&name, &email);
     Person { name, email, from }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The roster (proposal 14): `[people."Name"]` as a list of teammates, and one person's many names.
+
+use crate::config::{Config, PersonConfig};
+use chrono::NaiveDate;
+use std::collections::HashMap;
+
+/// Someone in `[people."Name"]`, with their hours and time away read.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Member {
+    pub name: String,
+    pub color: String,
+    pub aliases: Vec<String>,
+    pub github: String,
+    pub email: String,
+    pub team: String,
+    /// Hours a week, as written (`30h`); empty: the team's default.
+    pub capacity: String,
+    /// The ranges of `away`, first and last day included.
+    #[serde(skip)]
+    pub away: Vec<(NaiveDate, NaiveDate)>,
+    /// `away` as written, for the settings page.
+    #[serde(rename = "away")]
+    pub away_text: Vec<String>,
+    /// Whether this is who Ox runs as (`people.me`).
+    pub me: bool,
+}
+
+/// The people Ox knows: the roster in the settings, who you are, and `.mailmap`. A name written
+/// in `[assignee:: …]`, a GitHub login or an address resolves to one person through their name,
+/// `aliases`, `github` and `email`, then `.mailmap`, without regard to case. A name nobody's
+/// entry knows is still a person, under the name as written.
+#[derive(Debug, Clone, Default)]
+pub struct Roster {
+    pub members: Vec<Member>,
+    /// Your name, as the roster has it (else as Git has it); empty: unknown.
+    pub me: String,
+    lookup: HashMap<String, usize>,
+    mailmap: Mailmap,
+}
+
+/// A day or a range of days in `away`: `2026-12-24` or `2026-12-22..2027-01-02`.
+pub fn parse_away(s: &str) -> Option<(NaiveDate, NaiveDate)> {
+    let d = |x: &str| NaiveDate::parse_from_str(x.trim(), "%Y-%m-%d").ok();
+    match s.split_once("..") {
+        Some((a, b)) => {
+            let (a, b) = (d(a)?, d(b)?);
+            Some((a.min(b), a.max(b)))
+        }
+        None => d(s).map(|x| (x, x)),
+    }
+}
+
+/// Warnings for a person's entry that will not be used as written.
+pub fn check_person(name: &str, p: &PersonConfig) -> Vec<String> {
+    let mut out = vec![];
+    for a in &p.away {
+        if parse_away(a).is_none() {
+            out.push(format!(
+                "people.{name:?}.away: {a:?} is not a date (2026-12-24) or a range \
+                 (2026-12-22..2027-01-02)"
+            ));
+        }
+    }
+    if !p.capacity.trim().is_empty() && crate::team::parse_hours(&p.capacity, 8.0).is_none() {
+        out.push(format!(
+            "people.{name:?}.capacity: {:?} is not hours a week, like 30h",
+            p.capacity
+        ));
+    }
+    out
+}
+
+/// A name as written in a field: `[[Jane Doe]]`, `[[People/Jane Doe|Jane]]` and `@janedoe` are
+/// `Jane Doe`, `Jane Doe` and `janedoe`.
+pub fn bare_name(s: &str) -> String {
+    let s = s.trim();
+    let s = match s.strip_prefix("[[").and_then(|r| r.strip_suffix("]]")) {
+        Some(inner) => {
+            let target = inner.split('|').next().unwrap_or(inner);
+            let target = target.split('#').next().unwrap_or(target);
+            target.rsplit('/').next().unwrap_or(target)
+        }
+        None => s,
+    };
+    let s = s.strip_prefix('@').unwrap_or(s);
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl Roster {
+    /// The roster from the settings, with `me` (who Git says you are) joined to their entry by
+    /// address or name.
+    pub fn new(cfg: &Config, me: &Person, mailmap: Mailmap) -> Roster {
+        let mut r = Roster {
+            mailmap,
+            ..Default::default()
+        };
+        for (name, p) in &cfg.people {
+            r.members.push(Member {
+                name: name.clone(),
+                color: p.color.clone(),
+                aliases: p.aliases.clone(),
+                github: p.github.trim().trim_start_matches('@').to_string(),
+                email: p.email.trim().to_string(),
+                team: p.team.trim().to_string(),
+                capacity: p.capacity.trim().to_string(),
+                away: p.away.iter().filter_map(|a| parse_away(a)).collect(),
+                away_text: p.away.clone(),
+                me: false,
+            });
+        }
+        // Names first, then aliases, logins and addresses: a name wins over another's alias.
+        for (i, m) in r.members.iter().enumerate() {
+            r.lookup.insert(m.name.to_lowercase(), i);
+        }
+        for (i, m) in r.members.iter().enumerate() {
+            let keys = m
+                .aliases
+                .iter()
+                .map(|a| a.trim().to_lowercase())
+                .chain([m.github.to_lowercase(), m.email.to_lowercase()]);
+            for k in keys.filter(|k| !k.is_empty()) {
+                r.lookup.entry(k).or_insert(i);
+            }
+        }
+        if !me.name.is_empty() || !me.email.is_empty() {
+            let found = [me.email.to_lowercase(), me.name.to_lowercase()]
+                .into_iter()
+                .filter(|k| !k.is_empty())
+                .find_map(|k| r.lookup.get(&k).copied());
+            match found {
+                Some(i) => {
+                    r.members[i].me = true;
+                    r.me = r.members[i].name.clone();
+                }
+                None => r.me = me.name.clone(),
+            }
+        }
+        r
+    }
+
+    /// A roster of the settings alone (tests, and where Git is not asked).
+    pub fn from_config(cfg: &Config) -> Roster {
+        Roster::new(cfg, &Person::default(), Mailmap::default())
+    }
+
+    /// The same roster, with `me` set to a name.
+    pub fn with_me(mut self, name: &str) -> Roster {
+        let canonical = self.resolve(name);
+        for m in &mut self.members {
+            m.me = m.name == canonical;
+        }
+        self.me = canonical;
+        self
+    }
+
+    /// The entry for a name, login or address.
+    pub fn find(&self, name: &str) -> Option<&Member> {
+        let n = bare_name(name).to_lowercase();
+        if n == "me" {
+            return self.members.iter().find(|m| m.me);
+        }
+        if let Some(&i) = self.lookup.get(&n) {
+            return Some(&self.members[i]);
+        }
+        // `.mailmap`: a name or address in commits, shown as another.
+        let (proper, email) = if n.contains('@') {
+            self.mailmap.resolve("", &n)
+        } else {
+            self.mailmap.resolve_name(&n)
+        };
+        [email.to_lowercase(), proper.to_lowercase()]
+            .iter()
+            .filter(|k| !k.is_empty() && **k != n)
+            .find_map(|k| self.lookup.get(k))
+            .map(|&i| &self.members[i])
+    }
+
+    /// The name a person goes by: their entry's, else `.mailmap`'s, else as written (`me` is
+    /// you). Empty for an empty name.
+    pub fn resolve(&self, name: &str) -> String {
+        let bare = bare_name(name);
+        if bare.is_empty() {
+            return bare;
+        }
+        if bare.eq_ignore_ascii_case("me") && !self.me.is_empty() {
+            return self.me.clone();
+        }
+        if let Some(m) = self.find(&bare) {
+            return m.name.clone();
+        }
+        let (proper, _) = self.mailmap.resolve_name(&bare.to_lowercase());
+        if !proper.is_empty() && proper.to_lowercase() != bare.to_lowercase() {
+            return proper;
+        }
+        bare
+    }
+
+    /// The people of a team (empty: everyone in the roster).
+    pub fn team(&self, team: &str) -> Vec<&Member> {
+        let t = team.trim().to_lowercase();
+        self.members
+            .iter()
+            .filter(|m| t.is_empty() || m.team.to_lowercase() == t)
+            .collect()
+    }
+
+    /// The teams named in the roster, in order of first appearance.
+    pub fn teams(&self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for m in &self.members {
+            if !m.team.is_empty() && !out.iter().any(|t| t.eq_ignore_ascii_case(&m.team)) {
+                out.push(m.team.clone());
+            }
+        }
+        out
+    }
+}
+
+/// The keys a person's entry may have.
+pub const PERSON_KEYS: &[&str] = &[
+    "color", "aliases", "github", "email", "team", "capacity", "away",
+];
+
+/// `.ox/config.toml` with one person's entry changed (`values` by `PERSON_KEYS`; null, "" or
+/// an empty list removes a key), renamed to `rename`, or removed. Comments and the rest of the
+/// file are kept. The `config.set` writer takes dotted names only, and a person's name has
+/// spaces: this writes `[people."Jane Doe"]`.
+pub fn with_person(
+    current: Option<&str>,
+    name: &str,
+    values: &serde_json::Map<String, serde_json::Value>,
+    rename: Option<&str>,
+    remove: bool,
+) -> Result<String, String> {
+    use serde_json::Value;
+    use toml_edit::{Array, DocumentMut, Item, Table};
+    let name = name.trim();
+    if name.is_empty() || name.contains(['\n', '\r']) {
+        return Err("a person needs a name".into());
+    }
+    for k in values.keys() {
+        if !PERSON_KEYS.contains(&k.as_str()) {
+            return Err(format!("{k} is not something a person has"));
+        }
+    }
+    let mut doc: DocumentMut = current
+        .unwrap_or("")
+        .parse()
+        .map_err(|e| format!(".ox/config.toml: {e}"))?;
+    let people = doc
+        .entry("people")
+        .or_insert_with(|| {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            Item::Table(t)
+        })
+        .as_table_mut()
+        .ok_or("people is not a table in .ox/config.toml")?;
+    if remove {
+        people.remove(name);
+    } else {
+        let mut entry = match people.remove(name) {
+            Some(Item::Table(t)) => t,
+            Some(Item::Value(toml_edit::Value::InlineTable(t))) => t.into_table(),
+            Some(_) => return Err(format!("people.{name:?} is not a table")),
+            None => Table::new(),
+        };
+        for k in PERSON_KEYS {
+            let Some(v) = values.get(*k) else { continue };
+            match v {
+                Value::Null => {
+                    entry.remove(k);
+                }
+                Value::String(s) if s.trim().is_empty() => {
+                    entry.remove(k);
+                }
+                Value::String(s) if matches!(*k, "aliases" | "away") => {
+                    let mut a = Array::new();
+                    for x in s.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+                        a.push(x);
+                    }
+                    entry.insert(k, toml_edit::value(a));
+                }
+                Value::String(s) => {
+                    entry.insert(k, toml_edit::value(s.trim()));
+                }
+                Value::Array(list) => {
+                    let mut a = Array::new();
+                    for x in list {
+                        let x = x.as_str().ok_or_else(|| format!("{k}: a list of text"))?;
+                        if !x.trim().is_empty() {
+                            a.push(x.trim());
+                        }
+                    }
+                    if a.is_empty() {
+                        entry.remove(k);
+                    } else {
+                        entry.insert(k, toml_edit::value(a));
+                    }
+                }
+                _ => return Err(format!("{k}: unsupported value {v}")),
+            }
+        }
+        let new_name = rename
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or(name);
+        if new_name != name && people.contains_key(new_name) {
+            return Err(format!("there is already someone called {new_name:?}"));
+        }
+        people.insert(new_name, Item::Table(entry));
+    }
+    let out = doc.to_string();
+    let cfg: Config = {
+        let t: toml::Table = toml::from_str(&out).map_err(|e| e.to_string())?;
+        let mut merged = toml::Value::try_from(Config::default()).map_err(|e| e.to_string())?;
+        crate::config::merge(&mut merged, toml::Value::Table(t));
+        merged.try_into().map_err(|e| e.to_string())?
+    };
+    let who = rename
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(name);
+    if let Some(p) = cfg.people.get(who) {
+        if !p.color.is_empty() && !crate::config::is_hex_color(&p.color) {
+            return Err(format!("{:?} is not a colour like #2a9d8f", p.color));
+        }
+        if let Some(w) = check_person(who, p).into_iter().next() {
+            return Err(w);
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -240,5 +599,146 @@ Ann Other <ann@example.com> Ann <shared@example.com>
         assert_eq!(m.resolve("a", "a@x").0, "New Name");
         assert_eq!(m.entries.len(), 2);
         assert!(Mailmap::parse("# nothing\n\n").is_empty());
+    }
+
+    #[test]
+    fn the_roster_knows_people_by_any_of_their_names() {
+        let cfg: Config = toml::from_str(
+            "[people.\"Jane Doe\"]\naliases = [\"Jane\", \"JD\"]\ngithub = \"janedoe\"\n\
+             email = \"jane@example.com\"\nteam = \"Platform\"\ncapacity = \"24h\"\n\
+             away = [\"2026-12-22..2027-01-02\", \"2026-12-10\"]\n\n\
+             [people.\"Joe Developer\"]\nteam = \"Apps\"\n",
+        )
+        .unwrap();
+        let me = Person {
+            name: "jane".into(),
+            email: "Jane@Example.com".into(),
+            from: "git",
+        };
+        let r = Roster::new(&cfg, &me, Mailmap::parse(MAP));
+        // Me, joined by address.
+        assert_eq!(r.me, "Jane Doe");
+        assert!(r.members.iter().find(|m| m.name == "Jane Doe").unwrap().me);
+        for n in [
+            "jane",
+            "JD",
+            "@janedoe",
+            "[[Jane Doe]]",
+            "[[People/Jane Doe|J]]",
+            "me",
+            "jane@example.com",
+        ] {
+            assert_eq!(r.resolve(n), "Jane Doe", "{n}");
+        }
+        // `.mailmap`: a commit name shown as the proper one, which is in the roster.
+        assert_eq!(r.resolve("joe"), "Joe Developer");
+        // Nobody's: as written.
+        assert_eq!(r.resolve("  Pat  Smith "), "Pat Smith");
+        assert_eq!(r.resolve(""), "");
+        let jane = r.find("jd").unwrap();
+        assert_eq!(jane.away.len(), 2);
+        assert_eq!(jane.capacity, "24h");
+        assert_eq!(r.teams(), vec!["Platform", "Apps"]);
+        assert_eq!(r.team("platform").len(), 1);
+        assert_eq!(r.team("").len(), 2);
+        // Without Git, `me` is whoever is named.
+        let r = Roster::from_config(&cfg).with_me("Joe Developer");
+        assert_eq!(r.resolve("me"), "Joe Developer");
+    }
+
+    #[test]
+    fn away_and_capacity_are_checked() {
+        assert_eq!(
+            parse_away("2027-01-02..2026-12-22"),
+            Some((
+                NaiveDate::from_ymd_opt(2026, 12, 22).unwrap(),
+                NaiveDate::from_ymd_opt(2027, 1, 2).unwrap()
+            ))
+        );
+        assert_eq!(parse_away("next week"), None);
+        let p = PersonConfig {
+            away: vec!["soon".into()],
+            capacity: "lots".into(),
+            ..Default::default()
+        };
+        assert_eq!(check_person("X", &p).len(), 2);
+    }
+
+    #[test]
+    fn people_are_written_under_their_quoted_names() {
+        let start = "# My settings\n[editor]\nvim = true\n\n[people.\"Jane Doe\"]\ncolor = \"#2a9d8f\" # hers\n";
+        let v = |j: serde_json::Value| j.as_object().unwrap().clone();
+        let out = with_person(
+            Some(start),
+            "Jane Doe",
+            &v(serde_json::json!({ "github": "janedoe", "aliases": "Jane, JD", "away": ["2026-12-24"] })),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(
+            out.starts_with("# My settings\n[editor]\nvim = true\n"),
+            "{out}"
+        );
+        assert!(out.contains("color = \"#2a9d8f\" # hers"), "{out}");
+        assert!(out.contains("aliases = [\"Jane\", \"JD\"]"), "{out}");
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.people["Jane Doe"].github, "janedoe");
+        assert_eq!(cfg.people["Jane Doe"].away, vec!["2026-12-24"]);
+        // A new person, then a rename, then a removal.
+        let out = with_person(
+            Some(&out),
+            "Pat Smith",
+            &v(serde_json::json!({ "team": "Apps" })),
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(
+            out.contains("[people.\"Pat Smith\"]\nteam = \"Apps\""),
+            "{out}"
+        );
+        let out = with_person(
+            Some(&out),
+            "Pat Smith",
+            &v(serde_json::json!({})),
+            Some("Pat Q. Smith"),
+            false,
+        )
+        .unwrap();
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert!(cfg.people.contains_key("Pat Q. Smith") && !cfg.people.contains_key("Pat Smith"));
+        assert!(
+            with_person(
+                Some(&out),
+                "Pat Q. Smith",
+                &v(serde_json::json!({})),
+                Some("Jane Doe"),
+                false
+            )
+            .is_err()
+        );
+        let out = with_person(
+            Some(&out),
+            "Jane Doe",
+            &v(serde_json::json!({})),
+            None,
+            true,
+        )
+        .unwrap();
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.people.len(), 1);
+        // Values that would not load are refused.
+        for bad in [
+            serde_json::json!({ "color": "red" }),
+            serde_json::json!({ "away": ["soon"] }),
+            serde_json::json!({ "capacity": "lots" }),
+            serde_json::json!({ "salary": "1" }),
+        ] {
+            assert!(
+                with_person(None, "X", &v(bad.clone()), None, false).is_err(),
+                "{bad}"
+            );
+        }
     }
 }

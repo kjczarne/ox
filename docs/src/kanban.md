@@ -16,7 +16,7 @@ Cards are the list items in the note: a card is a task (`- [ ] …`), with every
     - [ ] statistics
 ```
 
-shows a card with its due date (coloured by how soon it is, as on the timeline), Ann, the tag, and its two sub-items. The Kanban plugin's own date, `@{2026-12-05}`, also counts as the due date.
+shows a card with its due date (coloured by how soon it is, as on the timeline), Ann's initials in Ann's colour, the tag, and its two sub-items. An `[estimate:: 4h]` shows as ⏱ 4h. The Kanban plugin's own date, `@{2026-12-05}`, also counts as the due date.
 
 - **Add:** **+ Add a card** at the foot of a list; type and press Enter (Shift+Enter for a new line, Esc to stop).
 - **Edit:** double-click a card. Enter saves, Esc leaves it as it was.
@@ -25,6 +25,10 @@ shows a card with its due date (coloured by how soon it is, as on the timeline),
 - **More:** the ⋯ button (or right-click) on a card: set or clear its due date (`2026-12-01`, `tomorrow`, `fri`, `+3d`), open the note it links to (here, in a new tab or to the right), or make a note from it, move it to another list, archive it, show it in the note's text, or delete it.
 
 Middle-click a card to open the note it links to in a new tab.
+
+**Who it is for.** With the [Team plugin](team.md) on, a card's ⋯ menu has *Assign to…*, and moving a card into a list named `Delegated` (the plugin's *Delegated list*) asks who it is for, then writes `[assignee:: …]` on it.
+
+A [GitHub project](github.md#the-project-board) opens as a board too, with `github:open-board`: its lists are the project's Status options.
 
 Making a note from a card uses the board's settings from the Kanban plugin: the new note's folder and template. The card then links to the note.
 

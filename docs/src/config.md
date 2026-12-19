@@ -230,6 +230,43 @@ A folder outside the vault, a day that is not a weekday or a time that is not `H
 | `lane_width` | `272` | The width of a list, in pixels |
 | `show_archive` | `false` | Show archived cards as a last list |
 
+**`[plugins.team]`** ([Team planning](team.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `capacity` | `"30h"` | Hours a week, for people whose entry gives none |
+| `day_hours` | `8` | Hours in a day, for estimates in days (`1.5d`) |
+| `work_days` | `"mon tue wed thu fri"` | The days people work; a range such as `mon-fri` works too |
+| `default_estimate` | `"2h"` | What a task without an estimate counts in a load |
+| `my_work` | `""` | A Tasks query whose tasks count as mine as well as those assigned to me |
+| `team` | `""` | The team the Team tab opens on (`""`: everyone) |
+| `delegated` | `"Delegated"` | Moving a Kanban card into a list of this name asks who it is for |
+
+**`[plugins.github]`** ([GitHub Projects](github.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | |
+| `interval` | `10` | Minutes between pulls while Ox is open (never closer than a minute); `0`: only on `github:sync` |
+| `token` | `""` | This device only: a GitHub token (`""`: the `gh` program's, for github.com) |
+| `api` | `""` | This device only: the API's address (`""`: `https://api.github.com`; GitHub Enterprise Server: `https://<host>/api/v3`) |
+
+**`[[plugins.github.projects]]`**, one table for each project, as `github:add-project` writes it:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `owner`, `number` | | The user or organization, and the project's number |
+| `status` | `"Status"` | The single-select field of statuses |
+| `todo`, `in_progress`, `done`, `cancelled` | `[]`, `["In Progress", "In progress"]`, `["Done"]`, `[]` | Its options for each status type; an option in none is *to do* |
+| `priority` | none | `{ field = "Priority", P0 = "highest", P1 = "high", … }`: a single-select field and what its options mean |
+| `estimate` | none | `{ field = "Hours" }` for a number field of hours, or `{ field = "Size", S = "2h", M = "4h", … }` for sizes |
+| `start`, `due`, `scheduled` | `""` | Date fields |
+| `iteration` | `""` | The iteration field |
+| `repository` | `""` | Where `github:task-to-item` makes issues (`owner/repo`); `""`: drafts |
+
+**`[[plugins.github.searches]]`**: `name` (for `source is github:search/<name>`) and `query`, in GitHub's search syntax.
+
 **`[plugins.banners]`** ([Banners](banners.md)). The Banners plugin's settings in Obsidian give `height`, `style`, `field` and `drag_modifier` their first values.
 
 | Key | Default | Meaning |
@@ -396,15 +433,25 @@ auto_sync = 15
 
 ## people
 
-People by the name Git gives them (after the vault's `.mailmap`), one table each. See [Who wrote what](authorship.md).
+People by the name they go by (for Git, the name after the vault's `.mailmap`), one table each, edited under Settings → People. See [Who wrote what](authorship.md) and [Team planning](team.md#people).
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `color` | `""` | Their colour, for their lines and comments, as `#rrggbb`; empty: one of eight, picked from their name. A colour that is not a hex colour is dropped, with a warning |
+| `color` | `""` | Their colour, for their lines, comments and tasks, as `#rrggbb`; empty: one of eight, picked from their name. A colour that is not a hex colour is dropped, with a warning |
+| `aliases` | `[]` | Other names for them in `[assignee:: …]`, matched without regard to case |
+| `github` | `""` | Their GitHub login |
+| `email` | `""` | Their address, joining them to Git and `.mailmap` |
+| `team` | `""` | The team they are in |
+| `capacity` | `""` | Hours a week (`30h`, `4d`); empty: `[plugins.team] capacity` |
+| `away` | `[]` | Days (`2027-01-15`) and ranges (`2026-12-22..2027-01-02`) they are away |
 
 ```toml
 [people."Jane Doe"]
 color = "#2a9d8f"
+github = "janedoe"
+team = "Platform"
+capacity = "30h"
+away = ["2026-12-22..2027-01-02"]
 ```
 
 ## Other files in `.ox/`

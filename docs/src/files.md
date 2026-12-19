@@ -18,6 +18,7 @@ Everything Ox keeps is in a `.ox/` folder in the vault, hidden from the file tre
 | `.ox/sendto.json` | The command lines this device has approved for [Send to](send-to.md#asking-first) | Yes: each is asked about again |
 | `.ox/review.toml` | When the inbox was last reviewed, for every device ([Capture and review](inbox.md)) | Yes: a review is due on the next review day |
 | `.ox/chats/` | The [Agent panel](agent-chat.md#conversations)'s conversations, a file each (`<date>-<time>-<code>.jsonl`): synced, never committed | Yes: the conversations are gone |
+| `.ox/github/` | This device's copy of its [GitHub projects and searches](github.md#the-cache), and the edits not pushed yet: never committed | Yes: the next pull fills it again, but edits not pushed yet are lost. Leave it out of sync |
 
 Ox also uses:
 
@@ -34,6 +35,7 @@ If the vault is a Git repository, a `.gitignore` with these lines keeps the mach
 .ox/agents.json
 .ox/sendto.json
 .ox/chats/
+.ox/github/
 ```
 
 Ox's [Git plugin](git.md) leaves them out without one. `ox logbook init` writes `.ox/.gitignore` with these files, unless there is one already, because a logbook is often kept with the `git` program, its hooks and CI as well.
