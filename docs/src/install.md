@@ -3,7 +3,7 @@
 Ox is built from source. You need:
 
 - Rust 1.85 or newer
-- Node 22.6 or newer
+- Node 22.12 or newer
 - Chrome or Chromium, for the app window
 
 ## Build

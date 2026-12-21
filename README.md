@@ -44,7 +44,7 @@ Version 1.10.0 covers milestones M1 to M4 of the design doc (editor and navigati
 
 ## Quick start
 
-Requirements: Rust 1.85 or newer, Node 22.6 or newer, and Chrome or Chromium.
+Requirements: Rust 1.85 or newer, Node 22.12 or newer, and Chrome or Chromium.
 
 ```sh
 make                         # builds ui/ and a release `ox` with the UI embedded
