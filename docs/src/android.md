@@ -64,4 +64,4 @@ With the vault in a Git repository, Ox commits, pulls and pushes it itself, with
 2. Give the repository's remote an `https://` address (Ox reaches remotes over HTTPS on the phone, not SSH).
 3. In Ox, switch on the **Git** plugin, and in its options set your user name at the Git host and an access token that may read and write the repository.
 
-`git:sync` then commits, pulls and pushes; its status is at the foot of the Files drawer, and conflicts open in the compare view, one column on a phone. Add `.ox/index.sqlite*` and `.ox/workspace.json` to `.gitignore` (Ox never commits them anyway). See [Syncing with Git](git.md).
+`git:sync` then commits, pulls and pushes; its status is at the foot of the Files drawer, and conflicts open in the compare view, one column on a phone. Ox never commits its own files for each device, such as `.ox/index.sqlite*` and `.ox/workspace.json`. Run [`ox gitignore`](cli.md#setting-up-a-vault) in the vault once on a computer, so the `git` program leaves them out too. See [Syncing with Git](git.md).

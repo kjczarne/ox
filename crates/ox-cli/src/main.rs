@@ -72,6 +72,20 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Keep this machine's own files (Ox's index, layout, conversations…) out of Git
+    ///
+    /// Writes .ox/.gitignore, or brings Ox's block in it up to date: its lines between
+    /// `# >>> ox gitignore` and `# <<< ox gitignore`. Your own lines outside them are kept, and
+    /// settings meant for every device (.ox/config.toml, keymap.toml, templates…) stay in Git.
+    /// Run it again after updating Ox. It also says which of these files Git already tracks.
+    Gitignore {
+        /// Vault folder (default: the current folder)
+        vault: Option<PathBuf>,
+        /// Change nothing: exit with status 1 if the file is missing or its patterns are out of
+        /// date, or Git tracks one of these files
+        #[arg(long)]
+        check: bool,
+    },
     /// Call one core RPC method and print the JSON result, e.g. `ox rpc note.read '{"path":"a.md"}'`
     Rpc {
         method: String,
@@ -472,6 +486,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Gitignore { vault, check } => gitignore(vault, check),
         Cmd::TestAcp => {
             ox_core::testacp::run();
             Ok(())
@@ -801,6 +816,72 @@ fn validate(
         }
     }
     if count > 0 {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `ox gitignore`: Ox's block in `.ox/.gitignore`, written or brought up to date (or, with
+/// `--check`, only looked at), and the machine's files that Git tracks all the same.
+fn gitignore(vault: Option<PathBuf>, check: bool) -> Result<()> {
+    use ox_core::git::ignore::{self, FILE};
+    let root = vault_path(vault);
+    if !root.is_dir() {
+        bail!("{} is not a folder", root.display());
+    }
+    let u = ignore::apply(&root, check).map_err(anyhow::Error::msg)?;
+    let what = |add: &str, remove: &str| {
+        let mut parts = Vec::new();
+        if !u.added.is_empty() {
+            parts.push(format!("{add} {}", u.added.join(" ")));
+        }
+        if !u.removed.is_empty() {
+            parts.push(format!("{remove} {}", u.removed.join(" ")));
+        }
+        parts.join("; ")
+    };
+    // With --check, whether to exit 0.
+    let mut ok = !u.outdated();
+    if check && !u.existed {
+        println!("missing  {FILE}: `ox gitignore` writes it");
+    } else if check && u.outdated() {
+        println!(
+            "outdated {FILE}: `ox gitignore` would {}",
+            what("add", "remove")
+        );
+    } else if !u.existed {
+        println!("wrote    {FILE} ({} patterns)", u.added.len());
+    } else if u.outdated() {
+        println!("updated  {FILE}: {}", what("added", "removed"));
+    } else if !check && u.changed {
+        println!("updated  {FILE} (the same patterns, newly worded)");
+    } else {
+        println!("ok       {FILE} is up to date");
+    }
+    if let Some(paths) = ignore::tracked(&root).filter(|t| !t.is_empty()) {
+        ok = false;
+        let quoted: Vec<String> = paths.iter().map(|p| ox_core::mcp::shell_quote(p)).collect();
+        let git = if root == std::path::Path::new(".") {
+            "git".to_string()
+        } else {
+            format!(
+                "git -C {}",
+                ox_core::mcp::shell_quote(&root.to_string_lossy())
+            )
+        };
+        println!(
+            "tracked  Git still tracks {} of this machine's files (ignoring a file does not untrack it):",
+            paths.len()
+        );
+        for p in &paths {
+            println!("           {p}");
+        }
+        println!(
+            "         To stop tracking them and keep the files, run this, then commit:\n           {git} rm --cached -- {}\n         Other clones lose their copies of them when they pull that commit.",
+            quoted.join(" ")
+        );
+    }
+    if check && !ok {
         std::process::exit(1);
     }
     Ok(())

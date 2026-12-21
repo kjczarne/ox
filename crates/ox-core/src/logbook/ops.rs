@@ -317,12 +317,13 @@ impl Vault {
             });
         }
         // Ox's index and the machine's other files stay out of Git, for the `git` program too:
-        // two clones of a logbook would otherwise conflict over the index.
-        let ignore = self.root().join(".ox/.gitignore");
+        // two clones of a logbook would otherwise conflict over the index. The block is the one
+        // `ox gitignore` keeps up to date.
+        let ignore = self.root().join(crate::git::ignore::FILE);
         if !ignore.exists() {
             std::fs::create_dir_all(self.root().join(".ox"))?;
-            std::fs::write(&ignore, crate::git::machine_gitignore())?;
-            written.push(".ox/.gitignore".into());
+            std::fs::write(&ignore, crate::git::ignore::block())?;
+            written.push(crate::git::ignore::FILE.into());
         }
         self.find_logbooks(true);
         Ok(written)

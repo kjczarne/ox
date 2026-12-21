@@ -1018,6 +1018,9 @@ fn machine_files_at_any_depth() {
     assert!(!machine_file(".ox/chats.toml"));
     assert!(machine_file(".ox/github/pending.json"));
     assert!(machine_file(".ox/github/an-org-5.json"));
+    assert!(machine_file(".ox/kernels/kernel-4242-1.json"));
+    assert!(machine_file("Team/.ox/kernels/kernel-4242-1.pid"));
+    assert!(!machine_file(".ox/kernels.md"));
 }
 
 #[test]
@@ -1025,17 +1028,24 @@ fn the_git_program_leaves_out_the_machine_files() {
     let d = tempfile::tempdir().unwrap();
     let ox = d.path().join(".ox");
     std::fs::create_dir_all(&ox).unwrap();
-    std::fs::write(ox.join(".gitignore"), machine_gitignore()).unwrap();
-    for f in [
-        "index.sqlite",
-        "index.sqlite-wal",
-        "workspace.json",
-        "agents.json",
-        "sendto.json",
-        "config.toml",
-        "chats/20261215-143005-a1b2.jsonl",
-        "github/pending.json",
-    ] {
+    // What `ox gitignore` writes into a file that had a line of the user's.
+    std::fs::write(ox.join(".gitignore"), "/scratch.md\n").unwrap();
+    assert!(ignore::apply(d.path(), false).unwrap().changed);
+    // A file for every machine file, so one added to the list is checked here too.
+    let mut files: Vec<String> = MACHINE_FILES
+        .iter()
+        .flat_map(|f| {
+            let f = f.trim_start_matches(".ox/");
+            match (f.strip_suffix("/*"), f.strip_suffix('*')) {
+                (Some(dir), _) => vec![format!("{dir}/20261215-143005-a1b2.json")],
+                (None, Some(prefix)) => vec![prefix.to_string(), format!("{prefix}-wal")],
+                _ => vec![f.to_string()],
+            }
+        })
+        .collect();
+    assert!(files.len() > MACHINE_FILES.len());
+    files.extend(["config.toml", "scratch.md", "chats.toml", "kernels.md"].map(String::from));
+    for f in &files {
         if let Some(d) = ox.join(f).parent() {
             std::fs::create_dir_all(d).unwrap();
         }
@@ -1054,7 +1064,15 @@ fn the_git_program_leaves_out_the_machine_files() {
     let status = git(&["status", "--porcelain", "--untracked-files=all"]);
     let mut listed: Vec<&str> = status.lines().map(|l| &l[3..]).collect();
     listed.sort();
-    assert_eq!(listed, [".ox/.gitignore", ".ox/config.toml"]);
+    assert_eq!(
+        listed,
+        [
+            ".ox/.gitignore",
+            ".ox/chats.toml",
+            ".ox/config.toml",
+            ".ox/kernels.md"
+        ]
+    );
 }
 
 #[test]

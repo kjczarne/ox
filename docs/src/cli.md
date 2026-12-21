@@ -87,7 +87,7 @@ Every `ox logbook` command also takes `-v VAULT`, `--in FOLDER` (the logbook hol
 
 `--set` takes a key of the frontmatter, dotted for one inside another, and a value in YAML: `--set identity.batch=B2`, `--set 'subjects=[{ref: LOT-01JDA9R2K7M4Q8V1T5N3W6X0PC, role: sample}]'`. `--user` names who recorded it; by default it is the Logbook plugin's `user` ([a setting of this device](config.md#plugins)), else your name in Git (`user.name`, through `.mailmap`). Agents record as themselves, for you, through [the Logbook's MCP tools](mcp.md#logbooks).
 
-- `init` makes the vault, or one of its folders, a logbook: `.logbook/config.toml`, the kinds of the starter packs, and a `.gitignore` for the blob store. It also writes `.ox/.gitignore`, so Git leaves out Ox's index and this machine's other files, as Ox's Git panel does.
+- `init` makes the vault, or one of its folders, a logbook: `.logbook/config.toml`, the kinds of the starter packs, and a `.gitignore` for the blob store. It also writes `.ox/.gitignore`, unless there is one, with the block [`ox gitignore`](#setting-up-a-vault) keeps, so Git leaves out Ox's index and this machine's other files, as Ox's Git panel does.
 - `new` makes a record of a kind (`vhh`, or `vhh@1` for one version), at the path the logbook's config gives, and prints its ID. An entry is made as a draft, dated now unless `--date` says otherwise; `--from` starts it from an entry of the same kind, taking that entry's `params` and `protocol`. An entity whose identity is another's is refused, and the message names the other; so is one whose identity is not what its kind asks for, since it never changes afterwards.
 - `derive` makes an entity from another: the parent's identity, with `--set` over it, and `derived_from` with the relation. `--kind` makes another kind, such as a lot of a VHH. `--produced-by` names the draft entry that made it, and adds it to that entry's `produces`.
 - `attach` puts a file in the blob store and lists it in a draft entry's `attachments`; with `--table`, it is the entry's result table, a CSV under its kind's row schema.
@@ -125,6 +125,18 @@ ox init [VAULT] [--force]
 ```
 
 Writes `.ox/config.toml` with your current settings (taken from Obsidian where it has them) and `.ox/keymap.toml` with your Obsidian hotkeys, so you can edit them. `--force` overwrites existing files.
+
+```text
+ox gitignore [VAULT] [--check]
+```
+
+Keeps this machine's own files out of Git: Ox's index, your layout, the Agent panel's conversations and the rest of the [files that are never committed](files.md#in-git). It writes `.ox/.gitignore`, or brings Ox's block in it up to date. The block is the lines between `# >>> ox gitignore` and `# <<< ox gitignore`; lines of your own outside it are kept. Settings meant for every device (`.ox/config.toml`, `keymap.toml`, `vimrc`, `tags.yaml`, `schemas/`, `templates/`, `review.toml`) stay in Git.
+
+Run it once when you put a vault in Git, or join one that is, and again after updating Ox: a new version may add files of its own to the block. It prints what it did: `wrote`, `updated` with the patterns added or removed, or `ok` when the block is up to date.
+
+Ignoring a file does not untrack it. If Git already tracks one of these files, committed before it was ignored, `ox gitignore` lists it, and gives the `git rm --cached` that stops Git tracking it and keeps your copy. Commit that, and other clones lose their own copies when they pull it: Ox makes the index and the layout again, but conversations in `.ox/chats/` and GitHub edits not pushed yet in `.ox/github/` are gone, so have them synced or pushed first.
+
+`--check` changes nothing, and exits with status 1 if the file is missing, its block lacks a pattern or has one Ox no longer uses, or Git tracks one of these files: a check for CI, or for a script that sets up a new clone. A block whose patterns are right but whose comments are older passes.
 
 ## Agents
 

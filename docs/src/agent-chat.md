@@ -98,7 +98,7 @@ Conversations are kept in `.ox/chats/`, one file per conversation, and they surv
 - **Go on.** Ask in an earlier conversation and it goes on where it stopped. Ox's own agent gets the conversation so far. A harness goes on with its own session, when it can: opening the conversation starts the harness again, so its menus are there before you ask. One that cannot (Settings → Agents → **Check** says) shows the old conversation read-only, with a button to start a new one, and so does a phone, or a computer without that harness.
 - **Titles.** A conversation is titled by its first question, or by the title a harness gives it. Double-click the title, or run `agent:rename`, to rename it.
 - **Reloads.** Answers run in Ox's core, not in the window. If you reload the window, or the connection drops, in the middle of an answer, the panel picks the answer up where it is, and a request waiting for your answer shows again.
-- **Syncing.** `.ox/chats/` is synced with the vault by Syncthing. It is never committed: the Git plugin leaves it out, and so does the `git` program with the `.gitignore` lines in [Files Ox uses](files.md). Conversations may hold text from private notes, so keep that in mind before you share the folder some other way.
+- **Syncing.** `.ox/chats/` is synced with the vault by Syncthing. It is never committed: the Git plugin leaves it out, and so does the `git` program once [`ox gitignore`](cli.md#setting-up-a-vault) has written `.ox/.gitignore`. Conversations may hold text from private notes, so keep that in mind before you share the folder some other way.
 
 ## When an answer stops early
 

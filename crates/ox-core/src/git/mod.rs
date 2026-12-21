@@ -11,7 +11,8 @@
 //! vault's root, a folder at the top of its own repository, or a folder inside a bigger one.
 //! Only that folder's files are staged, never another listed repository's folder or a folder
 //! with a `.git` of its own, and never the machine's own files (`.ox/index.sqlite*`,
-//! `.ox/workspace.json`, at any depth). Conflicts from a pull stop the rebase with conflict
+//! `.ox/workspace.json` and the rest of `MACHINE_FILES`, at any depth); `ox gitignore` keeps them
+//! out for the `git` program too (`ignore.rs`). Conflicts from a pull stop the rebase with conflict
 //! markers in the files; the editor resolves them one file at a time (`resolve`), and the rebase
 //! then carries on, and the push that was waiting goes.
 //!
@@ -21,6 +22,7 @@
 mod cli;
 mod gate;
 mod http;
+pub mod ignore;
 mod libgit;
 pub mod repos;
 mod sign;
@@ -254,8 +256,8 @@ pub(crate) struct Creds {
 }
 
 /// Ox's own files that belong to this machine (its index, its layout, its record of agents'
-/// changes, the command lines it approved for Send to), and the Agent panel's conversations:
-/// never staged, not listed as changes.
+/// changes, the command lines it approved for Send to, its running kernels), and the Agent
+/// panel's conversations: never staged, not listed as changes.
 /// At any depth: a repository in a folder of the vault may have been opened as a vault of its
 /// own.
 pub fn machine_file(path: &str) -> bool {
@@ -268,32 +270,21 @@ pub fn machine_file(path: &str) -> bool {
     at(path) || path.match_indices('/').any(|(i, _)| at(&path[i + 1..]))
 }
 
-/// The machine's own files, from the vault's root; `*` ends a prefix. The Agent panel's
-/// conversations (`.ox/chats/`) are synced by Syncthing but never committed; GitHub's cache
-/// (`.ox/github/`) is each device's own.
-const MACHINE_FILES: [&str; 6] = [
+/// The machine's own files, from the vault's root; `*` ends a prefix, and `/*` a folder. The
+/// Agent panel's conversations (`.ox/chats/`) are synced by Syncthing but never committed;
+/// GitHub's cache (`.ox/github/`) is each device's own; a running kernel's connection file
+/// (`.ox/kernels/`) holds the key that signs its messages. A feature with a file of the
+/// machine's own adds it here: the Git panel leaves it out, and `ox gitignore` adds it to
+/// `.ox/.gitignore` (`ignore.rs`).
+const MACHINE_FILES: [&str; 7] = [
     ".ox/workspace.json",
     crate::agent_changes::FILE,
     crate::sendto::FILE,
     ".ox/index.sqlite*",
     ".ox/chats/*",
     ".ox/github/*",
+    ".ox/kernels/*",
 ];
-
-/// `.ox/.gitignore` for the machine's own files, so the `git` program leaves them out as Ox's
-/// Git panel does (written by `ox logbook init`, for logbooks kept with Git hooks and CI).
-pub fn machine_gitignore() -> String {
-    let mut out = String::from(
-        "# This machine's own files: Ox's index, layout and records. Ox's Git panel never\n\
-         # commits them; with this file, neither does the git program.\n",
-    );
-    for f in MACHINE_FILES {
-        out.push('/');
-        out.push_str(f.trim_start_matches(".ox/"));
-        out.push('\n');
-    }
-    out
-}
 
 /// The branch a rebase under way is for (HEAD is detached meanwhile).
 pub(crate) fn rebasing_branch(git_dir: &Path) -> Option<String> {

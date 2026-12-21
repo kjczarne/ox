@@ -19,6 +19,8 @@ Everything Ox keeps is in a `.ox/` folder in the vault, hidden from the file tre
 | `.ox/review.toml` | When the inbox was last reviewed, for every device ([Capture and review](inbox.md)) | Yes: a review is due on the next review day |
 | `.ox/chats/` | The [Agent panel](agent-chat.md#conversations)'s conversations, a file each (`<date>-<time>-<code>.jsonl`): synced, never committed | Yes: the conversations are gone |
 | `.ox/github/` | This device's copy of its [GitHub projects and searches](github.md#the-cache), and the edits not pushed yet: never committed | Yes: the next pull fills it again, but edits not pushed yet are lost. Leave it out of sync |
+| `.ox/kernels/` | While a [notebook](notebooks.md)'s kernel runs, its connection file (with the key that signs its messages) and process ID: never committed | Not while a kernel runs: Ox removes them when it stops one, and uses them to stop a kernel left over from a crash the next time the vault opens |
+| `.ox/.gitignore` | Keeps the files above that are never committed out of Git, for the `git` program too; written by [`ox gitignore`](cli.md#setting-up-a-vault) | Yes: Ox's Git panel still leaves them out, but `git` on the command line does not |
 
 Ox also uses:
 
@@ -27,18 +29,15 @@ Ox also uses:
 - `.obsidian/`: read for daily notes, templates, hotkeys, the vimrc and the Tasks plugin's settings; never written.
 - `.markdownlint.jsonc` at the vault's root: written only when you ask for a [starting lint config](lint.md#a-starting-config), and never over a linter config that is there. It is the linter's own file, yours to change.
 
-If the vault is a Git repository, a `.gitignore` with these lines keeps the machine-specific files out:
+### In Git
 
-```text
-.ox/index.sqlite*
-.ox/workspace.json
-.ox/agents.json
-.ox/sendto.json
-.ox/chats/
-.ox/github/
+If the vault is a Git repository, `.ox/index.sqlite*`, `.ox/workspace.json`, `.ox/agents.json`, `.ox/sendto.json`, `.ox/chats/`, `.ox/github/` and `.ox/kernels/` belong to this machine and are never committed. Ox's [Git plugin](git.md) leaves them out by itself. For the `git` program, its hooks and CI, run this once in the vault:
+
+```sh
+ox gitignore
 ```
 
-Ox's [Git plugin](git.md) leaves them out without one. `ox logbook init` writes `.ox/.gitignore` with these files, unless there is one already, because a logbook is often kept with the `git` program, its hooks and CI as well.
+It writes them into `.ox/.gitignore`, between two marker lines it keeps up to date, and says if Git already tracks any of them. Run it again after updating Ox. The rest of `.ox/` (settings, hotkeys, the vimrc, tags, schemas, templates, the review date) is meant for every device, and stays in Git. See [`ox gitignore`](cli.md#setting-up-a-vault). `ox logbook init` writes the same file, unless there is one already, because a logbook is often kept with the `git` program, its hooks and CI as well.
 
 `.mailmap` at the vault's root (Git's own file) joins one person's several names and addresses; see [Who wrote what](authorship.md#one-person-several-names).
 

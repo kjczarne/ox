@@ -449,8 +449,9 @@ Where the code settles what the proposal left open, or departs from it:
   running Ox it opens the vault and calls the same functions.
 - **The Logbook's own files are not written through Ox's save path:** `.logbook/` is hidden,
   and Ox writes no hidden file but its own. `init` writes them directly, and the gate checks
-  them when they are committed. `init` also writes `.ox/.gitignore`, so the `git` program
-  leaves out Ox's index as Ox's Git panel does; two clones would otherwise conflict over it.
+  them when they are committed. `init` also writes `.ox/.gitignore` (the block `ox gitignore`
+  keeps), so the `git` program leaves out Ox's index as Ox's Git panel does; two clones would
+  otherwise conflict over it.
 - **A duplicate identity is refused by `new` and `derive`,** naming the entity that has it, as
   Hydrox's acceptance list asks. The editor still saves a draft with that problem, shown as an
   error, so typing is never lost.

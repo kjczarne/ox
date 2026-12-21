@@ -34,7 +34,7 @@ Version 1.9.0 covers milestones M1 to M4 of the design doc (editor and navigatio
 | Tags and schemas | A tag registry, frontmatter schemas with inline checks and completion | [Tags](docs/src/tags.md), [Schemas](docs/src/schemas.md) |
 | Logbooks | Strict records of entities and sealed entries, a Git gate, trusted timestamps, signed commits, plate import | [Logbooks](docs/src/logbook.md) |
 | Agents | An MCP server for Claude Code, an Agent panel for local models in Ollama and for harnesses over ACP (Claude Code, Hermes, OpenCode), a terminal | [MCP](docs/src/mcp.md), [Agent chat](docs/src/agent-chat.md), [Terminal](docs/src/terminal.md) |
-| Sync and authorship | Syncthing and Git plugins (several repositories, a Git panel), who wrote each line, agents named in commits | [Syncthing](docs/src/syncthing.md), [Git](docs/src/git.md), [Who wrote what](docs/src/authorship.md) |
+| Sync and authorship | Syncthing and Git plugins (several repositories, a Git panel), `ox gitignore` for each machine's own files, who wrote each line, agents named in commits | [Syncthing](docs/src/syncthing.md), [Git](docs/src/git.md), [Who wrote what](docs/src/authorship.md) |
 | Keys and settings | A command with an ID and help for every action, Obsidian's hotkeys imported, `.ox/keymap.toml`, a Settings dialog, plugins on and off | [Commands](docs/src/commands.md), [Hotkeys and vimrc](docs/src/keys.md), [Settings](docs/src/settings.md) |
 | Android | The same app on a phone, one pane with drawers; no terminal, kernels or PDF export there | [Ox on Android](docs/src/android.md) |
 
@@ -74,7 +74,7 @@ The editor, the CLI and the MCP server share one save path and one index. Saves 
 
 ```sh
 make test              # everything below
-cargo test             # 514 tests: the core (392, and 3 run by hand: a real kernel, a corpus of
+cargo test             # 524 tests: the core (402, and 3 run by hand: a real kernel, a corpus of
                        # real notes, timings at scale), the Logbook's rules (104), ox-gate (4),
                        # and Hydrox's acceptance list through `ox` (14)
 cd ui && npm test      # 205 UI unit tests, in node without a DOM
