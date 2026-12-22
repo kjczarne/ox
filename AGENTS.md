@@ -18,6 +18,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 | `ui/test/unit/`, `ui/test/e2e.mjs` | UI unit tests (node, no DOM) and end-to-end tests (headless Chrome against a throwaway vault) |
 | `desktop/` | The Tauri 2 shell: the same UI, with the core in-process. The desktop app (WebKitGTK on Linux), and the Android app: its project is `desktop/gen/android`, built with `make android`, with the core's `desktop` feature off |
 | `AGENTS.local.md` | Notes about the user's own machine: where the vault is, the system, the build tools. Git ignores it, so only that machine has it |
+| `.github/dependabot.yml` | Dependabot: a pull request for each package manager (Cargo twice, npm, Gradle) when a dependency has a known vulnerability; routine version bumps are off. There is no CI, so check such a pull request with the suites below before merging it |
 
 ## How a feature goes from idea to release
 

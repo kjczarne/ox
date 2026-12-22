@@ -1,0 +1,52 @@
+# Dependabot: pull requests that fix dependencies with known vulnerabilities, for each package
+# manager in the repository. Security updates also need "Dependabot alerts" and "Dependabot
+# security updates" on in the repository's settings (Code security).
+#
+# Only security updates open pull requests: `open-pull-requests-limit: 0` turns routine version
+# updates off, and does not limit security updates. Each manager's fixes come as one pull request.
+# There is no CI: check a pull request with the suites in AGENTS.md before merging it.
+version: 2
+updates:
+  # The core, the CLI and the Logbook (one Cargo workspace).
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # The desktop and Android app's shell (a workspace of its own, with its own lock file).
+  - package-ecosystem: cargo
+    directory: /desktop
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      desktop-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # The editor (SolidJS, CodeMirror, Vite).
+  - package-ecosystem: npm
+    directory: /ui
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      ui-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # The Android project Tauri generated.
+  - package-ecosystem: gradle
+    directory: /desktop/gen/android
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      android-security:
+        applies-to: security-updates
+        patterns: ["*"]
