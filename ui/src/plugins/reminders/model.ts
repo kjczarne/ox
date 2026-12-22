@@ -9,7 +9,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-export { isoDay, parseTime, parseWhen } from "../../render/dateinput";
+export { asRule, isoDay, parseTime, parseWhen, resolveRemind, ruleParts } from "../../render/dateinput";
 
 function hhmm(d: Date): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;

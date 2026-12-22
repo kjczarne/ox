@@ -6,7 +6,7 @@ A keyboard-first editor for a folder of Markdown and HTML notes, built to replac
 
 - **The user guide** is in [docs/src](docs/src/SUMMARY.md). `make docs` builds it into `target/docs/`; `make docs-serve` serves it with live reload. Start with [Install and run](docs/src/install.md) and [Open your vault](docs/src/vault.md).
 - **What runs where** (app window, desktop app, Android): [docs/src/platforms.md](docs/src/platforms.md).
-- **The design**: requirements `OX-1` to `OX-196`, the architecture and the milestones, in [memory/DESIGN_DOC.md](memory/DESIGN_DOC.md). Proposals for what comes next are in [memory/proposals/](memory/proposals/), one note each, listed in [memory/PROPOSALS.md](memory/PROPOSALS.md).
+- **The design**: requirements `OX-1` to `OX-197`, the architecture and the milestones, in [memory/DESIGN_DOC.md](memory/DESIGN_DOC.md). Proposals for what comes next are in [memory/proposals/](memory/proposals/), one note each, listed in [memory/PROPOSALS.md](memory/PROPOSALS.md).
 - **Working on the code**: [AGENTS.md](AGENTS.md), for people and coding agents alike.
 
 ## Features
@@ -23,7 +23,7 @@ Version 1.11.0 covers milestones M1 to M4 of the design doc (editor and navigati
 | Search and connections | Full-text search with filters, search and replace, backlinks, a local graph, the tag tree | [Search](docs/src/search.md), [Connections](docs/src/connections.md) |
 | Daily notes and templates | Daily notes, a calendar, templates with Obsidian's placeholders or Jinja, made by agents too | [Daily notes and templates](docs/src/daily.md) |
 | Tasks and queries | The Tasks plugin's formats and query language, tasks that wait for others (with help writing them, and moves that push the waiting ones along), a Dataview-like `query` block with sandboxed HTML views | [Tasks](docs/src/tasks.md), [Queries](docs/src/queries.md) |
-| Deadlines and reminders | A deadline timeline, calendar and dependency graph with the critical path; reminders on tasks, with notifications | [Timeline](docs/src/timeline.md), [Reminders](docs/src/reminders.md) |
+| Deadlines and reminders | A deadline timeline, calendar and dependency graph with the critical path; reminders on tasks, at a time or counted from the due date, with notifications | [Timeline](docs/src/timeline.md), [Reminders](docs/src/reminders.md) |
 | Capture and review | An inbox from anywhere (Alt+C, the CLI, Android's Share menu, agents), and a weekly review | [Capture and review](docs/src/inbox.md) |
 | Kanban and Bases | Obsidian Kanban boards and Obsidian Bases, read and written unchanged | [Kanban](docs/src/kanban.md), [Databases](docs/src/database.md) |
 | Team and GitHub | Assignees, estimates and people's hours; a Team tab with each person's load, a forecast and triage; GitHub Projects and issue searches as tasks, edited both ways, with a board and notes tied to items | [Team planning](docs/src/team.md), [GitHub Projects](docs/src/github.md) |
@@ -74,11 +74,11 @@ The editor, the CLI and the MCP server share one save path and one index. Saves 
 
 ```sh
 make test              # everything below
-cargo test             # 550 tests: the core (428, and 3 run by hand: a real kernel, a corpus of
+cargo test             # 552 tests: the core (430, and 3 run by hand: a real kernel, a corpus of
                        # real notes, timings at scale), the Logbook's rules (104), ox-gate (4),
                        # and Hydrox's acceptance list through `ox` (14)
-cd ui && npm test      # 217 UI unit tests, in node without a DOM
-cd ui && npm run e2e   # 199 end-to-end checks in headless Chrome against a throwaway vault
+cd ui && npm test      # 218 UI unit tests, in node without a DOM
+cd ui && npm run e2e   # 200 end-to-end checks in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 make docs              # the user guide, with mdBook (installed into .tools/ on first use)
 ```

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseTime, parseWhen } from "../../src/render/dateinput.ts";
+import { asRule, parseRule, parseTime, parseWhen, remindLabel, resolveRemind, ruleParts } from "../../src/render/dateinput.ts";
 import { bodyOf, dueNow, dueText, missedWindow, nextAt, pruneShown, reminderId, remindAt, titleOf, untilText, whenText } from "../../src/plugins/reminders/model.ts";
 import type { Reminder } from "../../src/types.ts";
 
@@ -116,4 +116,43 @@ test("reminders: times typed to set or snooze one", () => {
   assert.equal(parseWhen("", now), null);
   assert.equal(parseWhen("soon", now), null);
   assert.equal(parseWhen("tomorrow 25:00", now), null);
+});
+
+test("reminders: a time from the task's own date (due-2d), as typed and as written", () => {
+  // Typed in several ways, written one way, as the core reads it.
+  assert.equal(parseRule("due-2d"), "due-2d");
+  assert.equal(parseRule("Due - 2 days"), "due-2d");
+  assert.equal(parseRule("2 days before due"), "due-2d");
+  assert.equal(parseRule("1w before scheduled at 5pm"), "scheduled-7d 17:00");
+  assert.equal(parseRule("scheduled+1 week 17:30"), "scheduled+7d 17:30");
+  assert.equal(parseRule("3d after start"), "start+3d");
+  assert.equal(parseRule("start 9am"), "start 09:00");
+  assert.equal(parseRule("due"), "due");
+  assert.equal(parseRule("due-0d"), "due");
+  for (const bad of ["due-2h", "due 2d", "done-1d", "due-1d 25:00", "tomorrow"]) assert.equal(parseRule(bad), null, bad);
+  assert.deepEqual(ruleParts("due-2d 08:00"), { anchor: "due", days: -2, time: "08:00" });
+  // parseWhen, behind reminders:set and the task editor, takes them too.
+  const now = new Date(2026, 11, 7, 10, 0);
+  assert.equal(parseWhen("2 days before due", now), "due-2d");
+  assert.equal(parseWhen("tomorrow 9am", now), "2026-12-08 09:00");
+
+  // When it comes, from the task's dates; never without the date it names.
+  const dates = { due: "2026-12-20", scheduled: "2026-12-10", start: null };
+  assert.equal(resolveRemind("due-2d", dates), "2026-12-18");
+  assert.equal(resolveRemind("due-2d 08:00", dates), "2026-12-18 08:00");
+  assert.equal(resolveRemind("scheduled+7d", dates), "2026-12-17");
+  assert.equal(resolveRemind("due-30d", dates), "2026-11-20");
+  assert.equal(resolveRemind("start", dates), null);
+  assert.equal(resolveRemind("2026-12-09 09:00", dates), "2026-12-09 09:00");
+
+  // A snooze keeps a rule relative to the same date.
+  assert.equal(asRule("2026-12-19 15:30", "due-2d", dates), "due-1d 15:30");
+  assert.equal(asRule("2026-12-20", "due-2d", dates), "due");
+  assert.equal(asRule("2026-12-22 09:00", "due-2d", dates), "due+2d 09:00");
+  assert.equal(asRule("2026-12-19 15:30", "start-1d", dates), "2026-12-19 15:30");
+
+  // A task line shows when it comes, or the rule, marked, without the date.
+  assert.deepEqual(remindLabel("due-2d", "2026-12-18"), { text: "2026-12-18", title: "reminder: due-2d", missing: false });
+  assert.deepEqual(remindLabel("start-1d", null), { text: "start-1d", title: "reminder start-1d: the task has no start date", missing: true });
+  assert.deepEqual(remindLabel("2026-12-09", "2026-12-09"), { text: "2026-12-09", title: "reminder", missing: false });
 });

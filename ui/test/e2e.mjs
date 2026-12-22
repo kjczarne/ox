@@ -1801,6 +1801,33 @@ await check("Set a reminder on this task writes [remind:: …] on the line at th
   }, "only the plumber's reminder is left", 6000);
 });
 
+await check("a reminder two days before the due date (due-2d) comes then, and a recurring task's next occurrence keeps it", async () => {
+  put(
+    "Relative.md",
+    `# Relative\n- [ ] renew the passport 🔁 every week 📅 ${plus(2)} [remind:: due-2d 00:00]\n- [ ] book the dentist 📅 ${plus(9)} [remind:: due-2d]\n\n\`\`\`tasks\npath includes Relative\nnot done\n\`\`\`\n`,
+  );
+  // Two days before the passport is due is today at midnight: it has come. The dentist's is a week off.
+  await waitFor(async () => (await reminderNotices()).some((t) => t === "⏰ renew the passport — Due in 2 days · Relative"), "the passport's reminder shown", 8000);
+  assert(!(await reminderNotices()).some((t) => t.includes("dentist")), "not the dentist's yet");
+  await palette("show reminders");
+  await waitFor(async () => (await pickerRows()).join("|") === "renew the passport|call the plumber|book the dentist", `listed by when each comes (${await pickerRows()})`);
+  await press("Escape");
+  // Done: the next occurrence is due a week later, and its reminder is two days before that.
+  await reminderButton("renew the passport", "Done");
+  await waitFor(() => disk("Relative.md").includes(`- [ ] renew the passport 🔁 every week 📅 ${plus(9)} [remind:: due-2d 00:00]`), `the next occurrence keeps due-2d (${disk("Relative.md")})`, 5000);
+  assert(disk("Relative.md").includes("- [x] renew the passport"), "this one done");
+  await waitFor(async () => (await reminderNotices()).length === 0, "the notice gone, and none for the next occurrence");
+  // A task list shows when each reminder comes, with the rule in its title.
+  await openNote("relative", "Relative");
+  await waitFor(
+    () => page.$$eval(".pane.active .ox-remind", (cs) => cs.map((c) => `${c.textContent}|${c.title}`).sort().join(";")).then((t) => t === `⏰ ${plus(7)} 00:00|reminder: due-2d 00:00;⏰ ${plus(7)}|reminder: due-2d`),
+    "each ⏰ shows its time",
+  );
+  // Neither comes in the rest of the run; finish both.
+  put("Relative.md", disk("Relative.md").replaceAll("- [ ] ", "- [x] "));
+  await chord(["Control"], "w");
+});
+
 
 // ---------------------------------------------------------------------------------------------
 // M4: schemas, tags, MCP, terminal

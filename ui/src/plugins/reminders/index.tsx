@@ -15,11 +15,11 @@ import { host, type OpenMode } from "../../render/host";
 import { closeModal, dismissNotice, notify, openModal, vault } from "../../state";
 import { nextStatus, setTaskFields } from "../../taskedit";
 import type { Reminder } from "../../types";
-import { bodyOf, dueNow, isoDay, missedWindow, nextAt, parseTime, parseWhen, pruneShown, reminderId, remindAt, titleOf, type Timing, untilText, whenText } from "./model";
+import { asRule, bodyOf, dueNow, isoDay, missedWindow, nextAt, parseTime, parseWhen, pruneShown, reminderId, remindAt, resolveRemind, ruleParts, titleOf, type Timing, untilText, whenText } from "./model";
 
 /** More reminders than this at once (after Ox was closed) share one notice. */
 const MAX_NOTICES = 3;
-const WHEN_HINT = "10m, 2h, 14:30, tomorrow 9am, fri, 2026-12-10 09:00";
+const WHEN_HINT = "10m, 2h, 14:30, tomorrow 9am, fri, 2026-12-10 09:00, due-2d";
 
 /** A reminder shown and not dealt with yet: its notice, and its system notification. */
 interface Shown {
@@ -177,8 +177,14 @@ function activate(ctx: PluginContext) {
   const snooze = async (id: string, input: string) => {
     const r = find(id);
     if (!r) return;
-    const value = parseWhen(input, new Date()) ?? parseWhen("15m", new Date())!;
-    if (await setTaskFields(r, { remind: value }, `Snoozed ${untilText(remindAt(value, timing().defaultTime)!, Date.now())}`)) forget(id);
+    const dates = { due: r.due, scheduled: r.scheduled, start: r.start };
+    let value = parseWhen(input, new Date()) ?? parseWhen("15m", new Date())!;
+    // A rule typed (`due-1d`) comes at its time from the task's date, if the task has that date.
+    let when = resolveRemind(value, dates);
+    if (!when) when = value = parseWhen("15m", new Date())!;
+    // A reminder that was a rule stays one, relative to the same date, so it keeps following it.
+    if (r.rule && !ruleParts(value)) value = asRule(value, r.rule, dates);
+    if (await setTaskFields(r, { remind: value }, `Snoozed ${untilText(remindAt(when, timing().defaultTime)!, Date.now())}`)) forget(id);
   };
 
   /** The reminder shown last whose task is still open. */
@@ -339,7 +345,7 @@ export const remindersPlugin: PluginSpec = {
   id: "reminders",
   name: "Reminders",
   description:
-    "Reminds you of a task when the time in its [remind:: 2026-12-10 09:00] field comes: a notice in Ox with Open, Done and Snooze, and a notification from the system.",
+    "Reminds you of a task when the time in its [remind:: 2026-12-10 09:00] field comes, or a time from its own date such as [remind:: due-2d] (two days before it is due, following the due date when it moves): a notice in Ox with Open, Done and Snooze, and a notification from the system.",
   defaultEnabled: true,
   settings: [
     { key: "time", type: "text", name: "Time for a date alone", desc: "When a reminder with a date and no time comes, such as [remind:: 2026-12-10]. 24-hour HH:MM.", default: "09:00", placeholder: "09:00" },

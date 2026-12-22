@@ -8,7 +8,7 @@ import { colorOf, initials } from "../people";
 import { config } from "../state";
 import { withoutFields } from "../plugins/team/model";
 import { host } from "./host";
-import { parseDateInput } from "./dateinput";
+import { parseDateInput, remindLabel } from "./dateinput";
 import { escapeHtml, inlineHtml } from "./inline";
 
 const PRIORITY_ICON: Record<string, string> = { highest: "🔺", high: "⏫", medium: "🔼", low: "🔽", lowest: "⏬" };
@@ -81,6 +81,13 @@ export function toggleTask(t: { path: string; line: number; raw: string; source?
 }
 
 /** Chips for a task's assignees (initials in their colours), estimate and other fields. */
+/** The ⏰ chip: when the reminder comes, with a rule (`due-2d`) in its title; the rule itself,
+ * marked, when the task lacks the date it names. */
+function remindChip(remind: string, at: string | null | undefined): string {
+  const l = remindLabel(remind, at);
+  return `<span class="ox-task-field ox-remind${l.missing ? " missing" : ""}" title="${escapeHtml(l.title)}">⏰ ${escapeHtml(l.text)}</span>`;
+}
+
 export function teamChips(t: { assignees?: string[]; estimate?: string | null; fields?: { key: string; value: string }[] }, hide: Set<string> = new Set()): string {
   let html = "";
   const people = config()?.people;
@@ -148,7 +155,7 @@ export function taskItem(t: TaskOut, hide: Set<string>, opts: { short?: boolean 
     const v = t[field] as string | null;
     if (v && !hide.has(name)) html += ` <span class="ox-task-field ox-date-${String(field)}" title="${name}">${icon} ${v}</span>`;
   }
-  if (t.remind && !hide.has("reminder")) html += ` <span class="ox-task-field ox-remind" title="reminder">⏰ ${escapeHtml(t.remind)}</span>`;
+  if (t.remind && !hide.has("reminder")) html += ` ${remindChip(t.remind, t.remind_at)}`;
   html += teamChips(t, hide);
   body.innerHTML = html;
   li.append(body);

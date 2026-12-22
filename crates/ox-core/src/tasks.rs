@@ -94,9 +94,13 @@ pub struct Task {
     pub cancelled: Option<NaiveDate>,
     pub priority: Priority,
     pub recurrence: Option<String>,
-    /// When to be reminded (`[remind:: 2026-12-10]` or `[remind:: 2026-12-10 14:30]`), as
-    /// `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
+    /// When to be reminded (`[remind:: …]`), as written but tidied: a date (`2026-12-10`), a
+    /// date and a time (`2026-12-10 14:30`), or a time relative to one of the task's own dates
+    /// (`due-2d`, `scheduled-1w 17:00`, `start`).
     pub remind: Option<String>,
+    /// When that reminder comes, as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`: a relative one worked
+    /// out from the task's date, which it follows when the date moves. `None` without the date.
+    pub remind_at: Option<String>,
     pub tags: Vec<String>,
     pub id: Option<String>,
     pub depends_on: Vec<String>,
@@ -196,21 +200,112 @@ fn parse_date(s: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok()
 }
 
+fn hour_minute(h: &str, m: &str) -> Option<(u32, u32)> {
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some((h, m))
+}
+
+/// A reminder relative to one of the task's dates: which date, the days from it (before is
+/// negative), and the time, if one is given.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RelativeRemind {
+    anchor: &'static str,
+    days: i64,
+    time: Option<(u32, u32)>,
+}
+
+/// `due-2d`, `due - 2 days`, `scheduled+1w`, `start`, `due-1d 17:00`, `due at 9:05`.
+fn parse_relative_remind(s: &str) -> Option<RelativeRemind> {
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^(due|scheduled|start)(?:\s*([+-])\s*(\d{1,4})\s*(d|days?|w|weeks?))?(?:\s+(?:at\s+)?(\d{1,2}):(\d{2}))?$",
+        )
+        .unwrap()
+    });
+    let cap = RE.captures(s.trim())?;
+    let anchor = match cap[1].to_lowercase().as_str() {
+        "due" => "due",
+        "scheduled" => "scheduled",
+        _ => "start",
+    };
+    let days = match (cap.get(2), cap.get(3), cap.get(4)) {
+        (Some(sign), Some(n), Some(unit)) => {
+            let n: i64 = n.as_str().parse().ok()?;
+            let n = if unit.as_str().to_lowercase().starts_with('w') {
+                n * 7
+            } else {
+                n
+            };
+            if sign.as_str() == "-" { -n } else { n }
+        }
+        _ => 0,
+    };
+    let time = match (cap.get(5), cap.get(6)) {
+        (Some(h), Some(m)) => Some(hour_minute(h.as_str(), m.as_str())?),
+        _ => None,
+    };
+    Some(RelativeRemind { anchor, days, time })
+}
+
+impl RelativeRemind {
+    /// Written back tidied: `due-2d`, `due+14d 17:00`, `start`.
+    fn text(&self) -> String {
+        let offset = match self.days {
+            0 => String::new(),
+            n if n < 0 => format!("{n}d"),
+            n => format!("+{n}d"),
+        };
+        let time = self
+            .time
+            .map(|(h, m)| format!(" {h:02}:{m:02}"))
+            .unwrap_or_default();
+        format!("{}{offset}{time}", self.anchor)
+    }
+}
+
 /// A reminder's value: a date, or a date and a time (`2026-12-10 14:30`, `2026-12-10T9:05`,
-/// seconds ignored), as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
+/// seconds ignored), as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`; or a time relative to the task's
+/// due, scheduled or start date (`due-2d`, `scheduled 17:00`), tidied (`due - 2 days` is
+/// `due-2d`, a week is 7 days).
 pub fn parse_remind(s: &str) -> Option<String> {
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(\d{4}-\d{2}-\d{2})(?:[ T]+(\d{1,2}):(\d{2})(?::\d{2})?)?$").unwrap()
     });
-    let cap = RE.captures(s.trim())?;
+    let Some(cap) = RE.captures(s.trim()) else {
+        return parse_relative_remind(s).map(|r| r.text());
+    };
     let date = parse_date(&cap[1])?.format("%Y-%m-%d");
     match (cap.get(2), cap.get(3)) {
         (Some(h), Some(m)) => {
-            let (h, m): (u32, u32) = (h.as_str().parse().ok()?, m.as_str().parse().ok()?);
-            (h < 24 && m < 60).then(|| format!("{date} {h:02}:{m:02}"))
+            let (h, m) = hour_minute(h.as_str(), m.as_str())?;
+            Some(format!("{date} {h:02}:{m:02}"))
         }
         _ => Some(date.to_string()),
     }
+}
+
+/// When a reminder comes, as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`: a date or a date and time as
+/// it is, a relative one from the task's date (`None` if the task has no such date).
+pub fn remind_at(
+    remind: &str,
+    due: Option<NaiveDate>,
+    scheduled: Option<NaiveDate>,
+    start: Option<NaiveDate>,
+) -> Option<String> {
+    let Some(r) = parse_relative_remind(remind) else {
+        return Some(remind.to_string());
+    };
+    let date = match r.anchor {
+        "due" => due,
+        "scheduled" => scheduled,
+        _ => start,
+    }?
+    .checked_add_signed(Duration::days(r.days))?;
+    let date = date.format("%Y-%m-%d");
+    Some(match r.time {
+        Some((h, m)) => format!("{date} {h:02}:{m:02}"),
+        None => date.to_string(),
+    })
 }
 
 /// A reminder moved by some days, keeping its time.
@@ -407,6 +502,10 @@ pub fn parse_fields(status: char, body: &str) -> Task {
         }
     }
     t.description = desc.split_whitespace().collect::<Vec<_>>().join(" ");
+    t.remind_at = t
+        .remind
+        .as_deref()
+        .and_then(|r| remind_at(r, t.due, t.scheduled, t.start));
     t
 }
 
@@ -913,8 +1012,11 @@ pub fn set_status_line(
     }
     // A reminder keeps its distance from the task's date (due, else scheduled, else start), and
     // moves as that date does. With no dates (`when done`), it moves itself to today plus the
-    // interval.
-    if let Some(r) = &task.remind {
+    // interval. One relative to the task's date (`due-2d`) stays as written: it follows the new
+    // date by itself.
+    if let Some(r) = &task.remind
+        && parse_relative_remind(r).is_none()
+    {
         let from = task
             .due
             .or(task.scheduled)
@@ -1345,8 +1447,11 @@ pub fn set_fields(
         let r = match value.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(s) => Some(
-                parse_remind(s)
-                    .ok_or_else(|| format!("not a date, or a date and time, to remind: {s:?}"))?,
+                parse_remind(s).ok_or_else(|| {
+                    format!(
+                        "not a date, a date and time, or a time from the task's date (due-2d) to remind: {s:?}"
+                    )
+                })?,
             ),
         };
         if r != task.remind || r.is_none() {
@@ -2003,6 +2108,91 @@ mod tests {
         assert_eq!(
             lines[0],
             "- [ ] Stretch 🔁 every day when done [remind:: 2026-12-08 18:00]"
+        );
+    }
+
+    #[test]
+    fn reminders_relative_to_the_tasks_date() {
+        let cfg = TasksConfig {
+            set_done_date: true,
+            set_created_date: false,
+            recurrence_on_next_line: false,
+            ..Default::default()
+        };
+        // Read, tidied, and worked out from the date it names.
+        let t = parse_task_line("- [ ] Renew passport 📅 2026-12-20 [remind:: due-2d]").unwrap();
+        assert_eq!(t.remind.as_deref(), Some("due-2d"));
+        assert_eq!(t.remind_at.as_deref(), Some("2026-12-18"));
+        assert_eq!(t.description, "Renew passport");
+        let t = parse_task_line(
+            "- [ ] Pack [scheduled:: 2026-12-20]  [remind:: Scheduled - 1 week 17:30]",
+        )
+        .unwrap();
+        assert_eq!(t.remind.as_deref(), Some("scheduled-7d 17:30"));
+        assert_eq!(t.remind_at.as_deref(), Some("2026-12-13 17:30"));
+        let t = parse_task_line("- [ ] Start 🛫 2026-12-20 [remind:: start at 8:05]").unwrap();
+        assert_eq!(t.remind.as_deref(), Some("start 08:05"));
+        assert_eq!(t.remind_at.as_deref(), Some("2026-12-20 08:05"));
+        assert_eq!(parse_remind("due+3days"), Some("due+3d".into()));
+        assert_eq!(parse_remind("due-0d"), Some("due".into()));
+        // An absolute one is its own time.
+        let t = parse_task_line("- [ ] Pay 📅 2026-12-20 [remind:: 2026-12-19 9:00]").unwrap();
+        assert_eq!(t.remind_at.as_deref(), Some("2026-12-19 09:00"));
+        // Without the date it names, it is kept but never comes.
+        let t = parse_task_line("- [ ] Pay 📅 2026-12-20 [remind:: scheduled-1d]").unwrap();
+        assert_eq!(t.remind.as_deref(), Some("scheduled-1d"));
+        assert_eq!(t.remind_at, None);
+        // Not a reminder: stays as text.
+        for bad in ["due-2h", "due-2", "done-1d", "due-1d 25:00", "due 2d"] {
+            assert_eq!(parse_remind(bad), None, "{bad}");
+        }
+
+        // Set through set_fields, as the task editor and `reminders:set` do.
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let edits = FieldEdits {
+            remind: Some(Some("due - 2 days".into())),
+            ..Default::default()
+        };
+        assert_eq!(
+            set_fields("- [ ] Renew passport 📅 2026-12-20", &edits, today, &cfg).unwrap(),
+            vec!["- [ ] Renew passport 📅 2026-12-20 [remind:: due-2d]"]
+        );
+
+        // A recurring task: the next occurrence keeps the rule, and so is reminded two days
+        // before its own due date. With no date at all, nothing moves and nothing breaks.
+        let lines = set_status_line(
+            "- [ ] Pay rent 🔁 every month 📅 2026-12-10 [remind:: due-2d 09:00]",
+            'x',
+            today,
+            &cfg,
+        );
+        assert_eq!(
+            lines[0],
+            "- [ ] Pay rent 🔁 every month 📅 2027-01-10 [remind:: due-2d 09:00]"
+        );
+        assert_eq!(
+            parse_task_line(&lines[0]).unwrap().remind_at.as_deref(),
+            Some("2027-01-08 09:00")
+        );
+        let lines = set_status_line(
+            "- [ ] Water 🔁 every week when done 📅 2026-12-01 [remind:: due-1d]",
+            'x',
+            today,
+            &cfg,
+        );
+        assert_eq!(
+            lines[0],
+            "- [ ] Water 🔁 every week when done 📅 2026-12-14 [remind:: due-1d]"
+        );
+        let lines = set_status_line(
+            "- [ ] Stretch 🔁 every day when done [remind:: due]",
+            'x',
+            today,
+            &cfg,
+        );
+        assert_eq!(
+            lines[0],
+            "- [ ] Stretch 🔁 every day when done [remind:: due]"
         );
     }
 

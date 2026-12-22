@@ -285,8 +285,12 @@ export interface TaskOut {
   cancelled: string | null;
   priority: string;
   recurrence: string | null;
-  /** `[remind:: …]`: YYYY-MM-DD or YYYY-MM-DD HH:MM. */
+  /** `[remind:: …]` as written: YYYY-MM-DD, YYYY-MM-DD HH:MM, or relative to the task's date
+   * (`due-2d`, `scheduled-1d 17:00`). */
   remind?: string | null;
+  /** When that reminder comes (YYYY-MM-DD or YYYY-MM-DD HH:MM); null for one relative to a date
+   * the task does not have. */
+  remind_at?: string | null;
   tags: string[];
   heading: string | null;
   urgency: number;
@@ -433,10 +437,13 @@ export interface Reminder {
   raw: string;
   description: string;
   status: string;
-  /** YYYY-MM-DD, or YYYY-MM-DD HH:MM. */
+  /** When it comes: YYYY-MM-DD, or YYYY-MM-DD HH:MM. */
   remind: string;
+  /** The field as written when it is relative to the task's date (`due-2d`). */
+  rule?: string | null;
   due: string | null;
   scheduled: string | null;
+  start?: string | null;
   priority: string;
   recurrence: string | null;
 }
@@ -450,7 +457,8 @@ export interface TaskFields {
   iteration?: string | null;
   priority?: string;
   recurrence?: string;
-  /** YYYY-MM-DD or YYYY-MM-DD HH:MM; null or "" removes the reminder. */
+  /** YYYY-MM-DD, YYYY-MM-DD HH:MM, or relative to the task's date (`due-2d`); null or ""
+   * removes the reminder. */
   remind?: string | null;
   start?: string | null;
   scheduled?: string | null;

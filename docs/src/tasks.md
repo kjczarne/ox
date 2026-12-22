@@ -21,7 +21,7 @@ Ox reads task fields in both formats the Obsidian Tasks plugin writes:
 | Priority | `[priority:: high]` | `🔺` `⏫` `🔼` `🔽` `⏬` |
 | Recurrence | `[repeat:: every week]` | `🔁 every week` |
 | ID, depends on | `[id:: a1]`, `[dependsOn:: a1]` | `🆔 a1`, `⛔ a1` |
-| Reminder (Ox's own) | `[remind:: 2026-12-10 09:00]` | the same |
+| Reminder (Ox's own) | `[remind:: 2026-12-10 09:00]`, or from the task's date: `[remind:: due-2d]` | the same |
 | Assignees (Ox's own) | `[assignee:: Jane Doe, Sam]` | the same |
 | Estimate (Ox's own) | `[estimate:: 4h]` | the same |
 

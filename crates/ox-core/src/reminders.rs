@@ -1,6 +1,6 @@
 //! Reminders: the open tasks with a `[remind:: …]` field, for the Reminders plugin, which shows
-//! each one when its time comes. The field is read with the task's other fields (`tasks.rs`);
-//! this lists them.
+//! each one when its time comes. The field is read with the task's other fields (`tasks.rs`),
+//! where a reminder relative to the task's date (`due-2d`) is worked out; this lists them.
 
 use crate::config::TasksConfig;
 use crate::index::Index;
@@ -16,16 +16,21 @@ pub struct Reminder {
     pub raw: String,
     pub description: String,
     pub status: String,
-    /// `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
+    /// When it comes: `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`.
     pub remind: String,
+    /// The field as written when it is relative to the task's date (`due-2d`), so that a snooze
+    /// can keep it relative.
+    pub rule: Option<String>,
     pub due: Option<NaiveDate>,
     pub scheduled: Option<NaiveDate>,
+    pub start: Option<NaiveDate>,
     pub priority: &'static str,
     pub recurrence: Option<String>,
 }
 
 /// Every open task with a reminder (not done, cancelled or a non-task), soonest first, then by
-/// file and line. The Tasks global filter applies, as it does to queries.
+/// file and line. One relative to a date the task does not have is left out. The Tasks global
+/// filter applies, as it does to queries.
 pub fn list(index: &Index, cfg: &TasksConfig) -> Vec<Reminder> {
     let gf = cfg.global_filter.trim();
     let mut out = Vec::new();
@@ -35,7 +40,9 @@ pub fn list(index: &Index, cfg: &TasksConfig) -> Vec<Reminder> {
         };
         for item in &note.items {
             let Some(task) = &item.task else { continue };
-            let Some(remind) = &task.remind else { continue };
+            let (Some(written), Some(remind)) = (&task.remind, &task.remind_at) else {
+                continue;
+            };
             if (!gf.is_empty() && !item.raw.contains(gf)) || status_of(cfg, task.status).0.is_done()
             {
                 continue;
@@ -47,8 +54,10 @@ pub fn list(index: &Index, cfg: &TasksConfig) -> Vec<Reminder> {
                 description: task.description.clone(),
                 status: task.status.to_string(),
                 remind: remind.clone(),
+                rule: (written != remind).then(|| written.clone()),
                 due: task.due,
                 scheduled: task.scheduled,
+                start: task.start,
                 priority: task.priority.name(),
                 recurrence: task.recurrence.clone(),
             });
@@ -124,5 +133,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(list(&idx, &cfg).len(), 1);
+    }
+
+    #[test]
+    fn reminders_relative_to_the_tasks_date_come_at_their_time() {
+        let idx = index(&[(
+            "Home.md",
+            "- [ ] Renew passport 📅 2026-12-20 [remind:: due-2d]\n\
+             - [ ] Pack [scheduled:: 2026-12-10]  [remind:: scheduled-1d 18:00]\n\
+             - [ ] No due date [remind:: due-1d]\n\
+             - [ ] Pay 📅 2026-12-20 [remind:: 2026-12-19 09:00]\n",
+        )]);
+        let all = list(&idx, &TasksConfig::default());
+        let short: Vec<(&str, Option<&str>, &str)> = all
+            .iter()
+            .map(|r| (r.remind.as_str(), r.rule.as_deref(), r.description.as_str()))
+            .collect();
+        assert_eq!(
+            short,
+            vec![
+                ("2026-12-09 18:00", Some("scheduled-1d 18:00"), "Pack"),
+                ("2026-12-18", Some("due-2d"), "Renew passport"),
+                ("2026-12-19 09:00", None, "Pay"),
+            ]
+        );
     }
 }

@@ -9,7 +9,7 @@ import { rank } from "../fuzzy";
 import { parseHours, splitNames } from "../plugins/team/model";
 import { labelText } from "../plugins/timeline/dates";
 import { graphTask, TaskGraphView } from "../plugins/timeline/graph";
-import { parseDateInput, parseWhen } from "../render/dateinput";
+import { parseDateInput, parseWhen, resolveRemind, ruleParts } from "../render/dateinput";
 import type { EditableTask } from "../render/host";
 import { closeModal, config, openModal } from "../state";
 import { changeTask, pushMode, setTaskFields } from "../taskedit";
@@ -44,7 +44,7 @@ export function fieldChanges(
   if (v.remind !== undefined) {
     const text = v.remind.trim();
     const value = text ? parseWhen(text, now) : null;
-    if (text && !value) error ??= "Remind: not a time (try 2026-12-10 09:00, tomorrow 9am, fri, 2h)";
+    if (text && !value) error ??= "Remind: not a time (try 2026-12-10 09:00, tomorrow 9am, fri, 2h, due-2d)";
     else if (value !== (t.remind ?? null)) fields.remind = value;
   }
   if (v.assignees !== undefined) {
@@ -413,9 +413,20 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
 
   const remindHint = () => {
     const text = remind().trim();
-    if (!text || text === t.remind) return "";
+    if (!text) return "";
     const v = parseWhen(text, new Date());
-    return v ? `→ ${v}` : "?";
+    if (!v) return "?";
+    // One relative to the task's date: when it comes, from the dates as they stand in the form.
+    const rule = ruleParts(v);
+    if (rule) {
+      const day = (k: DateKey) => {
+        const d = dates()[k].trim();
+        return d ? parseDateInput(d, t[k] ?? null) : null;
+      };
+      const at = resolveRemind(v, { due: day("due"), scheduled: day("scheduled"), start: day("start") });
+      return at ? `→ ${at}` : `? no ${rule.anchor} date`;
+    }
+    return text === t.remind ? "" : `→ ${v}`;
   };
 
   return (
@@ -502,7 +513,7 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
             <span>
               Remind <em class="field-hint">{remindHint()}</em>
             </span>
-            <input class="remind" value={remind()} placeholder="tomorrow 9am, 2h, fri" spellcheck={false} onFocus={(e) => e.currentTarget.select()} onInput={(e) => setRemind(e.currentTarget.value)} />
+            <input class="remind" value={remind()} placeholder="tomorrow 9am, 2h, due-2d" spellcheck={false} onFocus={(e) => e.currentTarget.select()} onInput={(e) => setRemind(e.currentTarget.value)} />
           </label>
         </Show>
         <label class="field">
