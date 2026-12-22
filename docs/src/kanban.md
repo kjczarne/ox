@@ -18,6 +18,8 @@ Cards are the list items in the note: a card is a task (`- [ ] …`), with every
 
 shows a card with its due date (coloured by how soon it is, as on the timeline), Ann's initials in Ann's colour, the tag, and its two sub-items. An `[estimate:: 4h]` shows as ⏱ 4h. The Kanban plugin's own date, `@{2026-12-05}`, also counts as the due date.
 
+A card that waits for an open task ([Dependencies](tasks.md#dependencies)) shows **⛔ waiting**, with what it waits for on hover, and a card other open tasks wait for shows **blocks 2**. The IDs themselves are not shown.
+
 - **Add:** **+ Add a card** at the foot of a list; type and press Enter (Shift+Enter for a new line, Esc to stop).
 - **Edit:** double-click a card. Enter saves, Esc leaves it as it was.
 - **Tick:** the checkbox completes the card as completing a task does: a done date in your task format, and the next card for a recurring task.

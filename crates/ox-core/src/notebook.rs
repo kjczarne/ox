@@ -1091,7 +1091,7 @@ pub fn sidecar_path(note: &str) -> String {
     }
 }
 
-/// Where a note's sidecar was before proposal 13: `Report.ipynb`.
+/// Where a note's sidecar was before P13: `Report.ipynb`.
 pub fn old_sidecar_path(note: &str) -> String {
     format!("{}.ipynb", crate::index::strip_markdown_ext(note))
 }

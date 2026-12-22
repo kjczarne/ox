@@ -1,4 +1,4 @@
-//! The Lint plugin's linter config (proposal 17). A command-line Markdown linter (markdownlint-cli2,
+//! The Lint plugin's linter config (P17). A command-line Markdown linter (markdownlint-cli2,
 //! rumdl) reads its rules from config files at the vault's root, and several of its rules fire
 //! on ordinary notes: Obsidian's and Ox's syntax is not CommonMark, and notes are not READMEs.
 //! `write_starting_config` writes `.markdownlint.jsonc` (which rumdl reads too) with those rules

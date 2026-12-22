@@ -24,7 +24,7 @@ pub struct Config {
     pub people: std::collections::BTreeMap<String, PersonConfig>,
 }
 
-/// One person's settings: their colour, and for team tasks (proposal 14) the other names they
+/// One person's settings: their colour, and for team tasks (P14) the other names they
 /// go by, their GitHub login and address, their team, their hours a week and their time away.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
@@ -206,6 +206,13 @@ pub struct TasksConfig {
     pub statuses: Vec<StatusConfig>,
     /// Named query snippets for `preset <name>`.
     pub presets: std::collections::BTreeMap<String, String>,
+    /// When a task moves later in Ox, what happens to the tasks waiting for it (P20): "off",
+    /// "keep_gaps" (they move as many days) or "use_slack" (only as far as they must).
+    pub push_waiting: String,
+    /// Levels of what a task waits for, and of what waits for it, in the task editor's graph
+    /// and a focused graph (0: every level).
+    pub graph_depth_before: u32,
+    pub graph_depth_after: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -271,6 +278,9 @@ impl Default for TasksConfig {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            push_waiting: "use_slack".into(),
+            graph_depth_before: 1,
+            graph_depth_after: 1,
         }
     }
 }

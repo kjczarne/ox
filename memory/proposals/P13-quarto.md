@@ -10,9 +10,9 @@ updated: 2026-12-17
 status: implemented
 ---
 
-# Ox and Quarto: `.qmd` Notes, Quarto Syntax in Markdown, Rendering and Running
+# P13. Ox and Quarto: `.qmd` Notes, Quarto Syntax in Markdown, Rendering and Running
 
-Proposal 13. [Quarto](https://quarto.org) documents are Pandoc Markdown with executable code cells, cross-references, callouts and shortcodes, written in `.qmd` files and rendered by the `quarto` program. This proposal makes Ox a good editor of them:
+P13. [Quarto](https://quarto.org) documents are Pandoc Markdown with executable code cells, cross-references, callouts and shortcodes, written in `.qmd` files and rendered by the `quarto` program. This proposal makes Ox a good editor of them:
 
 - `.qmd` files are notes;
 - Quarto's syntax is part of Ox's Markdown, in `.md` notes too;
@@ -21,7 +21,7 @@ Proposal 13. [Quarto](https://quarto.org) documents are Pandoc Markdown with exe
 
 Rendering stays Quarto's job.
 
-Agreed and built on 2026-12-08, on branch `quarto`: OX-122–127 in [the design document](DESIGN_DOC.md), with [NOTEBOOKS.md](NOTEBOOKS.md)'s step 5 as OX-119–121.
+Agreed and built on 2026-12-08, on branch `quarto`: OX-122–127 in [the design document](../DESIGN_DOC.md), with [P0](P0-notebooks.md)'s step 5 as OX-119–121.
 
 ## 1. Decisions
 
@@ -33,7 +33,7 @@ Agreed and built on 2026-12-08, on branch `quarto`: OX-122–127 in [the design 
 | Paired `.md` notes | The same: `Report.md`'s outputs move from `Report.ipynb` to `_Report.ipynb`, so Ox's notebooks look the way people who know Quarto expect. Existing sidecars are renamed when their note is next opened. |
 | How rendering is allowed | Through Send to's allow-list and approvals. Turning the Quarto plugin on allows `quarto`. The first render of a command line asks, as Send to does. |
 | Obsidian | Full compatibility with Obsidian is not a constraint. Obsidian does not show Quarto's syntax or edit `.qmd` files, which is acceptable. AGENTS.md's principle is reworded accordingly: Markdown first, and a superset of it. |
-| Scope | All of it: steps 1–4 below, including [NOTEBOOKS.md](NOTEBOOKS.md) step 5 (export with outputs, embeds by label, `#\|` options). |
+| Scope | All of it: steps 1–4 below, including [P0](P0-notebooks.md) step 5 (export with outputs, embeds by label, `#\|` options). |
 
 **Design choices** (recommended in the plan and part of what was agreed):
 
@@ -130,7 +130,7 @@ Agreed and built on 2026-12-08, on branch `quarto`: OX-122–127 in [the design 
 
 - **Sidecars become `_Report.ipynb`,** for every Markdown note. When a paired note's old `Report.ipynb` names it in `metadata.ox.paired`, and `_Report.ipynb` doesn't exist, the vault renames it.
 - **Which notes run:** see Decisions.
-- **[NOTEBOOKS.md](NOTEBOOKS.md) step 5:**
+- **[P0](P0-notebooks.md) step 5:**
   - `#| eval: false` doesn't run; `echo`, `output` and `include` apply in export;
   - export with outputs;
   - embeds by label;
@@ -152,7 +152,7 @@ These stay with `quarto render`:
 | 1 | `.qmd` as a note (3.1), with the fixes for `.3dmd`, `.html` and `.ipynb` | 1.5 days |
 | 2 | Quarto and Pandoc syntax (3.2), and the two plugin hooks | 2–3 days |
 | 3 | The Quarto plugin (3.3) | 2 days |
-| 4 | Running `.qmd` and NOTEBOOKS.md step 5 (3.4) | 1.5 days, plus 3–4 for step 5 |
+| 4 | Running `.qmd` and P0's step 5 (3.4) | 1.5 days, plus 3–4 for step 5 |
 
 **Each step:**
 - **Tests:**
@@ -161,7 +161,7 @@ These stay with `quarto render`:
   - checks in `ui/test/e2e.mjs`.
 - **Docs:** a guide page, `docs/src/quarto.md`, plus the pages each step touches.
 
-**When all are built:** OX-115 onward in [the design document](DESIGN_DOC.md).
+**When all are built:** OX-115 onward in [the design document](../DESIGN_DOC.md).
 
 ## 5. Risks
 
@@ -177,10 +177,10 @@ These stay with `quarto render`:
 
 - **Step 0, the proposal (2026-12-08):**
   - this file;
-  - row 13 in [PROPOSALS.md](PROPOSALS.md);
+  - row P13 in [PROPOSALS.md](../PROPOSALS.md);
   - *Planned* rows in `docs/src/platforms.md`;
   - AGENTS.md's principle reworded;
-  - NOTEBOOKS.md's sidecar decision updated.
+  - P0's sidecar decision updated.
 - **Step 1, `.qmd` as a note: done (2026-12-08).**
   - **Core:** `MARKDOWN_EXTS`, `BARE_LINK_EXTS`, `is_markdown_path`, `strip_markdown_ext` and `note_stem` (`index.rs`).
   - **Uses of the core lists:**
@@ -243,7 +243,7 @@ These stay with `quarto render`:
     - **`var` outside a project** reads `_variables.yml` in the note's folder.
     - **Rendering saves first** (pending edits, when autosave is on), since Quarto reads the file from disk.
   - **Tests:** core `quarto_renders_without_options_and_whole_projects` and the allowed list; UI unit `quarto.test.ts`, 4; e2e "Quarto plugin: var and tabsets draw; render and project render run quarto through Send to", against a stand-in `quarto` script.
-- **Step 4, running `.qmd` and NOTEBOOKS.md step 5: done (2026-12-08).**
+- **Step 4, running `.qmd` and P0's step 5: done (2026-12-08).**
   - **Core:** `sidecar_path` gives `_Report.ipynb`; `Vault::migrate_sidecars` on open; `note_kernel` and `Vault::kernel_for` (a `.qmd`'s kernel by its first braced cell's language); `cell_options` and `cell_flag`; `eval: false` skipped in `kernel.run` and paired runs (`skipped` in the reply). NOTEBOOKS.md step 5 as recorded there: exports with outputs, embeds by label, `notebook.cell`, the converting commands.
   - **UI:** the notice for skipped cells; label embeds in live preview; Plotly outputs drawn into HTML exports; notebooks exportable; `notebook:to-note` and `notebook:to-notebook`.
   - **Different from the plan:**
@@ -251,7 +251,7 @@ These stay with `quarto render`:
     - **No kernel for the language** is an error naming the language, with how to install one, rather than the kernel picker.
     - **The e2e `.qmd` names its kernel** (`jupyter: oxtest`): which kernel a language finds depends on what is installed where the tests run, so the inference is tested in the core with a kernelspec of its own.
     - **Figures labelled in cells** (`#| label: fig-x` with `fig-cap`) feed the cross-references (step 2); their outputs are not yet drawn as numbered figures in exports.
-  - **Tests:** core `old_sidecars_are_renamed_and_qmd_notes_run_without_jupyter`, `quarto_cells_run_in_their_language`, and NOTEBOOKS.md's step 5 tests; e2e "Quarto notebooks: a .qmd runs…" and "a notebook exports with its outputs, and converts…"; the paired-note e2e checks updated for `_Paired.ipynb`.
+  - **Tests:** core `old_sidecars_are_renamed_and_qmd_notes_run_without_jupyter`, `quarto_cells_run_in_their_language`, and P0's step 5 tests; e2e "Quarto notebooks: a .qmd runs…" and "a notebook exports with its outputs, and converts…"; the paired-note e2e checks updated for `_Paired.ipynb`.
   - **Fixed on the way:** exports on Android with no export folder set failed (the app has no `HOME`): they now go to the phone's Download folder.
 - **Checked on the platforms (2026-12-08):**
   - **Headless Chrome:** the e2e suite, twice, 148 passed each time.

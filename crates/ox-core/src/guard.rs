@@ -6,7 +6,7 @@
 //! cover the file: a guard can refuse the write, or give the text to write instead, as a
 //! formatter does. Its problems join the note's lint, and its protection tells the editor what is
 //! read-only. Renames, moves and trashing are refused when they would change a link in a note a
-//! guard calls sealed. Only logbooks register a guard for now (proposal 15); guards are not part
+//! guard calls sealed. Only logbooks register a guard for now (P15); guards are not part
 //! of the plugin API.
 
 use crate::lint::Diagnostic;

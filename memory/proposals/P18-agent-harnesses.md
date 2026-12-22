@@ -10,9 +10,9 @@ updated: 2026-12-15
 status: implemented
 ---
 
-# The Agent Panel: No Silent Stalls, Saved Conversations, and Harnesses over ACP
+# P18. The Agent Panel: No Silent Stalls, Saved Conversations, and Harnesses over ACP
 
-Proposal 18 in [PROPOSALS.md](PROPOSALS.md). Proposed on 2026-12-15, from the user's report on the Agent plugin:
+[P18](P18-agent-harnesses.md). Proposed on 2026-12-15, from the user's report on the Agent plugin:
 
 - During some runs the agent stalls: the thinking trace stops partway, with no error message and no sign that the work was interrupted.
 - Conversations are not kept; they could be stored in the `.ox` folder.
@@ -21,7 +21,7 @@ Proposal 18 in [PROPOSALS.md](PROPOSALS.md). Proposed on 2026-12-15, from the us
 
 Agreed on 2026-12-15, with every decision in [Decisions](#5-decisions): build all of it in one piece of work.
 
-Implemented on 2026-12-15 as OX-166–172 in [DESIGN_DOC.md](DESIGN_DOC.md); see [As built](#7-as-built).
+Implemented on 2026-12-15 as OX-166–172 in [DESIGN_DOC.md](../DESIGN_DOC.md); see [As built](#7-as-built).
 
 ## 1. Today
 

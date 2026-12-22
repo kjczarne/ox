@@ -1,9 +1,11 @@
-// The deadline timeline plugin: a `timeline` code block for daily notes and a Deadlines view.
+// The deadline timeline plugin: a `timeline` code block for daily notes and a Deadlines view, and
+// (P20) the task graph, with help for writing what tasks wait for.
 
 import { currentView, openView } from "../../actions";
 import { notify } from "../../state";
 import type { PluginSpec } from "../../plugins";
 import { renderTimelineBlock } from "./block";
+import { block, depCompletions, depHover, showGraph, waitFor } from "./deps";
 import { mountDeadlinesView } from "./view";
 
 const BLOCK = "```timeline\nnot done\nwindow 3 days before, 3 weeks after\n```\n";
@@ -11,7 +13,7 @@ const BLOCK = "```timeline\nnot done\nwindow 3 days before, 3 weeks after\n```\n
 export const timelinePlugin: PluginSpec = {
   id: "timeline",
   name: "Deadline timeline",
-  description: "Open tasks as bars from their start or scheduled date to their due date: a timeline block for notes and a Deadlines view.",
+  description: "Open tasks as bars from their start or scheduled date to their due date: a timeline block for notes and a Deadlines view, with a calendar and a graph of what each task waits for.",
   defaultEnabled: true,
   views: [{ id: "timeline", title: "Deadlines" }],
   settings: [
@@ -60,8 +62,13 @@ export const timelinePlugin: PluginSpec = {
   activate(ctx) {
     ctx.registerRenderer("timeline", (el, src, rctx) => renderTimelineBlock(el, src, rctx.path, ctx));
     ctx.registerView({ id: "timeline", title: "Deadlines", mount: (el, vctx) => mountDeadlinesView(el, vctx, ctx) });
+    ctx.registerCompletionSource(depCompletions);
+    ctx.registerEditorExtension(({ path }) => (/\.md$/i.test(path) ? depHover(path) : []));
     ctx.registerCommand(
       { id: "timeline:open", title: "Open deadlines view", run: () => openView("timeline") },
+      { id: "tasks:wait-for", title: "Tasks: make this task wait for another", run: () => void waitFor() },
+      { id: "tasks:block", title: "Tasks: make another task wait for this one", run: () => void block() },
+      { id: "tasks:graph", title: "Tasks: show this task's graph", run: () => showGraph() },
       {
         id: "timeline:insert-block",
         title: "Insert deadline timeline block",

@@ -1,4 +1,4 @@
-// The Comments plugin (proposal 10): remarks on a note's text, kept in the note as footnotes
+// The Comments plugin (P10): remarks on a note's text, kept in the note as footnotes
 // labelled c1, c2… with who wrote them and when, so Obsidian shows them too:
 //
 //   Periods ranged from ==1.0–5.7 d==[^c1], with false-alarm probabilities below 0.005.

@@ -2,7 +2,7 @@
 
 How the Logbook is built: the crate, what Ox adds around it, the gate's modes, the index, hooks
 and agents' tools, and where each requirement is built and tested. `format-spec.md` is the file
-format; Ox's proposal 15 (`memory/LOGBOOK.md`) is the plan and its decisions.
+format; Ox's P15 (`memory/proposals/P15-logbook.md`) is the plan and its decisions.
 
 ## 1. Layers
 

@@ -1,4 +1,4 @@
-// The Team plugin (proposal 14): who tasks are for, how long they take, and each person's
+// The Team plugin (P14): who tasks are for, how long they take, and each person's
 // hours. `[assignee:: …]` and `[estimate:: …]` are read by the core whether the plugin is on or
 // not; the plugin adds the commands, and the settings for capacity.
 

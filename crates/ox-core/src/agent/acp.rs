@@ -1,4 +1,4 @@
-//! Harnesses over the Agent Client Protocol (proposal 18): Hermes, Claude Code (through its
+//! Harnesses over the Agent Client Protocol (P18): Hermes, Claude Code (through its
 //! adapter), OpenCode or any agent that speaks ACP, run as a program on this computer in the
 //! vault's folder, talking JSON-RPC 2.0 a line at a time on its standard input and output.
 //!

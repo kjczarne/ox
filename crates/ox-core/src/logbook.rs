@@ -1,4 +1,4 @@
-//! The Logbook in Ox (proposal 15, OX-158): the logbooks in the vault, and their records in
+//! The Logbook in Ox (P15, OX-158): the logbooks in the vault, and their records in
 //! Ox's index. The rules are `ox-logbook`'s. This module finds the logbooks, keeps their
 //! tables in `.ox/index.sqlite` current from Ox's file events, and answers the gate's and the
 //! queries' [`Records`] from them.

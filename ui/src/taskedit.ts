@@ -4,7 +4,7 @@
 
 import { api, RpcError } from "./api";
 import { dismissNotice, notify, config } from "./state";
-import type { TaskFields } from "./types";
+import type { LinkChange, LinkResult, PushMode, TaskFields } from "./types";
 
 export interface TaskRef {
   path: string;
@@ -75,13 +75,69 @@ async function setSourceFields(t: TaskRef, fields: TaskFields, what: string): Pr
   return { path: t.path, line: 0, lines: [] };
 }
 
-/** Write field changes to a task line (or a task from a source). Returns the result, or null if
- * nothing was written. */
-export async function setTaskFields(t: TaskRef, fields: TaskFields, what: string): Promise<FieldsResult | null> {
-  if (t.source && t.item) return setSourceFields(t, fields, what);
-  let r: Awaited<ReturnType<typeof api.tasksSetFields>>;
+/** What moving a task later does to the tasks waiting for it: `[tasks] push_waiting`. */
+export function pushMode(): PushMode {
+  const m = config()?.tasks.push_waiting;
+  return m === "off" || m === "keep_gaps" ? m : "use_slack";
+}
+
+/** The words for what else a change did: "moved 2 waiting tasks", "1 other task changed". */
+export function sideEffects(r: Pick<LinkResult, "moved" | "linked">): string {
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  return [r.moved.length ? `moved ${n(r.moved.length, "waiting task", "waiting tasks")}` : "", r.linked.length ? n(r.linked.length, "other task changed", "other tasks changed") : ""]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** A change to a task and its links (P20): one call, one notice, and one Undo for every line it
+ * wrote, the other tasks' included. Returns the result, or null when it failed. */
+export async function changeTask(t: TaskRef, change: LinkChange, what: string): Promise<LinkResult | null> {
+  let r: LinkResult;
   try {
-    r = await api.tasksSetFields(t.path, t.line, t.raw, fields);
+    r = await api.tasksLink(t.path, t.line, t.raw, change);
+  } catch (e) {
+    reportTaskError(e);
+    return null;
+  }
+  if (r.changes.length && !change.dry_run) notifyLinked(t, r, what);
+  return r;
+}
+
+/** The notice for a change that wrote several lines; its Undo puts every one back. */
+function notifyLinked(t: TaskRef, r: LinkResult, what: string) {
+  last = null;
+  const extra = sideEffects(r);
+  const undo = r.undo;
+  notify(`${what}${extra ? ` · ${extra}` : ""} · ${shortDescription(t.description)}`, "info", 9000, {
+    label: "Undo",
+    run: () =>
+      void api.tasksUpdateMany(undo).then(
+        () => notify("Undone"),
+        (e) => reportTaskError(e),
+      ),
+  });
+}
+
+/** Write field changes to a task line (or a task from a source). Returns the result, or null if
+ * nothing was written. A date that moves the task later pushes the tasks waiting for it, as the
+ * setting says, unless `push` is false (Shift+drag). */
+export async function setTaskFields(t: TaskRef, fields: TaskFields, what: string, opts: { push?: boolean } = {}): Promise<FieldsResult | null> {
+  if (t.source && t.item) return setSourceFields(t, fields, what);
+  let r: { written: boolean; line: number; lines: string[] };
+  try {
+    const dated = "start" in fields || "scheduled" in fields || "due" in fields;
+    const mode = pushMode();
+    if (dated && mode !== "off" && opts.push !== false) {
+      const l = await api.tasksLink(t.path, t.line, t.raw, { fields, push: mode });
+      if (l.moved.length || l.linked.length) {
+        // Others moved too: a notice of its own, whose Undo puts them all back.
+        notifyLinked(t, l, what);
+        return { path: l.path, line: l.line, lines: l.lines };
+      }
+      r = { written: l.changes.length > 0, line: l.line, lines: l.lines };
+    } else {
+      r = await api.tasksSetFields(t.path, t.line, t.raw, fields);
+    }
   } catch (e) {
     reportTaskError(e);
     return null;

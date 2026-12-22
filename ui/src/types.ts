@@ -106,6 +106,11 @@ export interface Config {
     set_done_date: boolean;
     statuses: { symbol: string; name: string; next: string; type: string }[];
     presets: Record<string, string>;
+    /** What a task moving later does to the tasks waiting for it (P20). */
+    push_waiting?: PushMode;
+    /** Levels of the task editor's graph, before and after the task (0: all). */
+    graph_depth_before?: number;
+    graph_depth_after?: number;
   };
   schemas?: { dirs: string[]; rules: { folder?: string; tag?: string; schema: string }[] };
   /** `[plugins.<id>]`: `enabled` and the plugin's settings. */
@@ -293,6 +298,9 @@ export interface TaskOut {
   hours?: number | null;
   /** Other `[key:: value]` fields on the line, in order. */
   fields?: TaskField[];
+  /** `🆔`/`[id:: …]`, and the IDs of the tasks it waits for (`⛔`/`[dependsOn:: …]`). */
+  id?: string | null;
+  depends_on?: string[];
   /** A task from a source (a GitHub project): its source, and the item. `path` is then the
    * source's title, and `line` is 0. */
   source?: string;
@@ -453,6 +461,102 @@ export interface TaskFields {
   estimate?: string | null;
   /** Other fields by key: a value sets one, null or "" removes it. */
   fields?: Record<string, string | null>;
+  /** The task's ID (`🆔`, `[id:: …]`); null or "" removes it. */
+  id?: string | null;
+  /** The IDs it waits for (`⛔`, `[dependsOn:: …]`); an empty list removes the field. */
+  depends_on?: string[];
+}
+
+/** `[tasks] push_waiting`: off, or how waiting tasks move when one moves later. */
+export type PushMode = "off" | "keep_gaps" | "use_slack";
+
+/** Lines of a note to change: what they read now, near `line`, and what replaces them. */
+export interface LineEdit {
+  path: string;
+  line: number;
+  expect: string[];
+  new: string[];
+}
+
+export interface LineChange {
+  path: string;
+  line: number;
+  lines: string[];
+  before: string[];
+}
+
+/** `tasks.link`: a change to a task, its links and the tasks a push moves, with one undo. */
+export interface LinkResult {
+  path: string;
+  line: number;
+  lines: string[];
+  changes: LineChange[];
+  moved: { key: string; path: string; description: string; days: number }[];
+  linked: string[];
+  undo: LineEdit[];
+  written: boolean;
+}
+
+export interface LinkChange {
+  fields?: TaskFields;
+  /** Tasks by `path:line`, or IDs kept as they are. */
+  waits_for?: string[];
+  /** Tasks by `path:line`. */
+  blocks?: string[];
+  push?: PushMode;
+  dry_run?: boolean;
+}
+
+/** A task in a dependency graph (`tasks.graph`). */
+export interface GraphNode {
+  key: string;
+  path: string;
+  line: number;
+  raw: string;
+  heading: string | null;
+  status: string;
+  status_type: string;
+  description: string;
+  priority: string;
+  start: string | null;
+  scheduled: string | null;
+  due: string | null;
+  done: string | null;
+  recurrence: string | null;
+  remind: string | null;
+  assignees: string[];
+  estimate: string | null;
+  id: string | null;
+  depends_on: string[];
+  tags: string[];
+  level: "over" | "today" | "soon" | "week" | "later" | "done" | "none";
+  days_left: number | null;
+  blocked: boolean;
+  critical: boolean;
+  in_loop: boolean;
+  outside: boolean;
+  problems: string[];
+}
+
+export interface GraphEdge {
+  from: string;
+  to: string;
+  conflict: boolean;
+  done: boolean;
+  critical: boolean;
+  in_loop: boolean;
+}
+
+export interface GraphResult {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  focus: string | null;
+  hidden: number;
+  before: number;
+  after: number;
+  show_critical: boolean;
+  errors: string[];
+  ms: number;
 }
 
 export interface TimelineRow {
@@ -484,6 +588,8 @@ export interface TimelineRow {
   id: string | null;
   depends_on: string[];
   blocked_by: string[];
+  /** On a critical path (shown with `show critical path`). */
+  critical?: boolean;
   /** Who it is for, by the names the roster gives them. */
   assignees?: string[];
   estimate?: string | null;
@@ -501,7 +607,7 @@ export interface TimelineResult {
   lanes: { name: string; rows: TimelineRow[] }[];
   later: TimelineRow[];
   later_total: number;
-  edges: { from: string; to: string; conflict: boolean }[];
+  edges: { from: string; to: string; conflict: boolean; critical?: boolean }[];
   total: number;
   errors: string[];
   options: {
@@ -512,12 +618,15 @@ export interface TimelineResult {
     show_scheduled: boolean;
     show_recurrences: boolean;
     show_dependencies: boolean;
+    show_critical?: boolean;
+    /** "graph": a block drawn as a dependency graph. */
+    layout?: string;
     later_chips: number;
     soon_days: number;
     week_days: number;
   };
   /** What each layer has in the range, shown or not. */
-  layers: { done: number; scheduled: number; recurrences: number; dependencies: number };
+  layers: { done: number; scheduled: number; recurrences: number; dependencies: number; critical?: number };
   /** Sources of tasks from outside the vault, for the view's toggles. */
   sources?: { name: string; title: string; tasks: number; iterations?: { id: string; title: string; start: string; end: string }[] }[];
   ms: number;

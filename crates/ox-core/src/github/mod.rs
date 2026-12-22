@@ -1,4 +1,4 @@
-//! The GitHub source (proposal 14): GitHub Projects and issue searches as tasks beside the
+//! The GitHub source (P14): GitHub Projects and issue searches as tasks beside the
 //! vault's own. Each device pulls its own copy into a cache outside the notes and the index
 //! holds it as a source's tasks (sources/); edits made in Ox wait in a queue and are pushed,
 //! each checked first against the value it was based on, so a change made on GitHub meanwhile

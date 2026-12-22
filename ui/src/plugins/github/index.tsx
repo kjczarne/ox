@@ -1,4 +1,4 @@
-// The GitHub plugin (proposal 14): GitHub Projects and issue searches as tasks beside the
+// The GitHub plugin (P14): GitHub Projects and issue searches as tasks beside the
 // vault's own. The core pulls each project and search into this device's cache and the index
 // (crates/ox-core/src/github/); queries see their items with `source is github…`, the timeline
 // and the Team tab show them, and edits made in Ox wait in a queue and are pushed after a

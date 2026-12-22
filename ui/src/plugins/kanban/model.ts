@@ -254,7 +254,7 @@ export function textLabel(text: string): string {
     .replace(/(?:^|\s)@@?\{[^}]*\}/g, " ")
     .replace(/[🔺⏫🔼🔽⏬]️?/gu, "")
     .replace(/🔁[^📅⏳🛫➕✅❌]*/gu, "")
-    .replace(/(?:🆔|⛔)️?\s*[\w,-]+/gu, "")
+    .replace(/(?:🆔|⛔)️?\s*[\w-]+(?:\s*,\s*[\w-]+)*/gu, "")
     .replace(/\s\^[\w-]+\s*$/, "")
     .replace(/\s+/g, " ")
     .trim();

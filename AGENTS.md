@@ -7,13 +7,13 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 | Path | What it is |
 | --- | --- |
 | `memory/DESIGN_DOC.md` | What Ox is and does: requirements (`OX-1` … `OX-68`), architecture, milestones, open decisions |
-| `memory/PROPOSALS.md`, `memory/<FEATURE>.md` | Proposals: features being planned, not yet built (see below) |
+| `memory/proposals/P<n>-<name>.md`, `memory/PROPOSALS.md` | Proposals: features being planned or built, one note each, numbered P1, P2…; `PROPOSALS.md` lists them (see below) |
 | `docs/src/` | The user guide (mdBook); `SUMMARY.md` lists its pages |
 | `docs/src/platforms.md` | The feature parity table: what works in the app window or browser, the desktop app and Android |
 | `README.md` | A short overview: features (a line per area, with its guide page), quick start, architecture, test counts. The details belong in the guide |
 | `crates/ox-core/` | The core: vault and save path, parsers, index, tasks, queries, search, export, MCP, and `rpc.rs`, the one method table every client uses |
 | `crates/ox-cli/` | The `ox` binary and `ox serve` (WebSocket JSON-RPC plus the UI) |
-| `crates/ox-logbook/` | The Logbook's rules (proposal 15): record format, strict YAML, canonical writer, kinds, the gate. Depends on nothing else in Ox. Its `README.md` lists the invariants no change may break; `docs/` has the format spec and the architecture |
+| `crates/ox-logbook/` | The Logbook's rules (P15): record format, strict YAML, canonical writer, kinds, the gate. Depends on nothing else in Ox. Its `README.md` lists the invariants no change may break; `docs/` has the format spec and the architecture |
 | `ui/` | SolidJS + CodeMirror 6 + Vim. Commands in `src/actions.ts`, default hotkeys in `src/keymap.ts`, help texts in `src/help.ts`, the plugin API in `src/plugins.ts`, built-in plugins in `src/plugins/` |
 | `ui/test/unit/`, `ui/test/e2e.mjs` | UI unit tests (node, no DOM) and end-to-end tests (headless Chrome against a throwaway vault) |
 | `desktop/` | The Tauri 2 shell: the same UI, with the core in-process. The desktop app (WebKitGTK on Linux), and the Android app: its project is `desktop/gen/android`, built with `make android`, with the core's `desktop` feature off |
@@ -21,8 +21,8 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 
 ## How a feature goes from idea to release
 
-1. **Proposal.** A feature larger than a fix starts as a proposal in `memory/`. A small one goes in as a numbered section of `memory/PROPOSALS.md`. A large one gets its own file, such as `memory/NOTEBOOKS.md`, with a line pointing to it in `PROPOSALS.md`. A proposal is an Obsidian-style note:
-   - **Frontmatter:** `aliases`, `tags`, `created`, `updated`, and `status`. The status is one of `proposed`, `agreed`, `in progress` or `implemented`.
+1. **Proposal.** A feature larger than a fix starts as a proposal: a note of its own in `memory/proposals/`, whatever its size, numbered with the next free number and named `P<n>-<name>.md` (such as `memory/proposals/P20-task-dependencies.md`), with a row in the list in `memory/PROPOSALS.md`. Elsewhere it is called by its number, P20. A proposal is an Obsidian-style note:
+   - **Frontmatter:** `aliases`, `tags`, `created`, `updated`, and `status`. The status is one of `proposed`, `agreed`, `in progress`, `implemented` or `shelved` (not to be built until the user says otherwise).
    - **Today:** what exists in Ox, and how Obsidian vaults do it now. A read-only look at the user's vault can show what matters, but what it finds is written in general terms (see *Nothing from the vault* below).
    - **Proposal (or Design):** what to build.
    - **Steps:** the order to build it in, with effort.

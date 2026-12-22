@@ -1,6 +1,6 @@
 # Deadline timeline
 
-The deadline timeline plugin (on by default) draws open tasks as bars, from their start or scheduled date to their due date, so you can see what is coming and what is late. It has two forms: a `timeline` block for notes, and the **Deadlines** tab, which can also show the same tasks as a month calendar.
+The deadline timeline plugin (on by default) draws open tasks as bars, from their start or scheduled date to their due date, so you can see what is coming and what is late. It has two forms: a `timeline` block for notes, and the **Deadlines** tab, which can also show the same tasks as a month calendar, or as a graph of what each task waits for.
 
 ## The timeline block
 
@@ -36,6 +36,8 @@ Apart from the lines below, a timeline block takes the [Tasks query language](ta
 | `show scheduled` | Tasks with a scheduled date and no due date, as diamonds |
 | `show recurrences` | The next dates of recurring tasks, as dashed circles |
 | `hide dependencies` | No arrows between tasks |
+| `show critical path` | The [critical path](#the-critical-path), outlined |
+| `layout graph` | The tasks it finds as a [graph](#the-graph) of what they wait for, instead of bars |
 | `later chips 8` / `hide later` | How many tasks due after the window to list |
 
 ## The Deadlines tab
@@ -44,12 +46,12 @@ Apart from the lines below, a timeline block takes the [Tasks query language](ta
 
 - **Days, Weeks, Months:** zoom (also `+` and `-`).
 - **‹ Today ›:** move through time (also `[`, `]` and `t`).
-- **Timeline, Calendar:** bars over time, or [a month calendar](#the-calendar) (also `c`).
+- **Timeline, Calendar, Graph:** bars over time, [a month calendar](#the-calendar) (also `c`), or [the graph](#the-graph) of what tasks wait for (also `g`).
 - **Lanes:** group by tag, note, folder, priority, or board list (a [Kanban board](kanban.md)'s lists; the same as `group by heading`).
 - **Lanes by person:** one lane for each assignee (`group by assignee` in a block). With the [Team plugin](team.md#on-the-timeline) on, each lane has a strip of that person's load week by week, and each bar a `◆` at its forecast finish, with a dashed tail when that is after its due date.
 - **Whose:** everyone's tasks, mine, a team's, or one person's ([People](team.md#people)).
 - **Sources:** with the [GitHub plugin](github.md), a switch for each project and search, to show its items beside your tasks. A project's iterations are bands behind the bars.
-- **Finished, Recurrences, Scheduled only, Dependencies:** layers to show or hide: finished tasks, the next dates of recurring tasks, tasks with a scheduled date and no due date, and the arrows between tasks. Each says how many tasks (or arrows) it has in the dates shown, and is dimmed when it has none, so you can tell an empty layer from one that is off.
+- **Finished, Recurrences, Scheduled only, Dependencies, Critical path:** layers to show or hide: finished tasks, the next dates of recurring tasks, tasks with a scheduled date and no due date, the arrows between tasks, and the [critical path](#the-critical-path) (also `p`). Each says how many tasks (or arrows) it has in the dates shown, and is dimmed when it has none, so you can tell an empty layer from one that is off.
 - **Filter:** text, a `#tag`, or a Tasks line such as `path includes Projects` (`/` focuses it).
 
 The tab remembers its settings, and the workspace keeps it open across restarts.
@@ -77,10 +79,42 @@ With the calendar focused:
 | Enter | Go into the day's tasks; there `j` / `k` move, Enter edits, `x` completes, `o` opens, Esc goes back to the days |
 | `c` | Back to the timeline |
 
+## The graph
+
+**Graph** (or `g`) shows the tasks the filter finds that wait for others or are waited for, each to the right of the tasks it waits for, with an arrow from each task to those waiting for it. Chains are drawn whole: a task outside the filter that a chain passes through is drawn faded. Tasks that are not linked to any other are left out, and counted in the corner. Groups of tasks that are not linked to each other are stacked, the soonest due first. At phone width the graph runs top to bottom.
+
+Each task shows its description, when it is due, its ID and its assignees, with ✓ when finished, ◐ in progress, ⛔ when it waits for an open task and ⚠ for a [problem](tasks.md#dependencies). An arrow is red when the waiting task starts on or before the day the other is due, dashed when the other is finished, and marked in a loop.
+
+- **Click** a task to edit it; **Ctrl+click** opens its note, and **middle-click** opens it in a new tab.
+- **Alt+click** a task (or `f`) shows only it and its neighbours, as many levels each way as *Settings → Tasks* says; **Esc** or *Show all* shows every task again.
+- **Drag** the background to pan, **Ctrl+wheel** (or two fingers) to zoom.
+
+With the graph focused:
+
+| Keys | Does |
+| --- | --- |
+| `h` / `l` | Along an arrow: to a task it waits for / a task waiting for it |
+| `j` / `k` | Down / up its column |
+| Enter | Edit the task |
+| `x` | Complete it |
+| `a` | Assign it |
+| `o` | Open its note |
+| `f` | Show it and its neighbours |
+| Esc | Every task again |
+| `p` | The critical path on or off |
+| `+` / `-` / `0` | Zoom in, out, to fit |
+| `g` / `c` | The timeline / the calendar |
+
+A timeline block with `layout graph` draws the same graph in a note.
+
+## The critical path
+
+The critical path is the chain of open tasks that decides when the last of them can finish: from the task due last, back through the task it waits for that is due last, and so on. Moving any of them later moves the end. With **Critical path** on (or `p`, or `show critical path` in a block), its bars and arrows are outlined on the timeline and the graph. `is critical` finds its tasks in any [tasks query](tasks.md#the-tasks-block).
+
 ## Changing tasks on the timeline
 
 - **Click** a task to edit it; **Ctrl+click** opens its note at the task, and **middle-click** opens it there in a new tab.
-- **Drag** a bar's right end to change the due date, its left end to change the start (or scheduled) date, or its middle to move both.
+- **Drag** a bar's right end to change the due date, its left end to change the start (or scheduled) date, or its middle to move both. Moving a task later moves the tasks waiting for it, as *Settings → Tasks* says ([Moving a task pushes the tasks waiting for it](tasks.md#moving-a-task-pushes-the-tasks-waiting-for-it)); while you drag, the tip says how many will move and their bars are outlined. Hold **Shift** to move the task alone.
 
 With the timeline focused (click it, or Tab to it):
 
@@ -92,6 +126,8 @@ With the timeline focused (click it, or Tab to it):
 | Enter or `e` | Edit the task |
 | `x` | Complete it (or reopen a finished one) |
 | `o` | Open its note at the task |
+| `g` / `c` | The graph / the calendar (in the tab) |
+| `p` | The critical path on or off (in the tab) |
 | Esc | Back to the editor (in a block) |
 
 Every change is written at once and shows a notice with **Undo**. Several changes to one task in a row share one Undo, which goes back to where you started.
@@ -102,7 +138,7 @@ Cards on [Kanban boards](kanban.md) are tasks, so cards with dates are on the ti
 
 ## Dependencies
 
-Tasks with `id` and `dependsOn` fields are linked: an arrow runs from a task to each task waiting for it, red when the waiting task starts before the other is due. A task waiting for an unfinished task is faded and marked ⛔; hover over it to see what it waits for.
+Tasks with `id` and `dependsOn` fields are linked ([Dependencies](tasks.md#dependencies)): an arrow runs from a task to each task waiting for it, red when the waiting task starts before the other is due. A task waiting for an unfinished task is faded and marked ⛔; hover over it to see what it waits for. A task that waits for several has an arrow from each, and an ID two tasks share links to both.
 
 ## Options
 

@@ -1,4 +1,4 @@
-// The Lint plugin (proposal 17), kept free of the DOM so it is tested in node: reading what a
+// The Lint plugin (P17), kept free of the DOM so it is tested in node: reading what a
 // command-line Markdown linter prints, which problems are the note's, and what to say.
 
 export type Preset = "markdownlint-cli2" | "rumdl" | "other";

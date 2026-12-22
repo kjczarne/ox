@@ -1,4 +1,4 @@
-// The Agent plugin: a chat panel for an AI agent on your notes (proposal 18). The core keeps the
+// The Agent plugin: a chat panel for an AI agent on your notes (P18). The core keeps the
 // conversation and runs the agent (crates/ox-core/src/agent/): Ox's own on a model in Ollama, or
 // a harness such as Hermes or Claude Code over the Agent Client Protocol. The panel draws a copy,
 // kept up to date by numbered events, and fetched whole again after a reconnect or a missed

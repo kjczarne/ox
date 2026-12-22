@@ -119,6 +119,18 @@ pub fn tools() -> Vec<Value> {
             true,
         ),
         tool(
+            "task_graph",
+            "Task dependencies",
+            "Which tasks wait for which (P20): a task waits for another when its line names the other's ID (⛔ id or [dependsOn:: id], with 🆔 id or [id:: id] on the other). With task (a path:line as query_tasks lists it): that task, what it waits for and what waits for it, `depth` levels each way (0: all). Otherwise the tasks a Tasks query finds (default: not done) that wait or are waited for, with whole chains. Lists each task with what it waits for and blocks, the critical path (the chain that decides when the last task can finish), and problems: IDs no task has, IDs on two tasks, and loops.",
+            json!({ "type": "object", "properties": {
+                "query": { "type": "string", "description": "A Tasks query; default: not done" },
+                "task": { "type": "string", "description": "path:line of one task, as query_tasks lists it" },
+                "depth": { "type": "integer", "minimum": 0, "default": 1 },
+                "from_note": { "type": "string" }
+            } }),
+            true,
+        ),
+        tool(
             "team_load",
             "Team load",
             "Each person's planned hours against their capacity, week by week, from the open tasks assigned to them ([assignee:: Name] in notes, assignees on GitHub items), their estimates ([estimate:: 4h], else the default) and dates. With person: that person's open tasks in the order they would be worked (priority, then urgency, then due date), each with the day it would be done and whether that is after its due date. Use it to see who can take more work and what is at risk.",
@@ -785,6 +797,125 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
                 for t in g["tasks"].as_array().into_iter().flatten() {
                     let _ = writeln!(out, "{}", task_line(t));
                 }
+            }
+            Ok(out)
+        }
+        "task_graph" => {
+            let from = match str_arg(args, "from_note") {
+                Some(n) => Some(resolve_note(v, n)?),
+                None => None,
+            };
+            let depth = args.get("depth").and_then(Value::as_u64).unwrap_or(1);
+            let params = match str_arg(args, "task").filter(|t| !t.trim().is_empty()) {
+                Some(t) => {
+                    // As query_tasks lists it: the line counts from 1.
+                    let (path, line) = t
+                        .trim()
+                        .rsplit_once(':')
+                        .and_then(|(p, l)| Some((p, l.trim().parse::<u32>().ok()?)))
+                        .ok_or_else(|| ToolError(format!("Not a task's path:line: {t}")))?;
+                    let path = resolve_note(v, path)?;
+                    json!({ "key": format!("{path}:{}", line.saturating_sub(1)), "before": depth, "after": depth })
+                }
+                None => {
+                    let q = str_arg(args, "query")
+                        .filter(|q| !q.trim().is_empty())
+                        .unwrap_or("not done");
+                    json!({ "source": format!("{q}\nshow critical path"), "path": from })
+                }
+            };
+            let r = rpc::dispatch(v, "tasks.graph", params)?;
+            let errors: Vec<&str> = r["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !errors.is_empty() {
+                return Err(ToolError(format!(
+                    "Tasks query error: {}",
+                    errors.join("; ")
+                )));
+            }
+            let nodes = r["nodes"].as_array().cloned().unwrap_or_default();
+            let edges = r["edges"].as_array().cloned().unwrap_or_default();
+            if nodes.is_empty() {
+                return Ok(if args.get("task").is_some() {
+                    "No task at that line.".into()
+                } else {
+                    "No task found waits for another or is waited for.".into()
+                });
+            }
+            let name = |k: &str| {
+                nodes
+                    .iter()
+                    .find(|n| n["key"] == k)
+                    .map(|n| {
+                        let line = n["line"].as_u64().unwrap_or(0) + 1;
+                        let done = if n["status_type"] == "DONE" || n["status_type"] == "CANCELLED"
+                        {
+                            ", done"
+                        } else {
+                            ""
+                        };
+                        format!(
+                            "{} ({}:{line}{done})",
+                            n["description"].as_str().unwrap_or(""),
+                            n["path"].as_str().unwrap_or("")
+                        )
+                    })
+                    .unwrap_or_default()
+            };
+            let mut out = format!("{} tasks, {} dependencies", nodes.len(), edges.len());
+            if r["hidden"].as_u64().unwrap_or(0) > 0 {
+                let _ = write!(out, " ({} tasks found have none)", r["hidden"]);
+            }
+            out.push('\n');
+            let mut problems = vec![];
+            for n in &nodes {
+                let k = n["key"].as_str().unwrap_or("");
+                let _ = write!(out, "\n{}", task_line(n));
+                if let Some(id) = n["id"].as_str() {
+                    let _ = write!(out, " [id:: {id}]");
+                }
+                if n["critical"] == true && r["show_critical"] == true {
+                    out.push_str(" (critical path)");
+                }
+                if n["outside"] == true {
+                    out.push_str(" (outside the query)");
+                }
+                out.push('\n');
+                let waits: Vec<String> = edges
+                    .iter()
+                    .filter(|e| e["to"] == k)
+                    .map(|e| name(e["from"].as_str().unwrap_or("")))
+                    .collect();
+                let blocks: Vec<String> = edges
+                    .iter()
+                    .filter(|e| e["from"] == k)
+                    .map(|e| name(e["to"].as_str().unwrap_or("")))
+                    .collect();
+                if !waits.is_empty() {
+                    let _ = writeln!(out, "  waits for: {}", waits.join("; "));
+                }
+                if !blocks.is_empty() {
+                    let _ = writeln!(out, "  blocks: {}", blocks.join("; "));
+                }
+                for p in n["problems"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    problems.push(format!(
+                        "- {}:{}: {p}",
+                        n["path"].as_str().unwrap_or(""),
+                        n["line"].as_u64().unwrap_or(0) + 1
+                    ));
+                }
+            }
+            if !problems.is_empty() {
+                let _ = write!(out, "\nProblems:\n{}\n", problems.join("\n"));
             }
             Ok(out)
         }
@@ -1939,6 +2070,7 @@ mod tests {
                 "backlinks",
                 "query",
                 "query_tasks",
+                "task_graph",
                 "team_load",
                 "find_reference",
                 "get_reference",
@@ -1990,6 +2122,33 @@ mod tests {
             json!({ "query": "assignee is Ann\nhas estimate" }),
         );
         assert!(t.starts_with("1 tasks"), "{t}");
+    }
+
+    #[test]
+    fn agents_see_what_tasks_wait_for() {
+        let (d, v) = vault();
+        std::fs::write(
+            d.path().join("Plan.md"),
+            "- [ ] Draft 🆔 draft 📅 2099-01-05\n- [ ] Review ⛔ draft 🆔 rev 📅 2099-01-08\n- [ ] Ship ⛔ rev,ghost 📅 2099-01-12\n- [ ] Alone 📅 2099-01-02\n",
+        )
+        .unwrap();
+        v.rescan();
+        let (t, e) = call(&v, "task_graph", json!({}));
+        assert!(!e, "{t}");
+        assert!(t.starts_with("3 tasks, 2 dependencies"), "{t}");
+        assert!(t.contains("  waits for: Draft (Plan.md:1)"), "{t}");
+        assert!(t.contains("  blocks: Ship (Plan.md:3)"), "{t}");
+        assert!(t.contains("(critical path)"), "{t}");
+        assert!(
+            t.contains("Problems:\n- Plan.md:3: No task has the ID \"ghost\""),
+            "{t}"
+        );
+        let (t, e) = call(&v, "task_graph", json!({ "task": "Plan.md:1" }));
+        assert!(!e && t.starts_with("2 tasks, 1 dependencies"), "{t}");
+        let (t, e) = call(&v, "task_graph", json!({ "task": "Plan.md:1", "depth": 0 }));
+        assert!(!e && t.starts_with("3 tasks"), "{t}");
+        let (t, e) = call(&v, "task_graph", json!({ "task": "Plan" }));
+        assert!(e, "{t}");
     }
 
     #[test]

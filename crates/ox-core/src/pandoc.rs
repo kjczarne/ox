@@ -1,4 +1,4 @@
-//! Pandoc's and Quarto's Markdown syntax, as far as Ox reads it (proposal 13, memory/QUARTO.md):
+//! Pandoc's and Quarto's Markdown syntax, as far as Ox reads it (P13, memory/proposals/P13-quarto.md):
 //! code-fence languages in braces, attribute blocks, fenced divs, cross-reference labels and
 //! shortcodes. They work in every Markdown note, `.md` as well as `.qmd`. The editor keeps the
 //! same rules in `ui/src/editor/pandoc.ts`.

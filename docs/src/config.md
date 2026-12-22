@@ -100,6 +100,9 @@ h2 = "#89b4fa"
 | `recurrence_on_next_line` | `false` | Put a recurring task's next occurrence below it, not above |
 | `global_filter` | `""` | Only checkbox items containing this text are tasks |
 | `global_query` | `""` | Query lines added to every `tasks` block |
+| `push_waiting` | `"use_slack"` | What moving a task later does to the tasks waiting for it: `"use_slack"` (each moves only as far as it must), `"keep_gaps"` (all move by as much) or `"off"`; see [Dependencies](tasks.md#moving-a-task-pushes-the-tasks-waiting-for-it) |
+| `graph_depth_before` | `1` | Levels of the task editor's graph before the task, through what it waits for (0: all); also Alt+click on the Deadlines graph |
+| `graph_depth_after` | `1` | Levels after it, through the tasks waiting for it (0: all) |
 
 Statuses (what `[/]`, `[-]` and others mean, and what each becomes when clicked) and presets:
 

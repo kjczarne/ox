@@ -13,11 +13,11 @@ updated: 2026-12-17
 status: implemented
 ---
 
-# Logbook: Hydrox's Ledger, Built into Ox
+# P15. Logbook: Hydrox's Ledger, Built into Ox
 
-**Status: implemented** on 2026-12-15 (phases A and B), and added to [the design document](DESIGN_DOC.md) as OX-139–165. Phase C is documented (3.8) for a proposal of its own; Android is left out, as decided. The guide pages are `docs/src/logbook.md` and the `ox logbook` section of `docs/src/cli.md`. Phase C was deferred on 2026-12-17: it stays documented here until the user takes it up.
+**Status: implemented** on 2026-12-15 (phases A and B), and added to [the design document](../DESIGN_DOC.md) as OX-139–165. Phase C is documented (3.8) for a proposal of its own; Android is left out, as decided. The guide pages are `docs/src/logbook.md` and the `ox logbook` section of `docs/src/cli.md`. Phase C was deferred on 2026-12-17: it stays documented here until the user takes it up.
 
-Proposal 15. Proposed on 2026-12-09 as "Ox and Hydrox", from the user's request: "Prepare another proposal on how to build and integrate Hydrox into the tool." Revised on 2026-12-11 and 2026-12-14. On 2026-12-14 the user took all its decisions and dropped the border between the two: Hydrox's ideas are built into Ox as the **Logbook**, with no product of their own. The source is Hydrox's own design document, kept outside this repository and here called *Hydrox's design*. Its requirement IDs (FR, CR, NFR) are quoted where they apply.
+P15. Proposed on 2026-12-09 as "Ox and Hydrox", from the user's request: "Prepare another proposal on how to build and integrate Hydrox into the tool." Revised on 2026-12-11 and 2026-12-14. On 2026-12-14 the user took all its decisions and dropped the border between the two: Hydrox's ideas are built into Ox as the **Logbook**, with no product of their own. The source is Hydrox's own design document, kept outside this repository and here called *Hydrox's design*. Its requirement IDs (FR, CR, NFR) are quoted where they apply.
 
 A logbook is a folder of auditable records:
 - **entities:** things with permanent IDs;
@@ -55,7 +55,7 @@ Every decision is taken (1.1), and the proposal is agreed. The user said to star
 | Renaming a file that a sealed entry links to | **Refused,** with a notice that says the file is linked to in a sealed entry, and suggests adding the other name to its aliases instead (3.5). | 2026-12-14 |
 | Whether the rules are a crate of their own | **Yes:** `crates/ox-logbook`, depending on nothing else in Ox; `ox-core` depends on it. `ox` uses it through `ox-core`, and `ox-gate` is built from it alone. The empty `~/repos/hydrox` folder is not used. The reasons are below the table. | 2026-12-14 |
 | Hydrox's requirements | **They become OX- requirements** in `memory/DESIGN_DOC.md`, in a section for the Logbook, rewritten for these decisions, with a table from Hydrox's FR, CR and NFR IDs to the new ones. Tests carry the OX- IDs (Hydrox's NFR-8). There is no separate design doc. The original stays the user's. | 2026-12-14 |
-| Where a logbook sits in the vault | **As flexible as Git.** By default the whole vault is one (`ox logbook init` at the vault's root). A vault with a more complex set of repositories (proposal 11) can make any folder one instead. A file belongs to the nearest `.logbook/` above it, as a file belongs to the nearest `.git`. IDs resolve across the whole vault, so a daily note outside a logbook can link `[[SMP-01J…]]` and embed an entity's log. | 2026-12-14 |
+| Where a logbook sits in the vault | **As flexible as Git.** By default the whole vault is one (`ox logbook init` at the vault's root). A vault with a more complex set of repositories (P11) can make any folder one instead. A file belongs to the nearest `.logbook/` above it, as a file belongs to the nearest `.git`. IDs resolve across the whole vault, so a daily note outside a logbook can link `[[SMP-01J…]]` and embed an entity's log. | 2026-12-14 |
 | Scope of this proposal | **Phases A and B are built.** Phase C is documented here (3.8) for a later proposal. Its accounts and access control are to be built on Git alone, with no other authentication layer. | 2026-12-14 |
 | Which refs the index covers (Hydrox's open decision) | **The active branch only,** as in Hydrox's design. | 2026-12-14 |
 | The ingest log (Hydrox's open decision) | **Signed commits and trusted timestamps, on Git alone,** with no central service to reach every time. Commits are signed with their authors' SSH keys. Sealing an entry gets a timestamp token over its hash from an RFC 3161 timestamp authority, queued while offline. A protected branch keeps the history append-only, and the gate runs before every push and as a required CI check. The options weighed are in 1.2, and how this meets Hydrox's CR-1 to CR-4 in 3.7. | 2026-12-14 |
@@ -156,7 +156,7 @@ It shapes phase B (3.7): timestamps, a protected branch and a CI check, rather t
   | Hiding `.logbook/` | `is_hidden` hides every path under a dot folder | Done |
   | Another name for a note | `aliases` feed the switcher and `[[` completion, which writes `[[file\|alias]]`. Links resolve by path and file name only | The rename rule's suggestion |
   | A note's date | Daily notes' names and a frontmatter `date` (`Vault::note_date`), read by the calendar and queries | An entry's `date` |
-  | Who recorded it, person or agent | `people.rs` and `agent_changes.rs` (proposal 9), MCP's `clientInfo` | Reused for `recorded_by` |
+  | Who recorded it, person or agent | `people.rs` and `agent_changes.rs` (P9), MCP's `clientInfo` | Reused for `recorded_by` |
   | A table over frontmatter | `bases.rs`, and its table view in `ui/src/plugins/database/` | The matrix is drawn with the same table |
   | Git (the `git` program and libgit2, several repositories), MCP, `ox serve` (axum), notices with buttons | `git/`, `mcp.rs`, `crates/ox-cli`, `notify` in `ui/src/state.ts` | Reused |
 
@@ -315,7 +315,7 @@ Light: a core module that turns the Logbook's operations into RPC methods, and a
 
 - **RPC,** with the plugin on: `logbook.list`, `logbook.kinds`, `logbook.init`, `logbook.new`, `logbook.derive`, `logbook.seal`, `logbook.supersede`, `logbook.attach`, `logbook.log` and `logbook.matrix`. Each calls `ox-logbook`, and writes through Ox's save path. New records get their required keys as OX-34's command fills them. `ox logbook` calls the same functions.
 - **MCP,** with the plugin on: the Logbook's four tools (3.2), named `logbook_*` so they don't clash with Ox's.
-  - An agent's records are filled in as `recorded_by: {type: agent, agent, model, on_behalf_of}`. The agent and model come from MCP's `clientInfo`, as proposal 9 already records them, and `on_behalf_of` is the user.
+  - An agent's records are filled in as `recorded_by: {type: agent, agent, model, on_behalf_of}`. The agent and model come from MCP's `clientInfo`, as P9 already records them, and `on_behalf_of` is the user.
   - Agents cannot sign (signing is phase C's, and human only).
 - **Who records:** `[plugins.logbook] user`, the name the logbook knows the user by, defaulting from the Git identity (`people.rs`). An entry's `date` is filled in with the local offset.
 
@@ -475,7 +475,7 @@ This is the outline a later proposal starts from, so that phases A and B leave r
 
 - **Step 0, the proposal (2026-12-09):**
   - this file, then named `HYDROX.md`;
-  - row 15 in [PROPOSALS.md](PROPOSALS.md);
+  - row P15 in [PROPOSALS.md](../PROPOSALS.md);
   - *Proposed* rows in `docs/src/platforms.md`.
 - **Review (2026-12-11 and 2026-12-14):**
   - what Ox already has (section 2), and the layers (3.1);
@@ -487,7 +487,7 @@ This is the outline a later proposal starts from, so that phases A and B leave r
   - parity rows: Android *No* for the Logbook's rows.
 - **The Logbook (2026-12-14):**
   - the border between Hydrox and Ox dropped: one product, one command line, the rules in `ox-logbook`, strictness from the folder;
-  - renamed: the plugin, folder, commands and file (`LOGBOOK.md`), with the vocabulary in 1.1; the question of a desktop build of Hydrox's own is gone.
+  - renamed: the plugin, folder, commands and file (`LOGBOOK.md`, now `P15-logbook.md`), with the vocabulary in 1.1; the question of a desktop build of Hydrox's own is gone.
 - **Agreed (2026-12-14):**
   - the ingest log decided: signed commits and trusted timestamps on Git alone (1.1, 1.2), with how they meet Hydrox's CR-1 to CR-4 (3.7); the server route not built;
   - `status: agreed`, and the parity rows *Planned*.

@@ -274,7 +274,7 @@ struct TaskLineP {
     line: u32,
     #[serde(default)]
     raw: String,
-    /// A task from a source (proposal 14): the source and the item's ID, in place of a line.
+    /// A task from a source (P14): the source and the item's ID, in place of a line.
     #[serde(default)]
     source: Option<String>,
     #[serde(default)]
@@ -1152,7 +1152,9 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let cfg = v.config();
             let today = Vault::today();
             ok(v.edit_line(&t.path, t.line, &t.raw, |l| {
-                crate::tasks::toggle_line(l, today, &cfg.tasks)
+                let mut lines = crate::tasks::toggle_line(l, today, &cfg.tasks);
+                crate::taskdeps::fix_occurrence_ids(v, l, &mut lines);
+                lines
             })?)
         }
         "tasks.toggle_text" => {
@@ -1217,11 +1219,38 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let (w, at) = v.edit_line_at(&f.path, f.line, &f.raw, |l| {
                 lines = crate::tasks::set_fields(l, &f.fields, today, &cfg.tasks)
                     .unwrap_or_else(|_| vec![l.to_string()]);
+                crate::taskdeps::fix_occurrence_ids(v, l, &mut lines);
                 lines.clone()
             })?;
             let mut j = serde_json::to_value(w).map_err(|e| invalid(e.to_string()))?;
             j["line"] = json!(at);
             j["lines"] = json!(lines);
+            Ok(j)
+        }
+        // Task dependencies (P20): one change across several tasks, with one undo.
+        "tasks.link" | "tasks.reschedule" => {
+            let c: crate::taskdeps::Change = params(p)?;
+            if method == "tasks.reschedule" && (c.waits_for.is_some() || c.blocks.is_some()) {
+                return Err(invalid(
+                    "tasks.reschedule takes dates; use tasks.link for links",
+                ));
+            }
+            ok(crate::taskdeps::change(v, &c)?)
+        }
+        "tasks.update_many" => {
+            #[derive(Deserialize)]
+            struct ManyP {
+                edits: Vec<crate::vault::LineEdit>,
+            }
+            let m: ManyP = params(p)?;
+            ok(json!({ "changes": crate::taskdeps::update_many(v, &m.edits)? }))
+        }
+        "tasks.graph" => {
+            let g: crate::taskdeps::GraphP = params(p)?;
+            let started = Instant::now();
+            let mut j = serde_json::to_value(crate::taskdeps::graph(v, &g))
+                .map_err(|e| invalid(e.to_string()))?;
+            j["ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
             Ok(j)
         }
         "tasks.preview_fields" => {
@@ -1713,7 +1742,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             Ok(json!(crate::people::me(v, m.path.as_deref())))
         }
         "people.list" => {
-            // The roster (proposal 14): everyone in `[people."Name"]`, who you are, the teams,
+            // The roster (P14): everyone in `[people."Name"]`, who you are, the teams,
             // and `[plugins.team]`.
             let t = v.team();
             Ok(json!({
@@ -1833,9 +1862,22 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let team = v.team();
             let name = team.roster.resolve(&f.person);
             let source = f.source.as_deref().filter(|s| !s.is_empty());
-            let (_, work) = crate::team::plan::scope(v, "", source, today);
+            // Everyone is forecast, so a task waits for a colleague's (P20).
+            let (mut people, work) = crate::team::plan::scope(v, "", source, today);
             let person = crate::team::plan::Person::named(&team, &name);
-            let tasks = crate::team::plan::forecast(&team, &person, &work, today);
+            let at = match people
+                .iter()
+                .position(|q| q.name.eq_ignore_ascii_case(&name))
+            {
+                Some(i) => i,
+                None => {
+                    people.push(person.clone());
+                    people.len() - 1
+                }
+            };
+            let deps = v.task_graph();
+            let tasks = crate::team::plan::forecast_all(&team, &people, &work, Some(&deps), today)
+                .swap_remove(at);
             Ok(
                 json!({ "person": name, "week_hours": person.week_hours, "today": today.to_string(), "tasks": tasks }),
             )
@@ -1847,8 +1889,9 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let team = v.team();
             let (people, work) = crate::team::plan::scope(v, "", None, today);
             let mut out: std::collections::BTreeMap<String, Value> = Default::default();
-            for person in &people {
-                for f in crate::team::plan::forecast(&team, person, &work, today) {
+            let deps = v.task_graph();
+            for list in crate::team::plan::forecast_all(&team, &people, &work, Some(&deps), today) {
+                for f in list {
                     let later = match out.get(&f.key) {
                         None => true,
                         Some(prev) => match (prev["finish"].as_str(), f.finish) {

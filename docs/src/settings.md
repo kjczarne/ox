@@ -6,6 +6,7 @@ Ctrl+, (`settings:open`) opens Settings. Every change is saved at once to `.ox/c
 | --- | --- |
 | Editor | Vim, line numbers, line wrapping, readable line length, tab size, autosave delay |
 | Appearance | Fonts, text and heading sizes, and the colours of each theme; see [Appearance](#appearance) |
+| Tasks | What moving a task later does to the tasks waiting for it, and how many levels the task editor's graph shows each way; see [Dependencies](tasks.md#dependencies) |
 | Plugins | Each plugin's switch, and a link to its options |
 | People | Your teammates: the names they go by, their GitHub login, team, hours a week and time away; see [Team planning](team.md#people) |
 | Tags and schemas | The [tag registry](tags.md) and the loaded [schemas](schemas.md), and the problems list |

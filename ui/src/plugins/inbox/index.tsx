@@ -1,4 +1,4 @@
-// The Inbox plugin (proposal 8): quick capture into an inbox folder, a note per capture, from
+// The Inbox plugin (P8): quick capture into an inbox folder, a note per capture, from
 // anywhere in Ox (`capture:quick`), and a review that goes through what was captured and puts
 // each item where it belongs (`review:inbox`, the `ox:review` view). A status item counts what
 // waits and says when a review is due; a notice (and a system notification) says so once.

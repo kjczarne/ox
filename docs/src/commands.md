@@ -100,6 +100,9 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `daily:prev`, `daily:next` | Previous, next daily note | |
 | `timeline:open` | Open the Deadlines tab | |
 | `timeline:insert-block` | Insert a deadline timeline block | |
+| `tasks:wait-for` | Make the task at the cursor wait for another (picked by description; it is given an ID if it has none) | |
+| `tasks:block` | Make another task wait for the one at the cursor | |
+| `tasks:graph` | Show the task at the cursor's graph: the Deadlines tab as a graph, around it | |
 | `reminders:list` | Show reminders (open tasks with `[remind:: …]`, soonest first) | |
 | `reminders:set` | Set a reminder on this task | |
 | `reminders:open-last`, `reminders:complete-last`, `reminders:snooze-last` | Open, complete or snooze the task of the reminder shown last | |

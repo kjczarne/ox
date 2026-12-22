@@ -41,6 +41,8 @@ pub mod sources;
 pub mod switcher;
 pub mod syncthing;
 pub mod tagreg;
+pub mod taskdeps;
+pub mod taskgraph;
 pub mod taskquery;
 pub mod tasks;
 pub mod team;

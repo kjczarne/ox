@@ -1,5 +1,5 @@
 // Pandoc's and Quarto's Markdown syntax, as Ox reads it: the editor's copy of the core's
-// `pandoc.rs` and of the labels `parse.rs` finds (proposal 13, memory/QUARTO.md). Code-fence
+// `pandoc.rs` and of the labels `parse.rs` finds (P13, memory/proposals/P13-quarto.md). Code-fence
 // languages in braces, attribute blocks, fenced divs, cross-reference labels and shortcodes.
 // DOM-free, so the unit tests cover it.
 

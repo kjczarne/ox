@@ -1,4 +1,4 @@
-// The Lint plugin (proposal 17): runs a command-line Markdown linter (markdownlint-cli2, rumdl
+// The Lint plugin (P17): runs a command-line Markdown linter (markdownlint-cli2, rumdl
 // or another) on the open note and marks what it finds on the note, as the core's checks are
 // marked; fixes what the linter can fix; and runs it on a folder or the vault in a terminal.
 // The linter runs through Send to (crates/ox-core/src/sendto.rs: the `lint` and `lint-fix`

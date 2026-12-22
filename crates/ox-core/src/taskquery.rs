@@ -334,6 +334,8 @@ enum Filter {
     Reminder(bool),
     Blocked(bool),
     Blocking(bool),
+    /// On a critical path (P20).
+    Critical(bool),
     StatusType(StatusType, bool),
     Symbol(char, bool),
     SameFolder(bool),
@@ -638,6 +640,8 @@ fn parse_filter(line: &str, ctx: &Ctx) -> Result<Filter, String> {
         "is not blocked" => return Ok(Filter::Blocked(false)),
         "is blocking" => return Ok(Filter::Blocking(true)),
         "is not blocking" => return Ok(Filter::Blocking(false)),
+        "is critical" => return Ok(Filter::Critical(true)),
+        "is not critical" => return Ok(Filter::Critical(false)),
         "exclude sub-items" => return Ok(Filter::ExcludeSubItems),
         _ => {}
     }
@@ -732,7 +736,7 @@ fn parse_filter(line: &str, ctx: &Ctx) -> Result<Filter, String> {
     Err(format!("do not understand query: {l}"))
 }
 
-/// Ox's own statements for team tasks (proposal 14): assignees, estimates, other fields, and
+/// Ox's own statements for team tasks (P14): assignees, estimates, other fields, and
 /// sources. None: not one of them.
 fn parse_team_filter(l: &str, lower: &str, ctx: &Ctx) -> Result<Option<Filter>, String> {
     let default_team = Team::default();
@@ -1105,9 +1109,16 @@ fn resolve_all(team: &Team, names: &[String]) -> Vec<String> {
     out
 }
 
-struct Facts {
+/// What filters need to know about other tasks. As in the Tasks plugin, only open tasks block
+/// or are blocked: `not_done_ids` are the IDs of open tasks, and `waited_on` the IDs that open
+/// tasks wait for.
+struct Facts<'a> {
     not_done_ids: HashSet<String>,
-    depended_on: HashSet<String>,
+    waited_on: HashSet<String>,
+    /// `path:line` of the tasks on a critical path, worked out when a filter asks.
+    critical: std::cell::OnceCell<HashSet<String>>,
+    index: &'a Index,
+    cfg: &'a TasksConfig,
 }
 
 fn folder_of(path: &str) -> String {
@@ -1174,19 +1185,31 @@ fn matches(f: &Filter, t: &TaskRef, ctx: &Ctx, facts: &Facts) -> bool {
         Filter::Recurring(want) => t.task.recurrence.is_some() == *want,
         Filter::Reminder(want) => t.task.remind.is_some() == *want,
         Filter::Blocked(want) => {
-            t.task
-                .depends_on
-                .iter()
-                .any(|id| facts.not_done_ids.contains(id))
-                == *want
+            let blocked = !t.status.is_done()
+                && t.task
+                    .depends_on
+                    .iter()
+                    .any(|id| facts.not_done_ids.contains(id));
+            blocked == *want
         }
         Filter::Blocking(want) => {
             let blocking = !t.status.is_done()
                 && t.task
                     .id
                     .as_ref()
-                    .is_some_and(|id| facts.depended_on.contains(id));
+                    .is_some_and(|id| facts.waited_on.contains(id));
             blocking == *want
+        }
+        Filter::Critical(want) => {
+            let set = facts.critical.get_or_init(|| {
+                let g = crate::taskgraph::build(facts.index, facts.cfg);
+                (0..g.nodes.len())
+                    .filter(|&i| g.is_critical(i))
+                    .map(|i| g.nodes[i].key.clone())
+                    .collect()
+            });
+            let on = t.ext.is_none() && set.contains(&format!("{}:{}", t.path, t.item.line));
+            on == *want
         }
         Filter::StatusType(st, want) => (t.status == *st) == *want,
         Filter::Symbol(c, want) => (t.task.status == *c) == *want,
@@ -1499,10 +1522,14 @@ pub fn run_over(index: &Index, source: &str, ctx: &Ctx, sources: bool) -> Output
             .filter(|t| !t.status.is_done())
             .filter_map(|t| t.task.id.clone())
             .collect(),
-        depended_on: all
+        waited_on: all
             .iter()
+            .filter(|t| !t.status.is_done())
             .flat_map(|t| t.task.depends_on.iter().cloned())
             .collect(),
+        critical: Default::default(),
+        index,
+        cfg: ctx.cfg,
     };
     let mut hits: Vec<TaskRef> = all
         .into_iter()
@@ -1654,6 +1681,32 @@ mod tests {
                 team: None,
             },
         )
+    }
+
+    #[test]
+    fn blocked_and_blocking_follow_the_tasks_plugin() {
+        let idx = index(&[(
+            "Plan.md",
+            "- [ ] open A 🆔 a\n- [ ] waits for A ⛔ a\n- [x] done, waits for A ⛔ a\n- [x] done B 🆔 b\n- [ ] waits for done B ⛔ b\n- [ ] C 🆔 c\n- [x] only a done task waits for C ⛔ c\n",
+        )]);
+        let q = |f: &str| descs(&run_q(&idx, f, None)).concat();
+        assert_eq!(q("is blocked"), ["waits for A"]);
+        assert_eq!(q("is blocking"), ["open A"]);
+        assert!(q("is not blocked").contains(&"done, waits for A".to_string()));
+        assert!(q("is not blocking").contains(&"C".to_string()));
+    }
+
+    #[test]
+    fn is_critical_filters_the_critical_path() {
+        let idx = index(&[(
+            "Plan.md",
+            "- [ ] first 🆔 f 📅 2026-12-01\n- [ ] side ⛔ f 📅 2026-12-03\n- [ ] last ⛔ f 📅 2026-12-09\n- [ ] alone 📅 2026-12-02\n",
+        )]);
+        let q = |f: &str| descs(&run_q(&idx, f, None)).concat();
+        let mut on = q("is critical");
+        on.sort();
+        assert_eq!(on, ["first", "last"]);
+        assert!(q("is not critical").contains(&"alone".to_string()));
     }
 
     fn descs(o: &Output) -> Vec<Vec<String>> {

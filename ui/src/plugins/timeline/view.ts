@@ -1,7 +1,7 @@
 // The Deadlines view (`ox:timeline`): the timeline in a tab of its own, for looking further
 // ahead. Zoom by days, weeks or months, move through time, group into lanes, and add finished
-// tasks, recurrences and scheduled-only tasks; or see a month as a calendar. Its settings are
-// saved with the tab.
+// tasks, recurrences and scheduled-only tasks; or see a month as a calendar, or the tasks and
+// what they wait for as a graph (P20). Its settings are saved with the tab.
 
 import { createEffect, createRoot, on } from "solid-js";
 import { api } from "../../api";
@@ -15,7 +15,8 @@ import { errorBox } from "../../render/tasks";
 import { monthStart, shiftMonth } from "../calendar/grid";
 import { DeadlineCalendar } from "./calendar";
 import { calendarCount, calendarRange } from "./calendar-model";
-import { addDays, filterLine, monthLong, rangeLabel, sourceLine, todayIso, whoLine } from "./dates";
+import { addDays, filterLine, labelText, monthLong, rangeLabel, sourceLine, todayIso, whoLine } from "./dates";
+import { TaskGraphView } from "./graph";
 import { Timeline, type Scale, type TeamOverlay } from "./timeline";
 
 const SCALES: Record<Scale, { colW: number; days: number; back: number; step: number; label: string }> = {
@@ -33,14 +34,15 @@ const LANES: [string, string, string][] = [
   ["none", "None", ""],
 ];
 /** The layers: the state's key, the label, what it shows, and its count in the core's result. */
-const LAYERS: [string, string, string, "done" | "recurrences" | "scheduled" | "dependencies"][] = [
+const LAYERS: [string, string, string, "done" | "recurrences" | "scheduled" | "dependencies" | "critical"][] = [
   ["done", "Finished", "Finished tasks, with a ✓ on the day they were done", "done"],
   ["rec", "Recurrences", "Next dates of recurring tasks", "recurrences"],
   ["sched", "Scheduled only", "Tasks with a scheduled date and no due date", "scheduled"],
   ["deps", "Dependencies", "Arrows from each task to the tasks waiting for it", "dependencies"],
+  ["crit", "Critical path", "The chain of tasks that decides when the last one can finish (p)", "critical"],
 ];
 
-type Layout = "timeline" | "calendar";
+type Layout = "timeline" | "calendar" | "graph";
 
 interface State {
   layout: Layout;
@@ -53,6 +55,10 @@ interface State {
   rec: boolean;
   sched: boolean;
   deps: boolean;
+  /** The critical path, outlined. */
+  crit?: boolean;
+  /** The graph's task in focus (Alt+click, f): it and its neighbours, as deep as the settings say. */
+  focus?: string | null;
   filter: string;
   /** Whose tasks: "" everyone's, "me", "team:<name>" or "person:<name>". */
   who?: string;
@@ -68,6 +74,7 @@ export function viewSource(s: State, sources: string[] = []): string {
   if (s.rec) lines.push("show recurrences");
   if (s.sched) lines.push("show scheduled");
   lines.push(s.deps ? "show dependencies" : "hide dependencies");
+  if (s.crit) lines.push("show critical path");
   return lines.filter(Boolean).join("\n");
 }
 
@@ -75,7 +82,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   const saved = vctx.state as Partial<State>;
   const defaults = plugin.settings();
   const st: State = {
-    layout: saved.layout === "calendar" ? "calendar" : "timeline",
+    layout: saved.layout === "calendar" || saved.layout === "graph" ? saved.layout : "timeline",
     month: typeof saved.month === "string" ? saved.month : null,
     zoom: saved.zoom && saved.zoom in SCALES ? saved.zoom : ((defaults.default_zoom as Scale) ?? "week"),
     from: typeof saved.from === "string" ? saved.from : null,
@@ -84,6 +91,8 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     rec: saved.rec ?? true,
     sched: saved.sched ?? false,
     deps: saved.deps ?? true,
+    crit: saved.crit ?? false,
+    focus: typeof saved.focus === "string" ? saved.focus : null,
     filter: typeof saved.filter === "string" ? saved.filter : "",
     who: typeof saved.who === "string" ? saved.who : "",
     src: saved.src ?? true,
@@ -96,22 +105,24 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   el.classList.add("ox-deadlines");
   el.innerHTML = `
     <div class="dl-toolbar">
-      <span class="seg dl-layout" role="group" aria-label="Layout"><button type="button" data-layout="timeline" title="Tasks as bars in lanes (c)">Timeline</button><button type="button" data-layout="calendar" title="A month, with the tasks due each day (c)">Calendar</button></span>
+      <span class="seg dl-layout" role="group" aria-label="Layout"><button type="button" data-layout="timeline" title="Tasks as bars in lanes (c)">Timeline</button><button type="button" data-layout="calendar" title="A month, with the tasks due each day (c)">Calendar</button><button type="button" data-layout="graph" title="The tasks and what they wait for, as a graph (g)">Graph</button></span>
       <span class="seg dl-zoom" role="group" aria-label="Zoom">${(Object.keys(SCALES) as Scale[]).map((z) => `<button type="button" data-zoom="${z}">${SCALES[z].label}</button>`).join("")}</span>
-      <span class="seg" role="group" aria-label="Move through time">
+      <span class="seg dl-time" role="group" aria-label="Move through time">
         <button type="button" class="dl-prev" title="Earlier ([)">‹</button><button type="button" class="dl-today" title="Today (t)">Today</button><button type="button" class="dl-next" title="Later (])">›</button>
       </span>
       <span class="dl-range"></span>
       <label class="dl-field dl-lanes-field">Lanes <select class="dl-lanes">${LANES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
       <label class="dl-field dl-who-field">Whose <select class="dl-who"><option value="">Everyone's</option><option value="me">Mine</option></select></label>
       <span class="dl-sources" hidden><label class="dl-field dl-layer" data-tip="Tasks from sources, such as GitHub projects"><input type="checkbox" data-src-all> Sources</label><span class="dl-source-list"></span></span>
-      ${LAYERS.map(([k, l, t]) => `<label class="dl-field dl-layer" data-tip="${t}"><input type="checkbox" data-layer="${k}"> ${l} <span class="dl-n" data-layer-count="${k}"></span></label>`).join("")}
+      ${LAYERS.map(([k, l, t]) => `<label class="dl-field dl-layer" data-layers="${k}" data-tip="${t}"><input type="checkbox" data-layer="${k}"> ${l} <span class="dl-n" data-layer-count="${k}"></span></label>`).join("")}
+      <span class="dl-focus" hidden>Around <b class="dl-focus-name"></b><button type="button" class="btn small dl-unfocus" title="Every task again (Esc)">Show all</button></span>
       <input type="search" class="dl-filter" placeholder="Filter: text, #tag or a Tasks line (/)" spellcheck="false" aria-label="Filter">
       <span class="dl-count"></span>
     </div>
     <div class="dl-body"></div>
-    <div class="dl-keys dl-keys-cal"><span><kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd> day</span><span><kbd>Enter</kbd> its tasks</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>o</kbd> open</span><span><kbd>Esc</kbd> back to the days</span><span><kbd>[</kbd><kbd>]</kbd> month</span><span><kbd>t</kbd> today</span><span><kbd>c</kbd> timeline</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>
-    <div class="dl-keys dl-keys-tl"><span><kbd>j</kbd><kbd>k</kbd> select</span><span><kbd>h</kbd><kbd>l</kbd> due ∓1 day</span><span><kbd>H</kbd><kbd>L</kbd> start ∓1</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>a</kbd> assign</span><span><kbd>o</kbd> open</span><span><kbd>[</kbd><kbd>]</kbd> earlier, later</span><span><kbd>t</kbd> today</span><span><kbd>+</kbd><kbd>-</kbd> zoom</span><span><kbd>c</kbd> calendar</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>`;
+    <div class="dl-keys dl-keys-cal"><span><kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd> day</span><span><kbd>Enter</kbd> its tasks</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>o</kbd> open</span><span><kbd>Esc</kbd> back to the days</span><span><kbd>[</kbd><kbd>]</kbd> month</span><span><kbd>t</kbd> today</span><span><kbd>c</kbd> timeline</span><span><kbd>g</kbd> graph</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>
+    <div class="dl-keys dl-keys-tl"><span><kbd>j</kbd><kbd>k</kbd> select</span><span><kbd>h</kbd><kbd>l</kbd> due ∓1 day</span><span><kbd>H</kbd><kbd>L</kbd> start ∓1</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>a</kbd> assign</span><span><kbd>o</kbd> open</span><span><kbd>[</kbd><kbd>]</kbd> earlier, later</span><span><kbd>t</kbd> today</span><span><kbd>+</kbd><kbd>-</kbd> zoom</span><span><kbd>c</kbd> calendar</span><span><kbd>g</kbd> graph</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>
+    <div class="dl-keys dl-keys-graph"><span><kbd>h</kbd><kbd>l</kbd> along the arrows</span><span><kbd>j</kbd><kbd>k</kbd> up and down a column</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>a</kbd> assign</span><span><kbd>o</kbd> open</span><span><kbd>f</kbd> or Alt+click: around it</span><span><kbd>Esc</kbd> all</span><span><kbd>p</kbd> critical path</span><span><kbd>+</kbd><kbd>-</kbd><kbd>0</kbd> zoom</span><span><kbd>g</kbd> timeline</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>`;
   const $ = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
   const body = $<HTMLDivElement>(".dl-body");
   const filter = $<HTMLInputElement>(".dl-filter");
@@ -163,6 +174,8 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       else if (e.key === "]") shift(1);
       else if (e.key === "t") today();
       else if (e.key === "c") setLayout("calendar");
+      else if (e.key === "g") setLayout("graph");
+      else if (e.key === "p") update({ crit: !st.crit });
       else if (e.key === "+" || e.key === "=") zoom(-1);
       else if (e.key === "-") zoom(1);
       else if (e.key === "/") {
@@ -181,6 +194,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       else if (e.key === "]") shift(1);
       else if (e.key === "t") today();
       else if (e.key === "c") setLayout("timeline");
+      else if (e.key === "g") setLayout("graph");
       else if (e.key === "/") {
         filter.focus();
         filter.select();
@@ -190,13 +204,33 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     onLeave: (date) => update({ month: monthStart(date) }),
   });
   cal.frame.classList.toggle("dim-blocked", !!s.dim_blocked);
+  const graph = new TaskGraphView(body, {
+    openMode: "tab",
+    empty: "No task here waits for another, or holds one up. A task waits for another when its line names the other's ID: ⛔ id or [dependsOn:: id], with 🆔 id or [id:: id] on the other.",
+    onFocus: (key) => update({ focus: key }),
+    onKey: (e) => {
+      if (e.key === "Escape" && st.focus) update({ focus: null });
+      else if (e.key === "g") setLayout("timeline");
+      else if (e.key === "c") setLayout("calendar");
+      else if (e.key === "p") update({ crit: !st.crit });
+      else if (e.key === "/") {
+        filter.focus();
+        filter.select();
+      } else return false;
+      return true;
+    },
+  });
+  graph.frame.classList.toggle("dim-blocked", !!s.dim_blocked);
+  /** The frame of the layout shown. */
+  const frame = () => (st.layout === "calendar" ? cal.frame : st.layout === "graph" ? graph.frame : tl.frame);
   const showLayout = () => {
-    const calendar = st.layout === "calendar";
-    el.classList.toggle("dl-calendar", calendar);
-    tl.frame.hidden = calendar;
-    cal.frame.hidden = !calendar;
-    for (const f of [tl.frame, cal.frame]) delete f.dataset.autofocus;
-    (calendar ? cal.frame : tl.frame).dataset.autofocus = "";
+    el.classList.toggle("dl-calendar", st.layout === "calendar");
+    el.classList.toggle("dl-graph", st.layout === "graph");
+    tl.frame.hidden = st.layout !== "timeline";
+    cal.frame.hidden = st.layout !== "calendar";
+    graph.frame.hidden = st.layout !== "graph";
+    for (const f of [tl.frame, cal.frame, graph.frame]) delete f.dataset.autofocus;
+    frame().dataset.autofocus = "";
   };
 
   const range = () => {
@@ -209,8 +243,31 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   let seq = 0;
   let disposed = false;
   let lastJson = "";
+  /** The graph: every task the filter finds that waits or is waited for, with whole chains. */
+  const runGraph = async (my: number) => {
+    const box = $<HTMLElement>(".dl-focus");
+    try {
+      const r = await api.tasksGraph({ source: viewSource({ ...st, lanes: "none" }, sources.map((x) => x.name)), path: null, focus: st.focus ?? null });
+      if (disposed || my !== seq) return;
+      const { ms: _ms, ...rest } = r;
+      const j = `graph ${JSON.stringify(rest)}`;
+      if (j === lastJson) return;
+      lastJson = j;
+      graph.set(r);
+      const focused = st.focus ? r.nodes.find((n) => n.key === st.focus) : undefined;
+      box.hidden = !focused;
+      if (focused) $(".dl-focus-name").textContent = labelText(focused.description) || focused.description;
+      const n = r.nodes.filter((x) => !x.outside).length;
+      $(".dl-count").textContent = r.errors.length ? "" : `${n} task${n === 1 ? "" : "s"}`;
+    } catch (e) {
+      if (!disposed) graph.frame.replaceChildren(errorBox([(e as Error).message], "Graph error"));
+    }
+  };
+
   const run = async () => {
     const my = ++seq;
+    if (st.layout === "graph") return runGraph(my);
+    $<HTMLElement>(".dl-focus").hidden = true;
     const calendar = st.layout === "calendar";
     const rg = range();
     const first = monthFirst();
@@ -273,7 +330,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   };
 
   /** Each layer's count beside its box; a layer with nothing in the range is dimmed and says so. */
-  const showLayers = (counts: Record<(typeof LAYERS)[number][3], number> | undefined) => {
+  const showLayers = (counts: Partial<Record<(typeof LAYERS)[number][3], number>> | undefined) => {
     for (const [k, , tip, key] of LAYERS) {
       const n = counts?.[key] ?? 0;
       const label = el.querySelector<HTMLElement>(`[data-layer-count="${k}"]`)!;
@@ -323,7 +380,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     if (layout === st.layout) return;
     st.layout = layout;
     showLayout();
-    (layout === "calendar" ? cal.frame : tl.frame).focus();
+    frame().focus();
     update({});
   };
   const zoom = (dir: number) => {
@@ -347,6 +404,10 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     } else if (t.closest(".dl-prev")) shift(-1);
     else if (t.closest(".dl-next")) shift(1);
     else if (t.closest(".dl-today")) today();
+    else if (t.closest(".dl-unfocus")) {
+      update({ focus: null });
+      graph.frame.focus();
+    }
   });
   el.addEventListener("change", (e) => {
     const t = e.target as HTMLInputElement;
@@ -373,7 +434,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       clearTimeout(filterTimer);
       if (e.key === "Escape" && filter.value) filter.value = "";
       update({ filter: filter.value });
-      (st.layout === "calendar" ? cal.frame : tl.frame).focus();
+      frame().focus();
     }
   });
 
@@ -386,6 +447,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     const s = plugin.settings();
     Object.assign(tl.opts, { drag: s.drag, arrows: s.arrows, dimBlocked: s.dim_blocked });
     cal.frame.classList.toggle("dim-blocked", !!s.dim_blocked);
+    graph.frame.classList.toggle("dim-blocked", !!s.dim_blocked);
     lastJson = "";
     void run();
   });
@@ -402,5 +464,6 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     offSettings();
     tl.destroy();
     cal.destroy();
+    graph.destroy();
   };
 }

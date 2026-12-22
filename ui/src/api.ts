@@ -35,7 +35,7 @@ export interface AgentChange {
 export interface GitResult {
   summary: string;
 }
-import type { BaseResult, CellSpan, CellThread, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, Member, PeopleList, SourceEdit, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { BaseResult, CellSpan, CellThread, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, Member, PeopleList, SourceEdit, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, GraphResult, LineChange, LineEdit, LinkChange, LinkResult, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 /** What `comments.edit` does (crates/ox-core/src/comments.rs `Op`). */
 export type CommentOp =
@@ -382,9 +382,14 @@ export const api = {
     call("tasks.set_date", { path, line, raw, field, date }),
   tasksUpdate: (path: string, line: number, raw: string, new_raw: string): Promise<WriteResult> => call("tasks.update", { path, line, raw, new_raw }),
   tasksDeleteLine: (path: string, line: number, raw: string): Promise<WriteResult> => call("tasks.update", { path, line, raw, delete: true }),
+  /** One change to a task and its links (P20), with the tasks a push moves, and one undo. */
+  tasksLink: (path: string, line: number, raw: string, change: LinkChange): Promise<LinkResult> => call("tasks.link", { path, line, raw, ...change }),
+  tasksUpdateMany: (edits: LineEdit[]): Promise<{ changes: LineChange[] }> => call("tasks.update_many", { edits }),
+  /** A task's neighbours (`key`), or a query's graph (`source`), optionally focused on a task. */
+  tasksGraph: (p: { key?: string; raw?: string; source?: string; path?: string | null; focus?: string | null; before?: number; after?: number }): Promise<GraphResult> => call("tasks.graph", p),
   tasksSetFields: (path: string, line: number, raw: string, fields: TaskFields): Promise<WriteResult & { line: number; lines: string[] }> =>
     call("tasks.set_fields", { path, line, raw, fields }),
-  /** Complete or reopen a task from a source (proposal 14). */
+  /** Complete or reopen a task from a source (P14). */
   sourceToggle: (source: string, id: string): Promise<SourceEdit> => call("tasks.toggle", { source, id }),
   /** Change a task from a source: its source updates it at once and sends the change on. */
   sourceSetFields: (source: string, id: string, fields: TaskFields): Promise<SourceEdit> => call("tasks.set_fields", { source, id, fields }),

@@ -1,4 +1,4 @@
-//! Conversations on disk (proposal 18): one JSON Lines file each in `.ox/chats/`, in the vault,
+//! Conversations on disk (P18): one JSON Lines file each in `.ox/chats/`, in the vault,
 //! so Syncthing carries them to other devices; the Git plugin never stages them
 //! (`git::machine_file`).
 //!

@@ -11,9 +11,9 @@ updated: 2026-12-18
 status: implemented
 ---
 
-# Ox Team Tasks: GitHub Projects, People, Priority and Capacity
+# P14. Ox Team Tasks: GitHub Projects, People, Priority and Capacity
 
-Proposal 14. Proposed on 2026-12-08, from the user's request: "I would like to more effectively manage tasks aggregated from multiple sources, primarily from GitHub project boards, extend the task tracking ability to see and track tasks of other people on my team and to manage the tasks with urgency and prioritization and capacity of people on the team considered directly from Ox."
+P14. Proposed on 2026-12-08, from the user's request: "I would like to more effectively manage tasks aggregated from multiple sources, primarily from GitHub project boards, extend the task tracking ability to see and track tasks of other people on my team and to manage the tasks with urgency and prioritization and capacity of people on the team considered directly from Ox."
 
 It has three aims:
 
@@ -28,9 +28,9 @@ It has three aims:
 
 **Deferred** on 2026-12-17: the user put it off as low priority. **Agreed and started** on 2026-12-18: the user accepted every open recommendation and asked for it to be built.
 
-**Implemented** on 2026-12-18, as OX-176 to OX-186 in [the design document](DESIGN_DOC.md); what turned out differently from the plan is in section 6.
+**Implemented** on 2026-12-18, as OX-176 to OX-186 in [the design document](../DESIGN_DOC.md); what turned out differently from the plan is in section 6.
 
-Four main decisions were taken on 2026-12-08 and the other eleven on 2026-12-18 (section 1). When it is built, it takes the next free IDs in [the design document](DESIGN_DOC.md) (OX-176 onward as of 2026-12-17; OX-128 to OX-175 went to other proposals meanwhile).
+Four main decisions were taken on 2026-12-08 and the other eleven on 2026-12-18 (section 1). When it is built, it takes the next free IDs in [the design document](../DESIGN_DOC.md) (OX-176 onward as of 2026-12-17; OX-128 to OX-175 went to other proposals meanwhile).
 
 ## 1. Decisions
 
@@ -74,7 +74,7 @@ Four main decisions were taken on 2026-12-08 and the other eleven on 2026-12-18 
 - **Edits** go through `FieldEdits`/`set_fields` and `Vault::edit_line`. They are line-exact and hash-checked, and they keep the line's format. The UI's `setTaskFields` (`ui/src/taskedit.ts`) adds Undo.
 - **The deadline timeline** (`timeline.rs`, `ui/src/plugins/timeline/`) draws open tasks as bars from start to due. Its lanes come from `group by`: tag, note, folder, priority or board list. It cannot show lanes by person, and it knows nothing of capacity or iterations.
 - **Kanban boards** are parsed and written by the UI (`ui/src/plugins/kanban/model.ts`, `board.tsx`). Their cards are task lines, and other `[key:: value]` fields show as chips.
-- **People** (`people.rs`, proposal 9) means only:
+- **People** (`people.rs`, P9) means only:
   - who you are (`people.me`, from Git);
   - `.mailmap`;
   - `[people."Name"] color` (`config.rs`, `PersonConfig`).
@@ -378,7 +378,7 @@ About 17 days in all. Steps 1, 2 and 5 are useful without GitHub: assignees, est
 - **Platforms:** checked in WebKitGTK and on the Android emulator.
 - **Before release:** checked once against a real project of the user's.
 
-**When all are built:** the next free IDs in [the design document](DESIGN_DOC.md).
+**When all are built:** the next free IDs in [the design document](../DESIGN_DOC.md).
 
 ## 5. Risks
 
@@ -403,7 +403,7 @@ About 17 days in all. Steps 1, 2 and 5 are useful without GitHub: assignees, est
 
 - **Step 0, the proposal (2026-12-09):**
   - this file;
-  - row 14 in [PROPOSALS.md](PROPOSALS.md);
+  - row P14 in [PROPOSALS.md](../PROPOSALS.md);
   - *Proposed* rows in `docs/src/platforms.md`.
 - **Steps 1 to 7, built (2026-12-18)** on the branch `team-tasks`, as OX-176 to OX-186:
   - **Step 1:** people and the People page in Settings; assignees, estimates and fields on tasks, the new statements, the task editor's boxes, `task:assign`, `task:estimate`, the Delegated list, lanes by person and a Whose filter on the timeline.
@@ -412,7 +412,7 @@ About 17 days in all. Steps 1, 2 and 5 are useful without GitHub: assignees, est
   - **Step 4:** the GitHub plugin: settings, the mapping dialog, the status item and pending queue, the commands, the project board and the strip in tied notes.
   - **Step 5:** capacity, load and the forecast (`team/plan.rs`), with `team.load`, `team.forecast`, `team.forecasts`, `team.free` and the MCP tool `team_load`.
   - **Step 6:** the Team tab (Load, Queue, Triage) and, on the timeline, the load strips, forecast marks and iteration bands.
-  - **Step 7:** the guide's new pages, [Team planning](../docs/src/team.md) and [GitHub Projects](../docs/src/github.md), and the tasks, timeline, Kanban, commands, configuration, files, Git, Syncthing, MCP and settings pages; the parity table; the README; help texts.
+  - **Step 7:** the guide's new pages, [Team planning](../../docs/src/team.md) and [GitHub Projects](../../docs/src/github.md), and the tasks, timeline, Kanban, commands, configuration, files, Git, Syncthing, MCP and settings pages; the parity table; the README; help texts.
 - **What turned out differently:**
   - **GraphQL for projects.** Projects are read and changed through GraphQL's `projectV2`, page by page, which has every field type, drafts and iterations, with a mutation for each change; the REST endpoints for projects were not needed. Issue searches and issues use REST with ETags, as planned, with `X-GitHub-Api-Version: 2022-11-28`. The guide names no API version.
   - **The board is its own view** (`ox:github-board`) drawn with the Kanban plugin's styles, not the Kanban plugin's board component, which is bound to a Markdown file.

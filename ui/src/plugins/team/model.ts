@@ -1,4 +1,4 @@
-// Team tasks (proposal 14), DOM-free: names in `[assignee:: …]`, estimates in hours, the
+// Team tasks (P14), DOM-free: names in `[assignee:: …]`, estimates in hours, the
 // choices of the person picker, and (for the Team tab) the load grid, the queue and triage.
 
 import type { Member, TaskOut } from "../../types";

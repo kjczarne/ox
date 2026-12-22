@@ -7,21 +7,23 @@ tags:
   - tasks
   - planner
 created: 2026-12-21
-updated: 2026-12-21
-status: proposed
+updated: 2026-12-22
+status: shelved
 ---
 
-# Ox and Microsoft Planner: a second source of tasks
+# P19. Ox and Microsoft Planner: a second source of tasks
 
-Proposal 19. Proposed on 2026-12-21, from the user's request: "Could you evaluate whether we could connect to MS Planner and enable tasks display from both GH and MS Planner in one view? My teams use a combination of the two."
+> **Shelved on 2026-12-22: not to be built until further notice.**
 
-Proposal 14 ([TEAM_TASKS.md](TEAM_TASKS.md)) made GitHub Projects a *source* of tasks: items in a cache on each device, seen by queries that ask for them, shown in the Team tab and on the timeline, and edited both ways. This proposal adds Microsoft Planner as a second source of the same kind. One view of both then mostly follows from what is there:
+P19. Proposed on 2026-12-21, from the user's request: "Could you evaluate whether we could connect to MS Planner and enable tasks display from both GH and MS Planner in one view? My teams use a combination of the two."
+
+[P14](P14-team-tasks.md) made GitHub Projects a *source* of tasks: items in a cache on each device, seen by queries that ask for them, shown in the Team tab and on the timeline, and edited both ways. This proposal adds Microsoft Planner as a second source of the same kind. One view of both then mostly follows from what is there:
 
 - **One Team tab:** a person with a GitHub login and a work address is one row, with their tasks from both.
 - **One timeline:** the Deadlines tab shows every source, with a switch for each.
 - **One query language:** `source is any`, or `source includes planner`.
 
-What has to be built is the Planner source itself, signing in to Microsoft, estimates kept on Ox's side, and the parts of proposal 14 that are GitHub's alone today made common to every source.
+What has to be built is the Planner source itself, signing in to Microsoft, estimates kept on Ox's side, and the parts of P14 that are GitHub's alone today made common to every source.
 
 Four decisions were taken on 2026-12-21 (section 1). The rest have recommendations. Nothing is built until the user says to start.
 
@@ -177,7 +179,7 @@ About 9.5 days in all. Step 2 stands on its own: estimates on Ox's side help Git
 - **Platforms:** checked in WebKitGTK and on the Android emulator.
 - **Before release:** checked against one of the user's basic plans.
 
-**When all are built:** the next free IDs in [the design document](DESIGN_DOC.md) (OX-189 onward as of 2026-12-21).
+**When all are built:** the next free IDs in [the design document](../DESIGN_DOC.md) (OX-189 onward as of 2026-12-21).
 
 ## 5. Risks
 
@@ -199,5 +201,5 @@ About 9.5 days in all. Step 2 stands on its own: estimates on Ox's side help Git
 
 - **Step 0, the proposal (2026-12-21):**
   - this file;
-  - row 19 in [PROPOSALS.md](PROPOSALS.md);
+  - row P19 in [PROPOSALS.md](../PROPOSALS.md);
   - *Proposed* rows in `docs/src/platforms.md`.

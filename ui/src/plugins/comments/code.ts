@@ -1,4 +1,4 @@
-// Comments on code (proposal 10, step 7): a notebook's code cells and a paired note's code
+// Comments on code (P10, step 7): a notebook's code cells and a paired note's code
 // blocks keep their threads in the cell's metadata (crates/ox-core/src/comments/cells.rs), not
 // in the text. This draws them: the words a thread is on, marked in its author's colour, and a
 // marker with their initials at the end of the line (a click shows the thread in the panel, a

@@ -8,7 +8,8 @@ import { errorBox } from "../../render/tasks";
 import { escapeHtml } from "../../render/inline";
 import { colorOf, initials } from "../../people";
 import { config } from "../../state";
-import { nextStatus, setTaskFields } from "../../taskedit";
+import { api } from "../../api";
+import { nextStatus, pushMode, setTaskFields } from "../../taskedit";
 import type { TaskFields, TimelineResult, TimelineRow } from "../../types";
 import { addDays, badge, dayDate, dayNum, dayOfMonth, diffDays, isoWeek, labelText, monthLong, monthShort, rangeLabel, shortDate, weekday } from "./dates";
 
@@ -266,7 +267,7 @@ export class Timeline {
           x2 - 6 >= h ? `M${x1} ${y1} H${h} V${y2} H${x2 - 1}` : `M${x1} ${y1} H${h} V${y1 + (y2 > y1 ? RH / 2 : -RH / 2)} H${back} V${y2} H${x2 - 1}`;
         const title = `${labelText(b.description)} waits for ${labelText(a.description)}${e.conflict ? " (starts before it is due)" : ""}`;
         paths.push(
-          `<g class="${e.conflict ? "conflict" : ""}"><title>${escapeHtml(title)}</title><path d="${d}"/><polygon points="${x2 - 6},${y2 - 3.5} ${x2},${y2} ${x2 - 6},${y2 + 3.5}"/></g>`,
+          `<g class="${[e.conflict ? "conflict" : "", e.critical ? "critical" : ""].filter(Boolean).join(" ")}"><title>${escapeHtml(title)}</title><path d="${d}"/><polygon points="${x2 - 6},${y2 - 3.5} ${x2},${y2} ${x2 - 6},${y2 + 3.5}"/></g>`,
         );
       }
       if (paths.length) svg = `<svg class="tl-deps" width="${labelW + track}" height="${y}" aria-hidden="true">${paths.join("")}</svg>`;
@@ -348,7 +349,7 @@ export class Timeline {
       .join("\n");
     const people = config()?.people;
     const whoHtml = who.map((a) => `<span class="tl-who" style="--person:${escapeHtml(colorOf(a, people))}">${escapeHtml(initials(a))}</span>`).join("");
-    const cls = ["tl-row", "tl-task", `lv-${row.level}`, blocked ? "blocked" : "", row.status_type === "IN_PROGRESS" ? "in-progress" : ""].filter(Boolean).join(" ");
+    const cls = ["tl-row", "tl-task", `lv-${row.level}`, blocked ? "blocked" : "", row.status_type === "IN_PROGRESS" ? "in-progress" : "", row.critical ? "critical" : ""].filter(Boolean).join(" ");
     return `<div class="${cls}" data-key="${escapeHtml(row.key)}" role="row" style="height:${RH}px"><div class="tl-label" ${title(tip)}>${blocked ? '<span class="tl-blocked" aria-label="blocked">⛔</span>' : ""}<span class="tl-text">${escapeHtml(labelText(row.description) || row.description)}</span>${whoHtml}${row.source ? '<span class="tl-source" aria-label="from a source">⧉</span>' : ""}${row.board_lane ? `<span class="tl-board-lane" title="On the board ${escapeHtml(row.path.replace(/\.md$/, ""))}, in ${escapeHtml(row.board_lane)}">${escapeHtml(row.board_lane)}</span>` : ""}<span class="tl-badge">${escapeHtml(badge(row))}</span></div><div class="tl-track">${marks}</div></div>`;
   }
 
@@ -483,34 +484,32 @@ export class Timeline {
     return "start";
   }
 
+  /** Move a date by `n` days. The new date is worked out when the change runs, from the task as
+   * the changes before it left it, so keys pressed faster than the writes all count. */
   private nudge(row: TimelineRow, which: "start" | "end", n: number) {
     if (row.level === "done") {
       host.notify("That task is finished; reopen it (x) to move it.", "info");
       return;
     }
-    if (row.scheduled_only) {
-      this.change(row, { scheduled: addDays(row.scheduled!, n) }, `Scheduled ${dayDate(addDays(row.scheduled!, n))}`);
-      return;
-    }
-    if (which === "end") {
-      const due = addDays(row.to, n);
-      this.change(row, { due }, `Due ${dayDate(due)}`);
-      return;
-    }
-    if (row.from === row.to && !row.start && !row.scheduled) {
-      if (n > 0) return;
-      const start = addDays(row.to, -1);
-      this.change(row, { start }, `Start ${dayDate(start)}`);
-      return;
-    }
-    const field = this.startField(row);
-    const cur = row[field] ?? row.from;
-    const next = addDays(cur, n);
-    if (next > row.to) {
-      host.notify("The start can't move past the due date.", "info");
-      return;
-    }
-    this.change(row, { [field]: next }, `${field === "start" ? "Start" : "Scheduled"} ${dayDate(next)}`);
+    this.changeWith(row, (row) => {
+      if (row.scheduled_only) return { fields: { scheduled: addDays(row.scheduled!, n) }, what: `Scheduled ${dayDate(addDays(row.scheduled!, n))}` };
+      if (which === "end") {
+        const due = addDays(row.to, n);
+        return { fields: { due }, what: `Due ${dayDate(due)}` };
+      }
+      if (row.from === row.to && !row.start && !row.scheduled) {
+        if (n > 0) return null;
+        const start = addDays(row.to, -1);
+        return { fields: { start }, what: `Start ${dayDate(start)}` };
+      }
+      const field = this.startField(row);
+      const next = addDays(row[field] ?? row.from, n);
+      if (next > row.to) {
+        host.notify("The start can't move past the due date.", "info");
+        return null;
+      }
+      return { fields: { [field]: next }, what: `${field === "start" ? "Start" : "Scheduled"} ${dayDate(next)}` };
+    });
   }
 
   private toggle(row: TimelineRow) {
@@ -518,11 +517,20 @@ export class Timeline {
     this.change(row, { status }, row.level === "done" ? "Reopened" : "Completed");
   }
 
-  /** Write a change after earlier ones finish, so each uses the line as the last one left it. */
-  change(row: TimelineRow, fields: TaskFields, what: string) {
+  /** Write a change after earlier ones finish, so each uses the line as the last one left it.
+   * `push: false` (Shift+drag) moves this task alone, whatever the setting. */
+  change(row: TimelineRow, fields: TaskFields, what: string, opts: { push?: boolean } = {}) {
+    this.changeWith(row, () => ({ fields, what }), opts);
+  }
+
+  /** The same, with the change worked out from the task as it is when its turn comes. */
+  private changeWith(row: TimelineRow, make: (cur: TimelineRow) => { fields: TaskFields; what: string } | null, opts: { push?: boolean } = {}) {
     this.queue = this.queue.then(async () => {
       const cur = this.rows.get(row.key) ?? row;
-      const r = await setTaskFields(cur, fields, what);
+      const made = make(cur);
+      if (!made) return;
+      const { fields, what } = made;
+      const r = await setTaskFields(cur, fields, what, opts);
       if (!r || r.lines.length !== 1) return;
       // Draw the change now; the index catches up a moment later.
       Object.assign(cur, { raw: r.lines[0], line: r.line });
@@ -572,6 +580,53 @@ export class Timeline {
     const w0 = parseFloat(bar.style.width) || 0;
     const span = diffDays(row.from, row.to);
     let dd = 0;
+    // Shift: this task alone. Otherwise a move later pushes the tasks waiting for it, which the
+    // tip counts and the bars show while dragging.
+    let alone = e.shiftKey;
+    const blocks = !row.source && (this.result?.edges ?? []).some((x) => x.from === row.key);
+    let previewSeq = 0;
+    let previewTimer: number | undefined;
+    let pushed = "";
+    const fieldsFor = (n: number): { fields: TaskFields; what: string } => {
+      if (mode === "due") {
+        const due = addDays(row.to, Math.max(n, -span));
+        return { fields: { due }, what: `Due ${dayDate(due)}` };
+      }
+      if (mode === "start") {
+        const field = this.startField(row);
+        const v = addDays(row.from, Math.min(n, span));
+        return { fields: { [field]: v }, what: `${field === "start" ? "Start" : "Scheduled"} ${dayDate(v)}` };
+      }
+      const f: TaskFields = {};
+      for (const k of ["start", "scheduled", "due"] as const) if (row[k]) f[k] = addDays(row[k]!, n);
+      return { fields: f, what: `Moved ${Math.abs(n)} day${Math.abs(n) === 1 ? "" : "s"} ${n > 0 ? "later" : "earlier"}` };
+    };
+    const markPushed = (keys: string[]) => {
+      for (const b of this.frame.querySelectorAll(".tl-bar.pushed")) b.classList.remove("pushed");
+      for (const k of keys) for (const b of this.frame.querySelectorAll(`.tl-bar[data-key="${CSS.escape(k)}"]`)) b.classList.add("pushed");
+    };
+    const preview = () => {
+      clearTimeout(previewTimer);
+      const my = ++previewSeq;
+      const mode_ = pushMode();
+      if (!blocks || alone || dd <= 0 || mode === "start" || mode_ === "off") {
+        pushed = "";
+        markPushed([]);
+        return;
+      }
+      const n = dd;
+      previewTimer = window.setTimeout(async () => {
+        try {
+          const r = await api.tasksLink(row.path, row.line, row.raw, { fields: fieldsFor(n).fields, push: mode_, dry_run: true });
+          if (my !== previewSeq) return;
+          pushed = r.moved.length ? ` · moves ${r.moved.length} waiting` : "";
+          markPushed(r.moved.map((m) => m.key));
+          tip.textContent = label() + pushed;
+        } catch {
+          /* The drop says what went wrong. */
+        }
+      }, 120);
+    };
     bar.setPointerCapture(e.pointerId);
     bar.classList.add("dragging");
     this.dragging = true;
@@ -584,6 +639,9 @@ export class Timeline {
       return row.scheduled_only ? `Scheduled ${dayDate(addDays(row.from, dd))}` : `Due ${dayDate(addDays(row.to, dd))}`;
     };
     const move = (ev: PointerEvent) => {
+      const was = dd;
+      const wasAlone = alone;
+      alone = ev.shiftKey;
       dd = Math.round((ev.clientX - x0) / cw);
       if (mode === "move") bar.style.left = `${left0 + dd * cw}px`;
       else if (mode === "due") bar.style.width = `${Math.max(cw - 4, w0 + Math.max(dd, -span) * cw)}px`;
@@ -592,11 +650,19 @@ export class Timeline {
         bar.style.left = `${left0 + s * cw}px`;
         bar.style.width = `${w0 - s * cw}px`;
       }
-      tip.textContent = label();
+      if (dd !== was || alone !== wasAlone) {
+        pushed = "";
+        preview();
+      }
+      tip.textContent = label() + (alone && blocks && dd > 0 ? " · alone" : pushed);
       tip.style.left = `${parseFloat(bar.style.left) + (mode === "start" ? 0 : (parseFloat(bar.style.width) || 0))}px`;
       tip.hidden = dd === 0;
     };
-    const up = () => {
+    const up = (ev: PointerEvent) => {
+      alone = ev.shiftKey || alone;
+      clearTimeout(previewTimer);
+      previewSeq++;
+      markPushed([]);
       bar.removeEventListener("pointermove", move);
       bar.removeEventListener("pointerup", up);
       bar.removeEventListener("pointercancel", up);
@@ -611,18 +677,8 @@ export class Timeline {
       }
       this.justDragged = true;
       setTimeout(() => (this.justDragged = false), 0);
-      if (mode === "due") {
-        const due = addDays(row.to, Math.max(dd, -span));
-        this.change(row, { due }, `Due ${dayDate(due)}`);
-      } else if (mode === "start") {
-        const field = this.startField(row);
-        const v = addDays(row.from, Math.min(dd, span));
-        this.change(row, { [field]: v }, `${field === "start" ? "Start" : "Scheduled"} ${dayDate(v)}`);
-      } else {
-        const f: TaskFields = {};
-        for (const k of ["start", "scheduled", "due"] as const) if (row[k]) f[k] = addDays(row[k]!, dd);
-        this.change(row, f, `Moved ${Math.abs(dd)} day${Math.abs(dd) === 1 ? "" : "s"} ${dd > 0 ? "later" : "earlier"}`);
-      }
+      const { fields, what } = fieldsFor(dd);
+      this.change(row, fields, what, alone ? { push: false } : {});
     };
     tip.hidden = true;
     bar.addEventListener("pointermove", move);

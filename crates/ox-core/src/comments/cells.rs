@@ -1,4 +1,4 @@
-//! Comments on code (proposal 10, step 7). Code has no room for a footnote, so a thread on a
+//! Comments on code (P10, step 7). Code has no room for a footnote, so a thread on a
 //! notebook's code cell is kept in the cell's metadata, where Jupyter leaves room for tools:
 //!
 //! ```json

@@ -1,4 +1,4 @@
-//! The Logbook's rules (Ox proposal 15): the record format, strict YAML and the canonical
+//! The Logbook's rules (Ox P15): the record format, strict YAML and the canonical
 //! writer, kinds, the gate and the queries. A logbook is a folder of auditable records, entities
 //! and the entries about them, as Markdown notes with YAML frontmatter in a Git repository.
 //!

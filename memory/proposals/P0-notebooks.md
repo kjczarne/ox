@@ -10,21 +10,21 @@ updated: 2026-12-08
 status: implemented
 ---
 
-# Ox Notebooks: Runnable Reports and Jupyter Notebooks
+# P0. Ox Notebooks: Runnable Reports and Jupyter Notebooks
 
 Reports with Python in them, run inside Ox, with their outputs kept. Two forms share one model:
 
 - **A paired note:** `Report.md` stays plain Markdown with ordinary code blocks, and its outputs live in `_Report.ipynb` beside it.
 - **A standalone notebook:** an `.ipynb` file (made in Jupyter, VS Code or Ox) is a note in its own right, with wikilinks, tags, tasks and search.
 
-The design below was agreed on 2026-11-28. Steps 1 (notebooks without running), 2 (kernels) and 3 (paired notes) are built; step 4 (ipywidgets) was built on 2026-12-01 as proposal 4 in [PROPOSALS.md](PROPOSALS.md); step 5 (export, embeds, options, converting) was built on 2026-12-08 as part of [proposal 13, Quarto](QUARTO.md). See [Progress](#7-progress). The plan is implemented: OX-115–121 in [the design document](DESIGN_DOC.md), with the widgets as OX-61–63.
+The design below was agreed on 2026-11-28. Steps 1 (notebooks without running), 2 (kernels) and 3 (paired notes) are built; step 4 (ipywidgets) was built on 2026-12-01 as [P4](P4-ipywidgets.md); step 5 (export, embeds, options, converting) was built on 2026-12-08 as part of [P13, Quarto](P13-quarto.md). See [Progress](#7-progress). The plan is implemented: OX-115–121 in [the design document](../DESIGN_DOC.md), with the widgets as OX-61–63.
 
 ## 1. Decisions
 
 | Question | Decision |
 | --- | --- |
 | Which notes run | Opt-in per note, with `jupyter: <kernel>` in the frontmatter (as in Quarto). Plain notes never run: no run buttons, and Ctrl+Enter does nothing there. |
-| Where outputs go | `_Report.ipynb`, next to `Report.md` (changed on 2026-12-08 by [proposal 13](QUARTO.md), so that Quarto's project renders skip it; it was `Report.ipynb`). |
+| Where outputs go | `_Report.ipynb`, next to `Report.md` (changed on 2026-12-08 by [P13](P13-quarto.md), so that Quarto's project renders skip it; it was `Report.ipynb`). |
 | The sidecar in Ox | Listed in the file tree, greyed out, under its note. Read-only in Ox. |
 | Standalone `.ipynb` | A first-class note, editable in Ox. |
 | Editing a notebook | One document with cell dividers, in the normal editor (not one editor per cell). May be revisited. |
@@ -156,7 +156,7 @@ A new `notebook.rs` reads and writes nbformat 4.
 
 ### 3.5 ipywidgets
 
-Built on 2026-12-01 as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks), which records what was built and how it differs from what follows.
+Built on 2026-12-01 as [P4](P4-ipywidgets.md), which records what was built and how it differs from what follows.
 
 
 - **The channel.** Widgets need Jupyter's comm messages: the core relays them between the kernel and the UI.
@@ -198,8 +198,8 @@ Built on 2026-12-01 as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in
    - Opting in, writing and reading the sidecar, matching outputs and "code changed".
    - The greyed-out read-only sidecar, moving with its note, Unpair, and the edge cases in 3.2.
    - 3–4 days.
-4. **ipywidgets.** Shelved on 2026-11-28 as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks); built 2026-12-01 (OX-61–63). Exporting widgets (from their saved state) goes with step 5.
-5. **Export, embeds and options.** Export with outputs, embedding outputs by label, `#|` options, and the converting commands. 3–4 days. Built 2026-12-08 with proposal 13.
+4. **ipywidgets.** Shelved on 2026-11-28 as [P4](P4-ipywidgets.md); built 2026-12-01 (OX-61–63). Exporting widgets (from their saved state) goes with step 5.
+5. **Export, embeds and options.** Export with outputs, embedding outputs by label, `#|` options, and the converting commands. 3–4 days. Built 2026-12-08 with P13.
 
 ## 5. Small details to settle while building
 
@@ -309,9 +309,9 @@ What turned out differently from the design, or was settled while building:
 - **Cell-structure commands don't apply to a note.** Split, merge and changing a cell's kind do nothing in a note, whose cells are its code blocks. Inserting a code cell adds a Python block.
 - **The converting commands** (notebook to note plus sidecar, and back) are still to come, in step 5.
 
-**Step 4, ipywidgets: done** (2026-12-01, branch `notebooks`), as proposal 4 in [PROPOSALS.md](PROPOSALS.md#4-ipywidgets-in-notebooks), where the details are. Widgets in exports come with step 5.
+**Step 4, ipywidgets: done** (2026-12-01, branch `notebooks`), as [P4](P4-ipywidgets.md), where the details are. Widgets in exports come with step 5.
 
-**Step 5, export, embeds, options and converting: done** (2026-12-08, branch `quarto`), with [proposal 13](QUARTO.md). OX-119–121.
+**Step 5, export, embeds, options and converting: done** (2026-12-08, branch `quarto`), with [P13](P13-quarto.md). OX-119–121.
 
 - **Core:**
   - `export/outputs.rs`: a cell's outputs as one raw HTML block or as Markdown, and `save_images`, which writes a Markdown export's images beside it;

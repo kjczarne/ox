@@ -1,4 +1,4 @@
-//! What agents changed (proposal 9). Each note an agent writes, through MCP or the agent chat,
+//! What agents changed (P9). Each note an agent writes, through MCP or the agent chat,
 //! is recorded with the agent's name and the time, in `.ox/agents.json`: this device's record,
 //! never committed (in the device folder where there is one, as on Android). The Git plugin's
 //! next commit of those notes names each agent in a `Co-authored-by:` trailer and lists the

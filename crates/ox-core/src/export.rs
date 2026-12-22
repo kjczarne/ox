@@ -84,7 +84,7 @@ pub struct Options {
     /// CSL JSON file of the references beside the export (Markdown). `[[@key]]` links to a
     /// reference in the library count as citations.
     pub citations: bool,
-    /// Keep comments (proposal 10), as footnotes; without this they are left out: their
+    /// Keep comments (P10), as footnotes; without this they are left out: their
     /// references, their definitions, and the highlights they added.
     pub comments: bool,
 }

@@ -1,4 +1,4 @@
-//! Agent conversations (proposal 18). The core keeps each conversation: what the panel shows,
+//! Agent conversations (P18). The core keeps each conversation: what the panel shows,
 //! what the model needs to go on, the turn running, a request for permission waiting, and the
 //! agent's options. The editor draws it, and asks for all of it again (`open`) when it is
 //! drawn, after a reconnect, or when it misses an event: every `agent` event carries the

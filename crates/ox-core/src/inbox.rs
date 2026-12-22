@@ -1,4 +1,4 @@
-//! Quick capture and the review (proposal 8). A capture is a note of its own in the inbox folder
+//! Quick capture and the review (P8). A capture is a note of its own in the inbox folder
 //! (`Inbox/2026-12-06 14.03.md`), with `captured:` and `source:` in its frontmatter; a picture
 //! goes beside it and is embedded. The review goes through the inbox, the folders added in the
 //! settings and the open tasks left in old daily notes, and puts each item where it belongs:

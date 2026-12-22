@@ -12,7 +12,7 @@ checked by the same rules as a push. It also builds alone as `ox-gate`, for Git 
 - [`docs/architecture.md`](docs/architecture.md): modules, the gate's modes, the index, hooks,
   agents' tools, and where each requirement is built and tested.
 - Ox's guide, `docs/src/logbook.md`: the Logbook for its users.
-- Ox's proposal 15, `memory/LOGBOOK.md`: the plan and its decisions.
+- Ox's P15, `memory/proposals/P15-logbook.md`: the plan and its decisions.
 
 ## Invariants
 

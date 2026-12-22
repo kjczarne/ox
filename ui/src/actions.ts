@@ -570,7 +570,7 @@ export async function saveSettings(values: Record<string, unknown>) {
   }
 }
 
-/** Add, change, rename or remove someone in `[people."Name"]` (proposal 14). Returns whether
+/** Add, change, rename or remove someone in `[people."Name"]` (P14). Returns whether
  * it was saved. */
 export async function savePerson(name: string, values: Record<string, unknown>, opts: { rename?: string; remove?: boolean } = {}): Promise<boolean> {
   quietConfigUntil = Date.now() + 3000;

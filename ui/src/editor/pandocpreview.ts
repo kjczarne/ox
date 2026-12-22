@@ -1,4 +1,4 @@
-// Live preview of Pandoc's and Quarto's syntax (proposal 13, editor/pandoc.ts), for
+// Live preview of Pandoc's and Quarto's syntax (P13, editor/pandoc.ts), for
 // livepreview.ts: fenced divs paired up, the note's labels, and the widgets for
 // cross-references and shortcodes.
 

@@ -357,15 +357,21 @@ pub fn parse_fields(status: char, body: &str) -> Task {
             desc = RECUR.replace(&desc, "").into_owned();
             emoji = true;
         }
-        static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"🆔\s*([\w-]+)").unwrap());
+        static ID: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"🆔\u{FE0F}?\s*([\w-]+)").unwrap());
         if let Some(cap) = ID.captures(&desc.clone()) {
             t.id = Some(cap[1].to_string());
             desc = ID.replace(&desc, "").into_owned();
             emoji = true;
         }
-        static DEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"⛔\s*([\w,-]+)").unwrap());
+        static DEP: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"⛔\u{FE0F}?\s*([\w-]+(?:\s*,\s*[\w-]+)*)").unwrap());
         if let Some(cap) = DEP.captures(&desc.clone()) {
-            t.depends_on = cap[1].split(',').map(str::to_string).collect();
+            t.depends_on = cap[1]
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
             desc = DEP.replace(&desc, "").into_owned();
             emoji = true;
         }
@@ -928,11 +934,112 @@ pub fn set_status_line(
     if let Some(m) = BLOCK_ID.find(&new_line.clone()) {
         new_line.replace_range(m.start()..m.end(), "");
     }
+    // Nor its task ID: it gets the occurrence's number (`wr` → `wr-2` → `wr-3`), so what waits
+    // for the finished one is free. The RPC moves it on if that ID is taken.
+    if let Some(id) = &task.id {
+        new_line = set_task_id(&new_line, Some(&next_occurrence_id(id, &|_| false)), cfg);
+    }
     if cfg.recurrence_on_next_line {
         vec![toggled, new_line]
     } else {
         vec![new_line, toggled]
     }
+}
+
+/// Whether a task ID is made of what the Tasks plugin allows: letters, digits, `_` and `-`.
+pub fn valid_task_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The ID of a recurring task's next occurrence: `wr` → `wr-2`, `wr-2` → `wr-3`, moved on past
+/// any number `taken` says is in use.
+pub fn next_occurrence_id(id: &str, taken: &dyn Fn(&str) -> bool) -> String {
+    static NUMBERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+)-(\d+)$").unwrap());
+    let (base, mut n) = match NUMBERED.captures(id) {
+        Some(c) => (c[1].to_string(), c[2].parse::<u64>().unwrap_or(1) + 1),
+        None => (id.to_string(), 2),
+    };
+    loop {
+        let candidate = format!("{base}-{n}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+static ID_DV: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)([\[(]id::\s*)[^\])]*?(\s*[\])])").unwrap());
+static ID_DV_ALL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\s*[\[(]id::\s*[^\])]*[\])]").unwrap());
+static ID_EMOJI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(🆔\u{FE0F}?\s*)[\w-]+").unwrap());
+static ID_EMOJI_ALL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s*🆔\u{FE0F}?\s*[\w-]+").unwrap());
+static DEP_DV: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)([\[(]dependsOn::\s*)[^\])]*?(\s*[\])])").unwrap());
+static DEP_DV_ALL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\s*[\[(]dependsOn::\s*[^\])]*[\])]").unwrap());
+static DEP_EMOJI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(⛔\u{FE0F}?\s*)[\w-]+(?:\s*,\s*[\w-]+)*").unwrap());
+static DEP_EMOJI_ALL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s*⛔\u{FE0F}?\s*[\w-]+(?:\s*,\s*[\w-]+)*").unwrap());
+
+/// Set, replace or remove one of the dependency fields, in whichever syntax the line has it,
+/// else in the line's format. A field the line has is changed where it stands.
+fn set_dep_field(
+    line: &str,
+    value: Option<&str>,
+    cfg: &TasksConfig,
+    (dv, dv_all, emoji, emoji_all): (&Regex, &Regex, &Regex, &Regex),
+    (dv_key, mark): (&str, &str),
+) -> String {
+    let Some(task) = parse_task_line(line) else {
+        return line.to_string();
+    };
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) if dv.is_match(line) => dv.replace(line, format!("${{1}}{v}${{2}}")).into_owned(),
+        Some(v) if emoji.is_match(line) => emoji.replace(line, format!("${{1}}{v}")).into_owned(),
+        Some(v) => match line_format(&task, cfg) {
+            TaskFormat::Emoji => append_field(line, &format!(" {mark} {v}")),
+            _ => append_field(line, &format!("  [{dv_key}:: {v}]")),
+        },
+        None => {
+            let out = dv_all.replace_all(line, "");
+            emoji_all.replace_all(&out, "").trim_end().to_string()
+        }
+    }
+}
+
+/// Set, replace or remove a task's ID (`🆔 a1` or `[id:: a1]`).
+pub fn set_task_id(line: &str, id: Option<&str>, cfg: &TasksConfig) -> String {
+    set_dep_field(
+        line,
+        id,
+        cfg,
+        (&ID_DV, &ID_DV_ALL, &ID_EMOJI, &ID_EMOJI_ALL),
+        ("id", "🆔"),
+    )
+}
+
+/// Set or remove the IDs a task waits for (`⛔ a1,b2` or `[dependsOn:: a1,b2]`), written with
+/// commas and no spaces, as the Tasks plugin writes them.
+pub fn set_depends_on(line: &str, ids: &[String], cfg: &TasksConfig) -> String {
+    let joined = ids
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(",");
+    set_dep_field(
+        line,
+        Some(joined.as_str()).filter(|s| !s.is_empty()),
+        cfg,
+        (&DEP_DV, &DEP_DV_ALL, &DEP_EMOJI, &DEP_EMOJI_ALL),
+        ("dependsOn", "⛔"),
+    )
 }
 
 /// Put `addition` at the end of a line, before a trailing block ID.
@@ -1090,6 +1197,12 @@ pub struct FieldEdits {
     /// A source's iteration by title (`null` or "" takes it out of one): tasks from sources.
     #[serde(default, deserialize_with = "present")]
     pub iteration: Option<Option<String>>,
+    /// The task's ID (`🆔` or `[id:: …]`); `null` or "" removes it.
+    #[serde(default, deserialize_with = "present")]
+    pub id: Option<Option<String>>,
+    /// The IDs it waits for (`⛔` or `[dependsOn:: …]`); an empty list removes the field.
+    #[serde(default)]
+    pub depends_on: Option<Vec<String>>,
 }
 
 impl FieldEdits {
@@ -1108,6 +1221,8 @@ impl FieldEdits {
             && self.estimate.is_none()
             && self.fields.as_ref().is_none_or(|f| f.is_empty())
             && self.iteration.is_none()
+            && self.id.is_none()
+            && self.depends_on.is_none()
     }
 }
 
@@ -1266,6 +1381,32 @@ pub fn set_fields(
             l = set_field(&l, &["estimate"], v, cfg);
         }
     }
+    if let Some(id) = &e.id {
+        let id = id.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        if let Some(bad) = id.filter(|i| !valid_task_id(i)) {
+            return Err(format!(
+                "an ID is letters, digits, _ and - only, not {bad:?}"
+            ));
+        }
+        if id != task.id.as_deref() {
+            l = set_task_id(&l, id, cfg);
+        }
+    }
+    if let Some(ids) = &e.depends_on {
+        let ids: Vec<String> = ids
+            .iter()
+            .map(|i| i.trim().to_string())
+            .filter(|i| !i.is_empty())
+            .collect();
+        if let Some(bad) = ids.iter().find(|i| !valid_task_id(i)) {
+            return Err(format!(
+                "an ID is letters, digits, _ and - only, not {bad:?}"
+            ));
+        }
+        if ids != task.depends_on {
+            l = set_depends_on(&l, &ids, cfg);
+        }
+    }
     if let Some(fields) = &e.fields {
         static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z][\w-]*$").unwrap());
         for (k, v) in fields {
@@ -1305,6 +1446,130 @@ pub fn set_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dependency_fields_are_written_in_the_lines_format() {
+        let cfg = TasksConfig::default();
+        let emoji = "- [ ] Draft the budget ⛔ aims 📅 2026-12-09";
+        assert_eq!(
+            set_task_id(emoji, Some("budget"), &cfg),
+            "- [ ] Draft the budget ⛔ aims 📅 2026-12-09 🆔 budget"
+        );
+        assert_eq!(
+            set_depends_on(emoji, &["aims".into(), "plan".into()], &cfg),
+            "- [ ] Draft the budget ⛔ aims,plan 📅 2026-12-09"
+        );
+        assert_eq!(
+            set_depends_on(emoji, &[], &cfg),
+            "- [ ] Draft the budget 📅 2026-12-09"
+        );
+        let with_id = "- [ ] Draft 🆔 old 📅 2026-12-09";
+        assert_eq!(
+            set_task_id(with_id, Some("new"), &cfg),
+            "- [ ] Draft 🆔 new 📅 2026-12-09"
+        );
+        assert_eq!(
+            set_task_id(with_id, None, &cfg),
+            "- [ ] Draft 📅 2026-12-09"
+        );
+        let dv = "- [ ] Review  [due:: 2026-12-09]  [dependsOn:: budget]";
+        assert_eq!(
+            set_task_id(dv, Some("review"), &cfg),
+            "- [ ] Review  [due:: 2026-12-09]  [dependsOn:: budget]  [id:: review]"
+        );
+        assert_eq!(
+            set_depends_on(dv, &["budget".into(), "aims".into()], &cfg),
+            "- [ ] Review  [due:: 2026-12-09]  [dependsOn:: budget,aims]"
+        );
+        assert_eq!(
+            set_depends_on(dv, &[], &cfg),
+            "- [ ] Review  [due:: 2026-12-09]"
+        );
+        // A line with no format yet takes the vault's.
+        let dv_cfg = TasksConfig {
+            format: "dataview".into(),
+            ..TasksConfig::default()
+        };
+        assert_eq!(
+            set_task_id("- [ ] Plain", Some("p1"), &dv_cfg),
+            "- [ ] Plain  [id:: p1]"
+        );
+        let emoji_cfg = TasksConfig {
+            format: "emoji".into(),
+            ..TasksConfig::default()
+        };
+        assert_eq!(
+            set_depends_on("- [ ] Plain", &["p1".into()], &emoji_cfg),
+            "- [ ] Plain ⛔ p1"
+        );
+        // A block ID stays last.
+        assert_eq!(
+            set_task_id("- [ ] Card ^blk", Some("c1"), &dv_cfg),
+            "- [ ] Card  [id:: c1] ^blk"
+        );
+    }
+
+    #[test]
+    fn dependencies_read_with_spaces_after_commas() {
+        let t = parse_task_line("- [ ] Ship ⛔ aims, budget 📅 2026-12-09").unwrap();
+        assert_eq!(t.depends_on, ["aims", "budget"]);
+        assert_eq!(t.description, "Ship");
+        let t = parse_task_line("- [ ] Ship  [dependsOn:: aims, budget]").unwrap();
+        assert_eq!(t.depends_on, ["aims", "budget"]);
+    }
+
+    #[test]
+    fn next_occurrences_are_numbered() {
+        assert_eq!(next_occurrence_id("wr", &|_| false), "wr-2");
+        assert_eq!(next_occurrence_id("wr-2", &|_| false), "wr-3");
+        assert_eq!(
+            next_occurrence_id("wr", &|c| c == "wr-2" || c == "wr-3"),
+            "wr-4"
+        );
+        let cfg = TasksConfig::default();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let lines = set_status_line(
+            "- [ ] Weekly report 🔁 every week 📅 2026-12-07 🆔 wr ⛔ data",
+            'x',
+            today,
+            &cfg,
+        );
+        assert_eq!(lines.len(), 2);
+        let next = parse_task_line(&lines[0]).unwrap();
+        let done = parse_task_line(&lines[1]).unwrap();
+        assert_eq!(next.id.as_deref(), Some("wr-2"));
+        assert_eq!(next.depends_on, ["data"]);
+        assert_eq!(done.id.as_deref(), Some("wr"));
+        assert_eq!(done.status, 'x');
+    }
+
+    #[test]
+    fn set_fields_sets_the_id_and_dependencies() {
+        let cfg = TasksConfig::default();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let e = FieldEdits {
+            id: Some(Some("t1".into())),
+            depends_on: Some(vec!["a".into(), " b ".into()]),
+            ..Default::default()
+        };
+        assert_eq!(
+            set_fields("- [ ] Task 📅 2026-12-09", &e, today, &cfg).unwrap(),
+            ["- [ ] Task 📅 2026-12-09 🆔 t1 ⛔ a,b"]
+        );
+        let bad = FieldEdits {
+            id: Some(Some("no spaces".into())),
+            ..Default::default()
+        };
+        assert!(set_fields("- [ ] Task", &bad, today, &cfg).is_err());
+        let unchanged = FieldEdits {
+            depends_on: Some(vec!["a".into()]),
+            ..Default::default()
+        };
+        assert_eq!(
+            set_fields("- [ ] T ⛔ a", &unchanged, today, &cfg).unwrap(),
+            ["- [ ] T ⛔ a"]
+        );
+    }
 
     #[test]
     fn kanban_card_dates() {

@@ -8,14 +8,15 @@
 //! ```text
 //! window 3 days before, 3 weeks after
 //! bar from earliest | start | scheduled
-//! show done | show scheduled | show recurrences | hide dependencies
+//! show done | show scheduled | show recurrences | hide dependencies | show critical path
+//! layout graph
 //! later chips 8 | hide later
 //! ```
 
 use crate::config::Config;
 use crate::index::Index;
 use crate::taskquery::{self, TaskOut};
-use crate::tasks::{Priority, StatusType, next_date, status_of};
+use crate::tasks::{Priority, StatusType, next_date};
 use chrono::{Duration, NaiveDate};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -103,6 +104,10 @@ pub struct Options {
     pub show_scheduled: bool,
     pub show_recurrences: bool,
     pub show_dependencies: bool,
+    /// Mark the critical path (P20): its bars and arrows.
+    pub show_critical: bool,
+    /// "timeline", or "graph": the block draws its tasks as a dependency graph (`tasks.graph`).
+    pub layout: String,
     pub later_chips: usize,
     pub soon_days: i64,
     pub week_days: i64,
@@ -118,6 +123,8 @@ impl Options {
             show_scheduled: false,
             show_recurrences: false,
             show_dependencies: true,
+            show_critical: false,
+            layout: "timeline".into(),
             later_chips: s.later_chips as usize,
             soon_days: s.soon_days as i64,
             week_days: s.week_days as i64,
@@ -180,6 +187,10 @@ pub fn parse_options(source: &str, opts: &mut Options) -> (String, Vec<String>) 
             "show recurrences" => opts.show_recurrences = true,
             "show dependencies" => opts.show_dependencies = true,
             "hide dependencies" => opts.show_dependencies = false,
+            "show critical path" => opts.show_critical = true,
+            "hide critical path" => opts.show_critical = false,
+            "layout graph" => opts.layout = "graph".into(),
+            "layout timeline" => opts.layout = "timeline".into(),
             "hide later" => opts.later_chips = 0,
             _ => {
                 if let Some(c) = CHIPS.captures(&low) {
@@ -230,6 +241,8 @@ pub struct Row {
     pub depends_on: Vec<String>,
     /// Open tasks this one waits for (their descriptions).
     pub blocked_by: Vec<String>,
+    /// On a critical path (P20).
+    pub critical: bool,
     /// For a card on a Kanban board: the column it is in.
     pub board_lane: Option<String>,
     /// Who it is for, by the names the roster gives them.
@@ -259,6 +272,8 @@ pub struct Edge {
     pub to: String,
     /// The waiting task starts before the other is due.
     pub conflict: bool,
+    /// On a critical path (P20).
+    pub critical: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -278,7 +293,7 @@ pub struct Output {
     pub options: Options,
     /// What each layer has in the window, shown or not, so a view can say when one is empty.
     pub layers: Layers,
-    /// The sources of tasks from outside the vault, for a view's toggles (proposal 14).
+    /// The sources of tasks from outside the vault, for a view's toggles (P14).
     pub sources: Vec<SourceInfo>,
 }
 
@@ -301,6 +316,8 @@ pub struct Layers {
     pub scheduled: usize,
     pub recurrences: usize,
     pub dependencies: usize,
+    /// Tasks on a critical path.
+    pub critical: usize,
 }
 
 pub struct Ctx<'a> {
@@ -317,7 +334,7 @@ pub struct Ctx<'a> {
     pub team: Option<&'a crate::team::Team>,
 }
 
-fn level(n: i64, o: &Options) -> &'static str {
+pub(crate) fn level(n: i64, o: &Options) -> &'static str {
     if n < 0 {
         "over"
     } else if n == 0 {
@@ -406,6 +423,7 @@ fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
         id: task.id.clone(),
         depends_on: task.depends_on.clone(),
         blocked_by: vec![],
+        critical: false,
         assignees: task.assignees.clone(),
         estimate: task.estimate.clone(),
         hours: t.hours,
@@ -495,21 +513,8 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
         return out;
     }
 
-    // Who blocks whom: ids of open tasks anywhere in the vault.
-    let mut open_ids: HashMap<&str, &str> = HashMap::new();
-    for entry in index.files.values() {
-        let Some(note) = entry.note.as_deref() else {
-            continue;
-        };
-        for item in &note.items {
-            if let Some(task) = &item.task
-                && let Some(id) = task.id.as_deref()
-                && !status_of(&ctx.cfg.tasks, task.status).0.is_done()
-            {
-                open_ids.insert(id, task.description.as_str());
-            }
-        }
-    }
+    // Who blocks whom, and the critical path, over the whole vault.
+    let deps = crate::taskgraph::build(index, &ctx.cfg.tasks);
 
     let in_window = |a: NaiveDate, b: NaiveDate| b >= from && a <= to;
     let all_layers = Options {
@@ -540,11 +545,16 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
             if opts.show_recurrences {
                 r.occurrences = next_dates;
             }
-            r.blocked_by = r
-                .depends_on
-                .iter()
-                .filter_map(|id| open_ids.get(id.as_str()).map(|d| d.to_string()))
-                .collect();
+            if r.source.is_none()
+                && let Some(i) = deps.node(&r.key)
+            {
+                r.blocked_by = deps
+                    .waiting_for(i)
+                    .into_iter()
+                    .map(|p| deps.nodes[p].task.description.clone())
+                    .collect();
+                r.critical = deps.is_critical(i);
+            }
             if is_board(index, &r.path) {
                 r.board_lane = r.heading.clone();
             }
@@ -617,32 +627,50 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
     out.later = later;
 
     // Dependency edges between rows that are shown.
-    let mut by_id: HashMap<&str, &Row> = HashMap::new();
+    let mut by_key: HashMap<&str, &Row> = HashMap::new();
     for l in &out.lanes {
         for r in &l.rows {
-            if let Some(id) = r.id.as_deref() {
-                by_id.entry(id).or_insert(r);
-            }
+            by_key.entry(r.key.as_str()).or_insert(r);
         }
     }
     let mut edges = Vec::new();
+    let mut critical: std::collections::HashSet<&str> = Default::default();
     for l in &out.lanes {
         for r in &l.rows {
-            for dep in &r.depends_on {
-                if let Some(b) = by_id.get(dep.as_str()) {
-                    let e = Edge {
-                        from: b.key.clone(),
-                        to: r.key.clone(),
-                        conflict: b.status_type != StatusType::Done && r.from <= b.to,
-                    };
-                    if !edges.contains(&e) {
-                        edges.push(e);
-                    }
+            if r.critical {
+                critical.insert(r.key.as_str());
+            }
+            let Some(i) = (r.source.is_none()).then(|| deps.node(&r.key)).flatten() else {
+                continue;
+            };
+            for &p in &deps.before[i] {
+                let Some(b) = by_key.get(deps.nodes[p].key.as_str()) else {
+                    continue;
+                };
+                let e = Edge {
+                    from: b.key.clone(),
+                    to: r.key.clone(),
+                    conflict: b.status_type != StatusType::Done && r.from <= b.to,
+                    critical: deps.critical_edge(p, i),
+                };
+                if !edges.contains(&e) {
+                    edges.push(e);
                 }
             }
         }
     }
     out.layers.dependencies = edges.len();
+    out.layers.critical = critical.len();
+    if !opts.show_critical {
+        for l in &mut out.lanes {
+            for r in &mut l.rows {
+                r.critical = false;
+            }
+        }
+        for e in &mut edges {
+            e.critical = false;
+        }
+    }
     out.edges = edges;
     let mut keys: Vec<&str> = out
         .lanes
@@ -897,13 +925,32 @@ mod tests {
         let hidden = run_at(&idx, "hide dependencies", None, range, &c);
         // Finished (Audit), scheduled only (Call insurer), recurring (Rent), and the two arrows
         // aims → budget → review.
+        // The chain is also the critical path of its group.
         let want = Layers {
             done: 1,
             scheduled: 1,
             recurrences: 1,
             dependencies: 2,
+            critical: 3,
         };
         assert_eq!((&shown.layers, &hidden.layers), (&want, &want));
+        // Marked only when asked for.
+        let rows = |o: &Output| {
+            o.lanes
+                .iter()
+                .flat_map(|l| &l.rows)
+                .filter(|r| r.critical)
+                .count()
+        };
+        assert_eq!(rows(&shown), 0);
+        let marked = run_at(&idx, "show critical path", None, range, &c);
+        assert_eq!(rows(&marked), 3);
+        assert_eq!(marked.edges.iter().filter(|e| e.critical).count(), 2);
+        // A block can ask to be drawn as a graph.
+        assert_eq!(
+            run_at(&idx, "layout graph", None, range, &c).options.layout,
+            "graph"
+        );
         let (a, b) = (names(&shown), names(&hidden));
         assert!(a.iter().any(|n| n == "Audit") && a.iter().any(|n| n == "Call insurer"));
         assert!(

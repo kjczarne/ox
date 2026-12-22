@@ -157,6 +157,40 @@ function EditorSection() {
   );
 }
 
+/** `[tasks]`: what moving a task does to the tasks waiting for it, and the task editor's graph. */
+export const TASK_SETTINGS: SettingSpec[] = [
+  {
+    key: "push_waiting",
+    type: "select",
+    name: "Moving a task later",
+    desc: "What happens to the tasks waiting for it. Keep the gaps moves every task down the chain by as much; use the slack moves each only as far as it must. Shift+drag on the timeline moves one task alone.",
+    default: "use_slack",
+    options: [
+      { value: "off", label: "Moves only that task" },
+      { value: "keep_gaps", label: "Keep the gaps" },
+      { value: "use_slack", label: "Use the slack" },
+    ],
+  },
+  { key: "graph_depth_before", type: "number", name: "Graph: levels before", desc: "How far back the task editor's graph goes, through what a task waits for; 0 shows every level. Alt+click on the Deadlines graph uses it too.", default: 1, min: 0, max: 20 },
+  { key: "graph_depth_after", type: "number", name: "Graph: levels after", desc: "How far forward it goes, through the tasks waiting for it; 0 shows every level.", default: 1, min: 0, max: 20 },
+];
+
+function TasksSection() {
+  const t = () => (config()?.tasks ?? {}) as Record<string, unknown>;
+  return (
+    <>
+      <h2>Tasks</h2>
+      <For each={TASK_SETTINGS}>
+        {(s) => (
+          <Row name={s.name} desc={s.desc}>
+            <SettingControl spec={s} value={t()[s.key] ?? s.default} onChange={(v) => void save({ [`tasks.${s.key}`]: v })} />
+          </Row>
+        )}
+      </For>
+    </>
+  );
+}
+
 const BUILTIN: Record<"light" | "dark", Record<(typeof COLOR_KEYS)[number], string>> = {
   light: { background: "#ffffff", sidebar: "#f3f3f6", text: "#1f1f24", accent: "#5b4bc4", h1: "#1f1f24", h2: "#1f1f24", h3: "#1f1f24", h4: "#1f1f24", h5: "#6a6a75", h6: "#6a6a75" },
   dark: { background: "#1b1b1f", sidebar: "#18181b", text: "#dcdce2", accent: "#9d8df7", h1: "#dcdce2", h2: "#dcdce2", h3: "#dcdce2", h4: "#dcdce2", h5: "#9a9aa6", h6: "#9a9aa6" },
@@ -398,7 +432,7 @@ const PERSON_FIELDS: [key: string, name: string, placeholder: string, desc: stri
   ["color", "Colour", "#2a9d8f", "For their lines, comments and tasks; empty: one from their name."],
 ];
 
-/** People (proposal 14): the roster in `[people."Name"]`, edited one entry at a time. */
+/** People (P14): the roster in `[people."Name"]`, edited one entry at a time. */
 function PeopleSection() {
   // By name, so a reload of the settings (a save, a change from another device) keeps each
   // entry's inputs, and the one being typed in, rather than drawing them again.
@@ -819,6 +853,7 @@ function SettingsDialog(props: { initial?: string }) {
         <div class="settings-nav-head">Options</div>
         <NavButton id="editor" label="Editor" />
         <NavButton id="appearance" label="Appearance" />
+        <NavButton id="tasks" label="Tasks" />
         <NavButton id="plugins" label="Plugins" />
         <NavButton id="tags" label="Tags and schemas" />
         <NavButton id="people" label="People" />
@@ -836,6 +871,9 @@ function SettingsDialog(props: { initial?: string }) {
           </Match>
           <Match when={section() === "appearance"}>
             <AppearanceSection />
+          </Match>
+          <Match when={section() === "tasks"}>
+            <TasksSection />
           </Match>
           <Match when={section() === "plugins"}>
             <PluginsSection open={(id) => go(`plugin:${id}`)} />
@@ -866,7 +904,7 @@ function SettingsDialog(props: { initial?: string }) {
   );
 }
 
-/** Open Settings at a section: "editor", "plugins", "files", "people" or "plugin:<id>". */
+/** Open Settings at a section: "editor", "tasks", "plugins", "files", "people" or "plugin:<id>". */
 export function showSettings(section?: string) {
   openModal(() => <SettingsDialog initial={section} />, undefined, { cls: "wide" });
 }

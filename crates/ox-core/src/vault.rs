@@ -135,7 +135,7 @@ pub enum Event {
         count: usize,
     },
     /// A source's tasks changed (a pull, or an edit), or its queue of edits to send did
-    /// (proposal 14).
+    /// (P14).
     Sources {
         source: String,
         pending: usize,
@@ -169,6 +169,52 @@ pub struct ReadResult {
 pub enum FromTemplate {
     Created(WriteResult),
     Questions(Vec<template::Question>),
+}
+
+/// Lines of a note to change (`Vault::stage_lines`): `expect` is what they read now, near
+/// `line`, and `new` what replaces them.
+#[derive(serde::Deserialize, Serialize, Clone, Debug, PartialEq)]
+pub struct LineEdit {
+    pub path: String,
+    pub line: u32,
+    pub expect: Vec<String>,
+    pub new: Vec<String>,
+}
+
+/// What an edit does once written: where its lines are, what they read, and what they read
+/// before.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct LineChange {
+    pub path: String,
+    pub line: u32,
+    pub lines: Vec<String>,
+    pub before: Vec<String>,
+}
+
+impl LineChange {
+    /// The edit that puts these lines back.
+    pub fn undo(&self) -> LineEdit {
+        LineEdit {
+            path: self.path.clone(),
+            line: self.line,
+            expect: self.lines.clone(),
+            new: self.before.clone(),
+        }
+    }
+}
+
+/// Edits checked and worked out, ready to write.
+pub struct StagedLines {
+    pub files: Vec<StagedFile>,
+    /// One for each edit, in the order given.
+    pub changes: Vec<LineChange>,
+}
+
+pub struct StagedFile {
+    pub path: String,
+    pub hash: String,
+    pub before: String,
+    pub after: String,
 }
 
 #[derive(Serialize, Debug)]
@@ -258,6 +304,8 @@ pub struct Vault {
     search_dirty: Mutex<HashSet<String>>,
     search_started: std::sync::atomic::AtomicBool,
     graph: Mutex<Option<(u64, Arc<LinkGraph>)>>,
+    /// The task dependency graph, for an index version and the task settings it was built with.
+    task_graph: Mutex<Option<(u64, u64, Arc<crate::taskgraph::TaskGraph>)>>,
     schemas: RwLock<Arc<Schemas>>,
     tags: RwLock<Option<Arc<TagRegistry>>>,
     /// Requests to the editor waiting for `ui.reply`.
@@ -515,6 +563,7 @@ impl Vault {
             search_dirty: Mutex::new(HashSet::new()),
             search_started: std::sync::atomic::AtomicBool::new(false),
             graph: Mutex::new(None),
+            task_graph: Mutex::new(None),
             schemas: RwLock::new(Arc::new(Schemas::load(&root, &schemas_cfg))),
             tags: RwLock::new(TagRegistry::load(&root).map(Arc::new)),
             ui_pending: Mutex::new(HashMap::new()),
@@ -539,7 +588,7 @@ impl Vault {
         vault.index.write().cite_name = vault.config.read().citations.note_name.clone();
         vault.kernels.set_vault(Arc::downgrade(&vault));
         crate::kernel::Kernels::cleanup_stale(&vault.root);
-        // Sidecars named as before proposal 13 (`Report.ipynb`) become `_Report.ipynb`.
+        // Sidecars named as before P13 (`Report.ipynb`) become `_Report.ipynb`.
         vault.migrate_sidecars();
         let weak = Arc::downgrade(&vault);
         vault.terminals.set_emitter(Arc::new(move |e| {
@@ -776,6 +825,18 @@ impl Vault {
         let tags = self.tag_registry();
         let mut r = crate::lint::lint(path, text, &cfg, &self.schemas(), tags.as_deref());
         self.guard_lint(path, text, &mut r);
+        let note = match FileKind::from_path(path) {
+            FileKind::Markdown => Some(crate::parse::parse_markdown(text)),
+            FileKind::Html => Some(crate::parse::parse_html(text)),
+            _ => None,
+        };
+        if let Some(note) = note {
+            let found = crate::taskgraph::lint_note(&self.index.read(), &cfg.tasks, path, &note);
+            if !found.is_empty() {
+                r.diagnostics.extend(found);
+                r.diagnostics.sort_by_key(|d| (d.line, d.col));
+            }
+        }
         Ok(r)
     }
 
@@ -816,12 +877,18 @@ impl Vault {
         let cfg = self.config.read().clone();
         let tags = self.tag_registry();
         let schemas = self.schemas();
+        let tasks = self.task_graph();
         let mut out: Vec<(String, Vec<crate::lint::Diagnostic>)> = paths
             .par_iter()
             .filter_map(|p| {
                 let text = fs::read_to_string(self.root.join(p)).ok()?;
                 let mut r = crate::lint::lint(p, &text, &cfg, &schemas, tags.as_deref());
                 self.guard_lint(p, &text, &mut r);
+                let found = tasks.diagnostics(p);
+                if !found.is_empty() {
+                    r.diagnostics.extend(found);
+                    r.diagnostics.sort_by_key(|d| (d.line, d.col));
+                }
                 (!r.diagnostics.is_empty()).then(|| (p.clone(), r.diagnostics))
             })
             .collect();
@@ -1164,6 +1231,25 @@ impl Vault {
         graph
     }
 
+    /// The task dependency graph (P20), built again when the index or the task settings change.
+    pub fn task_graph(&self) -> Arc<crate::taskgraph::TaskGraph> {
+        let version = self.index.read().version;
+        let tasks = self.config.read().tasks.clone();
+        let sig = xxhash_rust::xxh3::xxh3_64(
+            format!("{:?}\u{0}{}", tasks.statuses, tasks.global_filter).as_bytes(),
+        );
+        let mut g = self.task_graph.lock();
+        if let Some((v, s, graph)) = g.as_ref()
+            && *v == version
+            && *s == sig
+        {
+            return graph.clone();
+        }
+        let graph = Arc::new(crate::taskgraph::build(&self.index.read(), &tasks));
+        *g = Some((version, sig, graph.clone()));
+        graph
+    }
+
     /// The date a note stands for: its daily-note date, else its frontmatter `date`.
     pub fn note_date(&self, path: &str) -> Option<NaiveDate> {
         if let Some(d) = daily::date_of(&self.config().daily, path) {
@@ -1185,6 +1271,111 @@ impl Vault {
         f: impl FnOnce(&str) -> Vec<String>,
     ) -> Result<WriteResult> {
         self.edit_line_at(rel, line, expect, f).map(|(w, _)| w)
+    }
+
+    /// Several line edits across notes, checked before anything is written (P20): every edit's
+    /// lines must be found, at its line or within 50 lines of it, or the whole change is a
+    /// conflict. The result says where each edit's lines are once written; `commit_lines`
+    /// writes them.
+    pub fn stage_lines(&self, edits: &[LineEdit]) -> Result<StagedLines> {
+        let mut files: Vec<StagedFile> = Vec::new();
+        let mut changes = vec![];
+        let mut paths: Vec<&str> = edits.iter().map(|e| e.path.as_str()).collect();
+        paths.dedup();
+        let mut seen = HashSet::new();
+        paths.retain(|p| seen.insert(*p));
+        for path in paths {
+            let r = self.read(path)?;
+            let crlf = r.content.contains("\r\n");
+            let lines: Vec<String> = r
+                .content
+                .split('\n')
+                .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+                .collect();
+            // (where, how many lines, the new lines, the edit)
+            let mut spans: Vec<(usize, usize, usize)> = vec![];
+            for (k, e) in edits.iter().enumerate().filter(|(_, e)| e.path == path) {
+                let expect: Vec<&str> = e
+                    .expect
+                    .iter()
+                    .map(|l| l.trim_end_matches(['\r', '\n']))
+                    .collect();
+                let fits = |at: usize| {
+                    at + expect.len() <= lines.len()
+                        && expect.iter().enumerate().all(|(j, l)| lines[at + j] == *l)
+                        && !spans
+                            .iter()
+                            .any(|&(s, n, _)| at < s + n.max(1) && s < at + expect.len().max(1))
+                };
+                let at = e.line as usize;
+                let found = if fits(at) {
+                    Some(at)
+                } else {
+                    (1..=50usize)
+                        .flat_map(|d| [at.checked_sub(d), Some(at + d)])
+                        .flatten()
+                        .find(|&i| fits(i))
+                };
+                let Some(found) = found else {
+                    return Err(Error::Conflict {
+                        path: path.to_string(),
+                        disk_hash: r.hash,
+                    });
+                };
+                spans.push((found, expect.len(), k));
+            }
+            spans.sort();
+            let mut after = Vec::with_capacity(lines.len());
+            let mut pos = 0;
+            for &(at, n, k) in &spans {
+                after.extend_from_slice(&lines[pos..at]);
+                changes.push((
+                    k,
+                    LineChange {
+                        path: path.to_string(),
+                        line: after.len() as u32,
+                        lines: edits[k].new.clone(),
+                        before: lines[at..at + n].to_vec(),
+                    },
+                ));
+                after.extend(edits[k].new.iter().cloned());
+                pos = at + n;
+            }
+            after.extend_from_slice(&lines[pos..]);
+            let sep = if crlf { "\r\n" } else { "\n" };
+            files.push(StagedFile {
+                path: path.to_string(),
+                hash: r.hash,
+                before: r.content,
+                after: after.join(sep),
+            });
+        }
+        changes.sort_by_key(|(k, _)| *k);
+        Ok(StagedLines {
+            files,
+            changes: changes.into_iter().map(|(_, c)| c).collect(),
+        })
+    }
+
+    /// Write what `stage_lines` worked out. A note that changed on disk since is a conflict;
+    /// the notes already written are then put back as they were.
+    pub fn commit_lines(&self, staged: &StagedLines) -> Result<()> {
+        let mut written: Vec<(&StagedFile, String)> = vec![];
+        for f in &staged.files {
+            if f.after == f.before {
+                continue;
+            }
+            match self.write(&f.path, &f.after, Some(&f.hash), false) {
+                Ok(w) => written.push((f, w.hash)),
+                Err(e) => {
+                    for (done, hash) in written.into_iter().rev() {
+                        let _ = self.write(&done.path, &done.before, Some(&hash), false);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// `edit_line`, also returning the zero-based line the edit was made at.
@@ -1457,7 +1648,7 @@ impl Vault {
             .cloned()
     }
 
-    /// Sidecars named as before proposal 13 (`Report.ipynb` beside `Report.md`) renamed to
+    /// Sidecars named as before P13 (`Report.ipynb` beside `Report.md`) renamed to
     /// `_Report.ipynb`, when the notebook says it is that note's and the new name is free.
     /// Returns the renamed sidecars' new paths.
     pub fn migrate_sidecars(&self) -> Vec<String> {

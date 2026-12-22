@@ -1,4 +1,4 @@
-// People's colours and initials (proposal 9), for their lines in the blame gutter and their
+// People's colours and initials (P9), for their lines in the blame gutter and their
 // comments. Who someone is comes from Git: the core's `people.me`, commits, and `.mailmap`. This
 // module only shows them. DOM-free, for the unit tests.
 

@@ -1,4 +1,4 @@
-// The Quarto plugin (proposal 13): renders the open note or its whole project with Quarto,
+// The Quarto plugin (P13): renders the open note or its whole project with Quarto,
 // through Send to's allow-list and this device's approvals (the core allows `quarto` while this
 // plugin is on: crates/ox-core/src/sendto.rs); previews it in a terminal; draws the `var`
 // shortcode from the project's `_variables.yml` and `panel-tabset` divs as tabs. Quarto's

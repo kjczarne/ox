@@ -1,4 +1,4 @@
-//! Each person's capacity, load and forecast (proposal 14, 3.5): pure functions of the tasks,
+//! Each person's capacity, load and forecast (P14, 3.5): pure functions of the tasks,
 //! the roster and the dates, so they are tested with fixed days.
 //!
 //! - **Capacity:** a person's weekly hours spread over the work days; none on days away.
@@ -313,8 +313,20 @@ pub struct Forecast {
     pub finish: Option<NaiveDate>,
     /// Its forecast finish is after its due date (or there is none, and it has a due date).
     pub at_risk: bool,
-    /// The keys of tasks in the forecast it waits for.
+    /// The keys of tasks in the forecast it waits for, whoever has them.
     pub waits_for: Vec<String>,
+    /// Those tasks, with whose they are (P20).
+    pub waits_on: Vec<WaitOn>,
+    /// Why it may not be planned: "in a loop", or "waits for an unplanned task".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
+}
+
+/// A task a forecast task waits for, and the people it is for.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct WaitOn {
+    pub key: String,
+    pub people: Vec<String>,
 }
 
 /// The order a person's tasks are worked in: priority (highest first), then urgency, then due
@@ -341,85 +353,196 @@ pub fn rank(work: &mut [&Work]) {
     });
 }
 
+/// What a task waits for in a forecast.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Wait {
+    /// A task in the forecast: its finish.
+    Work(usize),
+    /// A task nobody in the forecast has: the day after its due date.
+    Until(NaiveDate),
+}
+
+/// What each task waits for, and why one may never be planned. With the dependency graph,
+/// across everyone's tasks and the vault's unassigned ones (P20); without it, by IDs among the
+/// tasks someone in `people` has.
+fn waits(
+    work: &[Work],
+    people: &[Person],
+    deps: Option<&crate::taskgraph::TaskGraph>,
+) -> (Vec<Vec<Wait>>, Vec<Option<&'static str>>) {
+    let planned = |w: &Work| {
+        w.people
+            .iter()
+            .any(|n| people.iter().any(|p| p.name.eq_ignore_ascii_case(n)))
+    };
+    let by_key: HashMap<&str, usize> = work
+        .iter()
+        .enumerate()
+        .map(|(i, w)| (w.key.as_str(), i))
+        .collect();
+    let mut out = vec![vec![]; work.len()];
+    let mut notes = vec![None; work.len()];
+    for (i, w) in work.iter().enumerate() {
+        match deps.and_then(|g| g.node(&w.key).map(|n| (g, n))) {
+            Some((g, n)) => {
+                if g.in_loop(n) {
+                    notes[i] = Some("in a loop");
+                    continue;
+                }
+                for &p in &g.before[n] {
+                    let pre = &g.nodes[p];
+                    if !pre.open() {
+                        continue;
+                    }
+                    match by_key.get(pre.key.as_str()) {
+                        Some(&j) if j != i && planned(&work[j]) => out[i].push(Wait::Work(j)),
+                        _ => match pre.end() {
+                            Some(d) => out[i].push(Wait::Until(d)),
+                            None => notes[i] = Some("waits for an unplanned task"),
+                        },
+                    }
+                }
+            }
+            None if deps.is_none() => {
+                for d in &w.task.task.depends_on {
+                    for (j, o) in work.iter().enumerate() {
+                        if j != i && planned(o) && o.task.task.id.as_deref() == Some(d.as_str()) {
+                            out[i].push(Wait::Work(j));
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    (out, notes)
+}
+
 /// A person's tasks in the order they would be worked, each with the day it would be done.
+/// Only their own tasks are planned, and dependencies among them followed.
 pub fn forecast(team: &Team, person: &Person, work: &[Work], today: NaiveDate) -> Vec<Forecast> {
-    let mut mine: Vec<&Work> = work
+    forecast_all(team, std::slice::from_ref(person), work, None, today)
+        .pop()
+        .unwrap_or_default()
+}
+
+/// Everyone's forecast at once (P20), one list for each person, in their order: each works
+/// their own tasks by rank, day by day, and a task waits for its start date and for everything
+/// it depends on, whoever has it. A shared task is done when its last part is.
+pub fn forecast_all(
+    team: &Team,
+    people: &[Person],
+    work: &[Work],
+    deps: Option<&crate::taskgraph::TaskGraph>,
+    today: NaiveDate,
+) -> Vec<Vec<Forecast>> {
+    let (waits, notes) = waits(work, people, deps);
+    let has = |w: &Work, p: &Person| w.people.iter().any(|n| n.eq_ignore_ascii_case(&p.name));
+    // Each person's queue, ranked.
+    let queues: Vec<Vec<usize>> = people
         .iter()
-        .filter(|w| {
-            w.people
-                .iter()
-                .any(|n| n.eq_ignore_ascii_case(&person.name))
-        })
-        .collect();
-    rank(&mut mine);
-    // Dependencies among them, by the tasks' IDs.
-    let by_id: HashMap<&str, usize> = mine
-        .iter()
-        .enumerate()
-        .filter_map(|(i, w)| w.task.task.id.as_deref().map(|id| (id, i)))
-        .collect();
-    let waits: Vec<Vec<usize>> = mine
-        .iter()
-        .enumerate()
-        .map(|(i, w)| {
-            w.task
-                .task
-                .depends_on
-                .iter()
-                .filter_map(|d| by_id.get(d.as_str()).copied())
-                .filter(|j| *j != i)
+        .map(|p| {
+            let mut mine: Vec<&Work> = work.iter().filter(|w| has(w, p)).collect();
+            rank(&mut mine);
+            mine.iter()
+                .map(|w| {
+                    work.iter()
+                        .position(|x| std::ptr::eq(x, *w))
+                        .expect("from work")
+                })
                 .collect()
         })
         .collect();
-    let mut left: Vec<f64> = mine.iter().map(|w| w.share()).collect();
-    let mut finish: Vec<Option<NaiveDate>> = vec![None; mine.len()];
-    // A task of no hours is done the day it may start.
-    let mut open = mine.len();
+    // Each part (task, person) still to do, and when each is done.
+    let mut left: HashMap<(usize, usize), f64> = HashMap::new();
+    for (pi, q) in queues.iter().enumerate() {
+        for &i in q {
+            left.insert((i, pi), work[i].share());
+        }
+    }
+    let mut part_done: HashMap<(usize, usize), NaiveDate> = HashMap::new();
+    let mut done: Vec<Option<NaiveDate>> = vec![None; work.len()];
+    let parts: Vec<usize> = (0..work.len())
+        .map(|i| queues.iter().filter(|q| q.contains(&i)).count())
+        .collect();
+    let mut open = left.len();
     let mut day = today;
     let last = today + Duration::days(HORIZON_DAYS);
     while open > 0 && day <= last {
-        let mut cap = person.capacity(team, day);
-        loop {
-            let ready = (0..mine.len()).find(|&i| {
-                finish[i].is_none()
-                    && mine[i].start().is_none_or(|s| s <= day)
-                    && waits[i]
-                        .iter()
-                        .all(|&j| finish[j].is_some_and(|f| f <= day))
-            });
-            let Some(i) = ready else { break };
-            if left[i] <= 1e-9 {
-                finish[i] = Some(day);
-                open -= 1;
-                continue;
-            }
-            if cap <= 1e-9 {
-                break;
-            }
-            let take = cap.min(left[i]);
-            left[i] -= take;
-            cap -= take;
-            if left[i] <= 1e-9 {
-                finish[i] = Some(day);
-                open -= 1;
+        for (pi, person) in people.iter().enumerate() {
+            let mut cap = person.capacity(team, day);
+            loop {
+                let ready = queues[pi].iter().copied().find(|&i| {
+                    !part_done.contains_key(&(i, pi))
+                        && notes[i] != Some("in a loop")
+                        && work[i].start().is_none_or(|s| s <= day)
+                        && waits[i].iter().all(|w| match *w {
+                            Wait::Work(j) => done[j].is_some_and(|f| f <= day),
+                            Wait::Until(d) => d < day,
+                        })
+                });
+                let Some(i) = ready else { break };
+                let l = left.get_mut(&(i, pi)).expect("a part");
+                if *l > 1e-9 {
+                    if cap <= 1e-9 {
+                        break;
+                    }
+                    let take = cap.min(*l);
+                    *l -= take;
+                    cap -= take;
+                }
+                if *l <= 1e-9 {
+                    part_done.insert((i, pi), day);
+                    open -= 1;
+                    let finished = (0..people.len())
+                        .filter(|&q| part_done.contains_key(&(i, q)))
+                        .count();
+                    if finished == parts[i] {
+                        done[i] = Some(day);
+                    }
+                }
             }
         }
         day += Duration::days(1);
     }
-    mine.iter()
+    queues
+        .iter()
         .enumerate()
-        .map(|(i, w)| Forecast {
-            key: w.key.clone(),
-            task: w.task.clone(),
-            hours: round(w.share()),
-            estimated: w.estimated,
-            finish: finish[i],
-            at_risk: match (finish[i], w.due()) {
-                (Some(f), Some(d)) => f > d,
-                (None, Some(_)) => true,
-                _ => false,
-            },
-            waits_for: waits[i].iter().map(|&j| mine[j].key.clone()).collect(),
+        .map(|(pi, q)| {
+            q.iter()
+                .map(|&i| {
+                    let w = &work[i];
+                    let finish = part_done.get(&(i, pi)).copied();
+                    let on: Vec<usize> = waits[i]
+                        .iter()
+                        .filter_map(|x| match x {
+                            Wait::Work(j) => Some(*j),
+                            Wait::Until(_) => None,
+                        })
+                        .collect();
+                    Forecast {
+                        key: w.key.clone(),
+                        task: w.task.clone(),
+                        hours: round(w.share()),
+                        estimated: w.estimated,
+                        finish,
+                        at_risk: match (finish, w.due()) {
+                            (Some(f), Some(d)) => f > d,
+                            (None, Some(_)) => true,
+                            _ => notes[i] == Some("in a loop"),
+                        },
+                        waits_for: on.iter().map(|&j| work[j].key.clone()).collect(),
+                        waits_on: on
+                            .iter()
+                            .map(|&j| WaitOn {
+                                key: work[j].key.clone(),
+                                people: work[j].people.clone(),
+                            })
+                            .collect(),
+                        note: notes[i],
+                    }
+                })
+                .collect()
         })
         .collect()
 }
@@ -860,6 +983,85 @@ default_estimate = "2h"
         let free = free_hours(&t, &people, &w, today);
         assert_eq!(free["Ann"], 1.0);
         assert_eq!(free["Bo"], 16.0);
+    }
+
+    #[test]
+    fn the_forecast_waits_for_colleagues_and_unassigned_tasks() {
+        let t = team();
+        let today = day("2026-12-21"); // a Monday: Ann has 4h a day, Bo 6h
+        let text = "- [ ] Data 🆔 data [estimate:: 8h] [assignee:: Bo]
+- [ ] Report ⛔ data [estimate:: 4h] [assignee:: Ann]
+- [ ] Sign 🆔 sign 📅 2026-12-22
+- [ ] Send ⛔ sign [estimate:: 1h] [assignee:: Ann]
+- [ ] P 🆔 p ⛔ q [assignee:: Ann]
+- [ ] Q 🆔 q ⛔ p [assignee:: Bo]
+";
+        let note = crate::parse::parse_markdown(text);
+        let deps = crate::taskgraph::build_with(
+            &crate::index::Index::default(),
+            &crate::config::TasksConfig::default(),
+            &[("Plan.md", &note)],
+        );
+        let work: Vec<Work> = note
+            .items
+            .iter()
+            .filter_map(|it| {
+                let task = it.task.clone()?;
+                if task.assignees.is_empty() {
+                    return None;
+                }
+                let people = task.assignees.clone();
+                let out = TaskOut {
+                    path: "Plan.md".into(),
+                    line: it.line,
+                    raw: it.raw.clone(),
+                    status: " ".into(),
+                    status_type: StatusType::Todo,
+                    status_name: "Todo".into(),
+                    urgency: crate::tasks::urgency(&task, today),
+                    task,
+                    heading: None,
+                    children: vec![],
+                    hours: None,
+                    source: None,
+                    item: None,
+                };
+                Some(Work::new(&t, out, people))
+            })
+            .collect();
+        let people = [Person::named(&t, "Ann"), Person::named(&t, "Bo")];
+        let f = forecast_all(&t, &people, &work, Some(&deps), today);
+        let of = |n: &str| f[0].iter().find(|x| x.task.task.description == n).unwrap();
+        // Bo finishes Data on Tuesday (6h + 2h); Ann's Report waits for it and takes Wednesday.
+        let report = of("Report");
+        assert_eq!(report.finish, Some(day("2026-12-23")));
+        assert_eq!(
+            report.waits_on,
+            [WaitOn {
+                key: "Plan.md:0".into(),
+                people: vec!["Bo".into()]
+            }]
+        );
+        // Send waits for Sign, which nobody has, until after its due date; Ann is then busy, then away.
+        let send = of("Send");
+        assert!(send.waits_for.is_empty());
+        assert_eq!(send.finish, Some(day("2027-01-01")));
+        // A loop is never planned, and says why.
+        let p = of("P");
+        assert_eq!(
+            (p.finish, p.at_risk, p.note),
+            (None, true, Some("in a loop"))
+        );
+        // Alone, Ann's Report would not wait for Bo.
+        let alone = forecast(&t, &people[0], &work, today);
+        assert_eq!(
+            alone
+                .iter()
+                .find(|x| x.task.task.description == "Report")
+                .unwrap()
+                .finish,
+            Some(day("2026-12-21"))
+        );
     }
 
     #[test]

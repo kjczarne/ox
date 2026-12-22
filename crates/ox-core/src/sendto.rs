@@ -1,4 +1,4 @@
-//! Send a note to a program (proposal 12). A note's frontmatter keeps a program's options as a
+//! Send a note to a program (P12). A note's frontmatter keeps a program's options as a
 //! mapping under the program's name:
 //!
 //! ```yaml
@@ -20,7 +20,7 @@
 //! device's folder where there is one) and never committed; the command line needs none, as
 //! the person typed it.
 //!
-//! While the Quarto plugin is on (proposal 13), `quarto` is allowed and runs `quarto render`
+//! While the Quarto plugin is on (P13), `quarto` is allowed and runs `quarto render`
 //! (`[plugins.quarto] command` names another program), with or without a `quarto:` key: Quarto
 //! reads its options from the frontmatter itself. It may also render a whole Quarto project,
 //! `quarto render` in the folder holding `_quarto.yml` (`plan_project`).
@@ -30,7 +30,7 @@
 //! `every_note = true`. A note lists them after the programs it names, when they are installed,
 //! so the app can offer all of them (`programs`); `program: false` leaves one out for a note.
 //!
-//! While the Lint plugin is on (proposal 17), its linter is two such programs: `lint`, and
+//! While the Lint plugin is on (P17), its linter is two such programs: `lint`, and
 //! `lint-fix` with the linter's fix arguments (run by name, not offered). They run at the
 //! vault's root with the note's vault path (`at_root`), so the linter finds the vault's config
 //! files, and this device approves them once for every note (`ask_once`): for the command and

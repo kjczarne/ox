@@ -1,4 +1,4 @@
-//! Pandoc's and Quarto's syntax on the way out (proposal 13, memory/QUARTO.md).
+//! Pandoc's and Quarto's syntax on the way out (P13, memory/proposals/P13-quarto.md).
 //!
 //! HTML: fenced divs become `<div>`s and `.callout-*` divs callouts; heading attributes become
 //! ids and classes; figures, tables and equations with labels get their anchors and numbers;

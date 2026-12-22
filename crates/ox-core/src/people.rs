@@ -1,4 +1,4 @@
-//! Who people are (proposal 9). There are no accounts: you are who Git's settings say you are,
+//! Who people are (P9). There are no accounts: you are who Git's settings say you are,
 //! the repository's or this machine's `user.name` and `user.email`, else the Git plugin's
 //! author settings (on Android). One person's several names and addresses are joined by the
 //! vault's `.mailmap`, as Git does. Their colours, for their lines and comments, are in
@@ -203,7 +203,7 @@ pub fn me(v: &Vault, path: Option<&str>) -> Person {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The roster (proposal 14): `[people."Name"]` as a list of teammates, and one person's many names.
+// The roster (P14): `[people."Name"]` as a list of teammates, and one person's many names.
 
 use crate::config::{Config, PersonConfig};
 use chrono::NaiveDate;

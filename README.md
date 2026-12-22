@@ -6,7 +6,7 @@ A keyboard-first editor for a folder of Markdown and HTML notes, built to replac
 
 - **The user guide** is in [docs/src](docs/src/SUMMARY.md). `make docs` builds it into `target/docs/`; `make docs-serve` serves it with live reload. Start with [Install and run](docs/src/install.md) and [Open your vault](docs/src/vault.md).
 - **What runs where** (app window, desktop app, Android): [docs/src/platforms.md](docs/src/platforms.md).
-- **The design**: requirements `OX-1` to `OX-175`, the architecture and the milestones, in [memory/DESIGN_DOC.md](memory/DESIGN_DOC.md). Proposals for what comes next are in [memory/PROPOSALS.md](memory/PROPOSALS.md).
+- **The design**: requirements `OX-1` to `OX-196`, the architecture and the milestones, in [memory/DESIGN_DOC.md](memory/DESIGN_DOC.md). Proposals for what comes next are in [memory/proposals/](memory/proposals/), one note each, listed in [memory/PROPOSALS.md](memory/PROPOSALS.md).
 - **Working on the code**: [AGENTS.md](AGENTS.md), for people and coding agents alike.
 
 ## Features
@@ -22,8 +22,8 @@ Version 1.10.1 covers milestones M1 to M4 of the design doc (editor and navigati
 | Panes and navigation | Splits, tabs, pinned panes, zoom, workspaces, quick switcher, command palette, outline, panels in tabs | [Navigation](docs/src/navigation.md), [Panes](docs/src/panes.md) |
 | Search and connections | Full-text search with filters, search and replace, backlinks, a local graph, the tag tree | [Search](docs/src/search.md), [Connections](docs/src/connections.md) |
 | Daily notes and templates | Daily notes, a calendar, templates with Obsidian's placeholders or Jinja, made by agents too | [Daily notes and templates](docs/src/daily.md) |
-| Tasks and queries | The Tasks plugin's formats and query language, a Dataview-like `query` block with sandboxed HTML views | [Tasks](docs/src/tasks.md), [Queries](docs/src/queries.md) |
-| Deadlines and reminders | A deadline timeline and calendar; reminders on tasks, with notifications | [Timeline](docs/src/timeline.md), [Reminders](docs/src/reminders.md) |
+| Tasks and queries | The Tasks plugin's formats and query language, tasks that wait for others (with help writing them, and moves that push the waiting ones along), a Dataview-like `query` block with sandboxed HTML views | [Tasks](docs/src/tasks.md), [Queries](docs/src/queries.md) |
+| Deadlines and reminders | A deadline timeline, calendar and dependency graph with the critical path; reminders on tasks, with notifications | [Timeline](docs/src/timeline.md), [Reminders](docs/src/reminders.md) |
 | Capture and review | An inbox from anywhere (Alt+C, the CLI, Android's Share menu, agents), and a weekly review | [Capture and review](docs/src/inbox.md) |
 | Kanban and Bases | Obsidian Kanban boards and Obsidian Bases, read and written unchanged | [Kanban](docs/src/kanban.md), [Databases](docs/src/database.md) |
 | Team and GitHub | Assignees, estimates and people's hours; a Team tab with each person's load, a forecast and triage; GitHub Projects and issue searches as tasks, edited both ways, with a board and notes tied to items | [Team planning](docs/src/team.md), [GitHub Projects](docs/src/github.md) |
@@ -38,7 +38,7 @@ Version 1.10.1 covers milestones M1 to M4 of the design doc (editor and navigati
 | Keys and settings | A command with an ID and help for every action, Obsidian's hotkeys imported, `.ox/keymap.toml`, a Settings dialog, plugins on and off | [Commands](docs/src/commands.md), [Hotkeys and vimrc](docs/src/keys.md), [Settings](docs/src/settings.md) |
 | Android | The same app on a phone, one pane with drawers; no terminal, kernels or PDF export there | [Ox on Android](docs/src/android.md) |
 
-**Not yet:** a problems pane in the sidebar (OX-35; a palette list exists) and plugins from outside Ox (OX-7). Deferred: team tasks from GitHub Projects (proposal 14) and the Logbook's people and signatures (its phase C).
+**Not yet:** a problems pane in the sidebar (OX-35; a palette list exists) and plugins from outside Ox (OX-7). Deferred: team tasks from GitHub Projects (P14) and the Logbook's people and signatures (its phase C).
 
 **Measured** on a real vault of several thousand notes (release build, headless Chrome without a GPU): cold index 30 ms (target under 5 s); first full-text index 0.2 s, later starts 4 ms; quick switcher 2 to 6 ms (target under 50 ms); search about 10 ms. A note with 50 large HTML blocks over 1,500 lines scrolls at 60 fps, and typing in it takes 9 ms per keystroke at the median, under 13 ms at worst (target under 16 ms); not yet measured in WebKitGTK.
 
@@ -74,11 +74,11 @@ The editor, the CLI and the MCP server share one save path and one index. Saves 
 
 ```sh
 make test              # everything below
-cargo test             # 524 tests: the core (402, and 3 run by hand: a real kernel, a corpus of
+cargo test             # 550 tests: the core (428, and 3 run by hand: a real kernel, a corpus of
                        # real notes, timings at scale), the Logbook's rules (104), ox-gate (4),
                        # and Hydrox's acceptance list through `ox` (14)
-cd ui && npm test      # 205 UI unit tests, in node without a DOM
-cd ui && npm run e2e   # 194 end-to-end checks in headless Chrome against a throwaway vault
+cd ui && npm test      # 217 UI unit tests, in node without a DOM
+cd ui && npm run e2e   # 199 end-to-end checks in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 make docs              # the user guide, with mdBook (installed into .tools/ on first use)
 ```

@@ -1,4 +1,4 @@
-//! Team tasks (proposal 14): estimates in hours, each person's hours a week and time away, and
+//! Team tasks (P14): estimates in hours, each person's hours a week and time away, and
 //! from them each person's load by week and a forecast of when their tasks will be done.
 //! `[plugins.team]` holds the defaults; the people are `[people."Name"]` (people.rs).
 

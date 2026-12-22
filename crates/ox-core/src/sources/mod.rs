@@ -1,4 +1,4 @@
-//! Sources (proposal 14): tasks that are not lines in notes, such as a GitHub project's items.
+//! Sources (P14): tasks that are not lines in notes, such as a GitHub project's items.
 //! Each source has a name (`github:an-org/5`, `github:search/Reviews`) and gives its tasks as
 //! `ExternalTask`s, which the index holds beside the files. Queries see them only when they ask
 //! (`source is github`); edits to them go to their source, which updates its tasks at once and

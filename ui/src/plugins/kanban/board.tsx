@@ -16,7 +16,8 @@ import { wireLinks } from "../../render/tasks";
 import { config, notify } from "../../state";
 import { colorOf, initials } from "../../people";
 import { afterPick, pickPerson } from "../team/people";
-import { diffDays, shortDate, todayIso } from "../timeline/dates";
+import { diffDays, labelText, shortDate, todayIso } from "../timeline/dates";
+import { lineIds } from "../timeline/deps-model";
 import {
   addCard,
   addLane,
@@ -163,6 +164,25 @@ export function BoardView(props: { ctx: FileViewContext; plugin: PluginContext }
   };
   onMount(() => setTimeout(() => void loadMeta(), 50));
   onCleanup(onIndexChange(() => void loadMeta()));
+
+  // What cards wait for and hold up (P20): the open tasks by ID, and how many wait for each ID.
+  const [deps, setDeps] = createSignal<{ open: Map<string, string[]>; waiting: Map<string, number> }>({ open: new Map(), waiting: new Map() });
+  const loadDeps = async () => {
+    const b = board();
+    if (!b || !b.lanes.some((l) => l.cards.some((c) => /🆔|⛔|\[(?:id|dependsOn)::/i.test(c.lines[0] ?? "")))) return;
+    const g = await api.tasksGraph({ source: "not done" }).catch(() => null);
+    if (!g) return;
+    const open = new Map<string, string[]>();
+    const waiting = new Map<string, number>();
+    for (const n of g.nodes) {
+      if (n.outside) continue;
+      if (n.id) open.set(n.id, [...(open.get(n.id) ?? []), labelText(n.description) || n.description]);
+      for (const d of n.depends_on) waiting.set(d, (waiting.get(d) ?? 0) + 1);
+    }
+    setDeps({ open, waiting });
+  };
+  onMount(() => setTimeout(() => void loadDeps(), 60));
+  onCleanup(onIndexChange(() => void loadDeps()));
 
   const matches = (c: Card) => {
     const q = filter().trim().toLowerCase();
@@ -410,6 +430,9 @@ export function BoardView(props: { ctx: FileViewContext; plugin: PluginContext }
     const info = () => cardInfo(p.card);
     const status = () => cardStatus(p.card);
     const checked = () => status() != null && DONE.has(status()!);
+    const ids = () => lineIds(p.card.lines[0] ?? "");
+    const waitsFor = () => (checked() ? [] : ids().deps.flatMap((d) => deps().open.get(d) ?? []));
+    const blocks = () => (ids().id && !checked() ? (deps().waiting.get(ids().id!) ?? 0) : 0);
     const linkMeta = () => {
       const keys: { metadataKey: string; label?: string; shouldHideLabel?: boolean }[] = board()?.settings?.["metadata-keys"] ?? [];
       const fm = info().link ? meta().get(info().link!) : undefined;
@@ -476,8 +499,18 @@ export function BoardView(props: { ctx: FileViewContext; plugin: PluginContext }
                   ⋯
                 </button>
               </div>
-              <Show when={info().due || info().scheduled || info().start || info().priority || info().fields.length || info().tags.length || linkMeta().length || info().assignees.length || info().estimate}>
+              <Show when={info().due || info().scheduled || info().start || info().priority || info().fields.length || info().tags.length || linkMeta().length || info().assignees.length || info().estimate || waitsFor().length || blocks()}>
                 <div class="kb-meta">
+                  <Show when={waitsFor().length}>
+                    <span class="kb-chip kb-blocked" title={`Waiting for: ${waitsFor().join(", ")}`}>
+                      ⛔ waiting
+                    </span>
+                  </Show>
+                  <Show when={blocks()}>
+                    <span class="kb-chip kb-blocks" title={`${blocks()} open task${blocks() === 1 ? "" : "s"} wait${blocks() === 1 ? "s" : ""} for this one`}>
+                      blocks {blocks()}
+                    </span>
+                  </Show>
                   <For each={info().assignees}>
                     {(a) => (
                       <span class="kb-chip kb-who" title={a} style={{ "--person": colorOf(a.replace(/^\[\[|\]\]$/g, ""), config()?.people) }}>

@@ -172,6 +172,11 @@ put(
 );
 put("Deadlines/Due Dates.md", `# Board\n\n${fence}timeline\npath includes Deadlines/Plan\nwindow 3 days before, 3 weeks after\n${fence}\n`);
 const planLine = (n) => disk("Deadlines/Plan.md").split("\n")[n];
+// Task dependencies (P20): a chain across two notes, a task outside it, and a board
+put("Chain/Steps.md", `# Steps\n- [ ] gather data 🆔 gather 🛫 ${plus(1)} 📅 ${plus(3)}\n- [ ] analyse results ⛔ gather 🆔 analyse 🛫 ${plus(4)} 📅 ${plus(6)}\n- [ ] order parts 📅 ${plus(2)}\n`);
+put("Chain/Findings.md", `# Findings\n- [ ] write up findings ⛔ analyse 🛫 ${plus(7)} 📅 ${plus(10)}\n`);
+put("Moving/Moving Boxes.md", `---\n\nkanban-plugin: board\n\n---\n\n## To Do\n\n- [ ] pack boxes 🆔 pack\n- [ ] move house ⛔ pack\n\n\n## Done\n\n\n\n%% kanban:settings\n${fence}\n{"kanban-plugin":"board"}\n${fence}\n%%`);
+const chainLine = (f, n) => disk(`Chain/${f}.md`).split("\n")[n];
 // M4: tag registry, schemas, terminal settings
 put(".ox/tags.yaml", "todo: Tasks\ntodo/later: Put off until later\nproject: Projects\nproj: Project tasks\ndaily: Daily notes\nreport: Reports\n");
 put(
@@ -1327,10 +1332,13 @@ await check("timeline keys move a due date, and Undo puts it back", async () => 
   await press("j", "l");
   await waitFor(() => planLine(1).includes(`[due:: ${plus(3)}]`), "due +1 on disk");
   assert(planLine(1).includes(`[start:: ${plus(-2)}]`) && planLine(1).includes("[id:: alpha]"), `rest of the line kept: ${planLine(1)}`);
+  // The notice comes with the reply, after the line is on disk; the second change replaces it.
+  const undoNotices = () => page.$$eval(".notice", (ns) => ns.filter((n) => n.querySelector(".btn")).map((n) => n.textContent));
+  const first = await waitFor(async () => { const ns = await undoNotices(); return ns.length === 1 && ns[0]; }, "the first change's notice");
   await press("l");
   await waitFor(() => planLine(1).includes(`[due:: ${plus(4)}]`), "due +2 on disk");
-  const undo = await waitFor(() => page.$$(".notice .btn").then((b) => (b.length === 1 ? b[0] : null)), "one Undo notice for both changes");
-  await undo.click();
+  await waitFor(async () => { const ns = await undoNotices(); return ns.length === 1 && ns[0] !== first; }, "one Undo notice for both changes");
+  await page.$eval(".notice .btn", (b) => b.click());
   await waitFor(() => planLine(1).includes(`[due:: ${plus(2)}]`), "due restored");
 });
 
@@ -1450,13 +1458,13 @@ await check("the Deadlines view: Finished hides finished tasks, and each layer s
   // Finished and recurrences are shown at first; scheduled-only tasks are not.
   await waitFor(async () => (await dlTexts()) === "open item|shipped draft|weekly sync", "the #layers tasks", 8000);
   const counts = () => page.$$eval(".pane.active [data-layer-count]", (els) => els.map((e) => `${e.dataset.layerCount}=${e.textContent}`).join(" "));
-  await waitFor(async () => (await counts()) === "done=1 rec=1 sched=1 deps=0", `layer counts (${await counts()})`);
+  await waitFor(async () => (await counts()) === "done=1 rec=1 sched=1 deps=0 crit=0", `layer counts (${await counts()})`);
   assert(await page.$eval('.pane.active [data-layer="deps"]', (b) => b.closest(".dl-layer").classList.contains("empty")), "an empty layer is dimmed");
   await toggleLayer("done");
   await waitFor(async () => (await dlTexts()) === "open item|weekly sync", "Finished off hides the finished task");
   await toggleLayer("sched");
   await waitFor(async () => (await dlTexts()) === "open item|someday plan|weekly sync", "Scheduled only on shows it");
-  assert((await counts()) === "done=1 rec=1 sched=1 deps=0", `counts stay whether shown or not: ${await counts()}`);
+  assert((await counts()) === "done=1 rec=1 sched=1 deps=0 crit=0", `counts stay whether shown or not: ${await counts()}`);
   await toggleLayer("done");
   await toggleLayer("sched");
   await waitFor(async () => (await dlTexts()) === "open item|shipped draft|weekly sync", "back as it was");
@@ -1494,6 +1502,238 @@ await check("the Deadlines view's calendar: tasks on their days, ] and [ by mont
   // Leave the view as the checks after this one expect it.
   await setDlFilter("#proj/a");
   await waitFor(async () => (await dlTexts()) === "alpha milestone|beta follow-up", "filtered to #proj/a again");
+});
+
+// Task dependencies (P20)
+
+const completions = () => page.$$eval(".cm-tooltip-autocomplete li", (els) => els.map((e) => e.querySelector(".cm-completionLabel")?.textContent ?? e.textContent));
+const editorLinks = (label) => page.$$eval(`.task-editor-links[aria-label="${label}"] .task-link-name`, (els) => els.map((e) => e.textContent));
+const editorDesc = () => page.$eval(".task-editor .task-editor-fields input", (i) => i.value).catch(() => "");
+const clickDlTask = (text) => page.evaluate((t) => [...document.querySelectorAll(".pane.active .tl-task")].find((r) => r.textContent.includes(t)).querySelector(".tl-text").click(), text);
+const noticeUndo = (text) =>
+  waitFor(
+    () => page.evaluate((t) => {
+      const n = [...document.querySelectorAll(".notice")].reverse().find((x) => x.textContent.includes(t));
+      const b = n && [...n.querySelectorAll("button")].find((x) => x.textContent === "Undo");
+      if (b) b.click();
+      return !!b;
+    }, text),
+    `a notice saying "${text}", with Undo`,
+  );
+
+await check("the task editor: what a task waits for and blocks, its ID and its graph; a click in the graph edits that task, and Alt+← comes back", async () => {
+  await setDlFilter("path includes Chain");
+  await waitFor(async () => (await dlTexts()) === "analyse results|gather data|order parts|write up findings", `the chain's tasks (${await dlTexts()})`, 8000);
+  await clickDlTask("analyse results");
+  await page.waitForSelector(".task-editor input.task-id");
+  await waitFor(async () => (await editorLinks("Waits for")).join("|") === "gather data", "waits for gather data");
+  assert((await editorLinks("Blocks")).join("|") === "write up findings", `blocks: ${await editorLinks("Blocks")}`);
+  assert((await page.$eval(".task-editor input.task-id", (i) => i.value)) === "analyse", "its ID");
+  await waitFor(() => page.$$eval(".task-editor .tg-node", (n) => n.length === 3), "the graph: the task and its neighbours");
+  assert(await page.$eval(".task-editor .tg-node.focus", (n) => n.textContent.includes("analyse results")), "the task picked out");
+  await page.evaluate(() => [...document.querySelectorAll(".task-editor .tg-node")].find((n) => n.textContent.includes("write up findings")).click());
+  await waitFor(async () => (await editorDesc()).includes("write up findings"), "editing write up findings");
+  await waitFor(async () => (await editorLinks("Waits for")).join("|") === "analyse results", "its own links");
+  await page.focus(".task-editor .task-editor-fields input");
+  await chord(["Alt"], "ArrowLeft");
+  await waitFor(async () => (await editorDesc()).includes("analyse results"), "Alt+←: back to analyse results");
+  await waitFor(() => page.$$eval(".task-editor .tg-node", (n) => n.length === 3), "its graph again");
+  // Changes not saved: asked before going, and Stay keeps them.
+  await page.click(".task-editor input.estimate");
+  await type("2h");
+  await page.evaluate(() => [...document.querySelectorAll(".task-editor .tg-node")].find((n) => n.textContent.includes("gather data")).click());
+  await page.waitForSelector(".task-editor-ask");
+  await page.evaluate(() => [...document.querySelectorAll(".task-editor-ask button")].find((b) => b.textContent === "Stay").click());
+  await waitFor(async () => !(await page.$(".task-editor-ask")), "Stay");
+  assert((await page.$eval(".task-editor input.estimate", (i) => i.value)) === "2h" && (await editorDesc()).includes("analyse results"), "still this task, with its change");
+  await page.click(".task-editor input.estimate");
+  await chord(["Control"], "a");
+  await press("Backspace");
+  // Wait for another task too: one without an ID gets one, shown before saving and undone with the rest.
+  await page.click('.task-editor-links[aria-label="Waits for"] .task-link-add');
+  await page.waitForSelector(".task-picker-input");
+  await type("order");
+  await waitFor(() => page.$$eval(".task-picker-list li", (ls) => ls[0]?.textContent.includes("order parts")), "order parts offered");
+  await press("Enter");
+  await waitFor(async () => (await editorLinks("Waits for")).join("|") === "gather data|order parts", "added");
+  await waitFor(() => page.$eval(".task-editor-others", (e) => e.textContent.includes("order parts") && e.textContent.includes("🆔")).catch(() => false), "the other line shown");
+  // Clicked in the page, not at a point: the modal scrolls, and its content can still move.
+  await waitFor(() => page.$eval(".task-editor button[type=submit]", (b) => !b.disabled), "Save enabled");
+  await page.$eval(".task-editor button[type=submit]", (b) => b.click());
+  const id = await waitFor(() => /^- \[ \] order parts 📅 \S+ 🆔 ([a-z0-9]{6})$/u.exec(chainLine("Steps", 3))?.[1], `order parts given an ID (${chainLine("Steps", 3)})`);
+  assert(chainLine("Steps", 2).includes(`⛔ gather,${id}`), `analyse waits for both: ${chainLine("Steps", 2)}`);
+  await waitFor(async () => !(await page.$(".modal")), "editor closed");
+  await noticeUndo("1 other task changed");
+  await waitFor(() => chainLine("Steps", 3) === `- [ ] order parts 📅 ${plus(2)}` && chainLine("Steps", 2).includes("⛔ gather 🆔"), "Undo puts both lines back");
+});
+
+await check("moving a task later pushes the tasks waiting for it, in other notes too, with one Undo; Shift+drag moves it alone", async () => {
+  await clickDlTask("gather data");
+  await page.waitForSelector(".task-editor input.date-due");
+  await page.click(".task-editor input.date-due");
+  await type(plus(4));
+  await waitFor(() => page.$eval(".task-editor-others-head", (e) => e.textContent === "And 2 other lines").catch(() => false), "the two tasks it pushes shown");
+  await press("Enter");
+  await waitFor(() => chainLine("Steps", 1).includes(`📅 ${plus(4)}`), "gather due a day later");
+  await waitFor(() => chainLine("Steps", 2).includes(`🛫 ${plus(5)} 📅 ${plus(7)}`), `analyse pushed a day (${chainLine("Steps", 2)})`);
+  await waitFor(() => chainLine("Findings", 1).includes(`🛫 ${plus(8)} 📅 ${plus(11)}`), `write up findings, in another note, pushed (${chainLine("Findings", 1)})`);
+  await noticeUndo("moved 2 waiting tasks");
+  await waitFor(() => chainLine("Steps", 1).includes(`📅 ${plus(3)}`) && chainLine("Steps", 2).includes(`🛫 ${plus(4)} 📅 ${plus(6)}`) && chainLine("Findings", 1).includes(`🛫 ${plus(7)} 📅 ${plus(10)}`), "one Undo puts all three back");
+  // Settings → Tasks: what moving a task later does.
+  await chord(["Control"], ",");
+  await page.waitForSelector(".settings");
+  await page.click('.settings-nav-item[data-section="tasks"]');
+  await page.select('.settings select[aria-label="Moving a task later"]', "keep_gaps");
+  await waitFor(() => /\[tasks\][^[]*push_waiting = "keep_gaps"/.test(configToml()), "push_waiting written");
+  await page.select('.settings select[aria-label="Moving a task later"]', "use_slack");
+  await waitFor(() => configToml().includes('push_waiting = "use_slack"'), "and back");
+  await press("Escape");
+  // Shift+drag the end of gather's bar two days later: it moves alone. An earlier check left
+  // the view at Months in a narrow pane, where the bar is a few pixels wide or scrolled away.
+  await palette("zoom or unzoom pane");
+  await page.click('.pane.active [data-zoom="day"]');
+  await waitFor(() => page.$eval('.pane.active [data-zoom="day"]', (b) => b.getAttribute("aria-pressed") === "true"), "days");
+  const sel = '.pane.active .tl-task[data-key="Chain/Steps.md:1"] .tl-bar';
+  await waitFor(() => page.$eval(sel, (b) => b.title.includes("3 days")).catch(() => false), "gather drawn as a three-day bar");
+  await page.$eval(sel, (b) => b.scrollIntoView({ block: "nearest", inline: "center" }));
+  const box = await (await page.$(sel)).boundingBox();
+  const col = (box.width + 4) / 3;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 3 + col, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.move(box.x + box.width - 3 + 2 * col + 2, box.y + box.height / 2, { steps: 4 });
+  const tip = await page.$eval('.pane.active .tl-task[data-key="Chain/Steps.md:1"] .tl-drag-tip', (t) => t.textContent).catch(() => "");
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  assert(tip.endsWith("· alone"), `the tip says it moves alone: ${tip}`);
+  await waitFor(() => chainLine("Steps", 1).includes(`📅 ${plus(5)}`), "gather due two days later");
+  await sleep(300);
+  assert(chainLine("Steps", 2).includes(`🛫 ${plus(4)} 📅 ${plus(6)}`), `analyse not moved: ${chainLine("Steps", 2)}`);
+  await page.click('.pane.active [data-zoom="month"]');
+  await waitFor(() => page.$eval('.pane.active [data-zoom="month"]', (b) => b.getAttribute("aria-pressed") === "true"), "back to months");
+  await palette("zoom or unzoom pane");
+});
+
+await check("the Deadlines graph: tasks after what they wait for, keys along the arrows, Alt+click around a task, Esc for all, p the critical path", async () => {
+  await page.focus(".pane.active .ox-deadlines .ox-tl-frame");
+  await press("g");
+  await waitFor(() => page.$eval(".pane.active .ox-deadlines", (v) => v.classList.contains("dl-graph")), "the graph layout");
+  const nodes = () => page.$$eval(".pane.active .ox-deadlines .tg-node", (ns) => ns.map((n) => n.dataset.key).sort().join("|"));
+  const all = "Chain/Findings.md:1|Chain/Steps.md:1|Chain/Steps.md:2";
+  await waitFor(async () => (await nodes()) === all, `the chain (${await nodes()})`);
+  assert(await page.$eval(".pane.active .dl-focus", (f) => getComputedStyle(f).display === "none"), "no Around box with no task focused");
+  // Left to right, or top to bottom in a narrow pane.
+  const x = (k) => page.$eval(`.pane.active .tg-node[data-key="${k}"]`, (n) => (n.closest(".ox-tgraph").classList.contains("vertical") ? n.getBoundingClientRect().y : n.getBoundingClientRect().x));
+  assert((await x("Chain/Steps.md:1")) < (await x("Chain/Steps.md:2")) && (await x("Chain/Steps.md:2")) < (await x("Chain/Findings.md:1")), "each after what it waits for");
+  assert(await page.$eval(".pane.active .ox-deadlines .tg-note", (n) => n.textContent.startsWith("1 task without dependencies")), "the task without any counted");
+  assert((await page.$$(".pane.active .ox-deadlines path.tg-edge.conflict")).length === 1, "the wait Shift+drag broke is red");
+  const focused = () => page.evaluate(() => document.activeElement?.dataset?.key ?? null);
+  await page.focus('.pane.active .tg-node[data-key="Chain/Steps.md:1"]');
+  await press("l");
+  await waitFor(async () => (await focused()) === "Chain/Steps.md:2", "l: along the arrow");
+  await press("l");
+  await waitFor(async () => (await focused()) === "Chain/Findings.md:1", "l again: into the other note");
+  await press("h");
+  await waitFor(async () => (await focused()) === "Chain/Steps.md:2", "h: back");
+  await page.keyboard.down("Alt");
+  await page.click('.pane.active .tg-node[data-key="Chain/Findings.md:1"]');
+  await page.keyboard.up("Alt");
+  await waitFor(async () => (await nodes()) === "Chain/Findings.md:1|Chain/Steps.md:2", "Alt+click: the task and its neighbours");
+  assert(await page.$eval(".pane.active .dl-focus", (f) => !f.hidden && f.textContent.includes("write up findings")), "says around which task");
+  await page.focus(".pane.active .ox-deadlines .ox-tgraph");
+  await press("Escape");
+  await waitFor(async () => (await nodes()) === all, "Esc: every task again");
+  await waitFor(() => page.$eval(".pane.active .dl-focus", (f) => getComputedStyle(f).display === "none"), "and the Around box gone");
+  await press("p");
+  await waitFor(() => page.$$eval(".pane.active .ox-deadlines .tg-node.critical", (n) => n.length === 3), "p: the critical path outlined");
+  await waitFor(() => page.$$eval(".pane.active .ox-deadlines path.tg-edge.critical", (n) => n.length === 2), "and its arrows");
+  await press("p");
+  await waitFor(() => page.$$eval(".pane.active .ox-deadlines .tg-node.critical", (n) => n.length === 0), "p again: off");
+  // At phone width the graph runs top to bottom, and so does the task editor's. The phone
+  // layout closes the sidebars, and widening the window does not reopen them.
+  const sides = await page.evaluate(() => ({ left: !!document.querySelector(".sidebar.left"), right: !!document.querySelector(".sidebar.right") }));
+  try {
+    await page.setViewport({ width: 412, height: 860 });
+    await waitFor(() => page.$(".app.phone"), "the phone layout");
+    await waitFor(() => page.$(".pane.active .ox-deadlines .ox-tgraph.vertical"), "top to bottom");
+    const y = (k) => page.$eval(`.pane.active .tg-node[data-key="${k}"]`, (n) => n.getBoundingClientRect().y);
+    assert((await y("Chain/Steps.md:1")) < (await y("Chain/Steps.md:2")) && (await y("Chain/Steps.md:2")) < (await y("Chain/Findings.md:1")), "each below what it waits for");
+    assert(await page.$eval(".pane.active .ox-deadlines .ox-tgraph", (g) => g.getBoundingClientRect().right <= 412), "the graph fits the phone");
+    await page.focus('.pane.active .tg-node[data-key="Chain/Steps.md:2"]');
+    await press("Enter");
+    await waitFor(() => page.$(".task-editor .ox-tgraph.vertical .tg-node"), "the editor's graph, top to bottom");
+    assert(await page.$eval(".task-editor-host", (h) => h.getBoundingClientRect().right <= 412), "the editor fits the phone");
+    await press("Escape");
+    await waitFor(async () => !(await page.$(".task-editor")), "the editor closed");
+  } finally {
+    await page.setViewport({ width: 1400, height: 900 });
+    await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+    for (const side of ["left", "right"]) {
+      if (sides[side] && !(await page.$(`.sidebar.${side}`))) await palette(`show ${side} sidebar`);
+      await waitFor(async () => !!(await page.$(`.sidebar.${side}`)) === sides[side], `the ${side} sidebar as it was`);
+    }
+  }
+  await page.waitForSelector(".app:not(.phone) .pane.active .ox-deadlines .ox-tgraph");
+  await page.focus(".pane.active .ox-deadlines .ox-tgraph");
+  await press("g");
+  await waitFor(() => page.$eval(".pane.active .ox-deadlines", (v) => !v.classList.contains("dl-graph")), "g: the timeline again");
+  await setDlFilter("#proj/a");
+  await waitFor(async () => (await dlTexts()) === "alpha milestone|beta follow-up", "filtered to #proj/a again");
+});
+
+await check("in a note: ⛔ completes open tasks by description, giving one with no ID an ID; hovering an ID shows its task; Show this task's graph", async () => {
+  await openNote("findings", "Findings");
+  await waitFor(async () => (await editorText()).includes("write up findings"), "the note");
+  await page.evaluate(() => {
+    const el = document.querySelector(".pane.active .cm-content");
+    const v = (el.cmTile ?? el.cmView).view;
+    const l = v.state.doc.line(2);
+    v.dispatch({ selection: { anchor: l.from + l.text.indexOf("analyse") + "analyse".length } });
+    v.focus();
+  });
+  await press("i");
+  // The comma first, and the list it opens, as slower typing on a phone does: the ID then goes
+  // after the comma, not past the cursor.
+  await type(",");
+  await waitFor(async () => (await completions()).includes("order parts"), "tasks offered after the comma");
+  await type("ord");
+  await waitFor(async () => (await completions()).includes("order parts"), `order parts offered (${await completions()})`);
+  await sleep(150); // completions ignore Enter for 75 ms after they appear
+  const at = (await completions()).indexOf("order parts");
+  for (let i = 0; i < at; i++) await press("ArrowDown");
+  await press("Enter", "Escape");
+  const id = await waitFor(() => /^- \[ \] order parts 📅 \S+ 🆔 ([a-z0-9]{6})$/u.exec(chainLine("Steps", 3))?.[1], `order parts given an ID (${chainLine("Steps", 3)})`, 5000);
+  await waitFor(() => chainLine("Findings", 1).includes(`⛔ analyse,${id} `), `its ID written after ⛔ (${chainLine("Findings", 1)})`, 5000);
+  // Hovering the first ID: the task that has it.
+  const spot = await page.evaluate(() => {
+    const el = document.querySelector(".pane.active .cm-content");
+    const v = (el.cmTile ?? el.cmView).view;
+    const l = v.state.doc.line(2);
+    const c = v.coordsAtPos(l.from + l.text.indexOf("analyse") + 2);
+    return { x: c.left + 1, y: (c.top + c.bottom) / 2 };
+  });
+  await page.mouse.move(spot.x, spot.y);
+  await page.mouse.move(spot.x + 1, spot.y, { steps: 2 });
+  const card = await waitFor(() => page.$eval(".ox-dep-hover", (c) => c.textContent).catch(() => null), "the hover card");
+  assert(card.startsWith("Waits for") && card.includes("analyse results"), `hover: ${card}`);
+  await page.mouse.move(5, 5);
+  // The Deadlines graph around the task at the cursor.
+  await palette("show this task's graph");
+  await waitFor(() => page.$eval(".pane.active .ox-deadlines", (v) => v.classList.contains("dl-graph")).catch(() => false), "a Deadlines tab as a graph");
+  await waitFor(() => page.$eval(".pane.active .tg-node.focus", (n) => n.dataset.key === "Chain/Findings.md:1").catch(() => false), "around write up findings");
+  await chord(["Control"], "w");
+  await waitTab("Findings");
+});
+
+await check("a Kanban card shows what it waits for and how many wait for it, until the other is done", async () => {
+  await openNote("moving boxes", "Moving Boxes");
+  const card = (t) => `[...document.querySelectorAll(".pane.active .kb-card")].find((c) => c.textContent.includes(${JSON.stringify(t)}))`;
+  await waitFor(() => page.evaluate(`${card("move house")}?.querySelector(".kb-blocked")?.title === "Waiting for: pack boxes"`), "move house waits for pack boxes", 6000);
+  assert(await page.evaluate(`${card("pack boxes")}?.querySelector(".kb-blocks")?.textContent.trim() === "blocks 1"`), "pack boxes blocks one");
+  await page.evaluate(`${card("pack boxes")}.querySelector(".kb-check").click()`);
+  await waitFor(() => page.evaluate(`!${card("move house")}?.querySelector(".kb-blocked")`), "no longer waiting once it is done", 6000);
+  await chord(["Control"], "w");
 });
 
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -1566,7 +1806,6 @@ await check("Set a reminder on this task writes [remind:: …] on the line at th
 // M4: schemas, tags, MCP, terminal
 
 const lintMarks = (kind) => page.$$eval(`.pane.active .cm-lintRange-${kind}`, (els) => els.map((e) => e.textContent));
-const completions = () => page.$$eval(".cm-tooltip-autocomplete li", (els) => els.map((e) => e.querySelector(".cm-completionLabel")?.textContent ?? e.textContent));
 
 await check("notes are checked against their schema and the tag registry", async () => {
   await openNote("checks", "Checks");
@@ -2302,7 +2541,7 @@ await check("a file dragged from the tree onto a pane's right half opens in a ne
   await waitFor(async () => (await state()).panes.length === panes, "closed again");
 });
 
-// Panels in tabs (proposal 16): a sidebar panel moved into a pane as a tab that does not close.
+// Panels in tabs (P16): a sidebar panel moved into a pane as a tab that does not close.
 /** Drag one element onto another with HTML drag events, dropping at a fraction of the target's
  * box; returns the drop hint shown on a pane, if any. */
 const dragOnto = (fromSel, toSel, where) =>
@@ -3786,7 +4025,7 @@ await check("taking jupyter: out of a note asks about its outputs, and keeps the
 });
 
 
-// Syncthing (proposal 6), against the pretend Syncthing above.
+// Syncthing (P6), against the pretend Syncthing above.
 const stItem = () => page.$eval('.status-item[data-status="syncthing"]', (e) => e.textContent).catch(() => null);
 const switcherFinds = async (q) => {
   await chord(["Control"], "o");
@@ -4134,7 +4373,7 @@ await check("at phone size, a panel moves into the one pane's tabs and back by c
   }
 });
 
-// Git (proposal 7), through the git program: the vault becomes a repository, with a bare one
+// Git (P7), through the git program: the vault becomes a repository, with a bare one
 // standing in for the remote and a second clone for another computer.
 const gitDir = mkdtempSync(join(tmpdir(), "ox-e2e-git-"));
 const bare = join(gitDir, "remote.git");
@@ -4248,7 +4487,7 @@ await check("Git: a changed note opens beside the last commit; going back restor
   await waitFor(async () => (await gitItem()) === "Git: main ✓", "nothing changed", 8000);
 });
 
-// Git: the panel, and several repositories (proposal 11).
+// Git: the panel, and several repositories (P11).
 const gitRows = (sel) => page.$$eval(`.git-panel ${sel}`, (els) => els.map((e) => e.textContent.trim()));
 
 await check("Git panel: the commit box commits with its message; the last commits are listed", async () => {
@@ -4331,7 +4570,7 @@ await check("Git: commands act on the active note's repository; git:sync syncs t
   await waitFor(async () => (await gitItem()) === "Git: 2 repos ✓", "both in step", 10000);
 });
 
-// Authorship (proposal 9): a note's history, who wrote each line, and agents in commits.
+// Authorship (P9): a note's history, who wrote each line, and agents in commits.
 await check("Git: a note's history, as .mailmap names people; a commit opens beside the note before it", async () => {
   writeFileSync(join(vault, ".mailmap"), "Jane Doe <jane@example.com> <jd@old.example>\nThe Bot <bot@example.com> <bot@old.example>\n");
   sh(elsewhere, "pull", "-q", "--rebase");
@@ -4428,7 +4667,7 @@ await check("Git panel on a phone: in the Panels drawer", async () => {
   await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
 });
 
-// Comments (proposal 10): after the Git checks, so you are E2E (the vault's repository says so).
+// Comments (P10): after the Git checks, so you are E2E (the vault's repository says so).
 const REPORT = "Comments/Telescope report.md";
 const REPORT_TEXT =
   "# Telescope report\n\nPeriods ranged from 1.0–5.7 d, with false-alarm probabilities below 0.005.\n\nThe rest is ==already highlighted== here, with a footnote[^1].\n\nAna thinks this is fine[^c1].\n\n[^1]: An ordinary footnote.\n\n[^c1]: **Ana Nowak**, 2026-12-06 14:03: Is it, though?\n";
@@ -5048,7 +5287,7 @@ await check("Lint: on save when asked; a starting config written once; a folder'
 });
 
 // ---------------------------------------------------------------------------------------------
-// Proposal 15, step 4: links by ID, typed links, schemas one folder down
+// P15, step 4: links by ID, typed links, schemas one folder down
 
 await check("a link by ID shows its note's title, opens it, and completion writes [[ID|name]]", async () => {
   // The check before leaves a terminal focused, which would take Ctrl+O.
@@ -5120,7 +5359,7 @@ await check("schemas one folder down are a kind's versions", async () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// The Logbook (proposal 15), made with `ox logbook` while Ox runs (the command line goes through
+// The Logbook (P15), made with `ox logbook` while Ox runs (the command line goes through
 // it): an invented VHH, and a sealed note about it that links to it by ID and to a protocol by
 // name.
 
@@ -5569,7 +5808,7 @@ await check("Logbook: a plate export imported in its view: columns guessed and c
   await clearNotices();
 });
 
-// Team tasks (proposal 14): people, assignees and estimates, a GitHub project from the pretend
+// Team tasks (P14): people, assignees and estimates, a GitHub project from the pretend
 // GitHub above, the Team tab, and the timeline's lanes by person. The project and two people are
 // in the config from the start; the GitHub plugin is off until the first check.
 put("Crew/Login fix.md", "---\ngh_ticket: an-org/app#12\n---\n# Login fix\n\nNotes on the login.\n");

@@ -78,7 +78,7 @@ These fields are written in the Dataview form in either task format, as the emoj
   - **late:** a task past its due date counts today;
   - **no end:** a task without a due date or an iteration counts in the person's *No end* total, not in a week;
   - **shared:** a task for two people counts half for each.
-- **The forecast** works through each person's open tasks in order of priority, then urgency (as `sort by urgency`), then due date, filling each work day's hours. A task waits for its start date, and for the tasks it depends on (`[dependsOn:: …]`). The day its hours run out is its forecast finish; a finish after the due date marks it **at risk**.
+- **The forecast** works through each person's open tasks in order of priority, then urgency (as `sort by urgency`), then due date, filling each work day's hours. A task waits for its start date, and for the tasks it depends on (`⛔` or `[dependsOn:: …]`, [Dependencies](tasks.md#dependencies)), whoever they are for: a task waiting for a colleague's starts the day after the colleague's forecast finish. A task waiting for one nobody is assigned to waits until that task's due date; one in a loop is never worked, and counts as at risk. The day its hours run out is its forecast finish; a finish after the due date marks it **at risk**.
 
 ## The Team tab
 

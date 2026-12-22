@@ -1,4 +1,4 @@
-//! Comments (proposal 10). A comment is a footnote labelled `c1`, `c2`…, so it reads in
+//! Comments (P10). A comment is a footnote labelled `c1`, `c2`…, so it reads in
 //! Obsidian and in any Markdown tool:
 //!
 //! ```markdown
