@@ -3,7 +3,8 @@
 // a harness such as Hermes or Claude Code over the Agent Client Protocol. The panel draws a copy,
 // kept up to date by numbered events, and fetched whole again after a reconnect or a missed
 // event. The open note and selection go along as context, the answer streams in, and anything
-// an agent wants to change is asked for first.
+// an agent wants to change is asked for first. A notes-only conversation (P21) sees only the notes
+// chosen for it, shown as chips below the box.
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
@@ -13,7 +14,7 @@ import { onAgentEvent, onAgentResync } from "../../bus";
 import { runCommand } from "../../commands";
 import { confirmModal, Picker, promptModal } from "../../components/modals";
 import { rank } from "../../fuzzy";
-import { followTarget, notePath, saveSettings } from "../../actions";
+import { followTarget, notePath, openPath, saveSettings } from "../../actions";
 import type { PluginContext, PluginSpec } from "../../plugins";
 import { showPanel } from "../../sidebars";
 import { closeModal, editorTick, notify, openModal } from "../../state";
@@ -22,14 +23,23 @@ import {
   agentName,
   applyEvent,
   diffView,
+  emptyText,
   historyRow,
   linkify,
   modelChoices,
+  noteLabel,
+  notePickRows,
+  notesCount,
+  notesOnly,
+  sendsContext,
   statusText,
   step,
   toolLabel,
   usableAgents,
   usageText,
+  withNote,
+  withoutNote,
+  type NotePick,
   type AgentEvent,
   type AgentInfo,
   type AgentSessionEntry,
@@ -189,17 +199,25 @@ function defaultAgent(): string {
   return agents().some((a) => a.id === want && a.found) ? want : "ollama";
 }
 
-async function newConversation(agent?: string) {
+/** Start a conversation: on the whole vault, or, with `notes`, on those notes alone. */
+async function newConversation(agent?: string, notes?: string[]): Promise<boolean> {
   // The default is checked against the agents found on this computer: load them first.
   if (!agent) {
     if (!agents().length) await loadAgents();
     agent = defaultAgent();
   }
+  // "New conversations see: the notes you choose" starts with the open note.
+  if (!notes && settings().access === "notes") {
+    const open = activeNoteEditor()?.path;
+    notes = open ? [open] : [];
+  }
   try {
     const model = agent === "ollama" ? String(settings().model ?? "") : "";
-    show(await api.agentNew(agent, model));
+    show(await api.agentNew(agent, model, notes ? "notes" : "", notes ?? []));
+    return true;
   } catch (e) {
     notify(String((e as Error)?.message ?? e), "error");
+    return false;
   }
 }
 
@@ -224,14 +242,24 @@ async function send(text: string) {
   if (!id) return;
   const s = settings();
   setDraft("");
+  // A notes-only conversation is told of the open note only when it is one of its notes, and
+  // has the notes' text already.
+  const open = activeNoteEditor()?.path ?? "";
+  const context = sendsContext(conv.state, open) ? contextText(!!s.include_note && !notesOnly(conv.state)) : "";
   try {
-    await api.agentPrompt(id, q, contextText(!!s.include_note), {
-      url: s.url,
-      model: conv.state?.model || s.model || "",
-      allow_writes: !!s.allow_writes,
-      num_ctx: s.num_ctx ?? 0,
-      idle_timeout: s.idle_timeout ?? 0,
-    });
+    await api.agentPrompt(
+      id,
+      q,
+      context,
+      {
+        url: s.url,
+        model: conv.state?.model || s.model || "",
+        allow_writes: !!s.allow_writes,
+        num_ctx: s.num_ctx ?? 0,
+        idle_timeout: s.idle_timeout ?? 0,
+      },
+      open,
+    );
   } catch (e) {
     setDraft(q);
     notify(String((e as Error)?.message ?? e), "warn");
@@ -242,17 +270,19 @@ function stop() {
   if (conv.id && conv.state?.running) void api.agentCancel(conv.id);
 }
 
-async function chooseAgent(): Promise<AgentInfo | null> {
+async function chooseAgent(forNotes = false): Promise<AgentInfo | null> {
   await loadAgents();
   const list = usableAgents(agents(), defaultAgent());
   if (list.length <= 1) return list[0] ?? null;
+  // For a notes-only conversation, a harness that has no sandbox here says so.
+  const detail = (a: AgentInfo) => (a.kind === "builtin" ? "Ox's own agent, on a model in Ollama" : forNotes && a.sandbox ? a.sandbox : a.command);
   return new Promise((resolve) => {
     openModal(
       () => (
         <Picker<AgentInfo>
-          placeholder="New conversation with…"
+          placeholder={forNotes ? "A conversation on these notes only, with…" : "New conversation with…"}
           source={(q) => rank(list, q, (a) => a.name).map((r) => r.item)}
-          row={(a) => ({ label: a.name, detail: a.kind === "builtin" ? "Ox's own agent, on a model in Ollama" : a.command, icon: "✦" })}
+          row={(a) => ({ label: a.name, detail: detail(a), icon: "✦" })}
           onPick={(a) => {
             resolve(a);
             closeModal(false);
@@ -272,6 +302,124 @@ async function startNew(pick: boolean) {
     await newConversation(a.id);
     focusInput();
   }
+}
+
+/** Distinct note paths from the switcher's hits. */
+async function findNotes(q: string): Promise<string[]> {
+  const { hits } = await api.switcher(q, { limit: 60, notes_only: true, headings: false });
+  return [...new Set(hits.map((h) => h.path))];
+}
+
+/** Choose notes: Enter adds the highlighted note (or takes a chosen one off), and the first row
+ * starts with them. With `one`, the first note picked is the answer. */
+function chooseNotes(initial: string[], opts: { one?: boolean; placeholder?: string } = {}): Promise<string[] | null> {
+  return new Promise((resolve) => {
+    let gen = 0;
+    let done = false;
+    const finish = (v: string[] | null) => {
+      if (done) return;
+      done = true;
+      resolve(v);
+    };
+    const open = (chosen: string[]) => {
+      const my = ++gen;
+      openModal(
+        () => (
+          <Picker<NotePick>
+            placeholder={opts.placeholder ?? "Find a note to add… (Enter adds it; the first row starts the conversation)"}
+            source={async (q) => notePickRows(opts.one ? [] : chosen, q.trim() ? await findNotes(q) : opts.one ? [] : [], q)}
+            row={(r) =>
+              r.kind === "start"
+                ? { label: r.count === 1 ? "Start with this note" : `Start with these ${r.count} notes`, icon: "▶" }
+                : { label: noteLabel(r.path), detail: r.chosen ? `${r.path} · chosen (Enter takes it off)` : r.path, icon: r.chosen ? "✓" : "+" }
+            }
+            empty={(q) => (q.trim() ? "No note by that name" : "Type to find a note")}
+            onPick={(r) => {
+              if (!r) return;
+              if (opts.one && r.kind === "note") {
+                finish([r.path]);
+                closeModal(false);
+              } else if (r.kind === "start") {
+                finish(chosen);
+                closeModal(false);
+              } else open(r.chosen ? withoutNote(chosen, r.path) : withNote(chosen, r.path));
+            }}
+          />
+        ),
+        () => {
+          if (my === gen) finish(null);
+        },
+      );
+    };
+    open(initial);
+  });
+}
+
+/** A notes-only conversation on `notes`, with the agent picked (when there is more than one). */
+async function startOnNotes(notes: string[]) {
+  const a = await chooseAgent(true);
+  if (a && (await newConversation(a.id, notes))) focusInput();
+}
+
+async function newOnNote() {
+  const open = activeNoteEditor()?.path;
+  if (!open) {
+    notify("Open a note first: the conversation will see that note only.", "warn");
+    return;
+  }
+  await startOnNotes([open]);
+}
+
+async function newOnNotes() {
+  const open = activeNoteEditor()?.path;
+  const notes = await chooseNotes(open ? [open] : []);
+  if (notes?.length) await startOnNotes(notes);
+}
+
+/** Change the notes of the conversation shown. */
+async function setNotes(notes: string[]) {
+  if (!conv.id) return;
+  try {
+    show(await api.agentSetNotes(conv.id, notes));
+  } catch (e) {
+    notify(String((e as Error)?.message ?? e), "error");
+  }
+}
+
+function needsNotesOnly(): boolean {
+  if (notesOnly(conv.state)) return true;
+  notify("This conversation is on the whole vault. Start one on chosen notes with agent:new-on-notes.", "warn");
+  return false;
+}
+
+/** Add a note to the conversation: the open note, or one picked when it is already there (or `pick`). */
+async function addNote(pick = false) {
+  if (!needsNotesOnly()) return;
+  const notes = conv.state?.notes ?? [];
+  const open = activeNoteEditor()?.path;
+  if (!pick && open && !notes.includes(open)) return setNotes(withNote(notes, open));
+  const got = await chooseNotes([], { one: true, placeholder: "Add a note to this conversation…" });
+  if (got?.[0]) await setNotes(withNote(notes, got[0]));
+}
+
+async function removeNote() {
+  if (!needsNotesOnly()) return;
+  const notes = conv.state?.notes ?? [];
+  if (!notes.length) {
+    notify("This conversation has no notes.");
+    return;
+  }
+  openModal(() => (
+    <Picker<string>
+      placeholder="Take a note off this conversation…"
+      source={(q) => rank(notes, q, (n) => n).map((r) => r.item)}
+      row={(n) => ({ label: noteLabel(n), detail: n, icon: "×" })}
+      onPick={(n) => {
+        closeModal();
+        if (n) void setNotes(withoutNote(notes, n));
+      }}
+    />
+  ));
 }
 
 async function history() {
@@ -443,6 +591,9 @@ function ChatPanel(props: { ctx: PluginContext }) {
   const modes = () => conv.state?.options.find((o) => o.category === "mode") ?? null;
   const running = () => !!conv.state?.running;
   const readonly = () => conv.state?.readonly ?? "";
+  const only = () => notesOnly(conv.state);
+  const notes = () => conv.state?.notes ?? [];
+  const openNote = (path: string, e: MouseEvent) => void openPath(path, { mode: e.button === 1 || e.ctrlKey || e.metaKey ? "tab" : "current" });
 
   return (
     <div class="agent-panel">
@@ -450,6 +601,11 @@ function ChatPanel(props: { ctx: PluginContext }) {
         <button type="button" class="agent-title" title="Earlier conversations (agent:history); double-click to rename" onClick={() => void history()} onDblClick={() => void renameConversation()}>
           <span class="agent-title-text">{conv.state?.title || "New conversation"}</span>
           <span class="agent-title-agent">{agentLabel()}</span>
+          <Show when={only()}>
+            <span class="agent-title-only" title="This conversation's agent sees only its notes (below the box), nothing else of the vault">
+              {notesCount(notes().length)}
+            </span>
+          </Show>
         </button>
         <button type="button" class="btn small" title="Start a new conversation (agent:new)" onClick={() => void startNew(false)}>
           New
@@ -461,11 +617,7 @@ function ChatPanel(props: { ctx: PluginContext }) {
             <Show
               when={builtin() && modelError()}
               fallback={
-                <p>
-                  {builtin()
-                    ? `Ask about your notes. The agent can search and read them${s().allow_writes ? ", and change them when you allow it" : ""}.`
-                    : `Ask ${agentLabel()} about your notes. It works in the vault's folder with its own tools and Ox's, and asks before it changes anything.`}
-                </p>
+                <p>{emptyText(conv.state, agentLabel(), builtin(), !!s().allow_writes)}</p>
               }
             >
               <p class="agent-error">{modelError()}</p>
@@ -524,14 +676,45 @@ function ChatPanel(props: { ctx: PluginContext }) {
         </div>
       </Show>
       <div class="agent-input">
-        <div class="agent-context">
-          <Show when={note()} fallback={<span>No note open</span>}>
-            <span title="The open note (and selection) goes along with your question">{note()!.replace(/^.*\//, "")}</span>
+        <Show
+          when={only()}
+          fallback={
+            <div class="agent-context">
+              <Show when={note()} fallback={<span>No note open</span>}>
+                <span title="The open note (and selection) goes along with your question">{note()!.replace(/^.*\//, "")}</span>
+              </Show>
+              <label title="Send the open note's text too (agent setting)">
+                <input type="checkbox" checked={!!s().include_note} onChange={(e) => void saveSettings({ "plugins.agent.include_note": e.currentTarget.checked })} /> note text
+              </label>
+            </div>
+          }
+        >
+          <div class="agent-notes" title="The only notes this conversation's agent sees">
+            <For each={notes()}>
+              {(n) => (
+                <span class="agent-note" classList={{ open: n === note() }}>
+                  <button type="button" class="agent-note-name" title={`${n} (click opens it)`} onClick={(e) => openNote(n, e)} onAuxClick={(e) => e.button === 1 && openNote(n, e)}>
+                    {noteLabel(n)}
+                  </button>
+                  <button type="button" class="agent-note-off" title={`Take ${noteLabel(n)} off this conversation (agent:remove-note)`} disabled={running()} onClick={() => void setNotes(withoutNote(notes(), n))}>
+                    ×
+                  </button>
+                </span>
+              )}
+            </For>
+            <button type="button" class="agent-note-add" title="Add a note (agent:add-note)" disabled={running() || !!readonly()} onClick={() => void addNote(true)}>
+              +
+            </button>
+          </div>
+          <Show when={note() && !notes().includes(note()!)}>
+            <div class="agent-context agent-not-here">
+              <span>{noteLabel(note()!)} is not in this conversation</span>
+              <button type="button" class="btn small" disabled={running() || !!readonly()} onClick={() => void setNotes(withNote(notes(), note()!))}>
+                Add it
+              </button>
+            </div>
           </Show>
-          <label title="Send the open note's text too (agent setting)">
-            <input type="checkbox" checked={!!s().include_note} onChange={(e) => void saveSettings({ "plugins.agent.include_note": e.currentTarget.checked })} /> note text
-          </label>
-        </div>
+        </Show>
         <textarea
           class="agent-box"
           // In a tab of its own, the chat's box takes the focus when the tab does.
@@ -610,6 +793,17 @@ export const agentPlugin: PluginSpec = {
     "Chat with an AI agent about your notes, in a sidebar panel: Ox's own on local models in Ollama, or a harness such as Hermes, Claude Code or OpenCode. It searches and reads notes with Ox's tools and asks before changing any. Conversations are kept in .ox/chats/.",
   defaultEnabled: true,
   settings: [
+    {
+      key: "access",
+      type: "select",
+      name: "New conversations see",
+      desc: "What New starts: a conversation on the whole vault, or one whose agent sees only the notes you choose (the open note to start with). agent:new-on-note and agent:new-on-notes start one on chosen notes either way.",
+      default: "vault",
+      options: [
+        { value: "vault", label: "The whole vault" },
+        { value: "notes", label: "Only the notes you choose" },
+      ],
+    },
     { key: "agent", type: "text", name: "Agent", desc: "Who new conversations are with: ollama (Ox's own), hermes, claude-code, opencode, or one of this computer's own agents. One that is not found here falls back to Ollama.", default: "ollama", placeholder: "ollama" },
     { key: "url", type: "text", name: "Ollama address", desc: "Where Ollama listens (plain http).", default: "http://localhost:11434", placeholder: "http://localhost:11434" },
     { key: "model", type: "text", name: "Model", desc: "An Ollama model that can call tools, e.g. qwen3 or llama3.1. The menu below the question box lists the models you have.", default: "", placeholder: "qwen3:8b" },
@@ -625,6 +819,10 @@ export const agentPlugin: PluginSpec = {
       { id: "agent:show", title: "Agent: show the chat", run: focusInput },
       { id: "agent:new", title: "Agent: new conversation", run: () => void startNew(false).then(focusInput) },
       { id: "agent:new-with", title: "Agent: new conversation with…", run: () => void startNew(true) },
+      { id: "agent:new-on-note", title: "Agent: new conversation on this note", run: () => void newOnNote() },
+      { id: "agent:new-on-notes", title: "Agent: new conversation on chosen notes…", run: () => void newOnNotes() },
+      { id: "agent:add-note", title: "Agent: add the open note to the conversation", run: () => void addNote() },
+      { id: "agent:remove-note", title: "Agent: take a note off the conversation", run: () => void removeNote() },
       { id: "agent:history", title: "Agent: open an earlier conversation", run: () => void history() },
       { id: "agent:model", title: "Agent: choose the model", run: () => void pickModel() },
       { id: "agent:rename", title: "Agent: rename the conversation", run: () => void renameConversation() },

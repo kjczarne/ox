@@ -5,7 +5,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { markReplayedKey } from "../chords";
 import { acquireDoc, releaseDoc, remoteChange, setViewRebuild, type Doc } from "../docs";
-import { config } from "../state";
+import { config, setEditorTick } from "../state";
 import { forgetScroll } from "../viewscroll";
 import { findSubpath } from "./outline";
 import { buildExtensions, docKind, loadLanguageFor, markdownLike, previewExtension, previewSlot, type EditorEnv, type EditorMode } from "./setup";
@@ -240,6 +240,9 @@ export class TabEditor {
         requestAnimationFrame(() => (this.view.scrollDOM.scrollTop = pos.top));
       }
     }
+    // What the panels show follows the active note, even in a window without focus, where the
+    // editor's own updates do not say so.
+    setEditorTick((n) => n + 1);
   }
 
   /** Re-create the state (after a config change), keeping text, selection and scroll. */
@@ -308,6 +311,7 @@ export function destroyEditor(tabId: string) {
   editors.get(tabId)?.destroy();
   editors.delete(tabId);
   forgetScroll(tabId);
+  setEditorTick((n) => n + 1);
 }
 
 export function allEditors(): TabEditor[] {

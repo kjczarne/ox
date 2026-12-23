@@ -297,6 +297,10 @@ These need the Logbook plugin; see [Logbooks](logbook.md).
 | `agent:show` | Show the agent chat |
 | `agent:new` | Start a new conversation (asks which agent when there is more than one) |
 | `agent:new-with` | Start a new conversation with an agent you pick: Ollama, Hermes, Claude Code, OpenCode or your own |
+| `agent:new-on-note` | Start a conversation whose agent sees only the open note ([notes-only](agent-chat.md#notes-only-conversations)) |
+| `agent:new-on-notes` | Start a conversation whose agent sees only the notes you choose in a picker |
+| `agent:add-note` | Add the open note (or one you pick) to the notes-only conversation |
+| `agent:remove-note` | Take a note off the notes-only conversation |
 | `agent:history` | Open an earlier conversation; Shift+Enter deletes it |
 | `agent:model` | Choose the conversation's model |
 | `agent:rename` | Rename the conversation |

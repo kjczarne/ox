@@ -41,6 +41,12 @@ pub struct Header {
     /// The harness's own session ID, to resume or load it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub acp_session: String,
+    /// `notes` for a notes-only conversation (P21); empty for one on the whole vault.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub access: String,
+    /// A notes-only conversation's notes, by vault path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// A conversation read back.
@@ -130,6 +136,11 @@ pub fn meta_line(key: &str, value: &str) -> Value {
     json!({ "meta": { key: value } })
 }
 
+/// A notes-only conversation's list of notes, changed.
+pub fn notes_line(notes: &[String]) -> Value {
+    json!({ "meta": { "notes": notes } })
+}
+
 fn apply_meta(h: &mut Header, meta: &Value) {
     let Some(m) = meta.as_object() else { return };
     for (k, val) in m {
@@ -138,6 +149,14 @@ fn apply_meta(h: &mut Header, meta: &Value) {
             "title" => h.title = s,
             "model" => h.model = s,
             "acp_session" => h.acp_session = s,
+            "notes" => {
+                h.notes = val
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|n| n.as_str().map(str::to_string))
+                    .collect()
+            }
             _ => {}
         }
     }
@@ -319,6 +338,32 @@ mod tests {
         assert!(delete(&v, &id).unwrap());
         assert!(!delete(&v, &id).unwrap());
         assert!(list(&v).is_empty());
+    }
+
+    #[test]
+    fn a_notes_only_conversation_keeps_its_notes() {
+        let (_d, v) = vault();
+        let id = "20261223-120000-abcd";
+        create(
+            &v,
+            &Header {
+                id: id.into(),
+                agent: "ollama".into(),
+                access: "notes".into(),
+                notes: vec!["A.md".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let l = load(&v, id).unwrap();
+        assert_eq!(l.header.access, "notes");
+        assert_eq!(l.header.notes, vec!["A.md".to_string()]);
+        append(&v, id, &[notes_line(&["A.md".into(), "B.md".into()])]).unwrap();
+        assert_eq!(load(&v, id).unwrap().header.notes, ["A.md", "B.md"]);
+        assert_eq!(list(&v)[0].header.notes, ["A.md", "B.md"]);
+        // One on the whole vault says nothing of either.
+        let h = serde_json::to_string(&Header::default()).unwrap();
+        assert!(!h.contains("access") && !h.contains("notes"), "{h}");
     }
 
     #[test]

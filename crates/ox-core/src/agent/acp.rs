@@ -10,9 +10,14 @@
 //! and write files (`fs/*`): a write inside the vault goes through the vault's save path,
 //! checked against what the agent read, and is recorded as the agent's change.
 //!
-//! One process per harness serves all its conversations. A conversation from an earlier run
-//! goes on with `session/resume`, or `session/load` (whose replay Ox skips, having its own
-//! copy), where the harness offers them.
+//! One process per harness serves all its conversations on the vault. A conversation from an
+//! earlier run goes on with `session/resume`, or `session/load` (whose replay Ox skips, having
+//! its own copy), where the harness offers them.
+//!
+//! Notes-only conversations (P21) have a second process per harness, in a sandbox that hides
+//! the vault (`sandbox.rs`). Each works in a folder of its own, gets an `ox mcp` that reaches
+//! only its notes (a token of its own, in its environment), and has Ox's file access only in
+//! its folder. Their notes' text goes with the question.
 
 use super::presets::{self, AgentCfg};
 use super::{
@@ -111,6 +116,8 @@ impl Clients {
 /// A harness's process.
 pub(crate) struct Client {
     cfg: AgentCfg,
+    /// In the sandbox, for notes-only conversations.
+    notes: bool,
     child: Mutex<Option<Child>>,
     stdin: Mutex<Option<ChildStdin>>,
     next: AtomicU64,
@@ -254,6 +261,10 @@ impl Client {
         let Some(c) = self.conv(session) else {
             return Err(RpcErr::msg(format!("Ox has no session {session:?}")));
         };
+        // A sandboxed process holds notes-only conversations only, and the other process none.
+        if c.read(|s| s.notes_only()) != self.notes {
+            return Err(RpcErr::msg(format!("Ox has no session {session:?}")));
+        }
         match method {
             "session/request_permission" => Ok(self.permission(&c, p)),
             "fs/read_text_file" => read_file(&c, p),
@@ -320,12 +331,33 @@ impl Client {
     }
 }
 
-/// Start a harness: its process, the threads that read it, and `initialize`.
-fn start(v: &Arc<Vault>, cfg: &AgentCfg) -> Result<Arc<Client>, String> {
-    let mut cmd = Command::new(&cfg.command);
-    cmd.args(&cfg.args)
-        .current_dir(v.root())
-        .stdin(Stdio::piped())
+/// The slot of a harness's process: one for conversations on the vault, one for notes-only ones.
+fn key(agent: &str, notes: bool) -> String {
+    if notes {
+        format!("{agent}#notes")
+    } else {
+        agent.to_string()
+    }
+}
+
+/// Start a harness: its process, the threads that read it, and `initialize`. For notes-only
+/// conversations, in the sandbox, starting in the folder that holds their folders.
+fn start(v: &Arc<Vault>, cfg: &AgentCfg, notes: bool) -> Result<Arc<Client>, String> {
+    let mut cmd = if notes {
+        let (bwrap, args) = super::sandbox::wrap(v, cfg)?;
+        let home = super::sandbox::home(v);
+        let mut cmd = Command::new(bwrap);
+        cmd.args(args)
+            .current_dir(&home)
+            .env("PWD", &home)
+            .env_remove("OX_VAULT");
+        cmd
+    } else {
+        let mut cmd = Command::new(&cfg.command);
+        cmd.args(&cfg.args).current_dir(v.root());
+        cmd
+    };
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     // The usual folders on PATH too, for a harness that starts node or python by name.
@@ -347,6 +379,7 @@ fn start(v: &Arc<Vault>, cfg: &AgentCfg) -> Result<Arc<Client>, String> {
     let stderr = child.stderr.take().ok_or("no error output")?;
     let c = Arc::new(Client {
         cfg: cfg.clone(),
+        notes,
         child: Mutex::new(Some(child)),
         stdin: Mutex::new(stdin),
         next: AtomicU64::new(1),
@@ -484,9 +517,10 @@ fn read_loop(c: Arc<Client>, out: std::process::ChildStdout) {
     }
 }
 
-/// The harness for this agent, started if it is not running (or if its command changed).
-fn client(v: &Arc<Vault>, cfg: &AgentCfg) -> Result<Arc<Client>, String> {
-    let slot = v.agents.clients.slot(&cfg.id);
+/// The harness for this agent, started if it is not running (or if its command changed): the
+/// sandboxed one for notes-only conversations, with `notes`.
+fn client(v: &Arc<Vault>, cfg: &AgentCfg, notes: bool) -> Result<Arc<Client>, String> {
+    let slot = v.agents.clients.slot(&key(&cfg.id, notes));
     let mut g = slot.lock();
     if let Some(c) = g.as_ref() {
         if c.alive() && c.cfg == *cfg {
@@ -494,17 +528,44 @@ fn client(v: &Arc<Vault>, cfg: &AgentCfg) -> Result<Arc<Client>, String> {
         }
         c.kill();
     }
-    let c = start(v, cfg)?;
+    let c = start(v, cfg, notes)?;
     *g = Some(c.clone());
     Ok(c)
 }
 
-fn mcp_servers(v: &Vault) -> Value {
+/// The MCP servers a conversation's session gets: Ox's, for the whole vault, or for a
+/// notes-only conversation an `ox mcp` that knows neither the vault's path nor its token, only
+/// the running Ox's address and the conversation's own token.
+fn mcp_servers(c: &Conv) -> Result<Value, String> {
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "ox".into());
-    let root = v.root().to_string_lossy().into_owned();
-    json!([{ "name": "ox", "command": exe, "args": ["mcp", "--vault", root], "env": [] }])
+    let (notes, token) = c.read(|s| (s.notes_only(), s.scope_token.clone()));
+    if !notes {
+        let root = c.v.root().to_string_lossy().into_owned();
+        return Ok(
+            json!([{ "name": "ox", "command": exe, "args": ["mcp", "--vault", root], "env": [] }]),
+        );
+    }
+    let url = c.v.mcp_url().ok_or(
+        "Ox's MCP server is not running, so the agent could not be given its notes' tools.",
+    )?;
+    Ok(
+        json!([{ "name": "ox", "command": exe, "args": ["mcp"], "env": [
+        { "name": crate::mcp::SCOPE_URL_ENV, "value": url },
+        { "name": crate::mcp::SCOPE_TOKEN_ENV, "value": token },
+    ] }]),
+    )
+}
+
+/// The folder a conversation's session works in: the vault, or a notes-only conversation's own.
+fn cwd(c: &Conv) -> Result<PathBuf, String> {
+    let (notes, id) = c.read(|s| (s.notes_only(), s.id.clone()));
+    if notes {
+        super::sandbox::folder(&c.v, &id)
+    } else {
+        Ok(c.v.root().to_path_buf())
+    }
 }
 
 /// What to say when a harness will not open a session.
@@ -558,7 +619,8 @@ pub(super) fn ensure(c: &Conv) -> Result<(Arc<Client>, String), String> {
     let agent = c.read(|s| s.agent.clone());
     let cfg = presets::find(&c.v, &agent)
         .ok_or_else(|| format!("{agent} was not found on this computer."))?;
-    if let Some(cl) = c.v.agents.clients.running(&cfg.id)
+    let notes = c.read(|s| s.notes_only());
+    if let Some(cl) = c.v.agents.clients.running(&key(&cfg.id, notes))
         && c.read(|s| s.acp_live)
         && cl.cfg == cfg
     {
@@ -585,13 +647,13 @@ pub(super) fn ensure(c: &Conv) -> Result<(Arc<Client>, String), String> {
 }
 
 fn open_session(c: &Conv, cfg: &AgentCfg) -> Result<(Arc<Client>, String), String> {
-    let cl = client(&c.v, cfg)?;
+    let cl = client(&c.v, cfg, c.read(|s| s.notes_only()))?;
     let old = c.read(|s| s.acp_session.clone());
     let sid = if old.is_empty() {
         let r = cl
             .call(
                 "session/new",
-                json!({ "cwd": c.v.root(), "mcpServers": mcp_servers(&c.v) }),
+                json!({ "cwd": cwd(c)?, "mcpServers": mcp_servers(c)? }),
                 Some(START_TIMEOUT),
                 None,
             )
@@ -626,7 +688,7 @@ fn open_session(c: &Conv, cfg: &AgentCfg) -> Result<(Arc<Client>, String), Strin
 /// Go on with a session from an earlier run.
 fn reopen(c: &Conv, cl: &Arc<Client>, sid: &str) -> Result<(), String> {
     let caps = cl.init.lock()["agentCapabilities"].clone();
-    let params = json!({ "sessionId": sid, "cwd": c.v.root(), "mcpServers": mcp_servers(&c.v) });
+    let params = json!({ "sessionId": sid, "cwd": cwd(c)?, "mcpServers": mcp_servers(c)? });
     cl.register(sid, c);
     // Ox keeps its own transcript, so what the agent replays while it reopens the session is
     // not shown again: `session/load` replays it by design, and some agents (Hermes) replay on
@@ -688,6 +750,14 @@ pub(super) fn prompt(c: &Conv, turn: &Turn, text: &str, context: &str) -> Result
     }
     c.status("waiting", "");
     let mut blocks = vec![json!({ "type": "text", "text": text })];
+    // A notes-only conversation's notes: all of them the first time, then those added or
+    // changed (after the question, as the open note is).
+    if c.read(|s| s.notes_only()) {
+        let notes = super::notes_update(c);
+        if !notes.is_empty() {
+            blocks.push(json!({ "type": "text", "text": notes }));
+        }
+    }
     if !context.trim().is_empty() {
         blocks.push(json!({ "type": "text", "text": format!("What I have open in Ox:\n\n{}", context.trim()) }));
     }
@@ -724,7 +794,13 @@ fn stop_of(name: &str, reason: &str) -> Stop {
 
 /// Stop: tell the harness.
 pub(super) fn cancel(c: &Conv) {
-    let (agent, sid, live) = c.read(|s| (s.agent.clone(), s.acp_session.clone(), s.acp_live));
+    let (agent, sid, live) = c.read(|s| {
+        (
+            key(&s.agent, s.notes_only()),
+            s.acp_session.clone(),
+            s.acp_live,
+        )
+    });
     if !live || sid.is_empty() {
         return;
     }
@@ -737,7 +813,7 @@ pub(super) fn cancel(c: &Conv) {
 pub(super) fn forget(v: &Arc<Vault>, s: &Arc<Mutex<Session>>) {
     let (agent, sid) = {
         let s = s.lock();
-        (s.agent.clone(), s.acp_session.clone())
+        (key(&s.agent, s.notes_only()), s.acp_session.clone())
     };
     if let Some(cl) = v.agents.clients.running(&agent) {
         cl.sessions.lock().remove(&sid);
@@ -1209,8 +1285,30 @@ fn in_vault(v: &Vault, path: &Path) -> Option<String> {
     Some(rel)
 }
 
+/// A notes-only conversation's harness is served files in its own folder only: the vault, and
+/// what the sandbox hides, are not Ox's to hand it (P21).
+fn notes_only_refuses(c: &Conv, path: &Path) -> Result<(), RpcErr> {
+    let (notes, id) = c.read(|s| (s.notes_only(), s.id.clone()));
+    if !notes {
+        return Ok(());
+    }
+    let folder = super::sandbox::folder(&c.v, &id).map_err(RpcErr::msg)?;
+    if super::sandbox::in_folder(&folder, path) {
+        return Ok(());
+    }
+    Err(RpcErr {
+        code: -32002,
+        message: format!(
+            "{}: in this conversation Ox serves only files in your own folder ({}). Read and change the user's notes with Ox's tools (read_note, write_note).",
+            path.display(),
+            folder.display()
+        ),
+    })
+}
+
 fn read_file(c: &Conv, p: &Value) -> Result<Value, RpcErr> {
     let path = abs_path(p)?;
+    notes_only_refuses(c, &path)?;
     let bytes = std::fs::read(&path).map_err(|e| RpcErr {
         code: if e.kind() == std::io::ErrorKind::NotFound {
             -32002
@@ -1244,6 +1342,7 @@ fn write_file(c: &Conv, cfg: &AgentCfg, p: &Value) -> Result<Value, RpcErr> {
     let content = p["content"]
         .as_str()
         .ok_or_else(|| RpcErr::msg("`content` is required"))?;
+    notes_only_refuses(c, &path)?;
     let key = path.to_string_lossy().into_owned();
     let v = &c.v;
     let Some(rel) = in_vault(v, &path) else {
@@ -1316,7 +1415,7 @@ pub(super) fn check(v: &Arc<Vault>, agent: &str) -> Result<Value, String> {
     if !cfg.found() {
         return Err(cfg.hint.clone());
     }
-    let cl = client(v, &cfg)?;
+    let cl = client(v, &cfg, false)?;
     let init = cl.init.lock().clone();
     let info = &init["agentInfo"];
     Ok(json!({

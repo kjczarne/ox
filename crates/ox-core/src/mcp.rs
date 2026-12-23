@@ -390,6 +390,21 @@ pub fn call_tool_text_as(
     call_tool(v, name, args, agent).map_err(|e| e.0)
 }
 
+/// The same, within a notes-only conversation's scope when there is one (P21).
+pub fn call_tool_text_scoped(
+    v: &Vault,
+    name: &str,
+    args: &Value,
+    agent: &str,
+    scope: Option<&Scope>,
+) -> Result<String, String> {
+    match scope {
+        Some(s) => call_scoped(v, name, args, agent, s),
+        None => call_tool(v, name, args, agent),
+    }
+    .map_err(|e| e.0)
+}
+
 /// The name an agent gives in `initialize` (its `clientInfo`): its title, else its name.
 pub fn client_name(msg: &Value) -> Option<String> {
     if msg.get("method").and_then(Value::as_str) != Some("initialize") {
@@ -1065,17 +1080,7 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
             let Some(path) = r.get("path").and_then(Value::as_str) else {
                 return Ok("No note is open in Ox.".into());
             };
-            match r["text"].as_str().filter(|s| !s.is_empty()) {
-                Some(text) => Ok(format!(
-                    "Selection in {path}, lines {}–{}:\n\n{text}",
-                    r["from_line"].as_u64().unwrap_or(0) + 1,
-                    r["to_line"].as_u64().unwrap_or(0) + 1
-                )),
-                None => Ok(format!(
-                    "Nothing is selected in {path} (cursor on line {}).",
-                    r["from_line"].as_u64().unwrap_or(0) + 1
-                )),
-            }
+            Ok(selection_text(path, &r))
         }
         "open_note" => {
             let path = resolve_note(v, req_str(args, "path")?)?;
@@ -1512,6 +1517,329 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Notes-only conversations (P21)
+
+/// What a notes-only agent conversation may reach: its notes, by vault path. Every call is
+/// checked against it, and a note outside it is answered as if it did not exist, so the agent
+/// cannot tell whether a note of that name is in the vault.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scope {
+    /// The conversation, whose list a note the agent creates joins.
+    pub session: String,
+    pub notes: Vec<String>,
+}
+
+impl Scope {
+    /// The listed note that `input` names: its path, or its name as a wikilink would (case
+    /// ignored, with or without the extension or folder).
+    pub fn find(&self, input: &str) -> Option<String> {
+        let p = input
+            .trim()
+            .trim_start_matches("./")
+            .trim_start_matches('/');
+        let p = p.trim_start_matches("[[").trim_end_matches("]]");
+        let p = p.split(['#', '|']).next().unwrap_or(p).trim();
+        if p.is_empty() {
+            return None;
+        }
+        if let Some(n) = self.notes.iter().find(|n| *n == p) {
+            return Some(n.clone());
+        }
+        let want = p.to_lowercase();
+        self.notes
+            .iter()
+            .find(|n| {
+                let path = Path::new(n.as_str());
+                let lower = n.to_lowercase();
+                let no_ext = path.with_extension("").to_string_lossy().to_lowercase();
+                let stem = path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                let file = path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                want == lower || want == no_ext || want == stem || want == file
+            })
+            .cloned()
+    }
+
+    pub fn has(&self, path: &str) -> bool {
+        self.notes.iter().any(|n| n == path)
+    }
+}
+
+/// The tools a notes-only conversation is offered: those on one of its notes. Left out are the
+/// ones that read across the vault (backlinks, queries, tasks, the team, templates, references)
+/// or write outside the list (the inbox, Send to), and the Logbook's.
+pub const SCOPED_TOOLS: [&str; 13] = [
+    "read_note",
+    "outline",
+    "list_notes",
+    "search",
+    "comments",
+    "validate",
+    "get_active_note",
+    "get_selection",
+    "open_note",
+    "write_note",
+    "add_comment",
+    "reply_comment",
+    "resolve_comment",
+];
+
+pub const SCOPED_INSTRUCTIONS: &str = "Ox is the user's Markdown and HTML notes editor. In this conversation \
+the user has given you some of their notes, and only those: the rest of their notes are not available to you, \
+and asking for one gets the answer that it is not one of this conversation's notes. These tools read and change \
+the notes you were given. list_notes lists them. Paths are relative to the vault root, e.g. `Projects/Alpha.md`; \
+a note's name works too (`Alpha`). To change a note, read it first and pass its hash to write_note as base_hash, \
+or use mode \"append\". A note you create with write_note joins this conversation's notes.";
+
+/// The tools of `SCOPED_TOOLS`, described as they work within a scope.
+pub fn scoped_tools() -> Vec<Value> {
+    tools()
+        .into_iter()
+        .filter(|t| SCOPED_TOOLS.contains(&t["name"].as_str().unwrap_or("")))
+        .map(|mut t| {
+            let about = match t["name"].as_str().unwrap_or("") {
+                "search" => Some("Search the notes in this conversation (only those). Every word must occur in a note, anywhere in words, case ignored; quote a phrase for an exact match. Lists the matching lines."),
+                "list_notes" => Some("The notes in this conversation: the only notes you can read or change."),
+                "validate" => Some("Problems in a note's frontmatter (YAML, dates, tags, schema); without a path, in each of this conversation's notes."),
+                "get_active_note" => Some("The note the user has open in Ox, with its current text including unsaved edits, and the cursor line, when it is one of this conversation's notes."),
+                "get_selection" => Some("The text the user has selected in the note open in Ox, when that note is one of this conversation's notes."),
+                "write_note" => Some("Change one of this conversation's notes (mode overwrite, which needs base_hash from read_note, or mode append), or create a note (mode create, the default), which then joins this conversation's notes. Only Markdown notes (.md, .qmd and the like) and .html notes. Returns the new hash and any problems found in the note."),
+                _ => None,
+            };
+            if let Some(d) = about {
+                t["description"] = json!(d);
+            }
+            if t["name"] == "list_notes" {
+                t["inputSchema"] = json!({ "type": "object", "properties": {} });
+            }
+            t
+        })
+        .collect()
+}
+
+const NOT_OPEN_HERE: &str = "The note open in Ox is not one of the notes in this conversation.";
+
+/// What `editor.selection` answered, as text.
+fn selection_text(path: &str, r: &Value) -> String {
+    match r["text"].as_str().filter(|s| !s.is_empty()) {
+        Some(text) => format!(
+            "Selection in {path}, lines {}–{}:\n\n{text}",
+            r["from_line"].as_u64().unwrap_or(0) + 1,
+            r["to_line"].as_u64().unwrap_or(0) + 1
+        ),
+        None => format!(
+            "Nothing is selected in {path} (cursor on line {}).",
+            r["from_line"].as_u64().unwrap_or(0) + 1
+        ),
+    }
+}
+
+fn not_listed(input: &str) -> ToolError {
+    ToolError(format!(
+        "`{input}` is not one of the notes in this conversation. list_notes lists them."
+    ))
+}
+
+/// A vault path as an agent wrote it, or none if it climbs out (`..`).
+fn clean_path(input: &str) -> Option<String> {
+    let p = input
+        .trim()
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    (!p.is_empty() && !p.split('/').any(|s| s == ".." || s == "." || s.is_empty()))
+        .then(|| p.to_string())
+}
+
+/// The words and quoted phrases of a search, lower-cased.
+fn search_terms(q: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut rest = q;
+    while let Some(i) = rest.find('"') {
+        out.extend(rest[..i].split_whitespace().map(str::to_lowercase));
+        let after = &rest[i + 1..];
+        match after.find('"') {
+            Some(j) => {
+                let phrase = after[..j].trim().to_lowercase();
+                if !phrase.is_empty() {
+                    out.push(phrase);
+                }
+                rest = &after[j + 1..];
+            }
+            None => {
+                rest = after;
+            }
+        }
+    }
+    out.extend(rest.split_whitespace().map(str::to_lowercase));
+    out
+}
+
+fn scoped_search(v: &Vault, scope: &Scope, q: &str, limit: usize) -> ToolResult {
+    let terms = search_terms(q);
+    if terms.is_empty() {
+        return Err(ToolError("`query` is required".into()));
+    }
+    let mut hits = vec![];
+    for path in &scope.notes {
+        let Ok(r) = v.read(path) else { continue };
+        let lower = r.content.to_lowercase();
+        if !terms.iter().all(|t| lower.contains(t.as_str())) {
+            continue;
+        }
+        let lines: Vec<(usize, &str)> = r
+            .content
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| {
+                let l = l.to_lowercase();
+                terms.iter().any(|t| l.contains(t.as_str()))
+            })
+            .collect();
+        hits.push((
+            path.clone(),
+            lines
+                .iter()
+                .map(|(n, l)| (*n, l.trim().to_string()))
+                .collect::<Vec<_>>(),
+        ));
+    }
+    let total = hits.len();
+    let mut out = format!(
+        "{total} matching notes (of this conversation's {})\n",
+        scope.notes.len()
+    );
+    for (path, lines) in hits.into_iter().take(limit) {
+        let _ = writeln!(out, "\n{path}");
+        for (n, l) in lines.iter().take(5) {
+            let _ = writeln!(out, "  {}: {l}", n + 1);
+        }
+        if lines.len() > 5 {
+            let _ = writeln!(out, "  … {} more", lines.len() - 5);
+        }
+    }
+    Ok(out)
+}
+
+/// A tool call in a notes-only conversation: only `SCOPED_TOOLS`, only on its notes.
+fn call_scoped(v: &Vault, name: &str, args: &Value, agent: &str, scope: &Scope) -> ToolResult {
+    if !SCOPED_TOOLS.contains(&name) {
+        return Err(ToolError(format!(
+            "{name} is not available in this conversation: it has only the notes the user gave it."
+        )));
+    }
+    let on_listed = |key: &str| -> Result<Value, ToolError> {
+        let input = req_str(args, key)?;
+        let path = scope.find(input).ok_or_else(|| not_listed(input))?;
+        let mut a = args.clone();
+        a[key] = json!(path);
+        Ok(a)
+    };
+    match name {
+        "list_notes" => {
+            if scope.notes.is_empty() {
+                return Ok("This conversation has no notes yet.".into());
+            }
+            let mut out = format!("{} notes in this conversation\n", scope.notes.len());
+            for n in &scope.notes {
+                let _ = write!(out, "\n{n}");
+            }
+            Ok(out)
+        }
+        "search" => {
+            let limit = uint_arg(args, "limit").unwrap_or(30).clamp(1, 200) as usize;
+            scoped_search(v, scope, req_str(args, "query")?, limit)
+        }
+        "validate" => match str_arg(args, "path") {
+            Some(_) => call_tool(v, name, &on_listed("path")?, agent),
+            None => {
+                let mut out = vec![];
+                for n in &scope.notes {
+                    match call_tool(v, name, &json!({ "path": n }), agent) {
+                        Ok(t) | Err(ToolError(t)) => out.push(t),
+                    }
+                }
+                Ok(if out.is_empty() {
+                    "This conversation has no notes yet.".into()
+                } else {
+                    out.join("\n\n")
+                })
+            }
+        },
+        "get_selection" => {
+            let r = v.ui_request("editor.selection", json!({}), EDITOR_TIMEOUT)?;
+            let Some(path) = r.get("path").and_then(Value::as_str) else {
+                return Ok("No note is open in Ox.".into());
+            };
+            if !scope.has(path) {
+                return Ok(NOT_OPEN_HERE.into());
+            }
+            Ok(selection_text(path, &r))
+        }
+        "get_active_note" => {
+            let include = args
+                .get("include_content")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let r = v.ui_request(
+                "editor.active",
+                json!({ "include_content": include }),
+                EDITOR_TIMEOUT,
+            )?;
+            let Some(path) = r.get("path").and_then(Value::as_str) else {
+                return Ok("No note is open in Ox.".into());
+            };
+            if !scope.has(path) {
+                return Ok(NOT_OPEN_HERE.into());
+            }
+            // Not the other open or pinned notes: their names are not this conversation's.
+            let mut out = format!("Active note: {path}");
+            if r["dirty"].as_bool() == Some(true) {
+                out.push_str(" (has unsaved edits; the text below includes them)");
+            }
+            if let Some(l) = r["cursor"]["line"].as_u64() {
+                let _ = write!(out, "\nCursor: line {}", l + 1);
+            }
+            if let Some(text) = r["content"].as_str() {
+                let _ = write!(out, "\n\n{text}");
+            }
+            Ok(out)
+        }
+        "write_note" => {
+            let input = req_str(args, "path")?;
+            if let Some(path) = scope.find(input) {
+                let mut a = args.clone();
+                a["path"] = json!(path);
+                return call_tool(v, name, &a, agent);
+            }
+            let path = clean_path(input)
+                .ok_or_else(|| ToolError(format!("{input}: not a path in the vault")))?;
+            if v.index().get(&path).is_some() || v.root().join(&path).exists() {
+                return Err(ToolError(format!(
+                    "{path} is taken, and it is not one of the notes in this conversation. Choose another path for a new note."
+                )));
+            }
+            let mode = str_arg(args, "mode").unwrap_or("create");
+            if mode == "overwrite" {
+                return Err(not_listed(input));
+            }
+            let mut a = args.clone();
+            a["path"] = json!(path);
+            let out = call_tool(v, name, &a, agent)?;
+            crate::agent::note_joined(v, &scope.session, &path);
+            Ok(format!(
+                "{out}\n\n{path} is now one of this conversation's notes."
+            ))
+        }
+        _ => call_tool(v, name, &on_listed("path")?, agent),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Protocol
 
 fn response(id: Value, result: Value) -> Value {
@@ -1531,10 +1859,20 @@ pub fn handle(v: &Vault, msg: &Value) -> Option<Value> {
 /// Handle a message from `agent` (as it named itself in `initialize`; None: unknown), whose
 /// changes to notes are recorded under that name.
 pub fn handle_as(v: &Vault, msg: &Value, agent: Option<&str>) -> Option<Value> {
+    handle_scoped(v, msg, agent, None)
+}
+
+/// The same, for a notes-only conversation when `scope` is given: its tools only, on its notes.
+pub fn handle_scoped(
+    v: &Vault,
+    msg: &Value,
+    agent: Option<&str>,
+    scope: Option<&Scope>,
+) -> Option<Value> {
     if let Value::Array(items) = msg {
         let out: Vec<Value> = items
             .iter()
-            .filter_map(|m| handle_as(v, m, agent))
+            .filter_map(|m| handle_scoped(v, m, agent, scope))
             .collect();
         return (!out.is_empty()).then_some(Value::Array(out));
     }
@@ -1552,30 +1890,47 @@ pub fn handle_as(v: &Vault, msg: &Value, agent: Option<&str>) -> Option<Value> {
                 .find(|p| **p == asked)
                 .copied()
                 .unwrap_or(PROTOCOL_VERSIONS[0]);
+            // A notes-only conversation is not told the vault's name.
+            let title = match scope {
+                Some(_) => "Ox".to_string(),
+                None => format!("Ox ({})", v.name()),
+            };
             response(
                 id,
                 json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": { "listChanged": false } },
-                    "serverInfo": { "name": "ox", "title": format!("Ox ({})", v.name()), "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": INSTRUCTIONS,
+                    "serverInfo": { "name": "ox", "title": title, "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": if scope.is_some() { SCOPED_INSTRUCTIONS } else { INSTRUCTIONS },
                 }),
             )
         }
         "ping" => response(id, json!({})),
-        "tools/list" => response(id, json!({ "tools": tools_for(v) })),
+        "tools/list" => response(
+            id,
+            json!({ "tools": if scope.is_some() { scoped_tools() } else { tools_for(v) } }),
+        ),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(error(id, -32602, "tools/call needs a tool name"));
             };
-            if !tools_for(v).iter().any(|t| t["name"] == name) {
+            let known = match scope {
+                Some(_) => SCOPED_TOOLS.contains(&name),
+                None => tools_for(v).iter().any(|t| t["name"] == name),
+            };
+            if !known {
                 return Some(error(id, -32602, format!("unknown tool {name}")));
             }
             let args = params
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let (text, is_error) = match call_tool(v, name, &args, agent.unwrap_or("agent")) {
+            let agent = agent.unwrap_or("agent");
+            let r = match scope {
+                Some(s) => call_scoped(v, name, &args, agent, s),
+                None => call_tool(v, name, &args, agent),
+            };
+            let (text, is_error) = match r {
                 Ok(t) => (t, false),
                 Err(ToolError(e)) => (e, true),
             };
@@ -1586,6 +1941,7 @@ pub fn handle_as(v: &Vault, msg: &Value, agent: Option<&str>) -> Option<Value> {
         }
         // Not MCP: how `ox logbook` reaches this Ox, so its writes go through the open
         // editor's save path. Only the `logbook.*` methods, which check every write.
+        "ox/logbook" if scope.is_some() => error(id, -32601, "method not found: ox/logbook"),
         "ox/logbook" => {
             let m = params.get("method").and_then(Value::as_str).unwrap_or("");
             if !m.starts_with("logbook.") {
@@ -1710,9 +2066,20 @@ fn serve_conn(stream: TcpStream, v: &Vault, token: &str) {
         }
         let close = header("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
         let path = target.split('?').next().unwrap_or("");
+        // The vault's token, or a notes-only conversation's own (P21), whose notes are looked up
+        // at each request so that a note added in the panel can be read at once.
+        let bearer = header("authorization").and_then(|a| a.strip_prefix("Bearer "));
+        let scope = match bearer {
+            Some(t) if t == token => None,
+            Some(t) => crate::agent::scope_for_token(v, t)
+                .map(Some)
+                .unwrap_or(None),
+            None => None,
+        };
+        let allowed = bearer == Some(token) || scope.is_some();
         let res = if path != "/mcp" {
             write_http(&mut writer, "404 Not Found", None, b"", "")
-        } else if header("authorization") != Some(&format!("Bearer {token}")) {
+        } else if !allowed {
             write_http(
                 &mut writer,
                 "401 Unauthorized",
@@ -1757,7 +2124,7 @@ fn serve_conn(stream: TcpStream, v: &Vault, token: &str) {
                         Some(name) => format!("Mcp-Session-Id: {}\r\n", new_session(&name)),
                         None => String::new(),
                     };
-                    match handle_as(v, &msg, agent.as_deref()) {
+                    match handle_scoped(v, &msg, agent.as_deref(), scope.as_ref()) {
                         Some(r) => write_http(
                             &mut writer,
                             "200 OK",
@@ -1868,9 +2235,19 @@ pub fn post_as(
 // ---------------------------------------------------------------------------------------------
 // stdio transport (`ox mcp`)
 
+/// Where a notes-only conversation's `ox mcp` sends every message (P21): the running Ox's
+/// address and the conversation's own token, in its environment.
+pub const SCOPE_URL_ENV: &str = "OX_MCP_URL";
+pub const SCOPE_TOKEN_ENV: &str = "OX_MCP_TOKEN";
+
 /// Serve MCP on stdin/stdout for the vault at `root`, forwarding to a running Ox when there is
-/// one. Returns when stdin closes.
+/// one. Returns when stdin closes. With `SCOPE_URL_ENV` and `SCOPE_TOKEN_ENV` set, it only
+/// forwards there (`run_forward`).
 pub fn run_stdio(root: &Path) -> std::io::Result<()> {
+    let env = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
+    if let (Some(url), Some(token)) = (env(SCOPE_URL_ENV), env(SCOPE_TOKEN_ENV)) {
+        return run_forward(&url, &token);
+    }
     let root = std::fs::canonicalize(root)?;
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();
@@ -1925,6 +2302,52 @@ pub fn run_stdio(root: &Path) -> std::io::Result<()> {
         }
     }
     drop(watcher);
+    Ok(())
+}
+
+/// `ox mcp` for one Ox at `url` with `token`, and nothing else: when that Ox does not answer,
+/// the agent gets an error. It never opens a vault itself, so a notes-only conversation's
+/// tools cannot reach more than its notes.
+fn run_forward(url: &str, token: &str) -> std::io::Result<()> {
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout().lock();
+    let mut agent: Option<String> = None;
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let msg: Value = match serde_json::from_str(&line) {
+            Ok(m) => m,
+            Err(e) => {
+                writeln!(
+                    stdout,
+                    "{}",
+                    error(Value::Null, -32700, format!("parse error: {e}"))
+                )?;
+                stdout.flush()?;
+                continue;
+            }
+        };
+        if let Some(name) = client_name(&msg) {
+            agent = Some(name);
+        }
+        let reply = match post_as(url, token, &line, agent.as_deref()) {
+            Ok(r) => r,
+            Err(e) => msg.get("id").filter(|i| !i.is_null()).map(|id| {
+                error(
+                    id.clone(),
+                    -32603,
+                    format!("Ox did not answer ({e}). Is it still open?"),
+                )
+                .to_string()
+            }),
+        };
+        if let Some(r) = reply {
+            writeln!(stdout, "{}", r.trim())?;
+            stdout.flush()?;
+        }
+    }
     Ok(())
 }
 
@@ -2651,6 +3074,290 @@ mod tests {
         let mut resp = String::new();
         s.read_to_string(&mut resp).unwrap();
         assert!(resp.starts_with("HTTP/1.1 403"), "{resp}");
+    }
+
+    fn call_in(v: &Vault, scope: &Scope, name: &str, args: Value) -> (String, bool) {
+        let r = handle_scoped(v, &json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": name, "arguments": args } }), Some("t"), Some(scope)).unwrap();
+        if let Some(e) = r.get("error") {
+            return (e["message"].as_str().unwrap().to_string(), true);
+        }
+        (
+            r["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+            r["result"]["isError"].as_bool().unwrap(),
+        )
+    }
+
+    fn alpha_only() -> Scope {
+        Scope {
+            session: "20261223-000000-none".into(),
+            notes: vec!["Projects/Alpha.md".into()],
+        }
+    }
+
+    #[test]
+    fn a_scope_names_its_notes_by_path_or_name() {
+        let s = Scope {
+            session: String::new(),
+            notes: vec!["Projects/Alpha.md".into(), "Daily/2026-11-27.md".into()],
+        };
+        for name in [
+            "Projects/Alpha.md",
+            "./Projects/Alpha.md",
+            "Alpha",
+            "alpha",
+            "[[Alpha]]",
+            "[[Alpha#Plans|the plan]]",
+            "Projects/Alpha",
+            "alpha.md",
+            "2026-11-27",
+        ] {
+            assert!(s.find(name).is_some(), "{name}");
+        }
+        for name in [
+            "Beta",
+            "Projects/Beta.md",
+            "",
+            "Projects",
+            "../Projects/Alpha.md",
+        ] {
+            assert_eq!(s.find(name), None, "{name}");
+        }
+        assert_eq!(clean_path("Notes/../Secret.md"), None);
+        assert_eq!(clean_path("/Notes/New.md").as_deref(), Some("Notes/New.md"));
+        assert_eq!(
+            search_terms(r#"launch "on Friday" Alpha"#),
+            ["launch", "on friday", "alpha"]
+        );
+    }
+
+    #[test]
+    fn a_scope_offers_only_its_notes_tools() {
+        let (_d, v) = vault();
+        let s = alpha_only();
+        let init = handle_scoped(
+            &v,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            None,
+            Some(&s),
+        )
+        .unwrap();
+        assert_eq!(
+            init["result"]["serverInfo"]["title"], "Ox",
+            "not the vault's name"
+        );
+        assert!(
+            init["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("only those")
+        );
+        let r = handle_scoped(
+            &v,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            None,
+            Some(&s),
+        )
+        .unwrap();
+        let names: Vec<&str> = r["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names.len(), SCOPED_TOOLS.len());
+        for n in [
+            "backlinks",
+            "query",
+            "query_tasks",
+            "task_graph",
+            "team_load",
+            "find_reference",
+            "list_templates",
+            "new_note_from_template",
+            "capture",
+            "send_to",
+        ] {
+            assert!(!names.contains(&n), "{n} offered");
+            let (t, err) = call_in(
+                &v,
+                &s,
+                n,
+                json!({ "path": "Alpha", "query": "x", "text": "x" }),
+            );
+            assert!(err && t.contains("unknown tool"), "{n}: {t}");
+        }
+        let r = handle_scoped(&v, &json!({ "jsonrpc": "2.0", "id": 3, "method": "ox/logbook", "params": { "method": "logbook.list" } }), None, Some(&s)).unwrap();
+        assert!(r.get("error").is_some());
+    }
+
+    #[test]
+    fn a_scope_reads_and_searches_its_notes_alone() {
+        let (_d, v) = vault();
+        let s = alpha_only();
+        let (t, err) = call_in(&v, &s, "read_note", json!({ "path": "Alpha" }));
+        assert!(!err && t.contains("# Alpha"), "{t}");
+        let (t, err) = call_in(&v, &s, "outline", json!({ "path": "Projects/Alpha.md" }));
+        assert!(!err && t.contains("Plans"), "{t}");
+        // A note outside the list is answered as one that is not there.
+        let (t, err) = call_in(&v, &s, "read_note", json!({ "path": "Beta" }));
+        assert!(
+            err && t.contains("not one of the notes in this conversation"),
+            "{t}"
+        );
+        let (t2, _) = call_in(&v, &s, "read_note", json!({ "path": "No such note" }));
+        assert_eq!(
+            t.replace("Beta", "X"),
+            t2.replace("No such note", "X"),
+            "the same answer either way"
+        );
+        let (t, _) = call_in(&v, &s, "list_notes", json!({ "folder": "Projects" }));
+        assert!(
+            t.contains("Projects/Alpha.md") && !t.contains("Beta"),
+            "{t}"
+        );
+        // "Alpha" is in Beta too, but only Alpha is searched.
+        let (t, err) = call_in(&v, &s, "search", json!({ "query": "alpha" }));
+        assert!(
+            !err && t.contains("Projects/Alpha.md") && !t.contains("Beta"),
+            "{t}"
+        );
+        let (t, _) = call_in(&v, &s, "search", json!({ "query": "Mentions" }));
+        assert!(t.starts_with("0 matching notes"), "{t}");
+        let (t, _) = call_in(&v, &s, "validate", json!({}));
+        assert!(
+            t.contains("Projects/Alpha.md") && !t.contains("Daily"),
+            "{t}"
+        );
+        let (t, err) = call_in(&v, &s, "validate", json!({ "path": "Daily/2026-11-27.md" }));
+        assert!(err && t.contains("not one of the notes"), "{t}");
+        let (t, err) = call_in(&v, &s, "comments", json!({ "path": "Beta" }));
+        assert!(err && t.contains("not one of the notes"), "{t}");
+        // No editor: the open note is not known.
+        let (t, _) = call_in(&v, &s, "get_active_note", json!({}));
+        assert!(!t.contains("Beta"), "{t}");
+    }
+
+    #[test]
+    fn a_scope_writes_its_notes_and_new_ones_only() {
+        let (d, v) = vault();
+        let s = alpha_only();
+        let (t, _) = call_in(&v, &s, "read_note", json!({ "path": "Alpha" }));
+        let hash = t
+            .split("hash ")
+            .nth(1)
+            .unwrap()
+            .split(')')
+            .next()
+            .unwrap()
+            .to_string();
+        let (t, err) = call_in(
+            &v,
+            &s,
+            "write_note",
+            json!({ "path": "projects/alpha.md", "mode": "overwrite", "base_hash": hash, "content": "# Alpha\nnew\n" }),
+        );
+        assert!(!err, "{t}");
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("Projects/Alpha.md")).unwrap(),
+            "# Alpha\nnew\n"
+        );
+        for (args, why) in [
+            (
+                json!({ "path": "Projects/Beta.md", "mode": "overwrite", "base_hash": "x", "content": "gone" }),
+                "taken",
+            ),
+            (
+                json!({ "path": "Projects/Beta.md", "mode": "append", "content": "more" }),
+                "taken",
+            ),
+            (
+                json!({ "path": "Projects/Beta.md", "content": "new" }),
+                "taken",
+            ),
+            (
+                json!({ "path": "Projects/../Projects/Beta.md", "content": "new" }),
+                "not a path",
+            ),
+            (
+                json!({ "path": "Projects/Nope.md", "mode": "overwrite", "base_hash": "x", "content": "x" }),
+                "not one of the notes",
+            ),
+        ] {
+            let (t, err) = call_in(&v, &s, "write_note", args.clone());
+            assert!(err && t.contains(why), "{args}: {t}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("Projects/Beta.md")).unwrap(),
+            "# Beta\nBack to [[Alpha]]. Mentions Alpha too.\n"
+        );
+        let (t, err) = call_in(
+            &v,
+            &s,
+            "write_note",
+            json!({ "path": "Projects/Summary.md", "content": "# Summary\n" }),
+        );
+        assert!(
+            !err && t.contains("now one of this conversation's notes"),
+            "{t}"
+        );
+        assert!(d.path().join("Projects/Summary.md").exists());
+    }
+
+    #[test]
+    fn a_conversations_own_token_reaches_its_notes_alone() {
+        let (_d, v) = vault();
+        let addr = serve_http(v.clone(), "sekret".into()).unwrap();
+        let url = format!("http://{addr}/mcp");
+        let id = crate::agent::new(
+            &v,
+            crate::agent::BUILTIN,
+            "",
+            "notes",
+            &["Projects/Alpha.md".into()],
+        )
+        .unwrap()["state"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let token = crate::agent::scope_for_token_of(&v, &id);
+        assert!(token.len() >= 32, "{token}");
+        let read = |tok: &str, note: &str| {
+            post(&url, tok, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "read_note", "arguments": { "path": note } } }).to_string())
+        };
+        assert!(read(&token, "Alpha").unwrap().unwrap().contains("# Alpha"));
+        assert!(
+            read(&token, "Beta")
+                .unwrap()
+                .unwrap()
+                .contains("not one of the notes")
+        );
+        assert!(
+            read("sekret", "Beta").unwrap().unwrap().contains("# Beta"),
+            "the vault's own token"
+        );
+        let list = post(
+            &url,
+            &token,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!list.contains("\"backlinks\""), "{list}");
+        // The list is looked up at each call.
+        crate::agent::set_notes(
+            &v,
+            &id,
+            &["Projects/Alpha.md".into(), "Projects/Beta.md".into()],
+        )
+        .unwrap();
+        assert!(read(&token, "Beta").unwrap().unwrap().contains("# Beta"));
+        // A deleted conversation's token reaches nothing.
+        crate::agent::delete(&v, &id).unwrap();
+        assert!(read(&token, "Alpha").unwrap_err().starts_with("HTTP 401"));
+        assert!(read("", "Alpha").unwrap_err().starts_with("HTTP 401"));
     }
 
     #[test]

@@ -3,11 +3,11 @@
 // `npm run e2e`. Set CHROME to the browser binary if it is not found automatically, and
 // OX_BIN to use another ox binary.
 
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 
@@ -340,6 +340,8 @@ const ghMutations = () => ghCalls.filter((c) => c.body?.query?.trim().startsWith
 // out of the user's home.
 const xdgDir = mkdtempSync(join(tmpdir(), "ox-e2e-xdg-"));
 const deviceToml = () => (existsSync(join(xdgDir, "config/ox/device.toml")) ? readFileSync(join(xdgDir, "config/ox/device.toml"), "utf8") : "");
+// Whether bubblewrap can make a sandbox here, for notes-only conversations with a harness (P21).
+const hasBwrap = spawnSync("bwrap", ["--bind", "/", "/", "--dev", "/dev", "--unshare-pid", "--proc", "/proc", "--", "true"]).status === 0;
 // A harness for the Agent panel on this computer: Ox's own stand-in ACP agent (`ox test-acp`).
 mkdirSync(join(xdgDir, "config/ox"), { recursive: true });
 // GitHub's address and token on this computer, written before the plugin is switched on, so the
@@ -349,6 +351,10 @@ writeFileSync(
   `[plugins.agent.agents.stand-in]\nname = "Stand-in"\ncommand = ${JSON.stringify(OX)}\nargs = ["test-acp"]\n\n[plugins.github]\napi = "http://127.0.0.1:${github.address().port}"\ntoken = "e2e-gh"\n`,
 );
 put("Agent/ACP target.md", "# ACP target\n\nA line.\n");
+// Notes-only conversations (P21): a note to give the agent, and one it must never see.
+put("Scoped/Scope brief.md", "# Scope brief\n\nThe brief says the heron flies at dawn.\n");
+put("Scoped/Launch secret.md", "# Launch secret\n\nThe launch code is quetzal-4321.\n");
+put("Scoped/Scope extra.md", "# Scope extra\n\nOpened from outside.\n");
 // Two notes Syncthing could not reconcile: one with its note, one whose note is gone.
 put("Synced/Shared.md", "# Shared\n\nThe quokka meeting is on Monday.\n\nBring the slides.\n");
 put("Synced/Shared.sync-conflict-20261202-102644-EHZ6OV2.md", "# Shared\n\nThe quokka meeting is on Tuesday.\n\nBring the slides.\n");
@@ -2471,6 +2477,8 @@ await check("a harness over ACP (as Hermes or Claude Code): thinking, a change s
       label,
     );
   await waitFor(async () => (await row("Stand-in"))?.status === "Found", "listed as found");
+  if (hasBwrap) assert((await row("Stand-in")).desc.includes("Notes-only conversations run in a sandbox"), "ready for notes-only conversations");
+  else assert((await row("Stand-in")).desc.includes("cannot have a notes-only conversation"), "says why not");
   await button("Stand-in", "Check");
   await waitFor(async () => (await row("Stand-in"))?.desc.includes("Stand-in agent 1.0 answers"), "checked", 8000);
   await page.type('input[aria-label="Harness ID"]', "e2e-extra");
@@ -2484,6 +2492,146 @@ await check("a harness over ACP (as Hermes or Claude Code): thinking, a change s
   assert(deviceToml().includes("[plugins.agent.agents.stand-in]"), "the other kept");
   await press("Escape");
   // Later checks use the first conversation.
+  await openConversation("What does Gamma link to?");
+});
+
+await check("a notes-only conversation: only its notes go to the agent, chips add and take them off, and a harness in a sandbox cannot reach the vault", async () => {
+  if (!hasBwrap) {
+    // No sandbox on this computer: a harness is refused, saying why.
+    await openNote("Scope brief", "Scope brief");
+    await palette("agent: new conversation on this note");
+    await waitFor(async () => (await pickerRows()).includes("Stand-in"), "the agents offered");
+    await type("Stand-in");
+    await press("Enter");
+    await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".notice")].some((n) => n.textContent.includes("bubblewrap"))), "refused, saying why");
+    return;
+  }
+  const lastAnswer = () => agentTexts(".agent-msg.assistant .agent-text").then((t) => t[t.length - 1] ?? "");
+  const answers = () => agentTexts(".agent-msg.assistant .agent-text").then((t) => t.length);
+  /** Ask, and the new answer once the turn is over. */
+  const reply = async (q) => {
+    const n = await answers();
+    await agentAsk(q);
+    await waitFor(async () => (await answers()) > n, `an answer to ${q}`, 15000);
+    await agentIdle();
+    return lastAnswer();
+  };
+  const chips = () => agentTexts(".agent-note-name");
+  await openNote("Scope brief", "Scope brief");
+  await palette("agent: new conversation on this note");
+  await waitFor(async () => (await pickerRows()).includes("Stand-in"), "the agents offered");
+  assert((await page.$eval(".picker-input", (e) => e.placeholder)).includes("these notes only"), "asked for a notes-only conversation");
+  await type("Stand-in");
+  await waitFor(async () => (await pickerRows())[0] === "Stand-in", "Stand-in first");
+  await press("Enter");
+  await waitFor(async () => (await page.$eval(".agent-title-agent", (e) => e.textContent)).includes("Stand-in") && (await agentTitle()) === "New conversation", "a conversation with the stand-in");
+  await waitFor(async () => JSON.stringify(await chips()) === '["Scope brief"]', "the open note as its one note");
+  assert((await page.$eval(".agent-title-only", (e) => e.textContent)) === "only 1 note", "marked at the top");
+  const empty = await page.$eval(".agent-empty", (e) => e.textContent);
+  assert(empty.includes("sees the notes below, and nothing else of the vault") && empty.includes("sandbox"), empty);
+  assert(!(await page.$(".agent-context input[type=checkbox]")), "no note-text box: the notes' text always goes");
+  // The note's text went with the first question, and nothing of the other.
+  let a = await reply("context");
+  assert(a.includes("the heron flies at dawn") && !a.includes("quetzal"), a);
+  // Its own tools find the vault empty; Ox's tools, through the `ox mcp` it was given, reach the one note.
+  a = await reply(`ls ${vault}`);
+  assert(a.includes(`Listing ${vault}: []`), a);
+  a = await reply(`cat ${join(vault, "Scoped/Launch secret.md")}`);
+  assert(a.startsWith("Could not read"), a);
+  a = await reply("tools");
+  assert(a.includes("read_note") && a.includes("write_note") && !a.includes("backlinks") && !a.includes("query"), a);
+  a = await reply('tool read_note {"path":"Scope brief"}');
+  assert(a.includes("the heron flies at dawn"), a);
+  a = await reply('tool read_note {"path":"Launch secret"}');
+  assert(a.startsWith("Tool error") && a.includes("is not one of the notes in this conversation") && !a.includes("quetzal"), a);
+  a = await reply(`fsread ${join(vault, "Scoped/Launch secret.md")}`);
+  assert(a.startsWith("Ox refused"), a);
+  // /tmp and the session's runtime folder (its D-Bus, systemd's socket) are the sandbox's own.
+  a = await reply("ls /tmp");
+  assert(a.startsWith("Listing /tmp") && !a.includes(basename(exportDir)), a);
+  if (process.env.XDG_RUNTIME_DIR) {
+    a = await reply(`ls ${process.env.XDG_RUNTIME_DIR}`);
+    assert(a.startsWith("Listing") && !a.includes("bus"), a);
+  }
+  // Another note open: it is not sent, and the foot offers to add it.
+  await openNote("Launch secret", "Launch secret");
+  await waitFor(() => agentSays(".agent-not-here", "Launch secret is not in this conversation"), "the open note is not in it");
+  a = await reply("context");
+  assert(!a.includes("Launch secret") && !a.includes("quetzal"), a);
+  // Ox without focus (the desktop app behind another window): a note opened from outside, here
+  // through MCP, is still the open note to the panel.
+  const other = await browser.newPage();
+  const mcp = mcpClient();
+  try {
+    await other.bringToFront();
+    await waitFor(() => page.evaluate(() => !document.hasFocus()), "Ox without focus");
+    await mcp.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "e2e" } });
+    const o = await mcp.tool("open_note", { path: "Scope extra" });
+    assert(!o.error, o.text);
+    await waitFor(() => agentSays(".agent-not-here", "Scope extra is not in this conversation"), "the panel follows it");
+  } finally {
+    mcp.close();
+    await other.close();
+    await page.bringToFront();
+  }
+  await openNote("Launch secret", "Launch secret");
+  await waitFor(() => agentSays(".agent-not-here", "Launch secret is not in this conversation"), "Launch secret open again");
+  await page.click(".agent-not-here .btn");
+  await waitFor(async () => JSON.stringify(await chips()) === '["Scope brief","Launch secret"]', "added");
+  a = await reply('tool read_note {"path":"Launch secret"}');
+  assert(a.includes("quetzal-4321"), `reached at once: ${a}`);
+  // Taken off with its ×: out of reach again, and the agent is told.
+  await page.evaluate(() => [...document.querySelectorAll(".agent-note")].find((c) => c.textContent.includes("Launch secret")).querySelector(".agent-note-off").click());
+  await waitFor(async () => JSON.stringify(await chips()) === '["Scope brief"]', "taken off");
+  a = await reply("context");
+  assert(a.includes("no longer reach them: Scoped/Launch secret.md") && !a.includes("heron"), `told once, and the other note not sent again: ${a}`);
+  a = await reply('tool read_note {"path":"Launch secret"}');
+  assert(a.includes("is not one of the notes"), a);
+  const file = readdirSync(join(vault, ".ox/chats")).map((f) => readFileSync(join(vault, ".ox/chats", f), "utf8")).find((t) => t.includes('"access":"notes"'));
+  assert(file && file.includes("Scoped/Scope brief.md"), "kept with the conversation");
+  // Chosen in a picker: the open note first, Enter adds another, Start begins (here with Ollama).
+  await palette("agent: new conversation on chosen notes");
+  await waitFor(async () => (await pickerRows())[0] === "Start with this note", "Start with the open note");
+  await type("Scope brief");
+  await waitFor(async () => (await pickerRows())[0] === "Scope brief", "the note found");
+  await press("Enter");
+  await waitFor(async () => (await pickerRows())[0] === "Start with these 2 notes", "two chosen");
+  await press("Enter");
+  await waitFor(async () => (await pickerRows()).includes("Ollama"), "then the agent");
+  await type("Ollama");
+  await waitFor(async () => (await pickerRows())[0] === "Ollama", "Ollama first");
+  await press("Enter");
+  await waitFor(async () => JSON.stringify(await chips()) === '["Launch secret","Scope brief"]', "a conversation on both");
+  assert(!(await page.$eval(".agent-empty", (e) => e.textContent)).includes("sandbox"), "Ox's own agent needs none");
+  // At phone width (Ox's own agent has notes-only conversations on Android): the chips fit. Only
+  // the width changes: making the page mobile would reload it, and with it the panel.
+  const sides = await page.evaluate(() => ({ left: !!document.querySelector(".sidebar.left"), right: !!document.querySelector(".sidebar.right") }));
+  try {
+    await page.setViewport({ width: 412, height: 860 });
+    await waitFor(() => page.$(".app.phone"), "the phone layout");
+    await palette("agent: show the chat");
+    await waitFor(async () => JSON.stringify(await chips()) === '["Launch secret","Scope brief"]', "the chips on the phone").catch(async (e) => {
+      if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "phone-chips.png") });
+      const seen = await page.evaluate(() => ({ chips: [...document.querySelectorAll(".agent-note-name")].map((n) => n.textContent), drawer: document.querySelector(".sidebar.right")?.className ?? null, title: document.querySelector(".agent-title-text")?.textContent ?? null }));
+      throw new Error(`${e.message}: ${JSON.stringify(seen)}`);
+    });
+    const fit = await page.evaluate(() =>
+      [...document.querySelectorAll(".agent-note, .agent-note-add, .agent-box")].every((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.left >= 0 && r.right <= 412;
+      }),
+    );
+    assert(fit, "the chips, + and the box fit the phone");
+  } finally {
+    await page.setViewport({ width: 1400, height: 900 });
+    await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+    for (const side of ["left", "right"]) {
+      if (sides[side] && !(await page.$(`.sidebar.${side}`))) await palette(`show ${side} sidebar`);
+      await waitFor(async () => !!(await page.$(`.sidebar.${side}`)) === sides[side], `the ${side} sidebar as it was`);
+    }
+  }
+  // Later checks use the first conversation.
+  await palette("agent: show the chat");
   await openConversation("What does Gamma link to?");
 });
 
@@ -2999,8 +3147,16 @@ await check("a tab shows its note or database where it was left, after another t
   );
   await page.$eval(".pane.active .cm-scroller", (s) => (s.scrollTop = 2500));
   await waitFor(async () => (await v()).top > 2000, "scrolled down");
-  await sleep(300);
-  const note = await v();
+  // What is in view once it holds still: CodeMirror measures the lines it scrolled past, and the
+  // view can move for a while after the scroll.
+  let note = await v();
+  await waitFor(async () => {
+    await sleep(300);
+    const now = await v();
+    const same = JSON.stringify(now) === JSON.stringify(note);
+    note = now;
+    return same;
+  }, "the note at rest");
   assert(note.line > 20, `scrolled down (${JSON.stringify(note)})`);
   // A database in a new tab, scrolled sideways.
   await chord(["Control"], "t");

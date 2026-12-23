@@ -687,7 +687,13 @@ function AgentsSection(props: { open?: (section: string) => void }) {
         </Show>
         <For each={harnesses().filter((a) => a.kind !== "builtin")}>
           {(a) => (
-            <Row name={a.name} desc={checked()[a.id]?.text ?? (a.found ? a.command : a.hint)}>
+            <Row
+              name={a.name}
+              desc={
+                checked()[a.id]?.text ??
+                (a.found ? `${a.command} · ${a.sandbox || "Notes-only conversations run in a sandbox that hides the vault."}` : a.hint)
+              }
+            >
               <span class="setting-status" classList={{ ok: a.found && checked()[a.id]?.ok !== false }}>
                 {a.found ? "Found" : "Not found"}
               </span>

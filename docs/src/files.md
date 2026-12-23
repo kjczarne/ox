@@ -47,7 +47,9 @@ While a vault is open, Ox writes a small file in `$XDG_RUNTIME_DIR/ox/` (or a pr
 
 The desktop and Android apps remember the vault they opened last in their own config folder (`~/.config/local.ox.editor/app.json` on Linux).
 
-`~/.config/ox/device.toml` (in `$XDG_CONFIG_HOME` if set) holds settings that belong to this computer rather than to any vault: the [Syncthing plugin](syncthing.md)'s address and API key, and the [Git plugin](git.md)'s HTTPS user name, token and author, and the [Agent panel](agent-chat.md#harnesses-hermes-claude-code-opencode)'s harnesses that you added yourself (the programs it may start). Settings writes it; it holds nothing else.
+`~/.config/ox/device.toml` (in `$XDG_CONFIG_HOME` if set) holds settings that belong to this computer rather than to any vault: the [Syncthing plugin](syncthing.md)'s address and API key, and the [Git plugin](git.md)'s HTTPS user name, token and author, and the [Agent panel](agent-chat.md#harnesses-hermes-claude-code-opencode)'s harnesses that you added yourself (the programs it may start) and the folders its sandbox hides. Settings writes it; it holds nothing else.
+
+`~/.local/state/ox/agents/` (in `$XDG_STATE_HOME` if set) has a folder for each [notes-only conversation](agent-chat.md#notes-only-conversations) with a harness. The folder is where the harness works, outside the vault, and holds whatever the harness leaves there. It is deleted with the conversation.
 
 On Android, the phone's own editor and appearance settings, the Syncthing plugin's address and API key, the Git plugin's token and author, and its layout are in the app's private storage, one folder per vault (`vaults/<vault folder name>/config.toml` and `workspace.json`), not in `.ox/`. See [Ox on Android](android.md).
 

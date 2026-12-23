@@ -681,6 +681,9 @@ pub const DEVICE_KEYS: &[&str] = &[
     // Harnesses for the Agent panel, `[plugins.agent.agents.<id>]`: programs on this computer,
     // so a vault that syncs in cannot make Ox run one.
     "plugins.agent.agents",
+    // Folders the sandbox of notes-only agent conversations hides (P21): paths on this
+    // computer, which a synced vault must not be able to shorten.
+    "plugins.agent.hide",
     // The GitHub plugin's token, and the API's address: a synced vault must not send this
     // device's token to a server of its choosing.
     "plugins.github.token",
@@ -974,6 +977,7 @@ mod tests {
         assert!(is_device_key("plugins.syncthing.api_key"));
         assert!(is_device_key("plugins.agent.agents"));
         assert!(is_device_key("plugins.agent.agents.mine.command"));
+        assert!(is_device_key("plugins.agent.hide"));
         assert!(!is_device_key("plugins.agent.agentsx"));
         assert!(!is_device_key("plugins.agent.model"));
     }

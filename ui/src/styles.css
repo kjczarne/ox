@@ -3806,6 +3806,70 @@ input.setting-agent-line {
   gap: 4px;
   white-space: nowrap;
 }
+/* A notes-only conversation's notes (P21): chips, each with a ×, and + to add one. */
+.agent-title-only {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--accent);
+  border: 1px solid var(--accent-soft);
+  border-radius: 8px;
+  padding: 0 5px;
+}
+.agent-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11px;
+}
+.agent-note {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-alt);
+}
+.agent-note.open {
+  border-color: var(--accent);
+}
+.agent-note button,
+.agent-note-add {
+  border: none;
+  background: none;
+  color: var(--text);
+  font: 11px var(--font-ui);
+  cursor: pointer;
+  padding: 1px 6px;
+}
+.agent-note-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+.agent-note-off {
+  color: var(--faint) !important;
+  padding: 1px 5px 1px 0 !important;
+}
+.agent-note-off:hover {
+  color: var(--danger) !important;
+}
+.agent-note-add {
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--faint);
+}
+.agent-note button:disabled,
+.agent-note-add:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.agent-not-here {
+  align-items: center;
+}
+.agent-not-here .btn {
+  color: var(--text);
+}
 .agent-box {
   resize: vertical;
   min-height: 52px;

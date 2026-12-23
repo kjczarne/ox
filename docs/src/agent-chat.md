@@ -5,7 +5,7 @@ The **Agent** panel in the right sidebar is a chat with an AI agent that works o
 - **Ox's own agent**, on a model on your own computer, served by [Ollama](https://ollama.com). Your notes stay with you.
 - **A harness** you already use, such as [Hermes](https://hermes-agent.nousresearch.com), [Claude Code](https://claude.com/claude-code) or [OpenCode](https://opencode.ai). It runs with its own tools, models and sign-in. Ox starts it and talks to it over the [Agent Client Protocol](https://agentclientprotocol.com) (ACP), so its answers, thinking and tool calls appear in the panel instead of a terminal.
 
-Every agent gets the same tools that Claude Code gets through [MCP](mcp.md): search, reading notes and their outlines, backlinks, tasks and queries, the note and selection you have open, and, when you allow it, writing notes.
+Every agent gets the same tools that Claude Code gets through [MCP](mcp.md): search, reading notes and their outlines, backlinks, tasks and queries, the note and selection you have open, and, when you allow it, writing notes. A [notes-only conversation](#notes-only-conversations) gets only the notes you choose instead, and a harness in one runs in a sandbox that hides the vault.
 
 ## Ox's own agent (Ollama)
 
@@ -47,7 +47,7 @@ args = ["--experimental-acp"]
 env = { }        # optional
 ```
 
-**What a harness can do.** It runs in the vault's folder with its own tools: it may read files, run commands and search the web, as it would in a terminal. Ox adds its MCP server (`ox mcp`) to the harness's tools, so the harness can search and read notes the way Ox does. When a harness asks to do something, Ox shows the request, and the harness waits for your answer (see below).
+**What a harness can do.** It runs in the vault's folder with its own tools: it may read files, run commands and search the web, as it would in a terminal. To keep the rest of the vault from it, give it a [notes-only conversation](#notes-only-conversations). Ox adds its MCP server (`ox mcp`) to the harness's tools, so the harness can search and read notes the way Ox does. When a harness asks to do something, Ox shows the request, and the harness waits for your answer (see below).
 
 Harnesses run on the desktop app and with `ox serve`. On Android, the panel offers Ox's own agent only.
 
@@ -67,6 +67,71 @@ The answer streams in:
 While an answer runs, a line above the box says what the agent is doing and for how long, for example *Waiting for Ollama (loading the model?) 12 s*, *Thinking… 34 s* or *Running search…*. **Stop** (or `agent:stop`) ends the answer at once.
 
 For more room, drag the panel's tab onto a pane, or run `panel:move-to-tab` and pick **Agent**. The chat becomes a tab of its own, beside your notes ([Panels in tabs](panes.md#panels-in-tabs)). It does not close there: `panel:move-to-sidebar` puts it back, and turning the plugin off closes it. In a tab it still talks about the note you showed last.
+
+## Notes-only conversations
+
+A conversation can see only the notes you give it, instead of the whole vault. Use one for a question about a note or two that should not hand the rest of your private notes to an outside agent.
+
+- **Start one.** `agent:new-on-note` starts a conversation on the note you have open. `agent:new-on-notes` opens a picker with the open note already chosen. Type to find another note and press Enter to add it (Enter on a chosen note takes it off). Then press Enter on the first row, **Start with these N notes**. With more than one agent on this computer, Ox then asks which. To make **New** start one too, set **New conversations see** to *Only the notes you choose* in the plugin's options. It then starts with the open note.
+- **The notes** show as chips below the box:
+  - Click a chip to open its note (middle-click or Ctrl+click opens it in a new tab).
+  - Its **×** takes the note off the conversation, and **+** adds one. `agent:add-note` adds the open note, and `agent:remove-note` takes one off.
+  - The top of the panel says *only 2 notes*, and so does the history.
+- **The open note** goes with your question only when it is one of the conversation's notes. When it is not, the foot says *Gamma is not in this conversation* and offers **Add it**.
+
+What the agent gets:
+
+- **The notes' text**, with your first question. After that, a note goes along again only when you add it or when it has changed since the agent saw it. The agent is also told when you take a note off. A harness gets up to 100,000 characters of each note. Ox's own agent gets the first 8,000, because its context window is small, and reads the rest with `read_note`.
+- **Ox's tools, on those notes alone:**
+  - reading them, their outlines and comments, searching them and checking them;
+  - opening one for you;
+  - when you allow it, changing them or creating a new note, which then joins the conversation.
+
+  The tools that read across the vault are not offered: backlinks, queries, tasks, the team's load, templates, the reference library, the inbox and Send to. A note that is not in the conversation is answered as if it were not there, so the agent cannot tell whether such a note exists.
+- **Not** the vault's name, nor the names of your other open notes.
+
+### A harness in a sandbox
+
+A harness (Claude Code, OpenCode…) has tools of its own, and they can read any file you can. In a notes-only conversation, Ox therefore runs it differently:
+
+- **In a folder of its own**, outside the vault: `~/.local/state/ox/agents/<conversation>/` (under `$XDG_STATE_HOME` when that is set). The folder is kept so the conversation can go on after a restart, and it is deleted with the conversation. What the harness keeps elsewhere about the conversation is its own and stays: Claude Code, for one, keeps a record of it in `~/.claude/projects/`, under the folder's name.
+- **In a [bubblewrap](https://github.com/containers/bubblewrap) sandbox.** Inside it, each of these folders is empty and read-only:
+  - the vault, by the path Ox opened and by its real path;
+  - Ox's runtime folder, which holds its MCP token;
+  - Ox's settings folder (`~/.config/ox`);
+  - Claude Code's records of its earlier sessions in the vault (`~/.claude/projects/…`);
+  - any folders you list in `hide` (see below).
+
+  `/tmp` and your session's runtime folder (`$XDG_RUNTIME_DIR`, such as `/run/user/1000`) are replaced by empty folders of the sandbox's own, which the harness can write to. So the sockets of your session are out of its reach: the D-Bus (and through it systemd, which could start a program outside the sandbox), the ssh-agent and the keyring, a terminal multiplexer's server. A harness cannot use your ssh-agent there, for one.
+
+  The harness cannot see Ox's own process either. Everything else is as it was, since the harness needs it: its sign-in, its settings, its caches and the network.
+- **With an `ox mcp` that knows neither the vault's path nor Ox's token.** It has a token of the conversation's own, which reaches that conversation's notes alone and changes each time Ox starts.
+- **With Ox's file access (ACP) in its own folder only.**
+
+The notes are not files in the harness's folder, so it reads and changes them with Ox's tools (`read_note`, `write_note`). Whether it asks before a change is up to its mode, as for its other tools.
+
+One sandboxed process per harness serves all its notes-only conversations. Conversations on the whole vault keep the harness's usual process.
+
+**What it needs.** A notes-only conversation with a harness needs the sandbox: Linux, with bubblewrap installed (`sudo dnf install bubblewrap`, `sudo apt install bubblewrap`) and user namespaces allowed. Where there is no sandbox (macOS, Windows, or bubblewrap missing or blocked), Ox refuses to start one and says why. When Ox asks which agent, such a harness says why below its name, and so does Settings → Agents. Ox's own agent needs no sandbox, because Ox runs its tools itself. Its notes-only conversations work everywhere, Android included.
+
+**Hermes is refused too.** `hermes acp` hands the conversation to the Hermes gateway, a program running outside the sandbox, which runs Hermes's tools and can reach the whole vault. A sandbox around `hermes acp` would keep nothing from it. Claude Code runs its tools itself, inside the sandbox.
+
+**What the sandbox does not stop.** It hides folders, not every way to your notes. These stay open:
+
+- a server outside the sandbox that does what the harness asks over the network, this computer's included: the sandbox keeps the network, so a harness could hand its work to such a server running as you (as Hermes's gateway does). A harness does not do this by itself, but text in a note you give it could ask it to;
+- a copy of the vault in another folder: a backup, an export folder, the trash;
+- a Git remote the harness could clone with your credentials;
+- a sync service's local API;
+- what the harness keeps of its own: its memory, skills and the records of earlier sessions, which may hold what it read in a conversation on the whole vault. Claude Code's records of sessions in the vault are hidden, as above.
+
+List such folders in this computer's settings, `~/.config/ox/device.toml`, and the sandbox hides them too:
+
+```toml
+[plugins.agent]
+hide = ["~/Backups/notes", "~/Exports"]
+```
+
+The list belongs to the computer. In `.ox/config.toml` it is ignored, so a synced vault cannot shorten it.
 
 ## The menus below the box
 
@@ -119,11 +184,12 @@ An answer always ends with a reason. If it ends before it is complete, the chat 
 
 | Option | Default | |
 | --- | --- | --- |
+| New conversations see | the whole vault | What **New** starts: a conversation on the whole vault, or a [notes-only](#notes-only-conversations) one on the open note |
 | Agent | `ollama` | Who the first conversation is with, and who comes first when Ox asks: `ollama`, `hermes`, `claude-code`, `opencode`, or one of your own |
 | Ollama address | `http://localhost:11434` | |
 | Model | your first model | Ox's own agent's model |
 | Let the agent change notes | on | Ox's own agent; each change is asked for |
-| Send the open note's text | on | |
+| Send the open note's text | on | In a conversation on the whole vault; a notes-only one always gets its notes' text |
 | Context window | 16,384 tokens | How much text the model can take in at once (Ollama's `num_ctx`). Larger fits longer notes but needs more memory; 0 uses the model's default. |
 | Give up after | 300 s | How long Ox waits for a word from Ollama before giving up on an answer |
 

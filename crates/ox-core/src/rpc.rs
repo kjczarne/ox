@@ -2236,9 +2236,23 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 agent: String,
                 #[serde(default)]
                 model: String,
+                /// `notes` for a notes-only conversation (P21); empty for the whole vault.
+                #[serde(default)]
+                access: String,
+                #[serde(default)]
+                notes: Vec<String>,
             }
             let n: NewP = params(p)?;
-            crate::agent::new(&v.arc(), &n.agent, &n.model).map_err(invalid)
+            crate::agent::new(&v.arc(), &n.agent, &n.model, &n.access, &n.notes).map_err(invalid)
+        }
+        "agent.set_notes" => {
+            #[derive(Deserialize)]
+            struct NotesP {
+                session: String,
+                notes: Vec<String>,
+            }
+            let a: NotesP = params(p)?;
+            crate::agent::set_notes(&v.arc(), &a.session, &a.notes).map_err(invalid)
         }
         "agent.prompt" => {
             // Starts a turn; what happens comes as `agent` events for the conversation.
@@ -2248,12 +2262,23 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 text: String,
                 #[serde(default)]
                 context: String,
+                /// The note the context is about; a notes-only conversation gets the context
+                /// only when it is one of its notes.
+                #[serde(default)]
+                context_note: String,
                 #[serde(default)]
                 settings: crate::agent::OllamaSettings,
             }
             let q: PromptP = params(p)?;
-            crate::agent::prompt(&v.arc(), &q.session, &q.text, &q.context, q.settings)
-                .map_err(invalid)?;
+            crate::agent::prompt(
+                &v.arc(),
+                &q.session,
+                &q.text,
+                &q.context,
+                &q.context_note,
+                q.settings,
+            )
+            .map_err(invalid)?;
             Ok(json!({ "started": true }))
         }
         "agent.cancel" => {

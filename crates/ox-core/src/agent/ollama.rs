@@ -88,8 +88,12 @@ fn error_text(body: &str) -> String {
 
 /// Ox's note tools in Ollama's format. Without `writes`, only the ones that change nothing.
 pub fn tools(writes: bool) -> Vec<Value> {
-    mcp::tools()
-        .into_iter()
+    tools_from(mcp::tools(), writes)
+}
+
+/// The same from a list of MCP tools (all of Ox's, or a notes-only conversation's).
+fn tools_from(list: Vec<Value>, writes: bool) -> Vec<Value> {
+    list.into_iter()
         .filter(|t| writes || t["annotations"]["readOnlyHint"].as_bool().unwrap_or(false) || t["name"] == "open_note")
         .map(|t| {
             json!({
@@ -108,8 +112,16 @@ fn read_only(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn system_prompt(v: &Vault, allow_writes: bool, context: &str) -> String {
+fn system_prompt(
+    v: &Vault,
+    allow_writes: bool,
+    context: &str,
+    scope: Option<&mcp::Scope>,
+) -> String {
     let today = Vault::today().format("%A %Y-%m-%d");
+    if let Some(scope) = scope {
+        return scoped_prompt(v, allow_writes, context, scope, &today.to_string());
+    }
     let mut s = format!(
         "You are a helpful assistant inside Ox, the user's notes editor. Today is {today}. The vault is called \"{}\".\n\n{}\n\n\
          Use the tools to look things up in the notes rather than guessing, and say which notes you used. \
@@ -119,6 +131,39 @@ fn system_prompt(v: &Vault, allow_writes: bool, context: &str) -> String {
     );
     if !allow_writes {
         s.push_str(" You can read notes but not change them; if asked to, explain that changing notes is turned off in the agent's settings.");
+    }
+    if !context.trim().is_empty() {
+        s.push_str("\n\nWhat the user has open right now:\n");
+        s.push_str(context.trim());
+    }
+    s
+}
+
+/// A notes-only conversation's system prompt (P21): what the agent may reach, the notes' text
+/// as they are now, and the open note when it is one of them. Not the vault's name.
+fn scoped_prompt(
+    v: &Vault,
+    allow_writes: bool,
+    context: &str,
+    scope: &mcp::Scope,
+    today: &str,
+) -> String {
+    let mut s = format!(
+        "You are a helpful assistant inside Ox, the user's notes editor. Today is {today}.\n\n{}\n\n\
+         Answer from these notes, and say which ones you used. Answer in Markdown; link notes as [[Note name]]. Be concise.",
+        mcp::SCOPED_INSTRUCTIONS
+    );
+    if !allow_writes {
+        s.push_str(" You can read these notes but not change them; if asked to, explain that changing notes is turned off in the agent's settings.");
+    }
+    if scope.notes.is_empty() {
+        s.push_str("\n\nThere are no notes in this conversation yet.");
+    } else {
+        s.push_str("\n\nThe notes in this conversation:");
+        for n in &scope.notes {
+            s.push_str("\n\n");
+            s.push_str(&super::note_for_agent(v, n, super::NOTE_TEXT_OLLAMA).1);
+        }
     }
     if !context.trim().is_empty() {
         s.push_str("\n\nWhat the user has open right now:\n");
@@ -204,15 +249,19 @@ pub(crate) fn run(
     } else {
         set.idle_timeout
     };
-    let system =
-        json!({ "role": "system", "content": system_prompt(&c.v, set.allow_writes, context) });
-    let mut tools = tools(set.allow_writes);
+    let mut tools = match c.read(|s| s.notes_only()) {
+        true => tools_from(mcp::scoped_tools(), set.allow_writes),
+        false => tools(set.allow_writes),
+    };
     let mut warned_full = false;
     let mut round = 0;
     while round < MAX_ROUNDS {
         if turn.cancelled() {
             return Ok(Stop::cancelled());
         }
+        // Again each round: a notes-only conversation's notes change as the agent writes them.
+        let scope = c.read(|s| s.scope());
+        let system = json!({ "role": "system", "content": system_prompt(&c.v, set.allow_writes, context, scope.as_ref()) });
         let mut options = json!({});
         if let Some(t) = set.temperature {
             options["temperature"] = json!(t);
@@ -488,7 +537,12 @@ fn run_tool(
     name: &str,
     args: &Value,
 ) -> (String, bool) {
-    if !mcp::tools().iter().any(|t| t["name"] == name) {
+    let scope = c.read(|s| s.scope());
+    let offered = match &scope {
+        Some(_) => mcp::SCOPED_TOOLS.contains(&name),
+        None => mcp::tools().iter().any(|t| t["name"] == name),
+    };
+    if !offered {
         return (format!("There is no tool called {name}."), false);
     }
     if !read_only(name) && name != "open_note" {
@@ -529,7 +583,9 @@ fn run_tool(
             }
         }
     }
-    match mcp::call_tool_text_as(&c.v, name, args, &set.model) {
+    // The scope as it is now: a note added in the panel during the turn counts.
+    let scope = c.read(|s| s.scope());
+    match mcp::call_tool_text_scoped(&c.v, name, args, &set.model, scope.as_ref()) {
         Ok(t) => (t, true),
         Err(e) => (e, false),
     }

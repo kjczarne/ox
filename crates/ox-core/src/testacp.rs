@@ -12,6 +12,12 @@
 //! - `model`: says its model and mode; `mcp`: the MCP servers Ox gave it; `history`: the
 //!   questions this session has had;
 //! - `limit`, `refuse`: ends with `max_turn_requests` or `refusal`;
+//! - `context`: says the other blocks it got with the question (a notes-only conversation's
+//!   notes, the open note);
+//! - `ls PATH`, `cat PATH`, `env NAME`: what it finds itself, as a harness's own tools would
+//!   (for the sandbox of notes-only conversations); `fsread PATH`: the file, read through Ox;
+//! - `tools`, `tool NAME {json}`: starts the MCP server Ox gave it and lists its tools, or calls
+//!   one;
 //! - anything else: thinks about it, then says it back.
 //!
 //! With `OX_TEST_ACP_AUTH` set, it asks to be signed in before opening a session; with
@@ -232,6 +238,13 @@ impl Agent {
         };
         st.cancelled = false;
         let text = p["prompt"][0]["text"].as_str().unwrap_or("").to_string();
+        let others: Vec<String> = p["prompt"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .skip(1)
+            .filter_map(|b| b["text"].as_str().map(str::to_string))
+            .collect();
         let earlier = st.history.clone();
         st.history.push(text.clone());
         let st = st.clone();
@@ -311,6 +324,50 @@ impl Agent {
                 "max_turn_requests"
             }
             "refuse" => "refusal",
+            "context" => {
+                say(&sid, &format!("Blocks: {}", others.join(" | ")));
+                "end_turn"
+            }
+            "ls" | "cat" | "env" | "fsread" => {
+                let arg = text.trim_start()[first.len()..].trim().to_string();
+                let said = match first {
+                    "ls" => match std::fs::read_dir(&arg) {
+                        Ok(rd) => {
+                            let mut names: Vec<String> = rd
+                                .flatten()
+                                .map(|e| e.file_name().to_string_lossy().into_owned())
+                                .collect();
+                            names.sort();
+                            format!("Listing {arg}: [{}]", names.join(", "))
+                        }
+                        Err(e) => format!("Could not list {arg}: {e}"),
+                    },
+                    "cat" => match std::fs::read_to_string(&arg) {
+                        Ok(t) => format!("Read {arg}: {t}"),
+                        Err(e) => format!("Could not read {arg}: {e}"),
+                    },
+                    "env" => match std::env::var(&arg) {
+                        Ok(v) => format!("{arg}={v}"),
+                        Err(_) => format!("{arg} is not set"),
+                    },
+                    _ => match self.ask(
+                        "fs/read_text_file",
+                        json!({ "sessionId": sid, "path": arg }),
+                    ) {
+                        Ok(r) => format!("Ox gave: {}", r["content"].as_str().unwrap_or("")),
+                        Err(e) => format!("Ox refused: {e}"),
+                    },
+                };
+                say(&sid, &said);
+                "end_turn"
+            }
+            "tools" | "tool" => {
+                let rest = text.trim_start()[first.len()..].trim();
+                let (name, args) = rest.split_once(' ').unwrap_or((rest, "{}"));
+                let args: Value = serde_json::from_str(args).unwrap_or(json!({}));
+                say(&sid, &mcp_call(&st.mcp, first == "tools", name, &args));
+                "end_turn"
+            }
             _ => {
                 update(
                     &sid,
@@ -412,6 +469,84 @@ impl Agent {
             }
         }
     }
+}
+
+/// Start the first MCP server of `servers` (as ACP gives them), as a harness would, and list its
+/// tools or call one: what it answered, as text.
+fn mcp_call(servers: &Value, list: bool, name: &str, args: &Value) -> String {
+    use std::io::{BufRead, BufReader};
+    let s = &servers[0];
+    let Some(cmd) = s["command"].as_str() else {
+        return "No MCP server was given.".into();
+    };
+    let mut c = std::process::Command::new(cmd);
+    c.args(
+        s["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    );
+    for e in s["env"].as_array().into_iter().flatten() {
+        if let (Some(k), Some(v)) = (e["name"].as_str(), e["value"].as_str()) {
+            c.env(k, v);
+        }
+    }
+    let mut child = match c
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(ch) => ch,
+        Err(e) => return format!("The MCP server did not start: {e}"),
+    };
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut ask = |msg: Value| -> Value {
+        let _ = writeln!(stdin, "{msg}");
+        let _ = stdin.flush();
+        lines
+            .next()
+            .and_then(|l| l.ok())
+            .and_then(|l| serde_json::from_str(&l).ok())
+            .unwrap_or(Value::Null)
+    };
+    let init = ask(
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "stand-in", "version": "1" } } }),
+    );
+    let out = if init.get("error").is_some() {
+        format!("MCP error: {}", init["error"]["message"])
+    } else if list {
+        let r = ask(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
+        let names: Vec<&str> = r["result"]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        format!("Tools: {}", names.join(", "))
+    } else {
+        let r = ask(
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": name, "arguments": args } }),
+        );
+        match r.get("error") {
+            Some(e) => format!("MCP error: {}", e["message"]),
+            None => format!(
+                "{}: {}",
+                if r["result"]["isError"] == true {
+                    "Tool error"
+                } else {
+                    "Tool"
+                },
+                r["result"]["content"][0]["text"].as_str().unwrap_or("")
+            ),
+        }
+    };
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    out
 }
 
 /// Run the stand-in agent on standard input and output until its input ends.

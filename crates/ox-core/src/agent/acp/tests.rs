@@ -39,7 +39,7 @@ fn setup() -> (tempfile::TempDir, tempfile::TempDir, Arc<Vault>) {
 }
 
 fn start(v: &Arc<Vault>) -> String {
-    let id = agent::new(v, "stand-in", "").unwrap()["state"]["id"]
+    let id = agent::new(v, "stand-in", "", "", &[]).unwrap()["state"]["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -58,6 +58,7 @@ fn send(v: &Arc<Vault>, id: &str, text: &str) {
         id,
         text,
         "Open note: Alpha.md",
+        "Alpha.md",
         OllamaSettings::default(),
     )
     .unwrap();
@@ -372,7 +373,7 @@ fn a_harness_that_needs_a_sign_in_says_so() {
     let (_d, v) = vault();
     let home = tempfile::tempdir().unwrap();
     with_stand_in(&v, home.path(), "OX_TEST_ACP_AUTH = \"1\"\n");
-    let id = agent::new(&v, "stand-in", "").unwrap()["state"]["id"]
+    let id = agent::new(&v, "stand-in", "", "", &[]).unwrap()["state"]["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -392,7 +393,7 @@ fn a_harness_that_needs_a_sign_in_says_so() {
 fn files_are_read_in_part_and_paths_placed() {
     let (_d, v) = vault();
     std::fs::write(v.root().join("Lines.md"), "one\ntwo\nthree\n").unwrap();
-    let id = agent::new(&v, agent::BUILTIN, "").unwrap()["state"]["id"]
+    let id = agent::new(&v, agent::BUILTIN, "", "", &[]).unwrap()["state"]["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -448,4 +449,226 @@ fn options_in_every_form() {
     );
     assert_eq!(stop_of("X", "max_tokens").reason, "max_tokens");
     assert_eq!(stop_of("X", "end_turn"), Stop::end());
+}
+
+/// A vault with Alpha and a private Beta, the stand-in offered, notes-only conversations'
+/// folders in a folder of the test's own, and Ox's MCP server running.
+fn notes_setup() -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Arc<Vault>,
+) {
+    let (d, home, v) = setup();
+    std::fs::write(d.path().join("Beta.md"), "# Beta\nThe secret plan.\n").unwrap();
+    let agents = tempfile::tempdir().unwrap();
+    *v.agents.home.lock() = Some(agents.path().canonicalize().unwrap());
+    let addr = crate::mcp::serve_http(v.clone(), "the-vaults-token".into()).unwrap();
+    v.set_mcp_url(Some(format!("http://{addr}/mcp")));
+    (d, home, agents, v)
+}
+
+/// A notes-only conversation with the stand-in, once its session is open; none where there is
+/// no sandbox (then starting one must say so).
+fn start_notes(v: &Arc<Vault>, notes: &[&str]) -> Option<String> {
+    let notes: Vec<String> = notes.iter().map(|n| n.to_string()).collect();
+    let id = match agent::new(v, "stand-in", "", "notes", &notes) {
+        Ok(r) => r["state"]["id"].as_str().unwrap().to_string(),
+        Err(e) => {
+            assert!(
+                e.contains("sandbox") && e.contains("Ollama"),
+                "refused without saying why: {e}"
+            );
+            eprintln!("no sandbox here, so not checked: {e}");
+            return None;
+        }
+    };
+    wait_for("the session's options", 30, || {
+        !state(v, &id)["state"]["options"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    });
+    Some(id)
+}
+
+#[test]
+fn a_notes_only_harness_gets_its_notes_and_cannot_reach_the_vault() {
+    let (d, home, agents, v) = notes_setup();
+    let Some(id) = start_notes(&v, &["Alpha.md"]) else {
+        return;
+    };
+    let root = v.root().to_string_lossy().into_owned();
+    // The first question brings the notes: Alpha's text, and what the agent may reach.
+    let a = ask(&v, &id, "context");
+    assert!(
+        a.text.contains("only those") && a.text.contains("The launch is on Friday."),
+        "{}",
+        a.text
+    );
+    assert!(!a.text.contains("secret"), "{}", a.text);
+    assert!(
+        a.text.contains("Open note: Alpha.md"),
+        "Alpha is one of the notes: {}",
+        a.text
+    );
+    // After that, only what is new.
+    let a = ask(&v, &id, "context");
+    assert!(
+        !a.text.contains("Friday"),
+        "sent again unchanged: {}",
+        a.text
+    );
+    std::fs::write(
+        d.path().join("Alpha.md"),
+        "# Alpha\nThe launch moved to Monday.\n",
+    )
+    .unwrap();
+    let a = ask(&v, &id, "context");
+    assert!(
+        a.text.contains("changed since you saw them") && a.text.contains("Monday"),
+        "{}",
+        a.text
+    );
+    agent::set_notes(&v, &id, &["Beta.md".into()]).unwrap();
+    let a = ask(&v, &id, "context");
+    assert!(
+        a.text.contains("The secret plan.") && a.text.contains("no longer reach them: Alpha.md"),
+        "{}",
+        a.text
+    );
+    assert!(
+        !a.text.contains("Open note: Alpha.md"),
+        "Alpha is not one of them now: {}",
+        a.text
+    );
+    // It works in a folder of its own, with an `ox mcp` that knows neither the vault nor its token.
+    let folder = agents.path().canonicalize().unwrap().join(&id);
+    assert!(folder.is_dir());
+    let a = ask(&v, &id, "mcp");
+    assert!(
+        a.text.contains(&folder.to_string_lossy().into_owned()),
+        "{}",
+        a.text
+    );
+    assert!(
+        !a.text.contains(&root) && !a.text.contains("--vault"),
+        "{}",
+        a.text
+    );
+    assert!(
+        !a.text.contains("the-vaults-token") && a.text.contains(crate::mcp::SCOPE_TOKEN_ENV),
+        "{}",
+        a.text
+    );
+    // Its own tools find the vault and Ox's settings empty.
+    let a = ask(&v, &id, &format!("ls {root}"));
+    assert_eq!(a.text, format!("Listing {root}: []"));
+    let a = ask(&v, &id, &format!("cat {root}/Beta.md"));
+    assert!(a.text.starts_with("Could not read"), "{}", a.text);
+    let a = ask(&v, &id, &format!("ls {}", home.path().display()));
+    assert!(a.text.ends_with(": []"), "{}", a.text);
+    let a = ask(
+        &v,
+        &id,
+        &format!("ls {}", crate::instance::runtime_dir().display()),
+    );
+    assert!(
+        a.text.ends_with(": []") || a.text.starts_with("Could not list"),
+        "{}",
+        a.text
+    );
+    assert_eq!(ask(&v, &id, "env OX_VAULT").text, "OX_VAULT is not set");
+    // /tmp and the session's runtime folder are its own: what is there outside, such as the
+    // session's D-Bus, is not there inside.
+    let outside = tempfile::Builder::new()
+        .prefix("ox-outside-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    std::fs::write(outside.path().join("x.txt"), "outside").unwrap();
+    let a = ask(&v, &id, &format!("cat {}/x.txt", outside.path().display()));
+    assert!(a.text.starts_with("Could not read"), "{}", a.text);
+    let a = ask(&v, &id, "ls /tmp");
+    let name = outside.path().file_name().unwrap().to_string_lossy();
+    assert!(!a.text.contains(&*name), "{}", a.text);
+    if let Some(r) = std::env::var_os("XDG_RUNTIME_DIR").filter(|r| !r.is_empty()) {
+        let r = PathBuf::from(r);
+        let a = ask(&v, &id, &format!("ls {}", r.display()));
+        assert!(
+            a.text.starts_with("Listing") && !a.text.contains("bus"),
+            "{}",
+            a.text
+        );
+        let inside = a.text.matches(", ").count() + 1;
+        let real = std::fs::read_dir(&r).map(|d| d.count()).unwrap_or(0);
+        assert!(inside <= 1 || inside < real, "{} (outside: {real})", a.text);
+    }
+    // Its own folder is there, in /tmp or not.
+    std::fs::write(folder.join("mine.txt"), "its own").unwrap();
+    let a = ask(
+        &v,
+        &id,
+        &format!("cat {}", folder.join("mine.txt").display()),
+    );
+    assert_eq!(
+        a.text,
+        format!("Read {}: its own", folder.join("mine.txt").display())
+    );
+    // The system is there as it was, devices too: a child's output can go to /dev/null.
+    assert_eq!(ask(&v, &id, "cat /dev/null").text, "Read /dev/null: ");
+    // Ox serves it files in its own folder only.
+    let a = ask(&v, &id, &format!("fsread {root}/Beta.md"));
+    assert!(
+        a.text.starts_with("Ox refused") && a.text.contains("read_note"),
+        "{}",
+        a.text
+    );
+    std::fs::write(folder.join("own.txt"), "mine").unwrap();
+    let a = ask(
+        &v,
+        &id,
+        &format!("fsread {}", folder.join("own.txt").display()),
+    );
+    assert_eq!(a.text, "Ox gave: mine");
+    // A conversation on the whole vault, meanwhile, has the harness of its own, unsandboxed.
+    let whole = start(&v);
+    let a = ask(&v, &whole, &format!("ls {root}"));
+    assert!(
+        a.text.contains("Alpha.md") && a.text.contains("Beta.md"),
+        "{}",
+        a.text
+    );
+    // Deleted, the conversation takes its folder with it.
+    agent::delete(&v, &id).unwrap();
+    assert!(!folder.exists());
+}
+
+#[test]
+fn a_notes_only_harness_goes_on_after_ox_starts_again_with_a_new_token() {
+    let (d, home, agents, v) = notes_setup();
+    let Some(id) = start_notes(&v, &["Alpha.md"]) else {
+        return;
+    };
+    let before = ask(&v, &id, "mcp").text;
+    v.agents.shutdown();
+    drop(v);
+    let v = Vault::open(d.path()).unwrap();
+    with_stand_in(&v, home.path(), "");
+    *v.agents.home.lock() = Some(agents.path().canonicalize().unwrap());
+    let addr = crate::mcp::serve_http(v.clone(), "the-vaults-token".into()).unwrap();
+    v.set_mcp_url(Some(format!("http://{addr}/mcp")));
+    assert_eq!(state(&v, &id)["state"]["notes"], json!(["Alpha.md"]));
+    wait_for("the options again", 30, || {
+        !state(&v, &id)["state"]["options"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    });
+    // The notes go along again with the first question, the harness having been told in
+    // another run.
+    let a = ask(&v, &id, "context");
+    assert!(a.text.contains("The launch is on Friday."), "{}", a.text);
+    let after = ask(&v, &id, "mcp").text;
+    assert!(after.contains(crate::mcp::SCOPE_TOKEN_ENV), "{after}");
+    assert_ne!(before, after, "the token changes with each run of Ox");
 }

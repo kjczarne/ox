@@ -77,6 +77,10 @@ export interface ConvState {
   usage: { used: number; size?: number } | null;
   /** Why the conversation cannot go on, when it cannot. */
   readonly: string;
+  /** "notes" when the agent sees only the conversation's notes (P21), else "vault". */
+  access?: "vault" | "notes";
+  /** A notes-only conversation's notes, by vault path. */
+  notes?: string[];
 }
 
 export interface AgentSnapshot {
@@ -92,6 +96,8 @@ export interface AgentInfo {
   found: boolean;
   command: string;
   hint: string;
+  /** Why it cannot have notes-only conversations here (no sandbox); absent when it can. */
+  sandbox?: string;
 }
 
 export interface AgentSessionEntry {
@@ -102,6 +108,8 @@ export interface AgentSessionEntry {
   created: number;
   updated: number;
   running: boolean;
+  access?: string;
+  notes?: string[];
 }
 
 /** An event's data (`data` of an `agent` event). */
@@ -265,7 +273,8 @@ export function agentName(id: string, agents: AgentInfo[]): string {
 
 /** A conversation's row in the history picker. */
 export function historyRow(e: AgentSessionEntry, agents: AgentInfo[], now: number): { label: string; detail: string } {
-  const parts = [agentName(e.agent, agents), e.model, when(e.updated || e.created, now)].filter(Boolean);
+  const only = e.access === "notes" ? notesCount(e.notes?.length ?? 0) : "";
+  const parts = [agentName(e.agent, agents), only, e.model, when(e.updated || e.created, now)].filter(Boolean);
   return { label: e.title || "Conversation", detail: `${e.running ? "answering · " : ""}${parts.join(" · ")}` };
 }
 
@@ -283,4 +292,70 @@ export function usableAgents(agents: AgentInfo[], preferred: string): AgentInfo[
   const found = agents.filter((a) => a.found);
   const first = found.find((a) => a.id === preferred);
   return first ? [first, ...found.filter((a) => a !== first)] : found;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Notes-only conversations (P21)
+
+/** Whether the conversation's agent sees only its notes. */
+export function notesOnly(st: ConvState | null | undefined): boolean {
+  return st?.access === "notes";
+}
+
+/** "only 1 note", "only 3 notes". */
+export function notesCount(n: number): string {
+  return `only ${n} note${n === 1 ? "" : "s"}`;
+}
+
+/** A note's name for its chip: the file name, without .md. */
+export function noteLabel(path: string): string {
+  return path.replace(/^.*\//, "").replace(/\.md$/i, "");
+}
+
+/** The notes with `path` added at the end (once). */
+export function withNote(notes: string[], path: string): string[] {
+  return notes.includes(path) ? notes : [...notes, path];
+}
+
+/** The notes with `path` taken off. */
+export function withoutNote(notes: string[], path: string): string[] {
+  return notes.filter((n) => n !== path);
+}
+
+/** Whether the open note, its name and selection go along with a question: always in a conversation on
+ * the vault, and in a notes-only one when the open note is one of its notes. */
+export function sendsContext(st: ConvState | null | undefined, path: string | null | undefined): boolean {
+  if (!path) return false;
+  return !notesOnly(st) || (st?.notes ?? []).includes(path);
+}
+
+/** What an empty conversation says the agent gets. */
+export function emptyText(st: ConvState | null | undefined, agent: string, builtin: boolean, allowWrites: boolean): string {
+  if (notesOnly(st)) {
+    const writes = builtin && !allowWrites ? "reads them with Ox's tools" : "reads them, and changes them when you allow it, with Ox's tools";
+    const where = builtin ? "" : " It runs in a sandbox that hides the vault.";
+    const n = st?.notes?.length ?? 0;
+    const which = n ? "the notes below" : "no notes yet: add some below";
+    return `${agent} sees ${which}, and nothing else of the vault. Their text goes with your question, and it ${writes}.${where}`;
+  }
+  if (builtin) return `Ask about your notes. The agent can search and read them${allowWrites ? ", and change them when you allow it" : ""}.`;
+  return `Ask ${agent} about your notes. It works in the vault's folder with its own tools and Ox's, and asks before it changes anything.`;
+}
+
+/** A row of the picker that chooses a notes-only conversation's notes. */
+export type NotePick = { kind: "start"; count: number } | { kind: "note"; path: string; chosen: boolean };
+
+/** The picker's rows: Start first, once there are notes to start with (and the query is empty), then
+ * the notes found, each once, the chosen ones marked. */
+export function notePickRows(chosen: string[], found: string[], query: string): NotePick[] {
+  const rows: NotePick[] = [];
+  if (chosen.length && !query.trim()) rows.push({ kind: "start", count: chosen.length });
+  const seen = new Set<string>();
+  const list = query.trim() ? found : [...chosen, ...found];
+  for (const path of list) {
+    if (seen.has(path)) continue;
+    seen.add(path);
+    rows.push({ kind: "note", path, chosen: chosen.includes(path) });
+  }
+  return rows;
 }

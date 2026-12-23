@@ -12,11 +12,18 @@
 //!
 //! Every turn ends with one of ACP's stop reasons or an error, shown in the conversation, so a
 //! turn never just stops. Conversations are kept in `.ox/chats/` (`store.rs`).
+//!
+//! A conversation is on the whole vault, or **notes-only** (P21): the agent gets the text of the
+//! notes the user chose and Ox's tools on those notes alone (`mcp::Scope`). A harness in a
+//! notes-only conversation runs in a folder of its own, in a sandbox that hides the vault
+//! (`sandbox.rs`), with an MCP token of the conversation's own (`scope_for_token`).
 
 #[cfg(feature = "desktop")]
 mod acp;
 mod ollama;
 pub mod presets;
+#[cfg(feature = "desktop")]
+pub(crate) mod sandbox;
 pub mod store;
 
 pub use ollama::{models, tools};
@@ -32,6 +39,15 @@ use std::time::Duration;
 
 /// Ox's own agent.
 pub const BUILTIN: &str = "ollama";
+
+/// A notes-only conversation's `access` (P21); one on the whole vault has none.
+pub const NOTES: &str = "notes";
+
+/// How much of a note goes to an agent with the question: a harness, and Ox's own agent (whose
+/// context window is small). The rest is read with `read_note`.
+#[cfg(feature = "desktop")]
+pub(crate) const NOTE_TEXT_HARNESS: usize = 100_000;
+pub(crate) const NOTE_TEXT_OLLAMA: usize = 8_000;
 
 /// A change to a file, shown before it is made.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -218,6 +234,17 @@ pub struct Session {
     pub(crate) reads: HashMap<String, String>,
     /// Held while a harness's session is opened, so it is opened once.
     pub(crate) start: Arc<Mutex<()>>,
+    /// `notes` for a notes-only conversation (P21), else empty: the whole vault.
+    pub access: String,
+    /// A notes-only conversation's notes, by vault path.
+    pub notes: Vec<String>,
+    /// The token a notes-only conversation's harness gives Ox's MCP server (in memory only:
+    /// a new one each run of Ox).
+    pub(crate) scope_token: String,
+    /// What a harness has been sent of each note: the hash of the text it got.
+    pub(crate) sent: HashMap<String, String>,
+    /// Whether the harness has been told, in this run, that it has only these notes.
+    pub(crate) briefed: bool,
 }
 
 impl Session {
@@ -248,6 +275,11 @@ impl Session {
             always: HashSet::new(),
             reads: HashMap::new(),
             start: Arc::new(Mutex::new(())),
+            access: String::new(),
+            notes: vec![],
+            scope_token: String::new(),
+            sent: HashMap::new(),
+            briefed: false,
         }
     }
 
@@ -256,6 +288,7 @@ impl Session {
         s.title = l.header.title;
         s.created = l.header.created;
         s.acp_session = l.header.acp_session;
+        s.set_access(&l.header.access, l.header.notes);
         s.saved = l.items.len();
         s.saved_llm = l.llm.len();
         s.items = l.items;
@@ -266,6 +299,26 @@ impl Session {
 
     pub fn running(&self) -> bool {
         self.turn.is_some()
+    }
+
+    pub fn notes_only(&self) -> bool {
+        self.access == NOTES
+    }
+
+    fn set_access(&mut self, access: &str, notes: Vec<String>) {
+        if access == NOTES {
+            self.access = NOTES.into();
+            self.notes = notes;
+            self.scope_token = crate::mcp::random_token();
+        }
+    }
+
+    /// What a notes-only conversation's agent may reach; none for one on the whole vault.
+    pub fn scope(&self) -> Option<crate::mcp::Scope> {
+        self.notes_only().then(|| crate::mcp::Scope {
+            session: self.id.clone(),
+            notes: self.notes.clone(),
+        })
     }
 
     /// Everything but the items, for `state` events.
@@ -281,6 +334,8 @@ impl Session {
             "options": self.options,
             "usage": self.usage,
             "readonly": self.readonly,
+            "access": if self.notes_only() { NOTES } else { "vault" },
+            "notes": self.notes,
         })
     }
 
@@ -293,6 +348,8 @@ impl Session {
             title: self.title.clone(),
             created: self.created,
             acp_session: self.acp_session.clone(),
+            access: self.access.clone(),
+            notes: self.notes.clone(),
         }
     }
 }
@@ -310,6 +367,10 @@ pub struct Agents {
     sessions: Mutex<HashMap<String, Arc<Mutex<Session>>>>,
     #[cfg(feature = "desktop")]
     clients: acp::Clients,
+    /// Where notes-only conversations' harnesses get their folders, instead of the usual
+    /// place (`sandbox::home`); for tests.
+    #[cfg(feature = "desktop")]
+    pub(crate) home: Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Drop for Agents {
@@ -471,6 +532,180 @@ impl Conv {
             let _ = store::append(&self.v, &s.id, &[store::meta_line(key, value)]);
         }
     }
+
+    /// Change a notes-only conversation's notes, record it, and send its state.
+    fn set_notes(&self, notes: Vec<String>) {
+        let notes = self.with(|s| {
+            s.notes = notes;
+            s.notes.clone()
+        });
+        let s = self.s.lock();
+        if s.on_disk {
+            let _ = store::append(&self.v, &s.id, &[store::notes_line(&notes)]);
+        }
+    }
+}
+
+/// The notes as a conversation lists them: vault paths, each once, of files in the vault.
+fn check_notes(v: &Vault, notes: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = vec![];
+    for n in notes {
+        let p = n.trim().trim_start_matches("./").trim_start_matches('/');
+        if p.is_empty() || p.split('/').any(|s| s == ".." || s == "." || s.is_empty()) {
+            return Err(format!("{n:?} is not a note in the vault"));
+        }
+        if v.index().get(p).is_none() && !v.root().join(p).is_file() {
+            return Err(format!("There is no note {p} in the vault."));
+        }
+        if !out.iter().any(|o| o == p) {
+            out.push(p.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// The notes-only conversation whose MCP token this is (P21): what its agent may reach, looked
+/// up at each call, so a note added in the panel can be read at once.
+pub fn scope_for_token(v: &Vault, token: &str) -> Option<crate::mcp::Scope> {
+    if token.is_empty() {
+        return None;
+    }
+    let all: Vec<_> = v.agents.sessions.lock().values().cloned().collect();
+    all.iter().find_map(|s| {
+        let s = s.lock();
+        (s.notes_only() && s.scope_token == token)
+            .then(|| s.scope())
+            .flatten()
+    })
+}
+
+/// A notes-only conversation's MCP token, for tests.
+#[cfg(test)]
+pub(crate) fn scope_for_token_of(v: &Arc<Vault>, id: &str) -> String {
+    session(v, id).unwrap().lock().scope_token.clone()
+}
+
+/// A note a notes-only conversation's agent created: it joins the conversation's notes.
+pub(crate) fn note_joined(v: &Vault, session: &str, path: &str) {
+    let Some(s) = v.agents.sessions.lock().get(session).cloned() else {
+        return;
+    };
+    let c = Conv { v: v.arc(), s };
+    let mut notes = c.read(|s| s.notes.clone());
+    if !notes.iter().any(|n| n == path) {
+        notes.push(path.to_string());
+        c.set_notes(notes);
+    }
+}
+
+/// Change a notes-only conversation's notes: add some, take some off.
+pub fn set_notes(v: &Arc<Vault>, id: &str, notes: &[String]) -> Result<Value, String> {
+    let c = conv(v, id)?;
+    if !c.read(|s| s.notes_only()) {
+        return Err("This conversation is on the whole vault. Start a notes-only conversation to choose its notes.".into());
+    }
+    let notes = check_notes(v, notes)?;
+    c.set_notes(notes);
+    open(v, id)
+}
+
+/// Each note's text for the agent: a fence that no line of the text can close.
+fn fenced(text: &str) -> String {
+    let longest = text
+        .lines()
+        .map(|l| {
+            let t = l.trim_start();
+            t.len() - t.trim_start_matches('~').len()
+        })
+        .max()
+        .unwrap_or(0);
+    let fence = "~".repeat(longest.max(3) + 1);
+    format!("{fence}\n{}\n{fence}", text.trim_end_matches('\n'))
+}
+
+/// A note for the agent: its path, hash and text, cut at `cap` characters. The hash, or none
+/// when the note cannot be read.
+pub(crate) fn note_for_agent(v: &Vault, path: &str, cap: usize) -> (Option<String>, String) {
+    match v.read(path) {
+        Ok(r) => {
+            let n = r.content.chars().count();
+            let text = if n > cap {
+                let cut: String = r.content.chars().take(cap).collect();
+                format!(
+                    "Note {path} (hash {}; the first {cap} of its {n} characters: read the rest with read_note)\n{}",
+                    r.hash,
+                    fenced(&cut)
+                )
+            } else {
+                format!("Note {path} (hash {})\n{}", r.hash, fenced(&r.content))
+            };
+            (Some(r.hash), text)
+        }
+        Err(e) => (
+            None,
+            format!("Note {path}: it could not be read ({e}); it may have been moved or deleted."),
+        ),
+    }
+}
+
+#[cfg(feature = "desktop")]
+/// What a notes-only conversation's agent is told first.
+pub(crate) const NOTES_BRIEF: &str = "The user gave you some of their notes from Ox, their notes editor, and only those: \
+the rest of their notes are not available to you. Their text follows. To read one again or to change one, use \
+Ox's tools (read_note; write_note with base_hash, or mode \"append\"), not your own file tools: the notes are not \
+files in your folder. A note you create with write_note joins this conversation's notes.";
+
+#[cfg(feature = "desktop")]
+/// For a harness: the notes it has not seen as they are now (added, or changed since they were
+/// sent), and the ones taken off the list, with the brief the first time. Empty when there is
+/// nothing new.
+pub(crate) fn notes_update(c: &Conv) -> String {
+    let (notes, sent, briefed) = c.read(|s| (s.notes.clone(), s.sent.clone(), s.briefed));
+    let mut parts = vec![];
+    let mut now: HashMap<String, String> = HashMap::new();
+    for n in &notes {
+        let (hash, text) = note_for_agent(&c.v, n, NOTE_TEXT_HARNESS);
+        match hash {
+            Some(h) if sent.get(n) == Some(&h) => {
+                now.insert(n.clone(), h);
+            }
+            Some(h) => {
+                now.insert(n.clone(), h);
+                parts.push(text);
+            }
+            None => parts.push(text),
+        }
+    }
+    let mut gone: Vec<&str> = sent
+        .keys()
+        .filter(|k| !notes.contains(k))
+        .map(|s| s.as_str())
+        .collect();
+    gone.sort();
+    let mut out = vec![];
+    if !briefed {
+        out.push(if notes.is_empty() {
+            format!("{NOTES_BRIEF} There are no notes in this conversation yet.")
+        } else {
+            NOTES_BRIEF.to_string()
+        });
+    }
+    if !gone.is_empty() {
+        out.push(format!(
+            "These notes are no longer in this conversation, so Ox's tools no longer reach them: {}.",
+            gone.join(", ")
+        ));
+    }
+    if briefed && !parts.is_empty() {
+        out.push(
+            "These notes were added to this conversation, or changed since you saw them:".into(),
+        );
+    }
+    out.extend(parts);
+    let mut s = c.s.lock();
+    s.sent = now;
+    s.briefed = true;
+    out.join("\n\n")
 }
 
 fn persist(v: &Vault, s: &mut Session) -> Result<(), String> {
@@ -519,10 +754,14 @@ pub struct AgentInfo {
     pub command: String,
     /// How to install it, when it was not found.
     pub hint: String,
+    /// Why it cannot have notes-only conversations here (no sandbox, P21); empty when it can.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sandbox: String,
 }
 
 /// Ox's own agent, then the harnesses: the presets (found or not) and this computer's own.
 pub fn agents(v: &Vault) -> Vec<AgentInfo> {
+    #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
     let mut out = vec![AgentInfo {
         id: BUILTIN.into(),
         name: "Ollama".into(),
@@ -530,10 +769,18 @@ pub fn agents(v: &Vault) -> Vec<AgentInfo> {
         found: true,
         command: String::new(),
         hint: String::new(),
+        sandbox: String::new(),
     }];
-    if cfg!(feature = "desktop") {
-        out.extend(presets::all(v).into_iter().map(|a| a.info()));
-    }
+    #[cfg(feature = "desktop")]
+    out.extend(presets::all(v).into_iter().map(|a| {
+        let mut i = a.info();
+        if a.found() {
+            i.sandbox = sandbox::wrap(v, &a).err().unwrap_or_default();
+        }
+        i
+    }));
+    #[cfg(not(feature = "desktop"))]
+    let _ = v;
     out
 }
 
@@ -604,17 +851,45 @@ fn reopen_soon(v: &Arc<Vault>, s: &Arc<Mutex<Session>>) {
     }
 }
 
-/// Start a conversation with an agent. A harness starts in the background, so its options
-/// (model, mode) are there by the first question.
-pub fn new(v: &Arc<Vault>, agent: &str, model: &str) -> Result<Value, String> {
+/// Start a conversation with an agent, on the whole vault or (`access` `notes`) on the notes
+/// given. A harness starts in the background, so its options (model, mode) are there by the
+/// first question. A notes-only harness needs a sandbox, and is refused without one (P21).
+pub fn new(
+    v: &Arc<Vault>,
+    agent: &str,
+    model: &str,
+    access: &str,
+    notes: &[String],
+) -> Result<Value, String> {
     let agent = if agent.is_empty() { BUILTIN } else { agent };
-    if agent != BUILTIN && presets::find(v, agent).is_none() {
+    let cfg = presets::find(v, agent);
+    if agent != BUILTIN && cfg.is_none() {
         return Err(format!(
             "There is no agent called {agent:?} on this computer."
         ));
     }
+    let notes_only = match access {
+        "" | "vault" => false,
+        NOTES => true,
+        other => return Err(format!("{other:?} is not an access: vault or notes")),
+    };
+    let notes = if notes_only {
+        check_notes(v, notes)?
+    } else {
+        vec![]
+    };
+    if notes_only && let Some(cfg) = &cfg {
+        #[cfg(feature = "desktop")]
+        sandbox::wrap(v, cfg)?;
+        #[cfg(not(feature = "desktop"))]
+        return Err(format!("{} does not run on this device.", cfg.name));
+    }
     let id = store::new_id();
-    let s = Arc::new(Mutex::new(Session::new(id.clone(), agent, model)));
+    let mut session = Session::new(id.clone(), agent, model);
+    if notes_only {
+        session.set_access(NOTES, notes);
+    }
+    let s = Arc::new(Mutex::new(session));
     v.agents.sessions.lock().insert(id.clone(), s.clone());
     #[cfg(feature = "desktop")]
     if agent != BUILTIN {
@@ -656,6 +931,7 @@ pub fn prompt(
     id: &str,
     text: &str,
     context: &str,
+    context_note: &str,
     mut settings: OllamaSettings,
 ) -> Result<(), String> {
     let text = text.trim();
@@ -663,6 +939,11 @@ pub fn prompt(
         return Err("Nothing to send.".into());
     }
     let c = conv(v, id)?;
+    // A notes-only conversation is told of the open note only when it is one of its notes.
+    let context = match c.read(|s| s.notes_only().then(|| s.notes.clone())) {
+        Some(notes) if !notes.iter().any(|n| n == context_note) => "",
+        _ => context,
+    };
     let turn = Arc::new(Turn::new());
     {
         let mut s = c.s.lock();
@@ -848,6 +1129,8 @@ pub fn delete(v: &Arc<Vault>, id: &str) -> Result<bool, String> {
     if let Some(s) = &was {
         acp::forget(v, s);
     }
+    #[cfg(feature = "desktop")]
+    sandbox::remove_folder(v, id);
     Ok(store::delete(v, id)? || was.is_some())
 }
 

@@ -61,6 +61,8 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Agent chat: turns that end with a reason, re-attaching after a reload ([Agent chat](agent-chat.md#when-an-answer-stops-early)) | Yes | Yes | Yes |
 | Agent chat: conversations kept in `.ox/chats/`, the history ([Agent chat](agent-chat.md#conversations)) | Yes | Yes | Yes |
 | Agent chat: harnesses (Hermes, Claude Code, OpenCode, any ACP agent) over the Agent Client Protocol ([Agent chat](agent-chat.md#harnesses-hermes-claude-code-opencode)) | Yes: they run on the computer serving Ox | Yes | No: the harnesses do not run on the phone; a harness's conversation synced from a computer opens read-only |
+| Agent chat: notes-only conversations with Ox's own agent, which sees only the notes you choose (P21) | Yes | Yes | Yes: Ox limits the tools itself |
+| Agent chat: notes-only conversations with a harness, in a sandbox that hides the vault (P21) | Yes: Linux with bubblewrap, on the computer serving Ox; refused elsewhere, and for Hermes, whose tools run in its gateway | Yes: Linux with bubblewrap; refused on macOS and Windows, and for Hermes | No: the harnesses do not run on the phone |
 | MCP server for Claude Code | Yes | Yes | No: Claude Code does not run on the phone |
 | Terminal | Yes | Yes | No |
 | Changes from other apps | Yes, as they happen | Yes, as they happen | Yes: read again when the app comes back to the front, and every minute |

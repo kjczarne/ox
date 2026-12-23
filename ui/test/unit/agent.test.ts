@@ -4,7 +4,14 @@ import {
   agentName,
   applyEvent,
   diffView,
+  emptyText,
   historyRow,
+  noteLabel,
+  notePickRows,
+  notesOnly,
+  sendsContext,
+  withNote,
+  withoutNote,
   linkify,
   modelChoices,
   permissionKeys,
@@ -179,5 +186,55 @@ test("only agents found here are offered, the preferred first", () => {
   assert.deepEqual(
     usableAgents(agents, "claude-code").map((a) => a.id),
     ["ollama", "hermes"],
+  );
+});
+
+test("a notes-only conversation: its notes, what goes along, and what it says it sees", () => {
+  const only = state({ access: "notes", notes: ["Projects/Alpha.md", "Beta.md"] });
+  assert.equal(notesOnly(only), true);
+  assert.equal(notesOnly(state()), false);
+  assert.equal(notesOnly(null), false);
+  assert.equal(noteLabel("Projects/Alpha.md"), "Alpha");
+  assert.equal(noteLabel("Page.html"), "Page.html");
+  assert.deepEqual(withNote(["a.md"], "b.md"), ["a.md", "b.md"]);
+  assert.deepEqual(withNote(["a.md"], "a.md"), ["a.md"]);
+  assert.deepEqual(withoutNote(["a.md", "b.md"], "a.md"), ["b.md"]);
+  // The open note goes along only when it is one of the notes.
+  assert.equal(sendsContext(only, "Beta.md"), true);
+  assert.equal(sendsContext(only, "Gamma.md"), false);
+  assert.equal(sendsContext(state(), "Gamma.md"), true);
+  assert.equal(sendsContext(state(), null), false);
+  const harness = emptyText(only, "Claude Code", false, true);
+  assert.match(harness, /^Claude Code sees the notes below, and nothing else of the vault/);
+  assert.match(harness, /sandbox that hides the vault/);
+  assert.doesNotMatch(emptyText(only, "Ollama", true, true), /sandbox/);
+  assert.match(emptyText(only, "Ollama", true, false), /reads them with Ox's tools\./);
+  assert.match(emptyText(state({ access: "notes", notes: [] }), "Ollama", true, true), /no notes yet/);
+  assert.match(emptyText(state(), "Ollama", true, true), /^Ask about your notes/);
+});
+
+test("the notes picker starts with the chosen notes, then finds others", () => {
+  assert.deepEqual(notePickRows([], ["a.md", "b.md"], ""), [
+    { kind: "note", path: "a.md", chosen: false },
+    { kind: "note", path: "b.md", chosen: false },
+  ]);
+  assert.deepEqual(notePickRows(["b.md"], ["a.md", "b.md", "a.md"], ""), [
+    { kind: "start", count: 1 },
+    { kind: "note", path: "b.md", chosen: true },
+    { kind: "note", path: "a.md", chosen: false },
+  ]);
+  // While searching, no Start row, and the notes in the order found.
+  assert.deepEqual(notePickRows(["b.md"], ["a.md", "b.md"], "x"), [
+    { kind: "note", path: "a.md", chosen: false },
+    { kind: "note", path: "b.md", chosen: true },
+  ]);
+});
+
+test("a notes-only conversation is marked in the history", () => {
+  const agents: AgentInfo[] = [{ id: "ollama", name: "Ollama", kind: "builtin", found: true, command: "", hint: "" }];
+  const now = new Date(2026, 11, 23, 12, 0).getTime();
+  assert.equal(
+    historyRow({ id: "x", agent: "ollama", model: "", title: "T", created: now, updated: now, running: false, access: "notes", notes: ["a.md"] }, agents, now).detail,
+    "Ollama · only 1 note · 12:00",
   );
 });

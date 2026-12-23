@@ -363,6 +363,7 @@ A `[plugins.sendto.programs.quarto]` table, if there is one, is used instead of 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | |
+| `access` | `"vault"` | What **New** starts: a conversation on the whole vault (`"vault"`), or one that sees only the notes you choose, the open note to start (`"notes"`; see [notes-only conversations](agent-chat.md#notes-only-conversations)) |
 | `agent` | `"ollama"` | Who the first conversation is with, and who comes first when Ox asks: `ollama` (Ox's own), `hermes`, `claude-code`, `opencode`, or the ID of one of this computer's own. One not found on this computer falls back to `ollama` |
 | `url` | `"http://localhost:11434"` | Ollama's address |
 | `model` | `""` | Ox's own agent's model (the first one Ollama lists, when empty) |
@@ -380,6 +381,13 @@ name = "Gemini CLI"                 # shown in the panel
 command = "gemini"                  # a path, or a program on PATH
 args = ["--experimental-acp"]       # or one string, split at spaces
 env = { GEMINI_MODEL = "pro" }      # optional
+```
+
+Folders that the sandbox of [notes-only conversations](agent-chat.md#notes-only-conversations) hides from a harness, besides the vault and Ox's own folders, belong to the computer too (in `.ox/config.toml` they are ignored):
+
+```toml
+[plugins.agent]
+hide = ["~/Backups/notes"]          # copies of the vault elsewhere; ~ is your home folder
 ```
 
 **`[plugins.logbook]`** ([Logbooks](cli.md#logbooks)). Switching the plugin off leaves a logbook's rules in force: they are the logbook's own, in its `.logbook/` folder.

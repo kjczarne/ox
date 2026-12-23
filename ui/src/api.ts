@@ -441,10 +441,13 @@ export const api = {
   /** The saved conversations, newest first. */
   agentSessions: (): Promise<{ sessions: AgentSessionEntry[] }> => call("agent.sessions"),
   agentOpen: (session: string): Promise<AgentSnapshot> => call("agent.open", { session }),
-  agentNew: (agent: string, model = ""): Promise<AgentSnapshot> => call("agent.new", { agent, model }),
+  agentNew: (agent: string, model = "", access = "", notes: string[] = []): Promise<AgentSnapshot> => call("agent.new", { agent, model, access, notes }),
+  /** A notes-only conversation's notes, changed (P21). */
+  agentSetNotes: (session: string, notes: string[]): Promise<AgentSnapshot> => call("agent.set_notes", { session, notes }),
   /** Ask a question; the answer comes as `agent` events for the conversation. */
-  agentPrompt: (session: string, text: string, context: string, settings: Record<string, unknown>): Promise<{ started: boolean }> =>
-    call("agent.prompt", { session, text, context, settings }),
+  /** `contextNote`: the note the context is about (a notes-only conversation gets it only when it is one of its notes). */
+  agentPrompt: (session: string, text: string, context: string, settings: Record<string, unknown>, contextNote = ""): Promise<{ started: boolean }> =>
+    call("agent.prompt", { session, text, context, context_note: contextNote, settings }),
   agentCancel: (session: string): Promise<{ cancelled: boolean }> => call("agent.cancel", { session }),
   /** The answer to a request for permission: an option's ID, or null to refuse. */
   agentPermission: (session: string, request: number, option: string | null): Promise<{ answered: boolean }> =>

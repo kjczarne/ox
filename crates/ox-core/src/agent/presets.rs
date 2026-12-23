@@ -21,6 +21,9 @@ pub struct AgentCfg {
     pub env: Vec<(String, String)>,
     /// How to install it, for a preset not found.
     pub hint: String,
+    /// Why its tools run outside any sandbox Ox starts it in, when they do: a notes-only
+    /// conversation with it is then refused (P21).
+    pub outside: String,
 }
 
 impl AgentCfg {
@@ -49,6 +52,7 @@ impl AgentCfg {
             } else {
                 self.hint.clone()
             },
+            sandbox: String::new(),
         }
     }
 }
@@ -121,6 +125,7 @@ fn preset(id: &str, name: &str, hint: &str) -> AgentCfg {
         args: vec![],
         env: vec![],
         hint: hint.into(),
+        outside: String::new(),
     }
 }
 
@@ -137,6 +142,10 @@ pub fn presets() -> Vec<AgentCfg> {
         hermes.command = p;
         hermes.args = vec!["acp".into()];
     }
+    // `hermes acp` is a viewer of the Hermes gateway, which runs the agent, its tools and its MCP
+    // servers itself, outside the sandbox (acp_adapter/entry.py: "MCP discovery and execution
+    // belong to the gateway daemon; this process is a viewer").
+    hermes.outside = "`hermes acp` hands the conversation to the Hermes gateway, which runs its tools outside any sandbox Ox could start, where the whole vault is in reach.".into();
     out.push(hermes);
 
     let mut claude = preset(
@@ -223,6 +232,7 @@ pub fn custom(v: &Vault) -> Vec<AgentCfg> {
             args,
             env,
             hint: format!("{command:?} was not found on this computer."),
+            outside: String::new(),
         });
     }
     out
