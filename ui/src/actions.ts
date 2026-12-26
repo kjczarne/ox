@@ -13,7 +13,7 @@ import { flushAll, getDoc, handleFileEvent, handleKernelEvent, moveDocs, openDoc
 import { linkAt } from "./editor/links";
 import { checklistAction, lineChanges, type Change } from "./editor/checklist";
 import { docKind, markdownLike, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
-import { linkHandlersList } from "./editor/pluginext";
+import { linkHandlersList, urlHandlerFor } from "./editor/pluginext";
 import { emitAgentEvent, emitAgentResync, emitFileEvent, emitIndexChange, emitLibraryChange, emitSourcesEvent, emitTermEvent } from "./bus";
 import { handleUiRequest, noteFocused } from "./bridge";
 import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
@@ -339,12 +339,16 @@ export async function followLinkAt(view: EditorView, pos: number, mode: FollowMo
   if (!link) return false;
   const from = TabEditor.of(view)?.path ?? currentPath() ?? "";
   if (link.kind === "url") {
-    window.open(link.target, "_blank", "noopener");
+    // A scheme a plugin opens (the Logbook's `sha256:`), else the browser.
+    const handler = urlHandlerFor(link.target);
+    if (handler) void handler(link.target, from);
+    else window.open(link.target, "_blank", "noopener");
     return true;
   }
   const target: Target | undefined = link.subpath ? { subpath: link.subpath } : undefined;
   if (!link.target) {
-    if (target) TabEditor.of(view)?.jump(target);
+    if (target && from && mode !== "current") await openPath(from, { mode, target });
+    else if (target) TabEditor.of(view)?.jump(target);
     return true;
   }
   const r = await api.resolve(link.target, from, link.kind === "markdown");
@@ -898,6 +902,7 @@ export async function followTarget(target: string, from: string, opts: { markdow
   if (opts.markdown) t = decodeURIComponent(t);
   const target_: Target | undefined = subpath ? { subpath } : undefined;
   if (!t) {
+    if (target_ && from && opts.mode && opts.mode !== "current") return openPath(from, { mode: opts.mode, target: target_ });
     const ed = currentEditor();
     if (ed && target_) ed.jump(target_);
     return;

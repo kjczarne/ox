@@ -48,7 +48,7 @@ From the keyboard, `tab:move-left` and `tab:move-right` change the order, and `t
 
 Wherever a click opens a note, a **middle-click** opens it in a new tab in the same pane instead, and so does Ctrl+click in most places:
 
-- links in live preview, reading view and source mode, and in rendered task lists and queries;
+- links in live preview, reading view and source mode, and in rendered task lists and queries (also **Open in new tab** in their right-click menu, and `gF` in Vim);
 - the file tree (which also has **Open in new tab** in its right-click menu), search results, linked mentions and the local graph;
 - rows in the quick switcher and other pickers (Ctrl+Enter from the keyboard);
 - note names and cards in [databases](database.md), days on the calendar, bars on the timeline, links in the agent chat;

@@ -11,6 +11,7 @@ Everything the CodeMirror Vim mode supports works: motions, operators, text obje
 | Keys | Does |
 | --- | --- |
 | `gf` | Follow the link under the cursor |
+| `gF` | Open the link under the cursor in a new tab (also `Ctrl-w gf`, where Ctrl+W is not a hotkey) |
 | `gt` / `gT` | Next / previous tab |
 | `za` `zc` `zo` `zM` `zR` | Toggle, close and open the fold; fold all; unfold all |
 | `Ctrl-w` then `h` `j` `k` `l` | Focus the pane to the left, below, above, right |

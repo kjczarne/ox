@@ -25,6 +25,8 @@ function defineBuiltins() {
     Vim.mapCommand(keys, "action", name, {}, { context });
   };
   action("oxFollowLink", "gf", () => void runCommand("editor:follow-link"));
+  // `<C-w>gf` is Vim's own; it needs Ctrl+W free, which closes the tab by default.
+  for (const [name, keys] of [["oxFollowLinkTab", "gF"], ["oxFollowLinkTabWin", "<C-w>gf"]]) action(name, keys, () => void runCommand("editor:follow-link-tab"));
   action("oxTabNext", "gt", () => void runCommand("tab:next"));
   action("oxTabPrev", "gT", () => void runCommand("tab:prev"));
   action("oxFoldToggle", "za", (cm) => toggleFold(cmView(cm)));

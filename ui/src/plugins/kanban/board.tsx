@@ -619,7 +619,7 @@ export function BoardView(props: { ctx: FileViewContext; plugin: PluginContext }
       class="kb-board"
       ref={(el) => {
         root = el;
-        wireLinks(el, () => path);
+        wireLinks(el, () => path, { menu: false }); // cards have a menu
       }}
       onClick={() => setMenu(null)}
       onKeyDown={(e) => e.key === "Escape" && setMenu(null)}

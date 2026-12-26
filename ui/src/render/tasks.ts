@@ -10,6 +10,8 @@ import { withoutFields } from "../plugins/team/model";
 import { host } from "./host";
 import { parseDateInput, remindLabel } from "./dateinput";
 import { escapeHtml, inlineHtml } from "./inline";
+import { linkMenuItems, type MenuLink } from "./linkmenu";
+import { popupMenu } from "./menu";
 
 const PRIORITY_ICON: Record<string, string> = { highest: "🔺", high: "⏫", medium: "🔼", low: "🔽", lowest: "⏬" };
 const DATE_FIELDS: [keyof TaskOut, string, string][] = [
@@ -21,8 +23,9 @@ const DATE_FIELDS: [keyof TaskOut, string, string][] = [
   ["cancelled", "❌", "cancelled date"],
 ];
 
-/** Click handling for rendered links, tags and the like inside `root`. */
-export function wireLinks(root: HTMLElement, from: () => string) {
+/** Click handling for rendered links, tags and the like inside `root`, and the links' right-click
+ * menu (`menu: false` where what holds the links has a menu of its own). */
+export function wireLinks(root: HTMLElement, from: () => string, opts: { menu?: boolean } = {}) {
   // The middle button opens a new tab (and must not scroll or paste).
   root.addEventListener("mousedown", (e) => {
     if (e.button === 1 && (e.target as HTMLElement).closest("a.ox-link, [data-open-path]")) e.preventDefault();
@@ -31,6 +34,28 @@ export function wireLinks(root: HTMLElement, from: () => string) {
     if (e.button === 1) follow(e);
   });
   root.addEventListener("click", (e) => follow(e));
+  if (opts.menu !== false)
+    root.addEventListener("contextmenu", (e) => {
+      const el = (e.target as HTMLElement).closest<HTMLElement>("a.ox-link");
+      const link = el && menuLink(el);
+      if (!link) return;
+      e.preventDefault();
+      e.stopPropagation();
+      popupMenu(linkMenuItems(link), { x: e.clientX, y: e.clientY });
+    });
+  const menuLink = (el: HTMLElement): MenuLink | null => {
+    const { openPath, line, link, mdLink } = el.dataset;
+    const href = el.getAttribute("href");
+    if (el.classList.contains("external")) {
+      if (!href) return null;
+      const handler = urlHandlerFor(href);
+      return { kind: "url", copy: href, open: () => void (handler ? handler(href, from()) : window.open(href, "_blank", "noopener")) };
+    }
+    if (openPath) return { kind: "path", copy: openPath, open: (mode) => host.open(openPath, { line: line ? +line : undefined, mode }) };
+    if (link) return { kind: "link", copy: `[[${link}]]`, open: (mode) => host.follow(link, from(), { mode }) };
+    if (mdLink) return { kind: "link", copy: mdLink, open: (mode) => host.follow(mdLink, from(), { mode, markdown: true }) };
+    return null;
+  };
   const follow = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>("a.ox-link, a.ox-tag, [data-open-path]");
     if (!el) return;

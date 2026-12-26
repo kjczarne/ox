@@ -70,7 +70,7 @@ export const HELP: Record<string, string> = {
 
   // Editing
   "editor:follow-link": "Opens the link under the cursor in the current tab. A wikilink to a note that does not exist creates it.",
-  "editor:follow-link-tab": "Opens the link under the cursor in a new tab.",
+  "editor:follow-link-tab": "Opens the link under the cursor in a new tab (gF in Vim). Ctrl+click, the middle button and a link's right-click menu do the same.",
   "editor:follow-link-split": "Opens the link under the cursor in a split to the right.",
   "editor:insert-wikilink": "Inserts `[[]]` (around the selection, if any) and suggests notes to link to.",
   "editor:go-to-line": "Asks for a line number and moves the cursor there.",

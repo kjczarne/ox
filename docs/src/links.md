@@ -17,7 +17,11 @@ Ox understands the links Obsidian writes:
 | `[[survey]]` | `survey.3dmd`, a [depth-tagged note](depth.md), when there is no `survey.md` |
 | `[[talk.qmd]]` | A [Quarto document](quarto.md) (`[[talk]]` also finds it when there is no `talk.md`) |
 
-In live preview, click a link to follow it, middle-click or Ctrl+click to open it in a new tab, and Alt+click to open it in a split. In source mode, Ctrl+click follows a link and middle-click opens it in a new tab. In the editor, Alt+Enter or `gf` follows the link under the cursor (`editor:follow-link-tab` and `editor:follow-link-split` for a new tab or split). `nav:back` and `nav:forward` (Ctrl+Alt+← and →) move through the tab's history.
+In live preview, click a link to follow it, middle-click or Ctrl+click to open it in a new tab, and Alt+click to open it in a split. In source mode, and on the line you are editing, where a link shows its source, middle-click or Ctrl+click opens it in a new tab and Ctrl+Alt+click in a split. In the editor, Alt+Enter or `gf` follows the link under the cursor, and `gF` opens it in a new tab (`editor:follow-link-tab`; `editor:follow-link-split`, Ctrl+Alt+Enter, for a split).
+
+Right-click a link to open it, open it in a new tab or a split, or copy it. A web link's menu opens it or copies its address. Where text is selected under the mouse, the usual menu shows instead, to copy or cut it. On a Kanban board, right-clicking a card shows the card's own menu.
+
+`nav:back` and `nav:forward` (Ctrl+Alt+← and →) move through the tab's history.
 
 A link to a note that does not exist is shown differently; following it creates the note, in the folder of the note you came from.
 

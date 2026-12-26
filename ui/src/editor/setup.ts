@@ -12,13 +12,15 @@ import { drawSelection, dropCursor, EditorView, highlightActiveLine, highlightAc
 import { getCM, vim } from "@replit/codemirror-vim";
 import type { Config } from "../types";
 import { getDoc } from "../docs";
+import { linkMenuItems } from "../render/linkmenu";
+import { popupMenu } from "../render/menu";
 import { fileMap } from "../state";
 import { codeBlocks } from "./codeblocks";
 import { notebookExtension } from "./notebook";
 import { pluginExtensions, pluginSlot } from "./pluginext";
 import { livePreview } from "./livepreview";
 import { crossrefSource, wikilinkSource } from "./complete";
-import { linkAt } from "./links";
+import { linkAt, linkClickMode, linkText, type LinkAt } from "./links";
 import { markdownSupport } from "./lang";
 import { noteChecks, noteCompletionSource } from "./notecheck";
 import { pasteImages } from "./paste";
@@ -80,6 +82,18 @@ export function previewExtension(path: string, mode: EditorMode): Extension {
   return mode === "source" ? [] : livePreview(mode, path);
 }
 
+/** The link under the mouse. The space past the end of a line is not on the link that ends it. */
+function linkUnder(view: EditorView, e: MouseEvent): { link: LinkAt; pos: number } | null {
+  const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+  const link = pos == null ? null : linkAt(view.state, pos);
+  if (pos == null || !link) return null;
+  const end = view.coordsAtPos(view.state.doc.lineAt(pos).to, -1);
+  if (end && e.clientY >= end.top && e.clientY <= end.bottom && e.clientX > end.right + 2) return null;
+  return { link, pos };
+}
+
+const inSelection = (view: EditorView, pos: number) => view.state.selection.ranges.some((r) => !r.empty && r.from <= pos && pos <= r.to);
+
 export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode: EditorMode = "live", tabId: string | null = null): Extension[] {
   const kind = docKind(path);
   const ed = cfg.editor;
@@ -111,20 +125,27 @@ export function buildExtensions(path: string, cfg: Config, env: EditorEnv, mode:
     EditorView.domEventHandlers({
       focus: (_e, view) => env.focus(view),
       mousedown: (e, view) => {
-        // Ctrl/Cmd+click follows a link; the middle button opens it in a new tab.
-        const middle = e.button === 1;
-        if (!middle && (e.button !== 0 || !(e.ctrlKey || e.metaKey))) return false;
-        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-        if (pos == null || !linkAt(view.state, pos)) return false;
+        // The middle button or Ctrl/Cmd+click opens a link in a new tab. The right button keeps
+        // the cursor where it is, so the link does not turn into its source under the menu.
+        if (e.button !== 1 && e.button !== 2 && !(e.button === 0 && (e.ctrlKey || e.metaKey))) return false;
+        const at = linkUnder(view, e);
+        if (!at || (e.button === 2 && inSelection(view, at.pos))) return false;
         e.preventDefault();
-        env.follow(view, pos, middle || e.shiftKey ? "tab" : e.altKey ? "split-right" : "current");
+        if (e.button !== 2) env.follow(view, at.pos, linkClickMode(e));
         return true;
       },
       auxclick: (e, view) => {
-        if (e.button !== 1) return false;
-        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-        if (pos == null || !linkAt(view.state, pos)) return false;
+        if (e.button !== 1 || !linkUnder(view, e)) return false;
         e.preventDefault();
+        return true;
+      },
+      contextmenu: (e, view) => {
+        const at = linkUnder(view, e);
+        // Selected text keeps the browser's menu, for its Copy and Cut.
+        if (!at || inSelection(view, at.pos)) return false;
+        e.preventDefault();
+        const { link, pos } = at;
+        popupMenu(linkMenuItems({ open: (mode) => env.follow(view, pos, mode), copy: linkText(link), kind: link.kind === "url" ? "url" : "link" }), { x: e.clientX, y: e.clientY });
         return true;
       },
     }),

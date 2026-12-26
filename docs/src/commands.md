@@ -47,7 +47,7 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | ID | Command | Keys |
 | --- | --- | --- |
 | `editor:follow-link` | Follow link under cursor | Alt+Enter |
-| `editor:follow-link-tab` | Follow link in a new tab | |
+| `editor:follow-link-tab` | Follow link in a new tab | `gF` in Vim |
 | `editor:follow-link-split` | Follow link in a split | Ctrl+Alt+Enter |
 | `editor:insert-wikilink` | Insert wikilink | |
 | `editor:toggle-checkbox` | Toggle checkbox: make the line a task, or complete or reopen it | Ctrl+L |

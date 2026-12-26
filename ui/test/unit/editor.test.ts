@@ -4,7 +4,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { checklistAction, lineChanges } from "../../src/editor/checklist.ts";
-import { linkAt, parseWikiInner } from "../../src/editor/links.ts";
+import { linkAt, linkClickMode, linkText, parseWikiInner } from "../../src/editor/links.ts";
 import { obsidianMarkdown } from "../../src/editor/mdext.ts";
 import { currentHeading, findSubpath, headingsOf } from "../../src/editor/outline.ts";
 
@@ -17,6 +17,16 @@ test("finds the link under the cursor", () => {
   assert.deepEqual(linkAt(s, 60), { kind: "url", target: "https://example.org", embed: false });
   assert.equal(linkAt(s, 1), null);
   assert.deepEqual(parseWikiInner("A\\|b"), { target: "A" });
+});
+
+test("clicks on links: a new tab, or a split with Alt; and the text Copy link gives", () => {
+  assert.equal(linkClickMode({ button: 0, altKey: false }), "tab", "Ctrl+click");
+  assert.equal(linkClickMode({ button: 1, altKey: false }), "tab", "the middle button");
+  assert.equal(linkClickMode({ button: 0, altKey: true }), "split-right", "Ctrl+Alt+click");
+  assert.equal(linkText({ kind: "wiki", target: "Note", subpath: "#Head", embed: false }), "[[Note#Head]]");
+  assert.equal(linkText({ kind: "wiki", target: "", subpath: "#Head", embed: false }), "[[#Head]]");
+  assert.equal(linkText({ kind: "markdown", target: "sub/My Note.md", embed: false }), "sub/My Note.md");
+  assert.equal(linkText({ kind: "url", target: "https://example.org", embed: false }), "https://example.org");
 });
 
 test("outline headings, current section and subpaths", () => {

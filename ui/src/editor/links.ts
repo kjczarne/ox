@@ -9,6 +9,19 @@ export interface LinkAt {
   embed: boolean;
 }
 
+/** How a click on a link opens it: a new tab for the middle button, or Ctrl/Cmd; a split with
+ * Alt as well as Ctrl. */
+export function linkClickMode(e: Pick<MouseEvent, "button" | "altKey">): "tab" | "split-right" {
+  return e.button === 0 && e.altKey ? "split-right" : "tab";
+}
+
+/** The link as a note would write it, for the clipboard. */
+export function linkText(l: LinkAt): string {
+  if (l.kind === "url") return l.target;
+  const to = l.target + (l.subpath ?? "");
+  return l.kind === "wiki" ? `[[${to}]]` : to;
+}
+
 const WIKI = /(!?)\[\[([^[\]\n]+?)\]\]/g;
 const MD = /(!?)\[[^\]\n]*\]\(\s*(<[^>\n]*>|[^\s)]+)(?:\s+"[^"]*")?\s*\)/g;
 const URL_RE = /\b(?:https?|file|mailto):[^\s<>()[\]"']+[^\s<>()[\]"'.,;:!?]/g;

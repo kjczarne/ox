@@ -375,6 +375,8 @@ put("Long read.md", `# Long read\n\n${Array.from({ length: 80 }, (_, i) => `## P
 // For Git: a note to change in two places, and .git left out of Syncthing (else both warn).
 // A daily note's shape: rendered task blocks, then a heading over a list of tasks.
 put("Stacked.md", `# Stacked\n\n## Due\n\n${"```"}tasks\nnot done\npath includes Todo\n${"```"}\n\n### Also\n\n${"```"}tasks\nnot done\npath includes Todo\n${"```"}\n\n### Chores\n\n- [ ] one\n- [ ] two\n    - [ ] three\n    - [ ] four\n- [ ] five\n`);
+put("Link clicks.md", "First line.\n\n[[Link target]]\n\n[site](https://example.org)\n\n[[#Lower]]\n\n```tasks\npath includes Link target\n```\n\n## Lower\n\nEnd.\n");
+put("Link target.md", "# Link target\n\n- [ ] see [[Link clicks]]\n");
 put("GitNote.md", "# Git note\n\nThe meeting is at noon.\n\nAgenda follows.\n");
 put(".stignore", ".git\n");
 const exportDir = mkdtempSync(join(tmpdir(), "ox-e2e-export-"));
@@ -3067,6 +3069,7 @@ await check("a database's columns can be frozen, and stay in view as the table s
   await page.click(".pane.active .db-freeze-btn");
   await tick("file name");
   await waitFor(() => base().includes("    frozenColumns:\n      - year\n"), "one left");
+  await waitFor(async () => (await heads()).join() === "year,file name,author,rating,read", "the table shows it");
   await tick("year");
   await waitFor(() => !base().includes("frozenColumns"), "the key taken out");
   await waitFor(async () => (await heads()).join() === "file name,author,year,rating,read", "the view's own order again");
@@ -3400,6 +3403,87 @@ await check("the middle button on a link in a note opens it in a new tab", async
   await page.$eval(".pane.active .cm-ox-link", (a) => a.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 1 })));
   await waitFor(async () => (await page.$$eval(".pane.active .tab", (t) => t.length)) === tabs + 1 && (await activeTab()) === "Gamma", "a new tab with the linked note");
   await chord(["Control"], "w");
+});
+
+await check("links in a note: Ctrl+click and gF open a new tab, and right-click has a menu", async () => {
+  await openNote("Link clicks", "Link clicks");
+  await editorFocused();
+  await press("Escape");
+  await putCursor(0);
+  const tabs = () => page.$$eval(".pane.active .tab", (t) => t.length);
+  const before = await tabs();
+  const newTab = async (what, title = "Link target") => {
+    await waitFor(async () => (await tabs()) === before + 1 && (await activeTab()) === title, `${what}: a new tab with ${title}`);
+    await chord(["Control"], "w");
+    await waitFor(async () => (await tabs()) === before, "the tab closed");
+    await openNote("Link clicks", "Link clicks");
+    await waitFor(async () => (await editorText()).includes("First line."), "the note again");
+    await editorFocused();
+  };
+  // Where a line's text is on screen, by its first characters.
+  const at = (text, dx = 0) =>
+    page.evaluate(
+      (text, dx) => {
+        const v = ((e) => (e.cmTile ?? e.cmView).view)(document.querySelector(".pane.active .cm-content"));
+        const from = v.state.doc.toString().indexOf(text);
+        const c = dx ? v.coordsAtPos(from + text.length, -1) : v.coordsAtPos(from + 4, 1);
+        return { x: c.left + (dx || 2), y: (c.top + c.bottom) / 2 };
+      },
+      text,
+      dx,
+    );
+  const click = async (text, opts = {}, dx = 0) => {
+    const p = await at(text, dx);
+    await page.mouse.click(p.x, p.y, opts);
+  };
+  const ctrlClick = async (text) => {
+    await page.keyboard.down("Control");
+    await click(text);
+    await page.keyboard.up("Control");
+  };
+  // (The file tree's own menu, inside the app, may still be open.)
+  const menu = () => page.$$eval("body > .context-menu button", (bs) => bs.map((b) => b.textContent).join("|"));
+  const choose = (label) => page.evaluate((l) => [...document.querySelectorAll("body > .context-menu button")].find((b) => b.textContent === l).click(), label);
+  const NOTE_MENU = "Open|Open in new tab|Open in split|Copy link";
+
+  await page.waitForSelector(".pane.active .cm-ox-link");
+  await ctrlClick("[[Link target]]");
+  await newTab("Ctrl+click on a rendered link");
+  // On the cursor's own line, the link shows its source.
+  await putCursor(13); // the link's line
+  await ctrlClick("[[Link target]]");
+  await newTab("Ctrl+click on a link's source");
+  await putCursor(13); // the link's line
+  await type("gF");
+  await newTab("gF");
+
+  await putCursor(0);
+  await click("[[Link target]]", { button: "right" });
+  await waitFor(async () => (await menu()) === NOTE_MENU, `the link's menu (${await menu()})`);
+  assert((await cursorLine()) === "First line.", "the cursor stays where it was");
+  await choose("Open in new tab");
+  await newTab("the menu");
+
+  await putCursor(0);
+  await click("[site](https", { button: "right" });
+  await waitFor(async () => (await menu()) === "Open|Copy address", `a web link's menu (${await menu()})`);
+  await press("Escape");
+  await waitFor(async () => (await menu()) === "", "Escape closes it");
+  // Beside the link is not on it.
+  await click("[[Link target]]", { button: "right" }, 60);
+  await sleep(200);
+  assert((await menu()) === "", "no menu past the end of the link");
+
+  await putCursor(0);
+  await ctrlClick("[[#Lower]]");
+  await newTab("a link to a heading of the same note", "Link clicks");
+
+  // A link in a rendered task list.
+  await putCursor(0);
+  await page.waitForSelector(".pane.active .ox-tasks-block a[data-link]");
+  await page.click(".pane.active .ox-tasks-block a[data-link]", { button: "right" });
+  await waitFor(async () => (await menu()) === NOTE_MENU, `a rendered link's menu (${await menu()})`);
+  await press("Escape");
 });
 
 await check("a Kanban board: opens as a board, adds a card, completes a card moved to Done, and sets a due date", async () => {
