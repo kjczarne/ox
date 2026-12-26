@@ -46,6 +46,20 @@ fn invalid(msg: impl Into<String>) -> RpcError {
     }
 }
 
+/// An outside plugin (`extensions.*`).
+#[derive(Deserialize)]
+struct ExtensionP {
+    id: String,
+    /// `extensions.allow`: the version the user looked at.
+    #[serde(default)]
+    hash: String,
+    /// `extensions.set_data`
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    value: Value,
+}
+
 /// A conversation of the Agent panel.
 #[derive(Deserialize)]
 struct AgentIdP {
@@ -645,6 +659,23 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             v.reload_config();
             Ok(config_payload(v))
         }
+        "extensions.list" => Ok(crate::extensions::list(v)),
+        "extensions.load" => Ok(crate::extensions::load(v, &params::<ExtensionP>(p)?.id)?),
+        "extensions.allow" => {
+            let e: ExtensionP = params(p)?;
+            crate::extensions::allow(v, &e.id, &e.hash)?;
+            Ok(crate::extensions::list(v))
+        }
+        "extensions.forget" => {
+            crate::extensions::forget(v, &params::<ExtensionP>(p)?.id)?;
+            Ok(crate::extensions::list(v))
+        }
+        "extensions.set_data" => {
+            let e: ExtensionP = params(p)?;
+            crate::extensions::set_data(v, &e.id, &e.key, e.value)?;
+            Ok(json!({ "ok": true }))
+        }
+        "extensions.fetch" => Ok(crate::extensions::fetch(params(p)?)?),
         "vault.files" => {
             let idx = v.index();
             let files: Vec<Value> = idx

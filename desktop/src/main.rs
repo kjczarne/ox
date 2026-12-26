@@ -6,6 +6,8 @@
 //!
 //! `ox-desktop --capture [VAULT]` opens a small window that captures into the vault's inbox and
 //! closes: for a keyboard shortcut of the desktop's own (GNOME's custom shortcuts).
+//!
+//! `ox-desktop --no-extensions [VAULT]` starts without outside plugins.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -33,10 +35,13 @@ fn main() {
         return;
     }
     let capture = args.iter().skip(1).any(|a| a == "--capture");
+    if args.iter().skip(1).any(|a| a == "--no-extensions") {
+        ox_app::no_extensions();
+    }
     let vault = args
         .iter()
         .skip(1)
-        .find(|a| *a != "--capture")
+        .find(|a| *a != "--capture" && *a != "--no-extensions")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("OX_VAULT").map(PathBuf::from));
     ox_app::run_with(vault, capture);

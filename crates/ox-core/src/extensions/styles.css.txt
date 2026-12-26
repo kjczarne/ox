@@ -1,0 +1,8 @@
+/* Ox's own colours, which follow its light and dark themes: --text, --muted, --accent, --border. */
+.__ID__ {
+  color: var(--muted);
+}
+.__ID__ progress {
+  width: 100%;
+  accent-color: var(--accent);
+}

@@ -43,6 +43,8 @@ Plugins are optional features built into Ox. Each can be switched off, which rem
 
 A build of Ox can leave plugins out altogether; see [A lighter build](install.md#a-lighter-build). Settings lists those under **Not in this build**, and keeps their options in the vault.
 
+A vault can also have plugins that are not built in, listed under **From this vault**. Each runs with full access once you allow it on the device; see [Plugins of your own](plugins.md).
+
 A plugin's switch and options are a table in `.ox/config.toml`:
 
 ```toml

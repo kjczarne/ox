@@ -1,0 +1,13 @@
+{
+  "standard": 1,
+  "id": "folder-index",
+  "name": "Folder index",
+  "version": "1.0.0",
+  "description": "Lists the notes of a folder, newest first, in a folder-index block.",
+  "author": "The authors of Ox",
+  "license": "MIT",
+  "uses": ["notes"],
+  "contributes": {
+    "renderers": ["folder-index"]
+  }
+}

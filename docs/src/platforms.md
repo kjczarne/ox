@@ -94,8 +94,8 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | A logbook's plate import: a CSV or TSV file or a spreadsheet (XLSX, XLS, ODS) as a draft entry with its result table, in the Plate import view or with `ox logbook import` ([Importing a plate export](logbook.md#importing-a-plate-export), P15, phase B) | Yes | Yes | No: Android is left out of P15 for now. The reader is the core's, built for the phone too, unchecked there |
 | Linting a note with a command-line Markdown linter, its problems marked on the note, and fixing it ([Linting notes](lint.md)) | Yes, with the linter installed on the computer serving Ox | Yes, with the linter installed | No: the phone runs no other programs |
 | Linting a folder or the vault in a terminal, its `file:line` links opening the note ([Linting notes](lint.md#a-folder-or-the-vault-in-a-terminal)) | Yes, with the linter installed and the Terminal plugin on | Yes, the same | No: no linter and no terminal on the phone |
-| Outside plugins from `.ox/extensions/`, with full access, each allowed on the device first (P22) | Planned | Planned | Planned |
-| `ox plugin` commands and the skill for writing plugins (P22) | Planned | Planned, with the `ox` command line built beside it | No: there is no command line on the phone |
+| Outside plugins from `.ox/extensions/`, with full access, each allowed on the device first ([Plugins of your own](plugins.md)) | Yes | Yes | Yes: allowed on the phone itself. A plugin that needs programs, or a wide window, does not work there |
+| `ox plugin` commands and the skill for writing plugins ([Command line](cli.md#plugins)) | Yes | Yes, with the `ox` command line built beside it | No: there is no command line on the phone |
 | Builds that leave out chosen plugins ([A lighter build](install.md#a-lighter-build), P23) | Yes (`make ox`) | Yes (`make desktop`) | Yes (`make android`) |
 
 The vault itself is the same folder everywhere; Ox keeps nothing about your notes outside it except, on Android, the settings for that device, and on every device how to reach Syncthing there and its Git token.

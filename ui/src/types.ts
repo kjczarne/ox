@@ -200,7 +200,7 @@ export interface OxEvent {
   hash?: string | null;
   origin?: "ox" | "external";
   moves?: [string, string][];
-  file?: "config" | "keymap" | "vimrc" | "tags" | "schemas";
+  file?: "config" | "keymap" | "vimrc" | "tags" | "schemas" | "extensions";
   connected?: boolean;
   /** ui_request, term, term_exit */
   id?: number;

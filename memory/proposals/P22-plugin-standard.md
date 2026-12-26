@@ -9,14 +9,14 @@ tags:
   - agents
 created: 2026-12-26
 updated: 2026-12-26
-status: agreed
+status: implemented
 ---
 
 # P22. An Open Standard for Plugins, and a Skill for Writing Them
 
 [P22](P22-plugin-standard.md). Proposed on 2026-12-26, from the user's request: an open standard for plugins, and a skill for AI agents that makes new plugins easy to implement.
 
-Agreed on 2026-12-26 with the answers in [Decisions](#4-decisions). The first draft ran outside plugins in a sandbox; the user chose full access, at the user's own responsibility, and sections 2.1, 2.2 and 5 were rewritten for it. It is built after P23.
+Agreed on 2026-12-26 with the answers in [Decisions](#4-decisions). The first draft ran outside plugins in a sandbox; the user chose full access, at the user's own responsibility, and sections 2.1, 2.2 and 5 were rewritten for it. Built the same day, after P23, on the branch `proposal-22-plugin-standard`, as OX-207 to OX-211 in the design doc. Section 6 says what turned out differently.
 
 It covers OX-7 of the [design doc](../DESIGN_DOC.md) (an extension API, loaded from `.ox/extensions/`), whose loading half was never built. [P23](P23-build-selection.md), choosing the plugins a build holds, shares the manifest and is best built first (see [Steps](#3-steps)).
 
@@ -171,3 +171,17 @@ Taken by the user on 2026-12-26.
 - **A published API is a promise.** Version 1 is kept small, and `ox.rpc` is marked experimental. With full access, plugins can also reach into the page in ways the standard does not cover; those may break at any release.
 - **Any licence, beside an AGPL program.** Plugins run inside Ox, so the copyright holder's permission is written into the standard. Whether it needs a formal exception beside `LICENSE` is checked before it is published.
 - **The skill goes stale.** Its references are generated and tested against the source.
+
+## 6. As built
+
+- **`ox plugin dev` runs an Ox of its own,** on a scratch vault unless one is given, instead of allowing the folder in an Ox already running. Nothing is recorded, and it ends with the command.
+- **Plugins wait after a start that did not finish.** A phone has no command line for `--no-extensions`, so this is its way back.
+- **All code is in `main.js`.** Imports of files or addresses are refused, as their code would not be part of what the user allowed. Code fetched and run cannot be detected; the standard forbids it.
+- **Commands take their title and help from the manifest,** and only what the manifest names can be registered.
+- **`ox plugin check` finds syntax errors with Node,** and says so when Node is not there: Ox has no JavaScript parser of its own.
+- **The skill's three trials** (a habit block, a tab of old notes, a command that moves lines to another note) all ended with plugins that worked. They led to:
+  - `ox.notes.edit`, as writing a note that was being typed in could leave the editor in conflict without the plugin's text. `ox.notes.write` goes through the open editor too;
+  - `ox.render`, `ox.notes.blob` and `ox.ui.openUrl`, as plain HTML from Markdown has no working note links or pictures, and a click on a web link took Ox's page away. Such links now open outside;
+  - fixes to the template and the skill: colours, done dates on ticked tasks, drawings that finish late, notes to test with.
+- **A bug in Ox came to light and was fixed:** two saves close together could be announced as a change on disk, though nothing had come in.
+- **The licence:** the standard's page says that Ox's copyright holders allow plugins to be combined with Ox under their own licences. Whether `LICENSE` needs a formal exception for it is still to be checked by the user before the standard is published.

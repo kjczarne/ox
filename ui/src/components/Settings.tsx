@@ -7,8 +7,9 @@ import { api, call } from "../api";
 import { openPath, runCommand, savePerson, saveSettings } from "../actions";
 import type { McpStatus, TagRegistryInfo } from "../types";
 import type { AgentInfo } from "../plugins/agent/model";
+import { allowExtension, extensionFailures, extensions, extensionsStopped, forgetExtension, releaseExtensions, type Extension } from "../extensions";
 import { absentPlugins, allPlugins, getPlugin, pluginEnabled, pluginSettings, type SettingSpec } from "../plugins";
-import { closeModal, config, features, openModal, theme } from "../state";
+import { closeModal, config, features, notify, openModal, theme } from "../state";
 import { applyAppearance, COLOR_KEYS, HEADING_KEYS, HEADING_SIZES, parseSize } from "../appearance";
 
 export function Toggle(props: { on: boolean; label: string; onChange: (on: boolean) => void }) {
@@ -370,7 +371,7 @@ function PluginsSection(props: { open: (id: string) => void }) {
     <>
       <h2>Plugins</h2>
       <p class="settings-note">Optional features. Their switches and settings are stored in .ox/config.toml under [plugins.&lt;name&gt;].</p>
-      <For each={allPlugins()}>
+      <For each={allPlugins().filter((p) => !p.outside)}>
         {(p) => (
           <div class="setting-row plugin-row" data-plugin={p.id}>
             <div class="setting-info">
@@ -388,6 +389,7 @@ function PluginsSection(props: { open: (id: string) => void }) {
           </div>
         )}
       </For>
+      <OutsidePlugins open={props.open} />
       <Show when={absentPlugins().length}>
         <h3>Not in this build</h3>
         <p class="settings-note">Left out when this Ox was built. Their settings in .ox/config.toml are kept for builds that have them.</p>
@@ -403,6 +405,109 @@ function PluginsSection(props: { open: (id: string) => void }) {
         </For>
       </Show>
     </>
+  );
+}
+
+const USES: Record<string, string> = {
+  notes: "your notes",
+  network: "the network",
+  programs: "programs on this computer",
+};
+
+/** The vault's own plugins (P22): allowing them on this device, and those that run. */
+function OutsidePlugins(props: { open: (id: string) => void }) {
+  return (
+    <Show when={extensions().length}>
+      <h3>From this vault</h3>
+      <p class="settings-note">
+        Plugins in .ox/extensions/, which come with the vault. One runs only after you allow it on this device, and then with full access: it can read and change every note, use the network and run programs. Allow only what you trust. If a plugin's files change, it stops until you allow it again.
+      </p>
+      <Show when={extensionsStopped() === "off"}>
+        <p class="settings-note extensions-stopped">None run now: Ox was started with --no-extensions.</p>
+      </Show>
+      <Show when={extensionsStopped() === "held"}>
+        <p class="settings-note extensions-stopped">
+          They are waiting, because Ox did not finish starting last time. Turn off or stop allowing the one at fault, then{" "}
+          <button type="button" class="btn small extensions-release" onClick={() => void releaseExtensions()}>
+            Start them
+          </button>
+        </p>
+      </Show>
+      {/* By ID, so that a list read again does not close what is open. */}
+      <For each={extensions().map((e) => e.id)}>{(id) => <Show when={extensions().find((e) => e.id === id)}>{(e) => <OutsidePlugin e={e()} open={props.open} />}</Show>}</For>
+    </Show>
+  );
+}
+
+function OutsidePlugin(props: { e: Extension; open: (id: string) => void }) {
+  const m = () => props.e.manifest;
+  const waits = () => props.e.status === "new" || props.e.status === "changed";
+  const runs = () => props.e.status === "allowed" || props.e.status === "dev";
+  const uses = () => (m()?.uses ?? []).map((u) => USES[u] ?? u);
+  const attempt = (p: Promise<unknown>) => p.catch((e) => notify(String(e?.message ?? e), "error"));
+  return (
+    <div class="setting-row plugin-outside" data-plugin={props.e.id} data-status={props.e.status}>
+      <div class="setting-info">
+        <div class="setting-name">
+          {m()?.name ?? props.e.id}
+          <span class="plugin-badge" classList={{ warn: !runs() }}>
+            {{ new: "New", changed: "Changed", allowed: "Allowed", dev: "In development", broken: "Has errors" }[props.e.status]}
+          </span>
+        </div>
+        <div class="setting-desc">
+          <Show when={m()?.description}>
+            <div>{m()!.description}</div>
+          </Show>
+          <Show when={m()}>
+            <div>
+              Version {m()!.version}, by {m()!.author}. Licence: {m()!.license}. Its author says it uses {uses().length ? uses().join(", ") : "none of your notes, the network or programs"}.
+            </div>
+          </Show>
+          <div class="plugin-folder">{props.e.folder}</div>
+          <Show when={extensionFailures()[props.e.id]}>
+            <div class="plugin-error">It failed: {extensionFailures()[props.e.id]}</div>
+          </Show>
+          <For each={props.e.problems}>
+            {(p) => (
+              <div classList={{ "plugin-error": !p.warning }}>
+                {p.file}
+                {p.line ? `:${p.line}` : ""}: {p.message}
+              </div>
+            )}
+          </For>
+          <Show when={props.e.readme}>
+            <details>
+              <summary>README</summary>
+              <pre class="plugin-readme">{props.e.readme}</pre>
+            </details>
+          </Show>
+        </div>
+      </div>
+      <div class="setting-control">
+        <Show when={waits()}>
+          <button type="button" class="btn small plugin-allow" onClick={() => void attempt(allowExtension(props.e))}>
+            Allow with full access
+          </button>
+        </Show>
+        <Show when={runs() && m()?.contributes.settings?.length && pluginEnabled(props.e.id)}>
+          <button type="button" class="btn small plugin-options" title={`${m()!.name} options`} onClick={() => props.open(props.e.id)}>
+            Options
+          </button>
+        </Show>
+        <Show when={props.e.status === "allowed" || props.e.status === "changed"}>
+          <button type="button" class="btn small plugin-forget" title="It will not run on this device until you allow it again. Its folder stays." onClick={() => void attempt(forgetExtension(props.e.id))}>
+            Stop allowing
+          </button>
+        </Show>
+        <Show when={runs()}>
+          <Toggle
+            on={(config()?.plugins?.[props.e.id] as { enabled?: boolean } | undefined)?.enabled !== false}
+            label={`Turn ${m()?.name ?? props.e.id} on or off`}
+            onChange={(on) => void save({ [`plugins.${props.e.id}.enabled`]: on })}
+          />
+        </Show>
+      </div>
+    </div>
   );
 }
 

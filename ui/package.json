@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit",
     "test": "node --experimental-strip-types --no-warnings --import ./test/unit/resolve-ts.mjs --test test/unit/*.test.ts",
-    "e2e": "node test/e2e.mjs"
+    "e2e": "node test/e2e.mjs && node test/e2e-plugins.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

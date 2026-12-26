@@ -11,6 +11,7 @@ pub mod daily;
 pub mod dates;
 pub mod depth;
 pub mod export;
+pub mod extensions;
 pub mod git;
 pub mod github;
 pub mod graph;

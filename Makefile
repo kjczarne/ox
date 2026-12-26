@@ -1,6 +1,6 @@
 # Common tasks. `make` builds the UI and a release `ox` with the UI embedded.
 
-.PHONY: all ui ox desktop android android-key plugins check-builds test test-rust test-ui e2e dev docs docs-serve icons clean
+.PHONY: all ui ox desktop android android-key plugins check-builds test test-rust test-ui e2e dev skill docs docs-serve icons clean
 
 all: ox
 
@@ -104,6 +104,13 @@ MDBOOK := $(shell command -v mdbook 2>/dev/null || echo .tools/bin/mdbook)
 
 .tools/bin/mdbook:
 	cargo install mdbook --version $(MDBOOK_VERSION) --locked --root .tools
+
+# The skill for writing plugins (skills/ox-plugin): its copies of the standard, types and schema.
+skill:
+	cp standard/plugin/LICENSE skills/ox-plugin/LICENSE
+	cp standard/plugin/LICENSE examples/plugins/LICENSE
+	cp docs/src/plugin-standard.md skills/ox-plugin/references/standard.md
+	cp standard/plugin/ox-plugin.d.ts standard/plugin/plugin.schema.json skills/ox-plugin/references/
 
 docs: $(MDBOOK)
 	$(MDBOOK) build docs

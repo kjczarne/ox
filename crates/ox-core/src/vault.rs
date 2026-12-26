@@ -95,7 +95,8 @@ pub enum Event {
     },
     /// Folders appeared or disappeared.
     Tree,
-    /// A configuration file changed: "config", "keymap", "vimrc", "tags" or "schemas".
+    /// A configuration file changed: "config", "keymap", "vimrc", "tags", "schemas" or
+    /// "extensions" (outside plugins).
     Config {
         file: &'static str,
     },
@@ -336,6 +337,8 @@ pub struct Vault {
     sources: RwLock<Vec<Arc<dyn crate::sources::Source>>>,
     /// The GitHub plugin's queue, conflicts and what it learnt of projects (github/).
     pub(crate) github: crate::github::State,
+    /// Outside plugins (P22).
+    pub extensions: crate::extensions::State,
 }
 
 #[derive(Default)]
@@ -580,6 +583,7 @@ impl Vault {
             team: Mutex::new(None),
             sources: RwLock::new(Vec::new()),
             github: crate::github::State::default(),
+            extensions: crate::extensions::State::default(),
             root,
         });
         // Their records are read when first asked for; their guard is always there.
@@ -954,6 +958,11 @@ impl Vault {
 
     pub fn subscribe(&self, f: impl Fn(&Event) + Send + Sync + 'static) {
         self.listeners.write().push(Box::new(f));
+    }
+
+    /// Tell the windows that an outside plugin came, went, changed or was allowed.
+    pub fn extensions_changed(&self) {
+        self.emit(Event::Config { file: "extensions" });
     }
 
     fn emit(&self, e: Event) {
@@ -2797,6 +2806,12 @@ impl Vault {
                     }
                     ".ox/vimrc" | ".obsidian.vimrc" => {
                         configs.insert("vimrc");
+                    }
+                    // Outside plugins, but not what they keep, which changes as they run.
+                    r if (r == crate::extensions::DIR || r.starts_with(".ox/extensions/"))
+                        && !r.rsplit('/').next().unwrap_or("").starts_with("data.json") =>
+                    {
+                        configs.insert("extensions");
                     }
                     _ => {}
                 }

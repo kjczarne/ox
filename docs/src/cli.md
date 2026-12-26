@@ -5,11 +5,11 @@
 ## Opening a vault
 
 ```text
-ox [VAULT]
-ox serve [VAULT] [--port 7700] [--open] [--token TOKEN] [--ui-dir DIR]
+ox [VAULT] [--no-extensions]
+ox serve [VAULT] [--port 7700] [--open] [--token TOKEN] [--ui-dir DIR] [--no-extensions]
 ```
 
-`ox VAULT` serves Ox on 127.0.0.1 and opens it in an app window. `ox serve` only serves it; `--open` opens the window too. The printed address contains the access token; set your own with `--token` or `OX_TOKEN`. `--ui-dir` serves the editor from a folder instead of the built-in copy, for developing Ox itself.
+`ox VAULT` serves Ox on 127.0.0.1 and opens it in an app window. `ox serve` only serves it; `--open` opens the window too. The printed address contains the access token; set your own with `--token` or `OX_TOKEN`. `--ui-dir` serves the editor from a folder instead of the built-in copy, for developing Ox itself. `--no-extensions` starts Ox without the vault's [own plugins](plugins.md).
 
 ## Notes and the index
 
@@ -54,6 +54,22 @@ ox send-to pandoc "Quarterly review" -v ~/notes
 ox send-to pandoc Talks/Talk.md --dry-run
 ox send-to pandoc Talk -- --slide-level=3
 ```
+
+## Plugins
+
+```text
+ox plugin new FOLDER
+ox plugin check FOLDER [--json]
+ox plugin dev FOLDER [--vault VAULT] [--port 7710] [--open]
+ox plugin skill FOLDER [--force]
+```
+
+For [plugins of your own](plugins.md):
+
+- `ox plugin new` makes a folder with a plugin that works. The folder's name is the plugin's ID.
+- `ox plugin check` prints problems as `file:line: message` and exits with status 1 if the plugin cannot run. It does not run the plugin. It checks `main.js` for syntax errors with Node, and says so when Node is not installed.
+- `ox plugin dev` serves Ox with the plugin running, and reloads it at each change. Without `--vault`, it uses a scratch vault that is removed at the end.
+- `ox plugin skill` writes the skill that teaches coding agents to write plugins, as `FOLDER/ox-plugin/`. It does not write over files that differ unless you add `--force`.
 
 ## Logbooks
 

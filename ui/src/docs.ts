@@ -317,11 +317,12 @@ export class Doc {
   }
 
   /** The note changed on disk while it has unsaved edits: apply the disk change on top of the
-   * edits when they touch different lines. Returns false for a conflict. */
-  async mergeDisk(): Promise<boolean> {
+   * edits when they touch different lines. Returns false for a conflict, and "same" when
+   * the disk has the version the edits are based on: the event was for an earlier save of ours. */
+  async mergeDisk(): Promise<"merged" | "same" | false> {
     const r = await api.read(this.path).catch(() => null);
     if (!r) return false;
-    if (r.hash === this.hash) return true;
+    if (r.hash === this.hash) return "same";
     const first = this.views.values().next().value as EditorView | undefined;
     if (!first) return false;
     const base = this.saved.replace(/\r\n/g, "\n");
@@ -348,7 +349,7 @@ export class Doc {
       const ms = config()?.editor.autosave_ms ?? 1000;
       if (ms > 0) this.timer = window.setTimeout(() => this.save(), ms);
     }
-    return true;
+    return "merged";
   }
 
   /** Take `text` (edited in the compare dialog) as the note, based on the disk version `hash`. */
@@ -470,8 +471,9 @@ export async function handleFileEvent(e: OxEvent) {
       return;
     }
   }
-  if (await d.mergeDisk()) {
-    notify(`${e.path} changed on disk; the change was merged with your unsaved edits.`);
+  const merged = await d.mergeDisk();
+  if (merged) {
+    if (merged === "merged") notify(`${e.path} changed on disk; the change was merged with your unsaved edits.`);
     return;
   }
   d.setConflict(e.hash ?? "?");

@@ -7,6 +7,7 @@ import { installKeymap } from "./keymap";
 import { installDragCleanup } from "./dnd";
 import { absent, plugins } from "virtual:ox-plugins";
 import { registerPlugin, setAbsentPlugins } from "./plugins";
+import { startExtensions } from "./extensions";
 import { features, setFiles, setFolders, setModalFocusFallback, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
 import { VaultChooser } from "./components/VaultChooser";
@@ -38,6 +39,7 @@ async function boot() {
   setFiles(f.files);
   setFolders(f.folders);
   applyConfigPayload(info, true);
+  await startExtensions();
 
   if (!restoreWorkspace(info.workspace)) await defaultLayout();
   else await advancePinnedDaily();

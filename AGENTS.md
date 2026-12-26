@@ -17,6 +17,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 | `ui/` | SolidJS + CodeMirror 6 + Vim. Commands in `src/actions.ts`, default hotkeys in `src/keymap.ts`, help texts in `src/help.ts`, the plugin API in `src/plugins.ts`, built-in plugins in `src/plugins/`, each with a `plugin.json` (name, settings, what it needs). `plugins.mjs` chooses the plugins a build holds (P23) |
 | `ui/test/unit/`, `ui/test/e2e.mjs` | UI unit tests (node, no DOM) and end-to-end tests (headless Chrome against a throwaway vault) |
 | `desktop/` | The Tauri 2 shell: the same UI, with the core in-process. The desktop app (WebKitGTK on Linux), and the Android app: its project is `desktop/gen/android`, built with `make android`, with the core's `desktop` feature off |
+| `standard/plugin/`, `skills/ox-plugin/`, `examples/plugins/` | The plugin standard (P22), under MIT: the manifest's schema, the API's types, the skill for agents, two examples. Its page is `docs/src/plugin-standard.md`; `crates/ox-core/src/extensions.rs` and `ui/src/extapi.ts` implement it. After a change to it, run `make skill`. Within version 1, only add |
 | `AGENTS.local.md` | Notes about the user's own machine: where the vault is, the system, the build tools. Git ignores it, so only that machine has it |
 | `.github/dependabot.yml` | Dependabot: a pull request for each package manager (Cargo twice, npm, Gradle) when a dependency has a known vulnerability; routine version bumps are off. There is no CI, so check such a pull request with the suites below before merging it |
 
@@ -82,9 +83,10 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 - **Keyboard first.**
   - Every action is a command with an ID, a palette entry and help text, and may have a default hotkey.
   - Wherever a click opens a note, middle-click (and Ctrl+click) opens it in a new tab.
+- **Outside plugins run only when allowed.** They have full access, so none runs until the user allows it on the device, and never after a change. Nothing but the button in Settings may allow one.
 - **Untrusted content is sandboxed.** HTML, query views and code outputs render in frames without same-origin access, so they cannot reach the vault or the API token.
 - **Any plugin can be left out of a build** (`make desktop WITHOUT=…`). A plugin never imports another's `index`, and Ox imports none: use `pluginApi(id)` and handle its absence. A library or a core feature only one plugin needs is named in its `plugin.json`.
-- **Built-in plugins use the public plugin API** (`registerRenderer`, `registerDivRenderer`, `registerShortcode`, `registerCommand`, `registerView`, `registerPanel`, `registerFileView`, `registerEditorExtension`, `registerCompletionSource`, `registerLinkHandler`, `registerUrlHandler`, `registerStatusItem`, settings), the same one outside plugins will use.
+- **Built-in plugins use the public plugin API** (`registerRenderer`, `registerDivRenderer`, `registerShortcode`, `registerCommand`, `registerView`, `registerPanel`, `registerFileView`, `registerEditorExtension`, `registerCompletionSource`, `registerLinkHandler`, `registerUrlHandler`, `registerStatusItem`, settings). Outside plugins get the smaller, versioned API of the plugin standard.
 
 ## The user's vault and machine
 

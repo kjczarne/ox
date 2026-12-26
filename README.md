@@ -35,10 +35,10 @@ Version 1.12.0 covers milestones M1 to M4 of the design doc (editor and navigati
 | Logbooks | Strict records of entities and sealed entries, a Git gate, trusted timestamps, signed commits, plate import | [Logbooks](docs/src/logbook.md) |
 | Agents | An MCP server for Claude Code, an Agent panel for local models in Ollama and for harnesses over ACP (Claude Code, Hermes, OpenCode), notes-only conversations that see only the notes you choose (a harness in a sandbox that hides the vault), a terminal | [MCP](docs/src/mcp.md), [Agent chat](docs/src/agent-chat.md), [Terminal](docs/src/terminal.md) |
 | Sync and authorship | Syncthing and Git plugins (several repositories, a Git panel), `ox gitignore` for each machine's own files, who wrote each line, agents named in commits | [Syncthing](docs/src/syncthing.md), [Git](docs/src/git.md), [Who wrote what](docs/src/authorship.md) |
-| Keys and settings | A command with an ID and help for every action, Obsidian's hotkeys imported, `.ox/keymap.toml`, a Settings dialog, plugins on and off | [Commands](docs/src/commands.md), [Hotkeys and vimrc](docs/src/keys.md), [Settings](docs/src/settings.md) |
+| Keys and settings | A command with an ID and help for every action, Obsidian's hotkeys imported, `.ox/keymap.toml`, a Settings dialog, plugins on and off, and plugins of your own by an open standard, with a skill for agents | [Commands](docs/src/commands.md), [Hotkeys and vimrc](docs/src/keys.md), [Settings](docs/src/settings.md), [Plugins of your own](docs/src/plugins.md) |
 | Android | The same app on a phone, one pane with drawers; no terminal, kernels or PDF export there | [Ox on Android](docs/src/android.md) |
 
-**Not yet:** a problems pane in the sidebar (OX-35; a palette list exists) and plugins from outside Ox (OX-7). Deferred: team tasks from GitHub Projects (P14) and the Logbook's people and signatures (its phase C).
+**Not yet:** a problems pane in the sidebar (OX-35; a palette list exists). Deferred: team tasks from GitHub Projects (P14) and the Logbook's people and signatures (its phase C).
 
 **Measured** on a real vault of several thousand notes (release build, headless Chrome without a GPU): cold index 30 ms (target under 5 s); first full-text index 0.2 s, later starts 4 ms; quick switcher 2 to 6 ms (target under 50 ms); search about 10 ms. A note with 50 large HTML blocks over 1,500 lines scrolls at 60 fps, and typing in it takes 9 ms per keystroke at the median, under 13 ms at worst (target under 16 ms); not yet measured in WebKitGTK.
 
@@ -75,11 +75,11 @@ The editor, the CLI and the MCP server share one save path and one index. Saves 
 
 ```sh
 make test              # everything below
-cargo test             # 570 tests: the core (448, and 3 run by hand: a real kernel, a corpus of
+cargo test             # 578 tests: the core (456, and 3 run by hand: a real kernel, a corpus of
                        # real notes, timings at scale), the Logbook's rules (104), ox-gate (4),
                        # and Hydrox's acceptance list through `ox` (14)
-cd ui && npm test      # 229 UI unit tests, in node without a DOM
-cd ui && npm run e2e   # 203 end-to-end checks in headless Chrome against a throwaway vault
+cd ui && npm test      # 232 UI unit tests, in node without a DOM
+cd ui && npm run e2e   # 215 end-to-end checks in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 make docs              # the user guide, with mdBook (installed into .tools/ on first use)
 ```

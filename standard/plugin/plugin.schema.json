@@ -1,0 +1,507 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ox plugin manifest, standard 1",
+  "description": "plugin.json, in a plugin's folder. The guide's page \"The plugin standard\" explains it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "standard",
+    "id",
+    "name",
+    "version",
+    "description",
+    "author",
+    "license",
+    "uses",
+    "contributes"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "standard": {
+      "const": 1,
+      "description": "The version of the standard the plugin is written for."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The plugin's name for programs, and its folder's name.",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "maxLength": 64
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The plugin's name for people."
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The plugin's own version: 0.1.0.",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One or two sentences on what it does, shown in Settings."
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Who made it."
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Its licence, as an SPDX expression (MIT) or in words. Any licence will do."
+    },
+    "homepage": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Where to read more.",
+      "pattern": "^https?://"
+    },
+    "ox": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The earliest version of Ox it works with.",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "uses": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "notes",
+          "network",
+          "programs"
+        ]
+      },
+      "description": "What it touches, shown before the plugin is allowed: the vault's notes, the network, programs on the computer. An empty list: none of these."
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "renderers": {
+          "type": "array",
+          "description": "Languages of code blocks it draws.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z0-9][a-z0-9_+-]*$"
+          },
+          "uniqueItems": true
+        },
+        "divs": {
+          "type": "array",
+          "description": "Classes of fenced divs it draws.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+          },
+          "uniqueItems": true
+        },
+        "shortcodes": {
+          "type": "array",
+          "description": "Shortcodes it draws.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+          },
+          "uniqueItems": true
+        },
+        "commands": {
+          "type": "array",
+          "description": "Its commands.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "help"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "<plugin id>:<name>",
+                "pattern": "^[a-z0-9][a-z0-9:-]*$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "In the palette."
+              },
+              "help": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What the command does, in a sentence or two."
+              }
+            }
+          },
+          "uniqueItems": true
+        },
+        "views": {
+          "type": "array",
+          "description": "Its views (tabs).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The plugin's ID, or <plugin id>:<name>.",
+                "pattern": "^[a-z0-9][a-z0-9:-]*$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The tab's title."
+              }
+            }
+          },
+          "uniqueItems": true
+        },
+        "panels": {
+          "type": "array",
+          "description": "Its panels in the sidebars.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The plugin's ID, or <plugin id>:<name>.",
+                "pattern": "^[a-z0-9][a-z0-9:-]*$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The panel's title."
+              },
+              "side": {
+                "enum": [
+                  "left",
+                  "right"
+                ],
+                "description": "Where it first appears (right, when not given)."
+              }
+            }
+          },
+          "uniqueItems": true
+        },
+        "fileViews": {
+          "type": "array",
+          "description": "Kinds of file it shows in place of their text.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "extensions",
+              "title"
+            ],
+            "properties": {
+              "extensions": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Without the dot.",
+                  "pattern": "^[a-z0-9]+$"
+                }
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "description": "What the view is called."
+              }
+            }
+          },
+          "uniqueItems": true
+        },
+        "urlSchemes": {
+          "type": "array",
+          "description": "Schemes of links it opens.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9+.-]*$"
+          },
+          "uniqueItems": true
+        },
+        "settings": {
+          "type": "array",
+          "description": "Its settings, as Settings shows them.",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "name",
+              "type",
+              "default"
+            ],
+            "properties": {
+              "type": {
+                "enum": [
+                  "toggle",
+                  "number",
+                  "text",
+                  "select"
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "toggle"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                "then": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key",
+                    "name",
+                    "type",
+                    "default"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The name of the setting in [plugins.<id>] of .ox/config.toml.",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Its label in Settings."
+                    },
+                    "desc": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "What it does."
+                    },
+                    "type": {
+                      "const": "toggle"
+                    },
+                    "default": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "number"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                "then": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key",
+                    "name",
+                    "type",
+                    "default"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The name of the setting in [plugins.<id>] of .ox/config.toml.",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Its label in Settings."
+                    },
+                    "desc": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "What it does."
+                    },
+                    "type": {
+                      "const": "number"
+                    },
+                    "default": {
+                      "type": "number"
+                    },
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    },
+                    "unit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Shown after the number, such as px."
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "text"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                "then": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key",
+                    "name",
+                    "type",
+                    "default"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The name of the setting in [plugins.<id>] of .ox/config.toml.",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Its label in Settings."
+                    },
+                    "desc": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "What it does."
+                    },
+                    "type": {
+                      "const": "text"
+                    },
+                    "default": {
+                      "type": "string"
+                    },
+                    "placeholder": {
+                      "type": "string"
+                    },
+                    "multiline": {
+                      "type": "boolean"
+                    },
+                    "secret": {
+                      "type": "boolean",
+                      "description": "Shown as dots. It is still kept as text in the vault's settings."
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "select"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                "then": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key",
+                    "name",
+                    "type",
+                    "default",
+                    "options"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The name of the setting in [plugins.<id>] of .ox/config.toml.",
+                      "pattern": "^[a-z][a-z0-9_]*$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Its label in Settings."
+                    },
+                    "desc": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "What it does."
+                    },
+                    "type": {
+                      "const": "select"
+                    },
+                    "default": {
+                      "type": "string"
+                    },
+                    "options": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "value",
+                          "label"
+                        ],
+                        "properties": {
+                          "value": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "As shown."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "description": "What it adds to Ox. What is not named here cannot be registered."
+    }
+  }
+}

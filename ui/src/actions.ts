@@ -2,6 +2,7 @@
 // templates, links, workspace persistence and core events. Every user-facing action is
 // registered as a command at the bottom of this file.
 
+import { syncExtensions } from "./extensions";
 import { isMarkdownPath, linkNameResolves } from "./notekind";
 import { foldAll, toggleFold, unfoldAll } from "@codemirror/language";
 import { startCompletion } from "@codemirror/autocomplete";
@@ -146,7 +147,7 @@ export function tabView(path: string | null, mode?: TabMode): "empty" | "editor"
 
 /** Whether a plugin shows this file as something other than text (a board, a database). */
 export function hasFileView(path: string | null | undefined): boolean {
-  return !!path && !!fileViewFor(fileMap().get(path)?.view);
+  return !!path && !!fileViewFor(fileMap().get(path)?.view, path);
 }
 
 export function currentEditor(): TabEditor | undefined {
@@ -791,6 +792,10 @@ export async function handleEvent(e: OxEvent) {
     case "config":
       if (e.file === "tags" || e.file === "schemas") {
         refreshNoteChecks();
+        break;
+      }
+      if (e.file === "extensions") {
+        await syncExtensions();
         break;
       }
       await reloadConfig(true);

@@ -66,6 +66,8 @@
 # Customising
 
 - [Settings and plugins](settings.md)
+- [Plugins of your own](plugins.md)
+  - [The plugin standard](plugin-standard.md)
 - [Hotkeys and vimrc](keys.md)
 - [Configuration reference](config.md)
 

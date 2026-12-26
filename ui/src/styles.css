@@ -7432,3 +7432,40 @@ input.setting-agent-line {
 .kb-chip.kb-blocks {
   color: var(--accent);
 }
+
+/* The vault's own plugins (P22), in Settings and in the sidebars. */
+.plugin-badge {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  color: var(--muted);
+  font-size: 0.8em;
+  font-weight: normal;
+}
+.plugin-badge.warn,
+.plugin-error,
+.extensions-stopped {
+  color: var(--warn);
+}
+.plugin-outside .setting-desc > div {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.plugin-outside .setting-control {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.plugin-folder {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.plugin-readme {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.extension-panel {
+  height: 100%;
+  overflow: auto;
+}

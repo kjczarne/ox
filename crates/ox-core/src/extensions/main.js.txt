@@ -1,0 +1,32 @@
+// __NAME__, a plugin for Ox. The types are in ox-plugin.d.ts beside this file.
+
+/** @param {import("./ox-plugin").Ox} ox */
+export default function activate(ox) {
+  // Draws ```__ID__ blocks. A number in the block is its own goal.
+  ox.registerRenderer("__ID__", async (el, source, ctx) => {
+    const goal = Number(source.trim()) || ox.settings().goal;
+    const note = await ox.notes.read(ctx.path);
+    const words = note.text.split(/\s+/).filter(Boolean).length;
+    const text = document.createElement("div");
+    text.textContent = words >= goal ? `${words} words: done` : `${words} of ${goal} words`;
+    const bar = document.createElement("progress");
+    bar.max = goal;
+    bar.value = Math.min(words, goal);
+    el.classList.add("__ID__");
+    el.replaceChildren(text, bar);
+  });
+
+  // Counts again when a note is saved: once, a moment after the last of many changes.
+  let timer;
+  ox.onDisable(
+    ox.notes.onChange(() => {
+      clearTimeout(timer);
+      timer = setTimeout(ox.redraw, 300);
+    }),
+  );
+  ox.onDisable(() => clearTimeout(timer));
+
+  ox.registerCommand("__ID__:insert", () => {
+    if (!ox.editor.insert("```__ID__\n```\n")) ox.ui.notice("Open a note first", "warn");
+  });
+}

@@ -12,6 +12,7 @@ Everything Ox keeps is in a `.ox/` folder in the vault, hidden from the file tre
 | `.ox/tags.yaml` | The [tag registry](tags.md) | Yes: no tag warnings |
 | `.ox/schemas/` | [Frontmatter schemas](schemas.md) | Yes: notes get only the base checks |
 | `.ox/templates/` | Extra templates | Yes |
+| `.ox/extensions/` | The vault's [own plugins](plugins.md), a folder each, with what each keeps (`data.json`) | Yes: the plugins are gone, and what they kept |
 | `.ox/workspace.json` | Your layout, open tabs, sidebars, theme, recent notes, named workspaces | Yes: the default layout returns |
 | `.ox/index.sqlite` | The full-text search index, and the records of any logbooks in the vault: a cache | Yes: Ox rebuilds it. Leave it out of sync and backups |
 | `.ox/agents.json` | The notes agents changed on this device, until a commit names them ([Who wrote what](authorship.md#agents)) | Yes: the next commit names no agent |

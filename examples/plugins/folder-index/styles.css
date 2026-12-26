@@ -1,0 +1,20 @@
+.folder-index ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-index li {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+.folder-index a {
+  color: var(--link);
+  cursor: pointer;
+}
+.folder-index p {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

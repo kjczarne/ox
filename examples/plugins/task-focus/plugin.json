@@ -1,0 +1,37 @@
+{
+  "standard": 1,
+  "id": "task-focus",
+  "name": "Task focus",
+  "version": "1.0.0",
+  "description": "A tab that shows one task at a time: complete it, put it off to tomorrow, or go to the next.",
+  "author": "The authors of Ox",
+  "license": "MIT",
+  "uses": ["notes"],
+  "contributes": {
+    "views": [{ "id": "task-focus", "title": "Task focus" }],
+    "commands": [
+      {
+        "id": "task-focus:open",
+        "title": "Task focus: open",
+        "help": "Opens the Task focus tab, which shows one open task at a time. The plugin's options choose which tasks."
+      }
+    ],
+    "settings": [
+      {
+        "key": "query",
+        "name": "Tasks",
+        "desc": "Which tasks to show, and in what order, in the language of tasks blocks.",
+        "type": "text",
+        "multiline": true,
+        "default": "not done\nsort by urgency"
+      },
+      {
+        "key": "show_count",
+        "name": "Count in the status bar",
+        "desc": "Show how many tasks were completed here today.",
+        "type": "toggle",
+        "default": true
+      }
+    ]
+  }
+}

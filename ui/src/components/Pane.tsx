@@ -1,3 +1,4 @@
+import { extensionOf } from "../extensions";
 import { isMarkdownPath } from "../notekind";
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from "solid-js";
 import { api } from "../api";
@@ -349,7 +350,7 @@ function PluginView(props: { tab: Tab }) {
       fallback={
         <div class="empty-view">
           <p>
-            {owner() ? `“${viewTitle(props.tab.path!)}” comes from the ${owner()!.name} plugin, which is off.` : absentViewOwner(props.tab.path!) ? `“${viewTitle(props.tab.path!)}” comes from the ${absentViewOwner(props.tab.path!)!.name} plugin, which is not in this build of Ox.` : `No plugin provides ${props.tab.path}.`}
+            {owner() ? `“${viewTitle(props.tab.path!)}” comes from the ${owner()!.name} plugin, which is off.` : absentViewOwner(props.tab.path!) ? `“${viewTitle(props.tab.path!)}” comes from the ${absentViewOwner(props.tab.path!)!.name} plugin, which is not in this build of Ox.` : extensionOf(props.tab.path!) ? `“${viewTitle(props.tab.path!)}” comes from the plugin ${extensionOf(props.tab.path!)!.manifest?.name ?? extensionOf(props.tab.path!)!.id}, which may not run on this device. Settings → Plugins says why.` : `No plugin provides ${props.tab.path}.`}
           </p>
           <Show when={owner()}>
             <button class="btn" onClick={() => void saveSettings({ [`plugins.${owner()!.id}.enabled`]: true })}>
@@ -397,7 +398,7 @@ function TabBody(props: { tab: Tab }) {
       <Match when={kind() === "panel" && panelOf(props.tab.path)} keyed>
         {(id) => <PanelHost id={id} />}
       </Match>
-      <Match when={kind() === "fileview" && fileViewFor(fileMap().get(props.tab.path!)?.view)} keyed>
+      <Match when={kind() === "fileview" && fileViewFor(fileMap().get(props.tab.path!)?.view, props.tab.path)} keyed>
         {(v) => (
           <Show when={props.tab.path} keyed>
             {(p) => <FileViewHost tab={props.tab} view={v} path={p} />}

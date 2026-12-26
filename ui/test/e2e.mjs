@@ -1497,8 +1497,17 @@ await check("the Deadlines view's calendar: tasks on their days, ] and [ by mont
   await waitFor(async () => (await page.$eval(".pane.active .dl-range", (e) => e.textContent)) === month, "[: back");
   // A click on a task edits it.
   if (plus(4).slice(0, 7) !== TODAY.slice(0, 7)) await press("]");
-  await waitFor(async () => (await on(plus(4))).includes("open item"), "the task again");
-  await page.click(`.pane.active .dc-day[data-date="${plus(4)}"] .dc-item`);
+  // Found and clicked in one step: near a month's end the day is in the next month's grid too,
+  // which is still there until this month's tasks have come.
+  await waitFor(
+    () =>
+      page.evaluate((d) => {
+        const item = [...document.querySelectorAll(`.pane.active .dc-day[data-date="${d}"] .dc-item`)].find((e) => e.textContent === "open item");
+        item?.click();
+        return !!item;
+      }, plus(4)),
+    "the task again",
+  );
   await page.waitForSelector(".task-editor input.remind");
   await press("Escape");
   await waitFor(async () => !(await page.$(".task-editor")), "editor closed");

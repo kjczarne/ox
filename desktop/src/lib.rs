@@ -76,12 +76,22 @@ fn err(code: &str, message: impl Into<String>) -> RpcError {
     }
 }
 
+static NO_EXTENSIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Open vaults without their outside plugins (`ox-desktop --no-extensions`).
+pub fn no_extensions() {
+    NO_EXTENSIONS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Open `path` as the vault: index it, send its events to the window, watch it.
 fn open_vault<R: Runtime>(app: &AppHandle<R>, state: &OxState, path: &Path) -> Result<(), String> {
     if !path.is_dir() {
         return Err(format!("{} is not a folder", path.display()));
     }
     let vault = Vault::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    if NO_EXTENSIONS.load(std::sync::atomic::Ordering::Relaxed) {
+        vault.extensions.turn_off();
+    }
     // A phone keeps its own editor settings and layout, outside the vault.
     #[cfg(mobile)]
     if let Some(dir) = device_dir(app, path) {

@@ -77,7 +77,21 @@ export function emitTermEvent(e: OxEvent) {
   if (e.id != null) termSubs.get(e.id)?.(e);
 }
 
+const anyFile = new Set<(e: OxEvent) => void>();
+/** Called for every file made, changed, moved or removed. */
+export function onAnyFile(f: (e: OxEvent) => void): () => void {
+  anyFile.add(f);
+  return () => anyFile.delete(f);
+}
+
 export function emitFileEvent(e: OxEvent) {
+  for (const f of [...anyFile]) {
+    try {
+      f(e);
+    } catch (err) {
+      console.error(err);
+    }
+  }
   if (e.path) for (const f of [...(fileSubs.get(e.path) ?? [])]) f();
   if (e.moves) for (const [a, b] of e.moves) for (const p of [a, b]) for (const f of [...(fileSubs.get(p) ?? [])]) f();
   emitIndexChange();

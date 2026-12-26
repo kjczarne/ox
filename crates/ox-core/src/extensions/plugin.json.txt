@@ -1,0 +1,30 @@
+{
+  "standard": 1,
+  "id": "__ID__",
+  "name": "__NAME__",
+  "version": "0.1.0",
+  "description": "Shows how many words a note has, and how many are left to a goal.",
+  "author": "Your name",
+  "license": "MIT",
+  "uses": ["notes"],
+  "contributes": {
+    "renderers": ["__ID__"],
+    "commands": [
+      {
+        "id": "__ID__:insert",
+        "title": "__NAME__: insert a block",
+        "help": "Adds a __ID__ block at the cursor."
+      }
+    ],
+    "settings": [
+      {
+        "key": "goal",
+        "name": "Goal",
+        "desc": "Words a note should have, when a block does not say.",
+        "type": "number",
+        "default": 500,
+        "min": 1
+      }
+    ]
+  }
+}

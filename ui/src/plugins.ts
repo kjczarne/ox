@@ -80,7 +80,8 @@ export interface FileViewContext extends ViewContext {
 
 /** A plugin's way of showing whole files: Kanban boards, databases. */
 export interface FileViewSpec {
-  /** Files whose `view` hint (from the core) is this: "kanban", "base". */
+  /** Files whose `view` hint (from the core) is this ("kanban", "base"), or, for an outside
+   * plugin, whose extension is (".csv"). */
   hint: string;
   title: string;
   mount(el: HTMLElement, ctx: FileViewContext): () => void;
@@ -144,6 +145,8 @@ export interface PluginSpec {
   needs?: "terminal" | "send_to";
   /** What other plugins may use of this one, through `pluginApi`. */
   shared?: object;
+  /** From the vault (P22, extensions.ts), not built in. */
+  outside?: boolean;
   activate(ctx: PluginContext): void;
 }
 
@@ -195,6 +198,19 @@ const [version, setVersion] = createSignal(0);
 
 export function registerPlugin(spec: PluginSpec) {
   specs.set(spec.id, spec);
+}
+
+/** Take an outside plugin out: it changed, or may no longer run. */
+export function removePlugin(id: string) {
+  deactivate(id);
+  specs.delete(id);
+  pluginsChanged();
+}
+
+/** Views, renderers or plugins came or went: whatever shows them looks again. */
+export function pluginsChanged() {
+  setVersion((v) => v + 1);
+  refreshRenderedBlocks();
 }
 
 export function allPlugins(): PluginSpec[] {
@@ -410,9 +426,12 @@ export function onFileViewLine(tabId: string, fn: (line: number) => void): () =>
 }
 
 /** The plugin view for a file, if a plugin that is on shows files of its kind. */
-export function fileViewFor(hint: string | null | undefined): FileViewSpec | undefined {
+export function fileViewFor(hint: string | null | undefined, path?: string | null): FileViewSpec | undefined {
   version();
-  return hint ? fileViews.get(hint) : undefined;
+  if (hint) return fileViews.get(hint);
+  // An outside plugin's, by the file's extension.
+  const ext = path && !isViewPath(path) ? /\.([a-z0-9]+)$/i.exec(path)?.[1] : undefined;
+  return ext ? fileViews.get(`.${ext.toLowerCase()}`) : undefined;
 }
 
 export const VIEW_PREFIX = "ox:";

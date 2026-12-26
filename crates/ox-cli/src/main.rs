@@ -1,4 +1,5 @@
 mod logbook;
+mod plugin;
 mod serve;
 
 use anyhow::{Context, Result, bail};
@@ -17,6 +18,9 @@ struct Cli {
     cmd: Option<Cmd>,
     /// Vault folder (default: the current folder)
     vault: Option<PathBuf>,
+    /// Start without the outside plugins in .ox/extensions/
+    #[arg(long)]
+    no_extensions: bool,
 }
 
 #[derive(Subcommand)]
@@ -36,6 +40,9 @@ enum Cmd {
         /// Access token (default: random). Clients must pass it to connect.
         #[arg(long, env = "OX_TOKEN")]
         token: Option<String>,
+        /// Start without the outside plugins in .ox/extensions/
+        #[arg(long)]
+        no_extensions: bool,
     },
     /// Build the index and print statistics
     Index {
@@ -86,6 +93,9 @@ enum Cmd {
         #[arg(long)]
         check: bool,
     },
+    /// Make, check and try plugins of your own (the plugin standard)
+    #[command(subcommand)]
+    Plugin(plugin::PluginCmd),
     /// Call one core RPC method and print the JSON result, e.g. `ox rpc note.read '{"path":"a.md"}'`
     Rpc {
         method: String,
@@ -257,6 +267,7 @@ fn main() -> Result<()> {
         open: true,
         ui_dir: None,
         token: None,
+        no_extensions: cli.no_extensions,
     });
     match cmd {
         Cmd::Serve {
@@ -265,8 +276,12 @@ fn main() -> Result<()> {
             open,
             ui_dir,
             token,
+            no_extensions,
         } => {
             let v = open_vault(vault)?;
+            if no_extensions {
+                v.extensions.turn_off();
+            }
             eprintln!(
                 "ox: indexed {} files ({} notes) in {} ms",
                 v.index().files.len(),
@@ -707,11 +722,15 @@ fn main() -> Result<()> {
             range,
             json,
         } => validate(vault, path, range, json),
+        Cmd::Plugin(cmd) => plugin::run(cmd),
         Cmd::Rpc {
             method,
             params,
             vault,
         } => {
+            if method == "extensions.allow" {
+                bail!("a plugin is allowed by its user, in Ox: Settings → Plugins");
+            }
             let v = open_vault(vault)?;
             if method.starts_with("search.") || method == "links.unlinked" {
                 v.ensure_search();
