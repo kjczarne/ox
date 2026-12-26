@@ -13,7 +13,8 @@ import { cellsAtLines, cellsField, currentCell, insertCell, mergeUp, refreshOutp
 import { TabEditor } from "../../editor/tabeditor";
 import { isMarkdownPath, noteStem } from "../../notekind";
 import { notify } from "../../state";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import type { CellKind } from "../../types";
 
 /** Run `fn` on the active editor when it shows a notebook (or a paired note). */
@@ -189,30 +190,7 @@ async function convert(to: "note" | "notebook") {
 /** A command that runs on the active notebook's editor. */
 const onNotebook = (fn: (v: EditorView) => unknown) => inNotebook((v) => fn(v));
 
-export const notebookPlugin: PluginSpec = {
-  id: "notebook",
-  name: "Notebooks",
-  description: "Jupyter notebooks (.ipynb) as notes: Markdown cells with links, tags and tasks, code cells with their saved outputs (text, tables, images, Plotly charts), edited as one document.",
-  defaultEnabled: true,
-  settings: [
-    {
-      key: "search_outputs",
-      type: "toggle",
-      name: "Search outputs",
-      desc: "Find text in the outputs of code cells as well as in the cells. A notebook can turn it off for itself with search-outputs: false in its frontmatter.",
-      default: true,
-    },
-    { key: "output_lines", type: "number", name: "Fold long outputs after", desc: "Longer printed text shows this many lines, with a button for the rest.", default: 40, min: 5, max: 1000, unit: "lines" },
-    {
-      key: "kernel_dirs",
-      type: "text",
-      multiline: true,
-      name: "More kernel folders",
-      desc: "Ox finds Jupyter kernels where Jupyter does (python -m ipykernel install --user puts them there). Add other folders here, one per line: a Jupyter data folder or a folder of kernels.",
-      default: "",
-      placeholder: "~/miniconda3/envs/reports/share/jupyter",
-    },
-  ],
+export const notebookPlugin = definePlugin(manifest, {
   activate(ctx) {
     setNotebookActions(actions);
     // `jupyter:` left a note that had outputs beside it: keep them as a notebook, or not.
@@ -279,4 +257,4 @@ export const notebookPlugin: PluginSpec = {
       { id: "notebook:prev-cell", title: "Notebook: go to the previous cell", run: inNotebook((v) => stepCell(v, -1)) },
     );
   },
-};
+});

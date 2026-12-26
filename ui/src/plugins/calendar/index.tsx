@@ -8,7 +8,8 @@ import { onIndexChange } from "../../bus";
 import { focusActive, notePath, openPath, refreshFiles } from "../../actions";
 import { confirmModal } from "../../components/modals";
 import { activeLeaf, activeTab, panelOf } from "../../layout";
-import type { PluginContext, PluginSpec } from "../../plugins";
+import { definePlugin, type PluginContext } from "../../plugins";
+import manifest from "./plugin.json";
 import { showPanel } from "../../sidebars";
 import { notify } from "../../state";
 import { dayDate, isoWeek, monthLong, todayIso, weekday } from "../timeline/dates";
@@ -150,28 +151,9 @@ function Calendar(props: { ctx: PluginContext }) {
   );
 }
 
-export const calendarPlugin: PluginSpec = {
-  id: "calendar",
-  name: "Calendar",
-  description: "A month calendar in the sidebar. Click a day to open its daily note in the active tab; Ctrl+click opens a new tab.",
-  defaultEnabled: true,
-  settings: [
-    {
-      key: "week_start",
-      type: "select",
-      name: "Week starts on",
-      default: "monday",
-      options: [
-        { value: "monday", label: "Monday" },
-        { value: "sunday", label: "Sunday" },
-      ],
-    },
-    { key: "week_numbers", type: "toggle", name: "Week numbers", desc: "Show ISO week numbers beside each week.", default: true },
-    { key: "confirm_create", type: "toggle", name: "Ask before creating a note", desc: "When you click a day that has no daily note yet.", default: true },
-    { key: "words_per_dot", type: "number", name: "Words per dot", desc: "A day's dots grow with its note, one per so many words (up to five). 0 shows one dot for any note.", default: 250, min: 0, max: 10000, unit: "words" },
-  ],
+export const calendarPlugin = definePlugin(manifest, {
   activate(ctx) {
     ctx.registerPanel({ id: "calendar", title: "Calendar", render: () => <Calendar ctx={ctx} />, home: { side: "left", section: "bottom" } });
     ctx.registerCommand({ id: "calendar:show", title: "Show calendar", run: () => showPanel("calendar") });
   },
-};
+});

@@ -30,6 +30,7 @@ Plugins are optional features built into Ox. Each can be switched off, which rem
 | Export | Exports to Markdown, HTML and PDF; see [Exporting notes](export.md) | yes |
 | Kanban | Boards in the Obsidian Kanban plugin's format, tied to the deadline timeline; see [Kanban boards](kanban.md) | yes |
 | Logbook | The record bar, the Log panel, the matrix, `logbook` and `logbook-matrix` blocks and the commands for logbooks; see [Logbooks](logbook.md). A logbook's rules hold with it off | yes |
+| Mermaid diagrams | Draws `mermaid` blocks as diagrams, with a theme, look and layout; see [Mermaid diagrams](views.md#mermaid-diagrams) | yes |
 | Notebooks | Cell commands for Jupyter notebooks, and their settings; see [Notebooks](notebooks.md) | yes |
 | 3DMD (depth) | Notes shown, exported and read by agents at a level of detail; see [Depth (3DMD)](depth.md) | yes |
 | Citations | Citations from Zotero or a `.bib` file, shown formatted, with the reference on hover; see [Citations](citations.md) | yes |
@@ -39,6 +40,8 @@ Plugins are optional features built into Ox. Each can be switched off, which rem
 | Team | Assignees, estimates and hours a week: the Team tab with load, queue and triage, and lanes by person on the timeline; see [Team planning](team.md) | yes |
 | Templates | Inserting templates, notes from templates and folder templates; see [Templates](daily.md#templates) | yes |
 | Terminal | Terminal tabs and Claude Code beside your notes; see [Terminal](terminal.md) | yes |
+
+A build of Ox can leave plugins out altogether; see [A lighter build](install.md#a-lighter-build). Settings lists those under **Not in this build**, and keeps their options in the vault.
 
 A plugin's switch and options are a table in `.ox/config.toml`:
 

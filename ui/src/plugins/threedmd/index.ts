@@ -10,9 +10,9 @@ import { api } from "../../api";
 import { pickFrom } from "../../components/modals";
 import { existingEditor } from "../../editor/tabeditor";
 import { activeLeaf, activeTab, leafOfTab, setTab } from "../../layout";
-import { pluginEnabled, type PluginSpec } from "../../plugins";
+import { definePlugin, pluginApi, pluginEnabled } from "../../plugins";
+import manifest from "./plugin.json";
 import { editorTick, fileMap, notify, setEditorTick } from "../../state";
-import { draftAgentMessage } from "../agent";
 import { depthChoices, depthLevels } from "./scan";
 import { depthExtension, depthField, infoField, setDepth } from "./view";
 
@@ -115,16 +115,15 @@ async function repair() {
   const prompt =
     `[[${name}]] is [[${source}]] rendered at depth ${n.cur}: the deeper detail was dropped, so some transitions may now be abrupt. ` +
     "Smooth them by lightly rewriting or adding short bridging sentences. Do not add information, keep it as terse and technical as it is, and keep its Markdown. Write the result back to that note.";
-  if (pluginEnabled("agent")) draftAgentMessage(prompt);
+  const agent = pluginApi<typeof import("../agent").shared>("agent");
+  if (agent && pluginEnabled("agent")) agent.draftAgentMessage(prompt);
   else notify(`Made ${name}. Switch on the Agent chat plugin to have it smoothed, or edit it yourself.`);
 }
 
-export const threedmdPlugin: PluginSpec = {
-  id: "threedmd",
-  name: "3DMD (depth)",
-  description: "Depth-tagged Markdown (3DMarkdown): show a note at a level of detail, hiding what is tagged deeper ({d2}, {sd3}…{e}); export it and let agents read it at a depth.",
-  defaultEnabled: true,
-  settings: [],
+export const shared = { activeDepth };
+
+export const threedmdPlugin = definePlugin(manifest, {
+  shared,
   activate(ctx) {
     ctx.registerEditorExtension(({ path, tabId }) => (isNote(path) ? depthExtension(tabDepth(tabId, path)) : []));
     ctx.registerCommand(
@@ -151,10 +150,10 @@ export const threedmdPlugin: PluginSpec = {
       onClick: () => void pick(),
     });
   },
-};
+});
 
 /** The depth the active tab shows its note at (for the export dialog). */
-export function activeDepth(path: string): number | null {
+function activeDepth(path: string): number | null {
   const v = currentView();
   const a = active();
   return v && a?.path === path ? (v.state.field(depthField, false) ?? null) : null;

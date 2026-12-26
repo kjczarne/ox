@@ -106,6 +106,7 @@ pub(crate) fn git_args(s: &Signer) -> Vec<String> {
 }
 
 /// A path from Git's settings, with `~/` for the home folder.
+#[cfg_attr(not(feature = "libgit"), allow(dead_code))]
 fn expand(p: &str) -> PathBuf {
     match (p.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
@@ -115,6 +116,7 @@ fn expand(p: &str) -> PathBuf {
 
 /// An SSH signature over `data` in Git's namespace, as `git commit -S` makes one: armored,
 /// for a commit's `gpgsig` header.
+#[cfg_attr(not(feature = "libgit"), allow(dead_code))]
 pub(crate) fn ssh_sign(s: &Signer, data: &[u8]) -> Result<String, Problem> {
     let failed = |why: &str| {
         Problem::new(

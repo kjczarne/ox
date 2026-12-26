@@ -11,7 +11,8 @@ import { runCommand } from "../../commands";
 import { confirmModal, Picker } from "../../components/modals";
 import { noteForCompare, openCompareDialog, saveCompared } from "../../components/MergeDialog";
 import { rank } from "../../fuzzy";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { closeModal, features, notify, openModal } from "../../state";
 import { compareTitle, conflictRow, describe, pollDelay, type Conflict, type SyncStatus } from "./model";
 
@@ -132,47 +133,7 @@ async function showConflicts() {
   ));
 }
 
-export const syncthingPlugin: PluginSpec = {
-  id: "syncthing",
-  name: "Syncthing",
-  description:
-    "Shows how Syncthing is syncing the vault, has it scan each note as Ox saves it, and resolves its conflict copies (hidden from the file tree and search while this is on) in the compare view. Syncthing itself does the syncing.",
-  defaultEnabled: false,
-  settings: [
-    {
-      key: "address",
-      name: "Syncthing's address",
-      desc: "Its web page and API. Empty: from Syncthing's settings on this computer, else http://127.0.0.1:8384. On Android, Syncthing usually serves https://127.0.0.1:8384.",
-      type: "text",
-      default: "",
-      placeholder: "http://127.0.0.1:8384",
-      device: true,
-    },
-    {
-      key: "api_key",
-      name: "API key",
-      desc: "From Syncthing: Actions → Settings → General → API Key. Empty: read from Syncthing's settings on this computer (Android keeps those private, so set it there).",
-      type: "text",
-      default: "",
-      secret: true,
-      device: true,
-    },
-    {
-      key: "folder",
-      name: "Folder ID",
-      desc: "The vault's folder in Syncthing. Empty: the folder whose path holds the vault.",
-      type: "text",
-      default: "",
-      placeholder: "found by its path",
-    },
-    {
-      key: "scan_after_save",
-      name: "Scan after each save",
-      desc: "Ask Syncthing to scan each note a moment after Ox saves it, so the change leaves at once rather than at Syncthing's next scan (its watcher may not see Ox's changes on Android).",
-      type: "toggle",
-      default: true,
-    },
-  ],
+export const syncthingPlugin = definePlugin(manifest, {
   activate(ctx) {
     let timer: number | undefined;
     let gen = 0;
@@ -217,4 +178,4 @@ export const syncthingPlugin: PluginSpec = {
       },
     });
   },
-};
+});

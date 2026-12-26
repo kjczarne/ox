@@ -12,14 +12,14 @@ import { flushAll } from "../../docs";
 import { readingView } from "../../editor/livepreview";
 import { projectRoot } from "../../editor/pandoc";
 import { isMarkdownPath } from "../../notekind";
-import { pluginEnabled, type PluginSpec } from "../../plugins";
+import { definePlugin, pluginApi, pluginEnabled } from "../../plugins";
+import manifest from "./plugin.json";
 import { config, dismissNotice, features, fileMap, notify, vault } from "../../state";
-import { setSendHandler, showOutput } from "../sendto";
 import { approveRun } from "../sendto/approve";
 import { outcomeNotice, shortPath, type Outcome } from "../sendto/model";
-import { queueLaunch } from "../terminal/terminal";
 import { joinPath, outputCreated, previewLine, tabsOf, variableValue } from "./model";
 
+const sendto = () => pluginApi<typeof import("../sendto").shared>("sendto");
 const message = (e: unknown) => String((e as Error)?.message ?? e);
 const folderOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
@@ -36,7 +36,7 @@ function report(o: Outcome, folder: string) {
   const file = out ? joinPath(folder ? `${root}/${folder}` : root, out) : null;
   const actions = [];
   if (o.ok && file) actions.push({ label: "Open", run: () => void api.exportOpen(file).catch((err) => notify(message(err), "error")) });
-  if (o.stdout || o.stderr || !o.ok) actions.push({ label: "Output", run: () => showOutput(o) });
+  if (o.stdout || o.stderr || !o.ok) actions.push({ label: "Output", run: () => sendto()?.showOutput(o) });
   const text = !o.ok ? outcomeNotice(o, root).text : file ? `Quarto wrote ${shortPath(file, root)}` : "Quarto finished";
   notify(text, o.ok ? "info" : "error", o.ok ? 9000 : 15000, actions);
 }
@@ -77,9 +77,10 @@ async function render(project: boolean, note?: string) {
 async function preview(command: string) {
   const path = noteToRender();
   if (!path) return;
-  if (!pluginEnabled("terminal")) return notify("Quarto's preview runs in a terminal: turn on the Terminal plugin (Settings → Plugins)", "warn", 9000);
+  const terminal = pluginApi<typeof import("../terminal").shared>("terminal");
+  if (!terminal || !pluginEnabled("terminal")) return notify("Quarto's preview runs in a terminal: turn on the Terminal plugin (Settings → Plugins)", "warn", 9000);
   if ((config()?.editor.autosave_ms ?? 1000) > 0) await flushAll();
-  queueLaunch({ run: previewLine(command, path), title: "Quarto preview" });
+  terminal.queueLaunch({ run: previewLine(command, path), title: "Quarto preview" });
   await openPath("ox:terminal", { mode: "split-right" });
 }
 
@@ -101,23 +102,7 @@ function variablesText(path: string): Promise<string | null> {
   return p;
 }
 
-export const quartoPlugin: PluginSpec = {
-  id: "quarto",
-  name: "Quarto",
-  description:
-    "Renders the open note, or its Quarto project, with Quarto (through Send to: a command line new to this device is shown first), and previews it in a terminal. Draws {{< var >}} from _variables.yml and panel-tabset divs as tabs.",
-  defaultEnabled: true,
-  settings: [
-    {
-      key: "command",
-      type: "text",
-      name: "Quarto command",
-      desc: "The quarto program: a name on PATH or a full path. Empty: quarto.",
-      default: "",
-      placeholder: "quarto",
-    },
-    { key: "timeout", type: "number", name: "Time limit", desc: "How long a render may take.", default: 300, min: 10, max: 3600, unit: "s" },
-  ],
+export const quartoPlugin = definePlugin(manifest, {
   activate(ctx) {
     // Where programs can run (not on Android).
     if (features().send_to) {
@@ -126,8 +111,8 @@ export const quartoPlugin: PluginSpec = {
         { id: "quarto:render-project", title: "Render the note's Quarto project", run: () => render(true) },
       );
       // Picked in Send to: rendered as by quarto:render, with its notice.
-      setSendHandler("quarto", (path) => render(false, path));
-      ctx.onDisable(() => setSendHandler("quarto", null));
+      sendto()?.setSendHandler("quarto", (path) => render(false, path));
+      ctx.onDisable(() => sendto()?.setSendHandler("quarto", null));
     }
     if (features().terminal) {
       ctx.registerCommand({ id: "quarto:preview", title: "Preview the note with Quarto in a terminal", run: () => preview(ctx.settings().command) });
@@ -191,4 +176,4 @@ export const quartoPlugin: PluginSpec = {
       return () => view?.destroy();
     });
   },
-};
+});

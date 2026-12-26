@@ -13,7 +13,8 @@ import { currentPath, currentView, openViewWith } from "../../actions";
 import { runCommand } from "../../commands";
 import { confirmModal, pickFrom, Picker, promptModal } from "../../components/modals";
 import { rank } from "../../fuzzy";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { host } from "../../render/host";
 import { closeModal, notify, openModal } from "../../state";
 import type { TaskOut } from "../../types";
@@ -288,43 +289,7 @@ async function linkNote() {
   }
 }
 
-export const githubPlugin: PluginSpec = {
-  id: "github",
-  name: "GitHub",
-  description:
-    "GitHub Projects and issue searches as tasks beside your own: in queries (source is github…), on the timeline, in the Team tab and as a board. Edits are pushed to GitHub, each checked first against GitHub's value. Notes tie to items with gh_ticket.",
-  defaultEnabled: false,
-  settings: [
-    {
-      key: "interval",
-      name: "Pull every",
-      desc: "Minutes between pulls while Ox is open (never closer than a minute); 0: only on github:sync.",
-      type: "number",
-      default: 10,
-      min: 0,
-      max: 240,
-      unit: "min",
-    },
-    {
-      key: "token",
-      name: "Token",
-      desc: "A GitHub token, kept on this device only. A classic token needs the project scope (and repo to change issues); a fine-grained one needs the organization's Projects permission, and cannot reach a user's own projects. Empty: the gh program's, where it is signed in (gh auth login -s project).",
-      type: "text",
-      default: "",
-      secret: true,
-      device: true,
-    },
-    {
-      key: "api",
-      name: "API address",
-      desc: "Empty: github.com. For GitHub Enterprise Server, https://<host>/api/v3. Kept on this device only.",
-      type: "text",
-      default: "",
-      placeholder: "https://api.github.com",
-      device: true,
-    },
-  ],
-  views: [{ id: "github-board", title: "GitHub board" }],
+export const githubPlugin = definePlugin(manifest, {
   activate(ctx) {
     let timer: number | undefined;
     let pushTimer: number | undefined;
@@ -400,4 +365,4 @@ export const githubPlugin: PluginSpec = {
       },
     });
   },
-};
+});

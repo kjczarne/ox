@@ -5,7 +5,8 @@
 // compare view, one file at a time, and the sync finishes when they are resolved. The Git panel
 // shows every repository; the operations are in ops.tsx, the panel in panel.tsx.
 
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { onIndexChange } from "../../bus";
 import { showPanel } from "../../sidebars";
 import { describeAll, pollDelay, type GitStatus } from "./model";
@@ -47,40 +48,7 @@ const on = (title: string, f: (r: GitStatus) => unknown, among?: () => GitStatus
   if (r) await f(r);
 };
 
-export const gitPlugin: PluginSpec = {
-  id: "git",
-  name: "Git",
-  description:
-    "Commit, pull and push Git repositories in the vault from Ox: the vault's root, or folders of it, each with its own repository. A panel with each one's changes, conflicts and last commits; a status in the status bar; sync in one command (or on a timer). A note's history, and who wrote each line. The repositories and their remotes are set up outside Ox.",
-  defaultEnabled: false,
-  settings: [
-    {
-      key: "commit_message",
-      name: "Commit message",
-      desc: "For sync and the suggested one: {{date}}, {{time}}, {{hostname}} and {{numFiles}} are filled in. A repository can have its own (its options, in the Git panel).",
-      type: "text",
-      default: "vault backup: {{date}} {{time}}",
-    },
-    { key: "auto_sync", name: "Sync every", desc: "Commit, pull and push on a timer while Ox is open; 0: never. For every repository that does not set its own.", type: "number", default: 0, min: 0, max: 1440, unit: "minutes" },
-    { key: "sync_on_start", name: "Sync when Ox opens", type: "toggle", default: false },
-    { key: "sync_when_hidden", name: "Sync when Ox goes to the background", desc: "When its window is hidden or closed, or the app leaves the screen on a phone.", type: "toggle", default: false },
-    {
-      key: "backend",
-      name: "Git to use",
-      desc: "The git program uses your own settings and credentials; Ox's own Git (libgit2) reaches remotes over HTTPS with the token below. Automatic: the program where there is one.",
-      type: "select",
-      default: "auto",
-      options: [
-        { value: "auto", label: "Automatic" },
-        { value: "git", label: "The git program" },
-        { value: "library", label: "Ox's own Git" },
-      ],
-    },
-    { key: "username", name: "HTTPS user name", desc: "For Ox's own Git (on Android): your user name at the Git host.", type: "text", default: "", device: true },
-    { key: "token", name: "Access token", desc: "For Ox's own Git: a personal access token that may read and write the repository.", type: "text", default: "", secret: true, device: true },
-    { key: "author_name", name: "Author name", desc: "For commits, where the repository's settings name none.", type: "text", default: "", device: true },
-    { key: "author_email", name: "Author email", type: "text", default: "", device: true },
-  ],
+export const gitPlugin = definePlugin(manifest, {
   activate(ctx) {
     let timer: number | undefined;
     let gen = 0;
@@ -203,4 +171,4 @@ export const gitPlugin: PluginSpec = {
       },
     });
   },
-};
+});

@@ -477,8 +477,8 @@ pub fn features() -> Value {
     let android = cfg!(target_os = "android");
     json!({
         "platform": std::env::consts::OS,
-        "terminal": desktop,
-        "kernels": desktop,
+        "terminal": cfg!(feature = "terminal") && !android,
+        "kernels": cfg!(feature = "kernels") && !android,
         "open_external": desktop,
         "pdf": desktop && !android,
         // Sending a note to another program (Pandoc…): there are none to run on a phone.

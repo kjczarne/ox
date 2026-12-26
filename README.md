@@ -49,7 +49,8 @@ Requirements: Rust 1.85 or newer, Node 22.12 or newer, and Chrome or Chromium.
 ```sh
 make                         # builds ui/ and a release `ox` with the UI embedded
 target/release/ox ~/notes    # opens the vault in an app window
-make desktop                 # the desktop app (needs the WebKitGTK -devel packages)
+make desktop                 # the desktop app (needs the WebKitGTK -devel packages);
+                             # WITHOUT="github team" leaves plugins out
 make android                 # the Android app (needs the SDK, NDK and a JDK 21)
 ```
 
@@ -77,8 +78,8 @@ make test              # everything below
 cargo test             # 570 tests: the core (448, and 3 run by hand: a real kernel, a corpus of
                        # real notes, timings at scale), the Logbook's rules (104), ox-gate (4),
                        # and Hydrox's acceptance list through `ox` (14)
-cd ui && npm test      # 222 UI unit tests, in node without a DOM
-cd ui && npm run e2e   # 202 end-to-end checks in headless Chrome against a throwaway vault
+cd ui && npm test      # 229 UI unit tests, in node without a DOM
+cd ui && npm run e2e   # 203 end-to-end checks in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 make docs              # the user guide, with mdBook (installed into .tools/ on first use)
 ```

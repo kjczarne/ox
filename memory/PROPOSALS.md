@@ -5,7 +5,7 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-12-23
+updated: 2026-12-26
 ---
 
 # Ox proposals
@@ -36,6 +36,8 @@ Features proposed after M4 and the first round of UI changes. Each proposal is a
 | [P19](proposals/P19-planner.md) | Microsoft Planner as a second source of tasks beside GitHub, in one Team tab, timeline and query language: basic plans over Microsoft Graph, signed in with an app registration of the user's own, progress as status, estimates kept on Ox's side, and the source queue made common to both | about 9.5 days; **shelved on 2026-12-22: not to be built until further notice** | Four taken on 2026-12-21 (basic plans, the user's own app registration, estimates on Ox's side, status from progress); the rest have recommendations |
 | [P20](proposals/P20-task-dependencies.md) | Task dependencies: help writing them (suggestions, commands, the task editor's Waits for and Blocks), checks for unknown and shared IDs and loops, the Tasks plugin's `is blocked` and `is blocking`, waiting tasks pushed along when a task moves later, the forecast across people, a critical path, and a task graph in the task editor (with Back and Forward) and in the Deadlines tab | about 16 days; agreed and built 2026-12-22 | — (all taken on 2026-12-22; now OX-189–196 in the design doc) |
 | [P21](proposals/P21-agent-note-access.md) | Notes-only conversations: an agent that sees only the notes you give it. Their text goes with the question, Ox's tools reach only them, and a harness runs in a folder of its own, in a bubblewrap sandbox that hides the vault, with an MCP token of the conversation's own | about 5.25 days; agreed and built 2026-12-23 | — (all taken on 2026-12-23; now OX-198–201 in the design doc) |
+| [P22](proposals/P22-plugin-standard.md) | An open standard for plugins (a manifest, a small versioned API), a loader that runs outside plugins from `.ox/extensions/` with full access once allowed on the device, `ox plugin` commands for authors, and an Agent Skill for writing plugins | a little over 2 hours of an agent's time; agreed 2026-12-26, to be built after P23 | — (all taken on 2026-12-26) |
+| [P23](proposals/P23-build-selection.md) | Choosing the plugins a build holds: `make desktop WITHOUT="…"` or `ONLY="…"`, down to the core's libraries, and two savings for every build | agreed and built 2026-12-26 | — (all taken on 2026-12-26; now OX-202–206 in the design doc) |
 
 ## History
 
@@ -50,3 +52,4 @@ Features proposed after M4 and the first round of UI changes. Each proposal is a
 - **P19,** Microsoft Planner as a second source of tasks, was proposed on 2026-12-21 with four of its decisions taken that day. On 2026-12-22 it was shelved: it is not to be built until further notice.
 - **P20,** task dependencies and a task graph, was proposed on 2026-12-22, agreed the same day with the user's answers to its decisions, and built (OX-189 to OX-196).
 - **P21,** notes-only conversations for the Agent panel (file access control for harnesses), was proposed on 2026-12-23, agreed the same day with the recommendations for each of its decisions, and built (OX-198 to OX-201).
+- **P22 and P23,** an open standard for plugins with a skill for agents, and choosing the plugins a build holds, were proposed and agreed on 2026-12-26, and P23 was built the same day (OX-202 to OX-206), with P22 to follow. They share a plugin manifest. Outside plugins get full access, at the user's own responsibility, instead of the sandbox first proposed.

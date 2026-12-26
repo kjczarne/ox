@@ -14,7 +14,8 @@ import { currentPath } from "../../actions";
 import { Picker } from "../../components/modals";
 import { rank } from "../../fuzzy";
 import { flushAll } from "../../docs";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { closeModal, config, dismissNotice, notify, openModal, vault } from "../../state";
 import { approveRun } from "./approve";
 import { mustPick, nothingToSend, outcomeNotice, outputText, pickRow, type Entry, type Outcome } from "./model";
@@ -100,31 +101,11 @@ async function send() {
   }
 }
 
-export const sendtoPlugin: PluginSpec = {
-  id: "sendto",
-  name: "Send to",
-  description:
-    "Runs a program on the open note with the options under the program's name in its frontmatter (pandoc: with to:, output:…), in the note's folder, or one offered for every note (Quarto's render, or a program set up with every_note); with more than one, asks which. Command lines new to this device are shown first.",
-  defaultEnabled: true,
-  settings: [
-    {
-      key: "allowed",
-      type: "text",
-      multiline: true,
-      name: "Programs",
-      desc: "The programs notes may be sent to, one per line: the frontmatter key holding a program's options, which is also the program run (unless [plugins.sendto.programs.<name>] in .ox/config.toml gives its command).",
-      default: "pandoc",
-      placeholder: "pandoc",
-    },
-    {
-      key: "allow_all",
-      type: "toggle",
-      name: "Allow all programs",
-      desc: "Any frontmatter key holding options may name a program on PATH. Command lines new to this device are still shown first.",
-      default: false,
-    },
-  ],
+export const shared = { setSendHandler, showOutput };
+
+export const sendtoPlugin = definePlugin(manifest, {
+  shared,
   activate(ctx) {
     ctx.registerCommand({ id: "sendto:run", title: "Send note to a program…", run: () => send() });
   },
-};
+});

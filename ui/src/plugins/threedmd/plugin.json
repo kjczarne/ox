@@ -1,0 +1,10 @@
+{
+  "id": "threedmd",
+  "name": "3DMD (depth)",
+  "description": "Depth-tagged Markdown (3DMarkdown): show a note at a level of detail, hiding what is tagged deeper ({d2}, {sd3}…{e}); export it and let agents read it at a depth.",
+  "defaultEnabled": true,
+  "uses": ["agent"],
+  "contributes": {
+    "settings": []
+  }
+}

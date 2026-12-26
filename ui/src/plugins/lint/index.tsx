@@ -15,15 +15,15 @@ import { onSaved } from "../../bus";
 import { pickFrom } from "../../components/modals";
 import { flushAll, getDoc } from "../../docs";
 import { isMarkdownPath } from "../../notekind";
-import { pluginEnabled, type PluginContext, type PluginSpec } from "../../plugins";
+import { definePlugin, pluginApi, pluginEnabled, type PluginContext } from "../../plugins";
+import manifest from "./plugin.json";
 import { config, dismissNotice, features, notify } from "../../state";
-import { setSendHandler, showOutput } from "../sendto";
 import { approveRun } from "../sendto/approve";
 import type { Outcome } from "../sendto/model";
-import { queueLaunch } from "../terminal/terminal";
 import { clearMarks, lintMarks, runFinished, runStarted } from "./marks";
-import { customPattern, linterFailed, lintNotice, parseOutput, PRESETS, presetOf, problemsIn, ruleUrl, stepTo } from "./model";
+import { customPattern, linterFailed, lintNotice, parseOutput, presetOf, problemsIn, ruleUrl, stepTo } from "./model";
 
+const sendto = () => pluginApi<typeof import("../sendto").shared>("sendto");
 const message = (e: unknown) => String((e as Error)?.message ?? e);
 const folderOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
@@ -152,7 +152,7 @@ async function lintSaved(path: string, pattern: RegExp | null, opts: { quiet?: b
   const actions = [];
   if (mine.length) actions.push({ label: "Next", run: () => step(1) });
   if (mine.length && !opts.afterFix) actions.push({ label: "Fix", run: () => void fixNote(path) });
-  if (output) actions.push({ label: "Output", run: () => showOutput(o) });
+  if (output) actions.push({ label: "Output", run: () => sendto()?.showOutput(o) });
   if (mine.length && !failed && preset !== "other") {
     const cfg = await api.linterConfig().catch(() => ({ file: "?" }));
     if (!cfg.file) {
@@ -172,7 +172,7 @@ async function fixNote(path = currentPath()) {
   if (linterFailed(o.code)) {
     const output = [o.stdout, o.stderr].filter(Boolean).join("\n");
     const n = lintNotice({ code: o.code, output }, path, 0, 0);
-    return say(n.text, "error", 15000, [{ label: "Output", run: () => showOutput(o) }]);
+    return say(n.text, "error", 15000, [{ label: "Output", run: () => sendto()?.showOutput(o) }]);
   }
   // The file changed on disk: show it now (one undo takes it back), then lint what is left.
   await getDoc(path)
@@ -272,7 +272,8 @@ function extension(path: string) {
 // A folder or the vault, in a terminal
 
 async function lintInTerminal() {
-  if (!features().terminal || !pluginEnabled("terminal")) return notify("The linter's report runs in a terminal: turn on the Terminal plugin (Settings → Plugins)", "warn", 9000);
+  const terminal = pluginApi<typeof import("../terminal").shared>("terminal");
+  if (!terminal || !pluginEnabled("terminal")) return notify("The linter's report runs in a terminal: turn on the Terminal plugin (Settings → Plugins)", "warn", 9000);
   const path = currentPath();
   const folder = path ? folderOf(path) : "";
   let target = "";
@@ -307,7 +308,7 @@ async function lintInTerminal() {
       return notify(`Lint: ${message(err)}`, "error", 12000);
     }
   }
-  queueLaunch({ run: line, title: "Lint" });
+  terminal.queueLaunch({ run: line, title: "Lint" });
   await openPath("ox:terminal", { mode: "split-right" });
 }
 
@@ -322,35 +323,7 @@ async function writeConfig() {
 
 // ---------------------------------------------------------------------------------------------
 
-export const lintPlugin: PluginSpec = {
-  id: "lint",
-  name: "Lint",
-  description:
-    "Runs a command-line Markdown linter (markdownlint-cli2, rumdl or another you install) on the open note and marks its problems on the note; fixes what it can; runs it on a folder or the vault in a terminal. Through Send to: the first run on this device shows the command line.",
-  defaultEnabled: true,
-  settings: [
-    {
-      key: "preset",
-      type: "select",
-      name: "Linter",
-      desc: "What runs, and how its output is read. Another linter needs its command below.",
-      default: "markdownlint-cli2",
-      options: (Object.keys(PRESETS) as (keyof typeof PRESETS)[]).map((k) => ({ value: k, label: PRESETS[k].label })),
-    },
-    { key: "command", type: "text", name: "Command", desc: "The linter: a name on PATH or a full path. Empty: the linter's own name (markdownlint-cli2, rumdl).", default: "", placeholder: "markdownlint-cli2" },
-    { key: "args", type: "text", name: "Arguments", desc: "Before the note's path, as you would type them. Empty: the linter's usual ones (rumdl: check --color never --flavor quarto).", default: "" },
-    { key: "fix_args", type: "text", name: "Fix arguments", desc: "To fix what can be fixed. Empty: --fix (rumdl: check --fix --color never --flavor quarto).", default: "" },
-    {
-      key: "pattern",
-      type: "text",
-      name: "Output format",
-      desc: "For another linter: a regular expression matching one problem's line, with groups named path, line and message, and maybe column and rule. Empty: the linter's own format, or path:line:column: [RULE] message.",
-      default: "",
-      placeholder: "^(?<path>[^:]+):(?<line>\\d+):(?<column>\\d+) (?<message>.*)$",
-    },
-    { key: "timeout", type: "number", name: "Time limit", desc: "How long a run may take.", default: 30, min: 5, max: 600, unit: "s" },
-    { key: "on_save", type: "toggle", name: "Lint on save", desc: "Lint a note again each time it is saved, while it is open.", default: false },
-  ],
+export const lintPlugin = definePlugin(manifest, {
   activate(ctx) {
     plugin = ctx;
     ctx.registerCommand(
@@ -373,13 +346,13 @@ export const lintPlugin: PluginSpec = {
       onClick: () => step(1),
     });
     // Picked in Send to: linted, with its marks.
-    setSendHandler("lint", (path) => lintNote(path));
+    sendto()?.setSendHandler("lint", (path) => lintNote(path));
     const off = onSaved(lintOnSave);
     ctx.onDisable(() => {
-      setSendHandler("lint", null);
+      sendto()?.setSendHandler("lint", null);
       off();
       setCounts({});
       plugin = null;
     });
   },
-};
+});

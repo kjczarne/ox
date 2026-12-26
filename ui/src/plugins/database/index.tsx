@@ -4,7 +4,8 @@
 import { render } from "solid-js/web";
 import { api } from "../../api";
 import { createAndOpen, currentPath, currentView, dirname, runCommand } from "../../actions";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { notify } from "../../state";
 import { BaseView } from "./view";
 
@@ -35,12 +36,7 @@ export function starterBase(folder: string, props: string[], indent = ""): strin
   return lines.map((l) => indent + l).join("\n") + "\n";
 }
 
-export const databasePlugin: PluginSpec = {
-  id: "database",
-  name: "Database",
-  description: "Tables and cards over your notes' properties, in the format of Obsidian Bases: .base files, base code blocks and embeds.",
-  defaultEnabled: true,
-  settings: [],
+export const databasePlugin = definePlugin(manifest, {
   activate(ctx) {
     ctx.registerFileView({
       hint: "base",
@@ -109,4 +105,4 @@ export const databasePlugin: PluginSpec = {
       },
     );
   },
-};
+});

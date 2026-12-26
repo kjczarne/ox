@@ -1,0 +1,12 @@
+{
+  "id": "templates",
+  "name": "Templates",
+  "description": "Insert templates, start notes from them, and give new notes in a folder that folder's template. Placeholders: {{title}}, {{date}}, {{time}}, {{cursor}}, {{prompt:…}} and more; with ox-template: jinja, conditions, loops, includes and lookups into the vault.",
+  "defaultEnabled": true,
+  "contributes": {
+    "settings": [
+      {"key":"folder_templates","type":"text","multiline":true,"name":"Folder templates","desc":"One rule per line: a folder, =, and a template. A new note created in Ox in that folder (or below it) starts from the template; the most specific folder wins. Use / for the whole vault.","default":"","placeholder":"Projects = Templates/Project Template\nPeople = Templates/Person Template"},
+      {"key":"folder_templates_on","type":"toggle","name":"Use folder templates","desc":"Turn the rules above off without deleting them.","default":true}
+    ]
+  }
+}

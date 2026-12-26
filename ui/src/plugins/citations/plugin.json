@@ -1,0 +1,10 @@
+{
+  "id": "citations",
+  "name": "Citations",
+  "description": "Cite references from Zotero (or a .bib or CSL JSON file): [@key] and links to literature notes show as formatted citations, with the reference on hover; [@ and [[@ complete from the library; literature notes are made from their template. Settings are [citations] in .ox/config.toml.",
+  "defaultEnabled": true,
+  "cargo": ["citations"],
+  "contributes": {
+    "settings": []
+  }
+}

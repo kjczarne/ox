@@ -4,20 +4,13 @@
 
 import { render } from "solid-js/web";
 import { currentPath, hasFileView, openViewWith } from "../../actions";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { notify } from "../../state";
 import { BoardView, newBoard } from "./board";
 import { emptyBoard } from "./model";
 
-export const kanbanPlugin: PluginSpec = {
-  id: "kanban",
-  name: "Kanban",
-  description: "Boards of cards in lists, in the Obsidian Kanban plugin's format. Cards are tasks: their dates show on the deadline timeline, and a board opens the timeline with one lane per list.",
-  defaultEnabled: true,
-  settings: [
-    { key: "lane_width", type: "number", name: "List width", desc: "The width of each list.", default: 272, min: 180, max: 600, unit: "px" },
-    { key: "show_archive", type: "toggle", name: "Show the archive", desc: "Show archived cards as a last list.", default: false },
-  ],
+export const kanbanPlugin = definePlugin(manifest, {
   activate(ctx) {
     ctx.registerFileView({ hint: "kanban", title: "Board", mount: (el, vctx) => render(() => <BoardView ctx={vctx} plugin={ctx} />, el) });
     ctx.registerCommand(
@@ -33,4 +26,4 @@ export const kanbanPlugin: PluginSpec = {
       },
     );
   },
-};
+});

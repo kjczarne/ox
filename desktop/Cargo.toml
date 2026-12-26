@@ -28,7 +28,7 @@ tauri = { version = "2", features = [] }
 # The core, with its desktop parts (terminal, Jupyter kernels, opening other apps) except on
 # Android.
 [target.'cfg(not(target_os = "android"))'.dependencies]
-ox-core = { path = "../crates/ox-core" }
+ox-core = { path = "../crates/ox-core", default-features = false, features = ["desktop"] }
 # Links that open in the system's browser, mail client or Zotero.
 open = "5"
 
@@ -44,9 +44,17 @@ jni = "0.21"
 
 [profile.release]
 lto = "thin"
+# A third smaller; `make desktop STRIP=none` keeps the names in a crash's backtrace.
+strip = "symbols"
 
 [features]
 # Serve the built UI (../ui/dist) from the binary. Without it, debug builds load the Vite dev
 # server at http://localhost:5173 (useful with `npm run dev` in ui/).
-default = ["custom-protocol"]
+default = ["custom-protocol", "terminal", "kernels", "libgit", "citations", "sheets"]
 custom-protocol = ["tauri/custom-protocol"]
+# What belongs to plugins, for a build that leaves some out (`make desktop WITHOUT=…`).
+terminal = ["ox-core/terminal"]
+kernels = ["ox-core/kernels"]
+libgit = ["ox-core/libgit"]
+citations = ["ox-core/citations"]
+sheets = ["ox-core/sheets"]

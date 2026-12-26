@@ -11,7 +11,7 @@ use std::time::Instant;
 ///
 /// Run `ox [VAULT]` to open a vault in an app window.
 #[derive(Parser)]
-#[command(name = "ox", version, args_conflicts_with_subcommands = true)]
+#[command(name = "ox", version = ox_core::build_version(), args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -107,6 +107,7 @@ enum Cmd {
     /// A stand-in Jupyter kernel for Ox's own tests: prints the code it is given; `1/0` raises
     /// an error and `fig` shows a Plotly figure. With --widgets, `widgets` shows a slider that
     /// prints into an Output widget.
+    #[cfg(feature = "kernels")]
     #[command(hide = true)]
     TestKernel {
         connection_file: PathBuf,
@@ -491,10 +492,12 @@ fn main() -> Result<()> {
             ox_core::testacp::run();
             Ok(())
         }
+        #[cfg(feature = "kernels")]
         Cmd::TestKernel {
             connection_file,
             widgets: true,
         } => ox_core::testkernel::run(&connection_file).map_err(anyhow::Error::msg),
+        #[cfg(feature = "kernels")]
         Cmd::TestKernel {
             connection_file, ..
         } => test_kernel(&connection_file),
@@ -887,6 +890,7 @@ fn gitignore(vault: Option<PathBuf>, check: bool) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "kernels")]
 /// `ox test-kernel`: jupyter-zmq-client's test kernel, with the answers Ox's tests expect.
 fn test_kernel(connection_file: &std::path::Path) -> Result<()> {
     use jupyter_protocol::{DisplayData, ErrorOutput, JupyterMessageContent, Media, MediaType};

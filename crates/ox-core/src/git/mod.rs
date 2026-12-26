@@ -21,8 +21,10 @@
 
 mod cli;
 mod gate;
+#[cfg(feature = "libgit")]
 mod http;
 pub mod ignore;
+#[cfg(feature = "libgit")]
 mod libgit;
 pub mod repos;
 mod sign;
@@ -250,6 +252,7 @@ pub(crate) struct Author {
 
 /// HTTPS credentials for the library's transport.
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(not(feature = "libgit"), allow(dead_code))]
 pub(crate) struct Creds {
     pub username: String,
     pub token: String,
@@ -306,17 +309,31 @@ fn cli_available() -> bool {
     *HAS.get_or_init(|| !cfg!(target_os = "android") && cli::available())
 }
 
+/// libgit2, where this build of Ox has it (the `libgit` feature).
+#[cfg(feature = "libgit")]
+fn library(root: &Path) -> Result<Box<dyn Backend>, Problem> {
+    Ok(Box::new(libgit::Lib::open(root)?))
+}
+
+#[cfg(not(feature = "libgit"))]
+fn library(_: &Path) -> Result<Box<dyn Backend>, Problem> {
+    Err(Problem::new(
+        "not_installed",
+        "This build of Ox was made without the Git plugin's own Git, and needs the git program",
+    ))
+}
+
 /// Open the vault's repository with the backend the settings ask for.
 pub(crate) fn open(root: &Path, s: &Settings) -> Result<Box<dyn Backend>, Problem> {
     match s.backend.as_str() {
-        "library" => Ok(Box::new(libgit::Lib::open(root)?)),
+        "library" => library(root),
         "git" if !cli_available() => Err(Problem::new(
             "not_installed",
             "The Git plugin is set to use the git program, which is not installed here",
         )),
         "git" => Ok(Box::new(cli::Cli::open(root)?)),
         _ if cli_available() => Ok(Box::new(cli::Cli::open(root)?)),
-        _ => Ok(Box::new(libgit::Lib::open(root)?)),
+        _ => library(root),
     }
 }
 
@@ -1209,12 +1226,27 @@ fn machine_identity() -> Option<(String, String)> {
     if NO_MACHINE_IDENTITY.with(|c| c.get()) {
         return None;
     }
-    let cfg = git2::Config::open_default().ok()?;
-    let name = cfg
-        .get_string("user.name")
-        .ok()
-        .filter(|n| !n.trim().is_empty())?;
-    Some((name, cfg.get_string("user.email").unwrap_or_default()))
+    #[cfg(feature = "libgit")]
+    {
+        let cfg = git2::Config::open_default().ok()?;
+        let name = cfg
+            .get_string("user.name")
+            .ok()
+            .filter(|n| !n.trim().is_empty())?;
+        Some((name, cfg.get_string("user.email").unwrap_or_default()))
+    }
+    #[cfg(not(feature = "libgit"))]
+    {
+        let get = |k: &str| {
+            let out = std::process::Command::new("git")
+                .args(["config", "--global", "--get", k])
+                .output()
+                .ok()?;
+            let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (out.status.success() && !v.is_empty()).then_some(v)
+        };
+        Some((get("user.name")?, get("user.email").unwrap_or_default()))
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

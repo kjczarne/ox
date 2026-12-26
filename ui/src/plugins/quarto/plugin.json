@@ -1,0 +1,13 @@
+{
+  "id": "quarto",
+  "name": "Quarto",
+  "description": "Renders the open note, or its Quarto project, with Quarto (through Send to: a command line new to this device is shown first), and previews it in a terminal. Draws {{< var >}} from _variables.yml and panel-tabset divs as tabs.",
+  "defaultEnabled": true,
+  "uses": ["sendto","terminal"],
+  "contributes": {
+    "settings": [
+      {"key":"command","type":"text","name":"Quarto command","desc":"The quarto program: a name on PATH or a full path. Empty: quarto.","default":"","placeholder":"quarto"},
+      {"key":"timeout","type":"number","name":"Time limit","desc":"How long a render may take.","default":300,"min":10,"max":3600,"unit":"s"}
+    ]
+  }
+}

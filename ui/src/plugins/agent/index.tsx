@@ -15,7 +15,8 @@ import { runCommand } from "../../commands";
 import { confirmModal, Picker, promptModal } from "../../components/modals";
 import { rank } from "../../fuzzy";
 import { followTarget, notePath, openPath, saveSettings } from "../../actions";
-import type { PluginContext, PluginSpec } from "../../plugins";
+import { definePlugin, type PluginContext } from "../../plugins";
+import manifest from "./plugin.json";
 import { showPanel } from "../../sidebars";
 import { closeModal, editorTick, notify, openModal } from "../../state";
 import { askPermission, type Asking } from "./approve";
@@ -786,32 +787,10 @@ export function draftAgentMessage(text: string) {
   focusInput();
 }
 
-export const agentPlugin: PluginSpec = {
-  id: "agent",
-  name: "Agent chat",
-  description:
-    "Chat with an AI agent about your notes, in a sidebar panel: Ox's own on local models in Ollama, or a harness such as Hermes, Claude Code or OpenCode. It searches and reads notes with Ox's tools and asks before changing any. Conversations are kept in .ox/chats/.",
-  defaultEnabled: true,
-  settings: [
-    {
-      key: "access",
-      type: "select",
-      name: "New conversations see",
-      desc: "What New starts: a conversation on the whole vault, or one whose agent sees only the notes you choose (the open note to start with). agent:new-on-note and agent:new-on-notes start one on chosen notes either way.",
-      default: "vault",
-      options: [
-        { value: "vault", label: "The whole vault" },
-        { value: "notes", label: "Only the notes you choose" },
-      ],
-    },
-    { key: "agent", type: "text", name: "Agent", desc: "Who new conversations are with: ollama (Ox's own), hermes, claude-code, opencode, or one of this computer's own agents. One that is not found here falls back to Ollama.", default: "ollama", placeholder: "ollama" },
-    { key: "url", type: "text", name: "Ollama address", desc: "Where Ollama listens (plain http).", default: "http://localhost:11434", placeholder: "http://localhost:11434" },
-    { key: "model", type: "text", name: "Model", desc: "An Ollama model that can call tools, e.g. qwen3 or llama3.1. The menu below the question box lists the models you have.", default: "", placeholder: "qwen3:8b" },
-    { key: "allow_writes", type: "toggle", name: "Let the agent change notes", desc: "Offers Ox's own agent the tool that writes notes. Each change is shown to you to allow or refuse.", default: true },
-    { key: "include_note", type: "toggle", name: "Send the open note's text", desc: "With every question (the first 8,000 characters). The note's name and the selection always go along.", default: true },
-    { key: "num_ctx", type: "number", name: "Context window", desc: "Tokens the model may use (Ollama's num_ctx); larger fits more notes but needs more memory. 0 uses the model's default.", default: 16384, min: 0, max: 262144, unit: "tokens" },
-    { key: "idle_timeout", type: "number", name: "Give up after", desc: "Seconds without a word from Ollama before an answer is given up (loading a large model can take a while).", default: 300, min: 10, max: 3600, unit: "s" },
-  ],
+export const shared = { draftAgentMessage };
+
+export const agentPlugin = definePlugin(manifest, {
+  shared,
   activate(ctx) {
     ctxRef = ctx;
     ctx.registerPanel({ id: "agent", title: "Agent", render: () => <ChatPanel ctx={ctx} />, home: { side: "right", section: "top" } });
@@ -860,4 +839,4 @@ export const agentPlugin: PluginSpec = {
       void loadModels();
     });
   },
-};
+});

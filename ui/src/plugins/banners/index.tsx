@@ -5,7 +5,8 @@
 import { currentPath, currentView } from "../../actions";
 import { Picker } from "../../components/modals";
 import { rank } from "../../fuzzy";
-import { refreshEditorExtensions, type PluginSpec } from "../../plugins";
+import { definePlugin, refreshEditorExtensions } from "../../plugins";
+import manifest from "./plugin.json";
 import { IMAGE_EXT } from "../../render/images";
 import { closeModal, files, notify, openModal } from "../../state";
 import { bannerKeys, readBanner, setKey } from "./model";
@@ -42,39 +43,7 @@ function linkFor(path: string): string {
   return same > 1 ? path : name;
 }
 
-export const bannersPlugin: PluginSpec = {
-  id: "banners",
-  name: "Banners",
-  description:
-    "An image across the top of a note, from its frontmatter as Obsidian's Banners plugin writes it: banner (the image) and banner_y (where the crop sits, 0 to 1). Drag the image to move the crop.",
-  defaultEnabled: true,
-  settings: [
-    { key: "height", name: "Height", desc: "How tall a banner is (at most 45% of the window).", type: "number", default: DEFAULT_SETTINGS.height, min: 40, max: 1200, unit: "px" },
-    {
-      key: "style",
-      name: "Style",
-      type: "select",
-      default: "solid",
-      options: [
-        { value: "solid", label: "Solid" },
-        { value: "gradient", label: "Gradient: fades into the page" },
-      ],
-    },
-    { key: "field", name: "Frontmatter key", desc: "The key naming the image; its others are this with _x, _y, _icon and _lock.", type: "text", default: "banner" },
-    {
-      key: "drag_modifier",
-      name: "Drag to move with",
-      desc: "What to hold while dragging the image to move its crop. banner_lock: true in a note stops it there.",
-      type: "select",
-      default: "none",
-      options: [
-        { value: "none", label: "Nothing" },
-        { value: "shift", label: "Shift" },
-        { value: "ctrl", label: "Ctrl (⌘ on a Mac)" },
-        { value: "alt", label: "Alt" },
-      ],
-    },
-  ],
+export const bannersPlugin = definePlugin(manifest, {
   activate(ctx) {
     ctx.registerEditorExtension(({ path }) => (NOTE.test(path) ? bannerExtension(path, settingsOf(ctx.settings())) : []));
     ctx.onSettingsChange(() => refreshEditorExtensions());
@@ -142,4 +111,4 @@ export const bannersPlugin: PluginSpec = {
       },
     );
   },
-};
+});

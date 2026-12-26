@@ -11,7 +11,8 @@ import { api, RpcError, type CiteHit, type CiteStatus } from "../../api";
 import { onLibraryChange } from "../../bus";
 import { Picker } from "../../components/modals";
 import { host } from "../../render/host";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { closeModal, notify, openModal } from "../../state";
 import { groupAtPos, keyOfName, type CiteGroup } from "./scan";
 import { citationGroups, citationsExtension, refreshCitations, setCiteHandlers } from "./view";
@@ -154,13 +155,7 @@ function describe(s: CiteStatus, always: boolean) {
   }
 }
 
-export const citationsPlugin: PluginSpec = {
-  id: "citations",
-  name: "Citations",
-  description:
-    "Cite references from Zotero (or a .bib or CSL JSON file): [@key] and links to literature notes show as formatted citations, with the reference on hover; [@ and [[@ complete from the library; literature notes are made from their template. Settings are [citations] in .ox/config.toml.",
-  defaultEnabled: true,
-  settings: [],
+export const citationsPlugin = definePlugin(manifest, {
   activate(ctx) {
     setCiteHandlers({
       pattern,
@@ -214,4 +209,4 @@ export const citationsPlugin: PluginSpec = {
       { id: "citations:reload", title: "Citations: read the reference library again", run: reload },
     );
   },
-};
+});

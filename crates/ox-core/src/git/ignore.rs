@@ -196,6 +196,18 @@ pub fn apply(root: &Path, dry: bool) -> Result<Update, String> {
 /// The machine's files that Git tracks all the same (committed before they were ignored), as
 /// vault paths; None when the vault is in no repository. Ignoring a file does not untrack it.
 pub fn tracked(root: &Path) -> Option<Vec<String>> {
+    let mut out: Vec<String> = in_index(root)?
+        .into_iter()
+        .filter(|p| machine_file(p))
+        .collect();
+    out.sort();
+    out.dedup();
+    Some(out)
+}
+
+/// The files Git tracks in the vault, as vault paths; None outside a repository.
+#[cfg(feature = "libgit")]
+fn in_index(root: &Path) -> Option<Vec<String>> {
     let repo = git2::Repository::discover(root).ok()?;
     let top = std::fs::canonicalize(repo.workdir()?).ok()?;
     let root = std::fs::canonicalize(root).ok()?;
@@ -205,17 +217,30 @@ pub fn tracked(root: &Path) -> Option<Vec<String>> {
         .map(|c| format!("{}/", c.as_os_str().to_string_lossy()))
         .collect();
     let index = repo.index().ok()?;
-    let mut out: Vec<String> = index
-        .iter()
-        .filter_map(|e| {
-            let p = String::from_utf8_lossy(&e.path).into_owned();
-            let p = p.strip_prefix(&prefix)?.to_string();
-            machine_file(&p).then_some(p)
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    Some(out)
+    Some(
+        index
+            .iter()
+            .filter_map(|e| {
+                let p = String::from_utf8_lossy(&e.path).into_owned();
+                p.strip_prefix(&prefix).map(str::to_string)
+            })
+            .collect(),
+    )
+}
+
+/// The same from the `git` program, whose `ls-files` gives paths from the folder it runs in.
+#[cfg(not(feature = "libgit"))]
+fn in_index(root: &Path) -> Option<Vec<String>> {
+    let out = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let files = text.split('\0').filter(|p| !p.is_empty());
+    out.status
+        .success()
+        .then(|| files.map(str::to_string).collect())
 }
 
 #[cfg(test)]

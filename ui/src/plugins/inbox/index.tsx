@@ -8,7 +8,8 @@ import { openView } from "../../actions";
 import { api, inApp } from "../../api";
 import { onIndexChange } from "../../bus";
 import { copiedFilesHidden, imageMime, seenIn } from "../../editor/attach";
-import type { PluginContext, PluginSpec } from "../../plugins";
+import { definePlugin, type PluginContext } from "../../plugins";
+import manifest from "./plugin.json";
 import { closeModal, notify, openModal, vault } from "../../state";
 import { fileExt, shouldTell, statusText, untilDue, type ReviewStatus } from "./model";
 import { mountReview } from "./review";
@@ -287,46 +288,10 @@ function activate(ctx: PluginContext) {
   });
 }
 
-const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+export const shared = { CaptureWindow };
 
-export const inboxPlugin: PluginSpec = {
-  id: "inbox",
-  name: "Inbox and review",
-  description:
-    "Capture a thought, a task or a picture into an inbox folder from anywhere (Alt+C, ox capture, sharing on Android), and go through it in a weekly review that puts each item where it belongs.",
-  defaultEnabled: true,
-  views: [{ id: "review", title: "Review" }],
-  settings: [
-    { key: "folder", type: "text", name: "Inbox folder", desc: "Where captures go, a note each, named by when they were taken.", default: "Inbox", placeholder: "Inbox" },
-    { key: "sources", type: "text", name: "More folders to review", desc: "Folders the review goes through as well, separated by commas, such as Clippings.", default: "", placeholder: "Clippings, Readwise" },
-    {
-      key: "daily_tasks_after",
-      type: "number",
-      name: "Open tasks in daily notes",
-      desc: "The review takes in the open tasks left in daily notes older than this. 0: none.",
-      default: 7,
-      min: 0,
-      max: 365,
-      unit: "days",
-    },
-    { key: "work_log", type: "text", name: "Work log heading", desc: "The heading in a daily note that a capture marked done goes under.", default: "Work Log", placeholder: "Work Log" },
-    {
-      key: "review_day",
-      type: "select",
-      name: "Review day",
-      desc: "A review is due each week on this day; never turns the reminder off.",
-      default: "monday",
-      options: [...DAYS.map((d) => ({ value: d, label: d[0].toUpperCase() + d.slice(1) })), { value: "never", label: "Never" }],
-    },
-    { key: "review_time", type: "text", name: "Review time", desc: "When on that day the review falls due (24-hour HH:MM).", default: "09:00", placeholder: "09:00" },
-    {
-      key: "system",
-      type: "toggle",
-      name: "System notification",
-      desc: "Also say that a review is due with a notification from the system: on the desktop while Ox is open, on Android whether it is open or not.",
-      default: true,
-    },
-  ],
+export const inboxPlugin = definePlugin(manifest, {
+  shared,
   activate,
-};
+});
 

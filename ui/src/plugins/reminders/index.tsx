@@ -10,7 +10,8 @@ import { api, inApp } from "../../api";
 import { onIndexChange } from "../../bus";
 import { Picker, promptModal } from "../../components/modals";
 import { rank } from "../../fuzzy";
-import type { PluginContext, PluginSpec } from "../../plugins";
+import { definePlugin, type PluginContext } from "../../plugins";
+import manifest from "./plugin.json";
 import { host, type OpenMode } from "../../render/host";
 import { closeModal, dismissNotice, notify, openModal, vault } from "../../state";
 import { nextStatus, setTaskFields } from "../../taskedit";
@@ -341,32 +342,6 @@ function activate(ctx: PluginContext) {
   });
 }
 
-export const remindersPlugin: PluginSpec = {
-  id: "reminders",
-  name: "Reminders",
-  description:
-    "Reminds you of a task when the time in its [remind:: 2026-12-10 09:00] field comes, or a time from its own date such as [remind:: due-2d] (two days before it is due, following the due date when it moves): a notice in Ox with Open, Done and Snooze, and a notification from the system.",
-  defaultEnabled: true,
-  settings: [
-    { key: "time", type: "text", name: "Time for a date alone", desc: "When a reminder with a date and no time comes, such as [remind:: 2026-12-10]. 24-hour HH:MM.", default: "09:00", placeholder: "09:00" },
-    { key: "snooze", type: "text", name: "Snooze for", desc: "How long Snooze puts a reminder off: 10m, 1h, 1d, or a time such as tomorrow 9am.", default: "15m", placeholder: "15m" },
-    {
-      key: "missed_days",
-      type: "number",
-      name: "Missed reminders",
-      desc: "Show a reminder whose time came while Ox was closed, if it came within this many days. 0: only those that come while Ox is open.",
-      default: 7,
-      min: 0,
-      max: 60,
-      unit: "days",
-    },
-    {
-      key: "system",
-      type: "toggle",
-      name: "System notifications",
-      desc: "Also show each reminder as a notification from the system, outside Ox's window. A browser asks for leave the first time. Not on Android yet.",
-      default: true,
-    },
-  ],
+export const remindersPlugin = definePlugin(manifest, {
   activate,
-};
+});

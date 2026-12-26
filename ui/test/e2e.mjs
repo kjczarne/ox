@@ -6294,6 +6294,50 @@ await check("the timeline with lanes by person: forecast marks and each person's
   await setDlFilter("#proj/a");
 });
 
+await check("the Mermaid plugin: its theme, look and layout apply to diagrams at once, and off, they show as code", async () => {
+  put("Diagrams.md", `# Diagrams\n\n\`\`\`mermaid\nflowchart LR\n  Seed --> Sprout\n\`\`\`\n`);
+  await waitFor(() => page.evaluate(() => fetch("/").then(() => true)), "the server");
+  await openFresh("diagrams", "Diagrams");
+  const svg = () => page.$eval(".pane.active .ox-mermaid svg", (e) => e.outerHTML).catch(() => "");
+  const first = await waitFor(svg, "the diagram", 15000);
+  const set = async (label, value) => {
+    await chord(["Control"], ",");
+    await page.waitForSelector(".settings");
+    await page.click('.settings-nav-item[data-section="plugin:mermaid"]');
+    const row = await settingRow(label);
+    await (await row.$("select")).select(value);
+    await press("Escape");
+    await waitFor(async () => !(await page.$(".settings")), "settings closed");
+  };
+  await set("Theme", "forest");
+  await waitFor(() => /\[plugins\.mermaid\]\s*\ntheme = "forest"/.test(configToml()), "the theme saved");
+  const forest = await waitFor(async () => { const s = await svg(); return s.includes("#cde498") && s; }, "forest's green", 8000);
+  assert(!first.includes("#cde498"), "it was not green before");
+  // Back to following Ox's theme: switching it draws the diagram again.
+  await set("Theme", "auto");
+  const before = await waitFor(async () => { const s = await svg(); return !s.includes("#cde498") && s; }, "Ox's own theme", 8000);
+  await palette("theme:toggle");
+  await waitFor(async () => { const s = await svg(); return s && s.replace(/ox-mermaid-\d+/g, "") !== before.replace(/ox-mermaid-\d+/g, ""); }, "drawn in the other theme", 8000);
+  await palette("theme:toggle");
+  await set("Theme", "forest");
+  await waitFor(async () => (await svg()).includes("#cde498"), "green again", 8000);
+  await set("Layout", "elk");
+  await waitFor(() => configToml().includes('layout = "elk"'), "the layout saved");
+  await waitFor(async () => { const s = await svg(); return s && s.includes("Sprout") && s.replace(/ox-mermaid-\d+/g, "") !== forest.replace(/ox-mermaid-\d+/g, ""); }, "laid out again by ELK", 15000);
+  const flip = async () => {
+    await chord(["Control"], ",");
+    await page.waitForSelector(".settings");
+    await page.click('.settings-nav-item[data-section="plugins"]');
+    assert(!(await page.$(".plugin-absent")), "a full build has every plugin");
+    await page.$eval('.plugin-row[data-plugin="mermaid"] .switch', (s) => s.click());
+    await press("Escape");
+  };
+  await flip();
+  await waitFor(async () => !(await page.$(".pane.active .ox-mermaid")) && (await editorText()).includes("Seed --> Sprout"), "the diagram as code");
+  await flip();
+  await waitFor(svg, "drawn again", 8000);
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));

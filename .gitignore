@@ -6,6 +6,8 @@
 /ui/dist/
 /.ox/
 /.tools/
+# The plugins this checkout builds (ox-build.example.toml shows the form).
+/ox-build.toml
 # Notes about one machine (the vault's location, the system, the build tools); see AGENTS.md.
 /AGENTS.local.md
 /CLAUDE.local.md

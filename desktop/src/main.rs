@@ -28,6 +28,10 @@ fn main() {
         }
         return;
     }
+    if args.get(1).is_some_and(|a| a == "--version" || a == "-V") {
+        println!("ox-desktop {}", ox_core::build_version());
+        return;
+    }
     let capture = args.iter().skip(1).any(|a| a == "--capture");
     let vault = args
         .iter()

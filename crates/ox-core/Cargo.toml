@@ -5,23 +5,34 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# What needs a desktop: the terminal, running Jupyter kernels, opening files in other apps.
-# Android builds leave it off.
-default = ["desktop"]
-desktop = ["dep:portable-pty", "dep:jupyter-zmq-client", "dep:open"]
+default = ["desktop", "terminal", "kernels", "libgit", "citations", "sheets"]
+# What needs a desktop: running programs (Send to, agent harnesses), opening files in other
+# apps. Android builds leave it off.
+desktop = ["dep:open"]
+# What belongs to plugins that a build can leave out (P23, ui/plugins.mjs). Off, a stand-in says
+# so. On Android, `terminal` and `kernels` do nothing.
+# The Terminal plugin's terminals.
+terminal = ["dep:portable-pty"]
+# Running notebooks' cells in Jupyter kernels.
+kernels = ["dep:jupyter-zmq-client"]
+# Git without the `git` program: libgit2. With it off, the `git` program is needed.
+libgit = ["dep:git2"]
+# Reading reference libraries and formatting citations.
+citations = ["dep:hayagriva"]
+# Spreadsheets in the Logbook's plate import (CSV needs no feature).
+sheets = ["ox-logbook/xlsx"]
 
 [dependencies]
 base64 = "0.23.1"
 chrono = { version = "0.4.45", features = ["serde"] }
-jsonschema = "0.63.2"
+# Without its default HTTP client: a schema never makes Ox fetch anything.
+jsonschema = { version = "0.63.2", default-features = false, features = ["resolve-file"] }
 jupyter-protocol = "2.0.4"
-jupyter-zmq-client = { version = "3.0.1", optional = true }
 notify-debouncer-full = "0.8.0"
 nucleo-matcher = "0.3.1"
 open = { version = "5.4.5", optional = true }
-ox-logbook = { path = "../ox-logbook", features = ["xlsx"] }
+ox-logbook = { path = "../ox-logbook" }
 parking_lot = "0.13.0"
-portable-pty = { version = "0.9.0", optional = true }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 rayon = "1.12.0"
 regex = "1.13.2"
@@ -38,12 +49,16 @@ uuid = { version = "1.29.3", features = ["v4"] }
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 # Git where the `git` program is missing (Android): libgit2 without OpenSSL or libssh2; HTTPS goes
 # through ureq (git/http.rs).
-git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
+git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"], optional = true }
 walkdir = "2.5.1"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 minijinja = { version = "3.1.0", features = ["serde", "fuel", "loop_controls", "preserve_order", "json"] }
-hayagriva = { version = "0.10.1", features = ["csl-json"] }
+hayagriva = { version = "0.10.1", features = ["csl-json"], optional = true }
 tempfile = "3.27.0"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+jupyter-zmq-client = { version = "3.0.1", optional = true }
+portable-pty = { version = "0.9.0", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

@@ -1,0 +1,19 @@
+{
+  "id": "export",
+  "name": "Export",
+  "description": "Export the open note as GitHub-flavored Markdown, CommonMark, HTML or PDF.",
+  "defaultEnabled": true,
+  "uses": ["threedmd","mermaid"],
+  "contributes": {
+    "settings": [
+      {"key":"folder","type":"text","name":"Export folder","desc":"Where exported files go. Empty: your Downloads folder.","default":"","placeholder":"~/Downloads"},
+      {"key":"format","type":"select","name":"Format chosen first","default":"pdf","options":[{"value":"gfm","label":"GitHub-Flavored Markdown"},{"value":"commonmark","label":"CommonMark"},{"value":"html","label":"HTML"},{"value":"pdf","label":"PDF"}]},
+      {"key":"embeds","type":"toggle","name":"Copy embedded notes in","desc":"![[Note]] on its own line becomes that note's text (three levels deep at most).","default":true},
+      {"key":"queries","type":"toggle","name":"Query results instead of queries","desc":"tasks, query and timeline blocks become their results: drawn as in the note in HTML and PDF, lists and tables in Markdown.","default":true},
+      {"key":"frontmatter","type":"toggle","name":"Keep the frontmatter","desc":"In Markdown exports.","default":false},
+      {"key":"title","type":"toggle","name":"Note name as the title","desc":"In HTML and PDF exports.","default":true},
+      {"key":"comments","type":"toggle","name":"Keep comments","desc":"Comments stay in exports, as footnotes with who wrote them. Off: they are left out, with the highlights they added.","default":false},
+      {"key":"citations","type":"toggle","name":"Format citations","desc":"HTML and PDF: citations in the citation style, with the references at the end. Markdown: Pandoc citations, with a CSL JSON file of the references beside the export.","default":true}
+    ]
+  }
+}

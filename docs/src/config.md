@@ -225,6 +225,15 @@ A folder outside the vault, a day that is not a weekday or a time that is not `H
 | `confirm_create` | `true` | Ask before creating a daily note for a day that has none |
 | `words_per_dot` | `250` | One dot per so many words (up to five); `0` shows one dot for any note |
 
+**`[plugins.mermaid]`** ([Code blocks](views.md#mermaid-diagrams))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Off: diagrams show as code, in exports too |
+| `theme` | `"auto"` | `auto` follows Ox's light or dark theme; or `default`, `neutral`, `forest`, `dark`, `base` |
+| `look` | `"classic"` | `classic` or `handDrawn`, in the kinds of diagram that support it |
+| `layout` | `"dagre"` | What places the boxes: `dagre` or `elk` |
+
 **`[plugins.kanban]`** ([Kanban boards](kanban.md))
 
 | Key | Default | Meaning |

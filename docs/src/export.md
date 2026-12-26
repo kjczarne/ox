@@ -27,7 +27,7 @@ Your note stays as it is; the exported file is plain Markdown or HTML that other
 | Task statuses such as `[/]` or `[-]` | `[ ]` or `[x]`, by the status's type |
 | `tasks`, `query` and `timeline` blocks | Their results as of the export. In HTML and PDF they are drawn as they look in the note: the deadline timeline as its chart, tasks with their dates and links, query tables, and what a query's `VIEW` script draws. In Markdown they become task lists, tables and lists of deadlines. |
 | Maths | Left as `$…$` in Markdown; typeset in HTML and PDF |
-| Mermaid diagrams | Left as code in Markdown (GitHub draws them); drawn in HTML and PDF |
+| Mermaid diagrams | Left as code in Markdown (GitHub draws them); drawn in HTML and PDF, while the Mermaid plugin is on |
 | [Quarto's syntax](quarto.md#quartos-syntax-in-every-note): fenced divs, attributes, cross-references, shortcodes | Kept as written in Markdown, except that GitHub-flavoured exports make callout divs GitHub alerts. In HTML and PDF: divs and callouts as boxes, headings with their ids, numbered figure and table captions and equations, `@fig-growth` as a linked "Figure 1", and shortcodes drawn (`meta`, `kbd`, `video`, `pagebreak`, and those a plugin draws). `{{< include >}}` copies the file in, and `{{< embed >}}` a cell's outputs, in every format. |
 | Code cells of a [notebook or a note that runs](notebooks.md#exporting-with-outputs), and `![[Analysis.ipynb#^label]]` | The cell's saved outputs after its code, `#\| echo`, `output` and `include` applied. HTML and PDF show them as Ox does (Plotly charts as pictures); Markdown has text in code blocks and images in a folder beside the export (`Note_files/`). |
 | Frontmatter | Left out, unless **Keep the frontmatter** is on (Markdown formats) |

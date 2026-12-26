@@ -47,15 +47,15 @@ pub mod taskquery;
 pub mod tasks;
 pub mod team;
 pub mod template;
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "terminal", not(target_os = "android")))]
 pub mod term;
-#[cfg(not(feature = "desktop"))]
+#[cfg(not(all(feature = "terminal", not(target_os = "android"))))]
 #[path = "term_none.rs"]
 pub mod term;
 #[cfg(feature = "desktop")]
 #[doc(hidden)]
 pub mod testacp;
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "kernels", not(target_os = "android")))]
 #[doc(hidden)]
 pub mod testkernel;
 pub mod timeline;
@@ -65,6 +65,19 @@ pub mod widgets;
 pub mod yamlw;
 
 pub use vault::{Event, Vault};
+
+/// Ox's version, with the plugins left out of this build (set by the Makefile), so that a
+/// problem report says which Ox it was: `1.12.0 (without github, team)`.
+pub fn build_version() -> &'static str {
+    static V: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let v = env!("CARGO_PKG_VERSION");
+        match option_env!("OX_LEFT_OUT").filter(|s| !s.is_empty()) {
+            Some(out) => format!("{v} (without {})", out.replace(',', ", ")),
+            None => v.to_string(),
+        }
+    });
+    &V
+}
 
 /// The Logbook's rules, for Ox's command line.
 pub use ox_logbook;

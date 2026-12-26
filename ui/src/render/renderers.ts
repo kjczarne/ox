@@ -1,9 +1,8 @@
 // Code-block renderers: a fenced block whose language has a renderer shows the renderer's
-// output instead of code (OX-6). Built in: tasks, query, mermaid, math.
+// output instead of code (OX-6). Built in: tasks, query, math; the rest come from plugins (Mermaid too).
 
 import type { Attrs, Shortcode } from "../editor/pandoc";
 import { renderMath } from "./math";
-import { renderMermaid } from "./mermaid";
 import { renderQueryBlock } from "./query";
 import { renderTasksBlock } from "./tasks";
 
@@ -22,7 +21,6 @@ export type Renderer = (el: HTMLElement, source: string, ctx: RenderContext) => 
 const renderers = new Map<string, Renderer>([
   ["tasks", (el, src, ctx) => renderTasksBlock(el, src, ctx.path)],
   ["query", (el, src, ctx) => renderQueryBlock(el, src, ctx.path)],
-  ["mermaid", (el, src) => renderMermaid(el, src)],
   [
     "math",
     (el, src) => {

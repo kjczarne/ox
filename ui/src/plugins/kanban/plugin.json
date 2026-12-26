@@ -1,0 +1,12 @@
+{
+  "id": "kanban",
+  "name": "Kanban",
+  "description": "Boards of cards in lists, in the Obsidian Kanban plugin's format. Cards are tasks: their dates show on the deadline timeline, and a board opens the timeline with one lane per list.",
+  "defaultEnabled": true,
+  "contributes": {
+    "settings": [
+      {"key":"lane_width","type":"number","name":"List width","desc":"The width of each list.","default":272,"min":180,"max":600,"unit":"px"},
+      {"key":"show_archive","type":"toggle","name":"Show the archive","desc":"Show archived cards as a last list.","default":false}
+    ]
+  }
+}

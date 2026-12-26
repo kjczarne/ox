@@ -21,10 +21,14 @@ A fenced code block shows the result instead of code when Ox knows its language:
 | `tasks` | A task list from a [Tasks query](tasks.md#the-tasks-block) |
 | `query` | A table, list or task list from a [query](queries.md) |
 | `timeline` | A [deadline timeline](timeline.md) |
-| `mermaid` | A diagram |
+| `mermaid` | A [diagram](#mermaid-diagrams) |
 | `math`, `latex` | Display math |
 
 Other languages are highlighted as code. Plugins can add languages; see [Settings and plugins](settings.md).
+
+### Mermaid diagrams
+
+The Mermaid plugin draws `mermaid` blocks. Settings → **Mermaid diagrams** chooses the theme (Ox's light or dark one unless set), the look (classic or hand-drawn) and what lays the boxes out (Dagre, or ELK for large flowcharts). Exports to HTML and PDF use the same settings, but never the dark theme. With the plugin off, the blocks show as code.
 
 ## HTML
 

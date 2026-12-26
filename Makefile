@@ -1,6 +1,6 @@
 # Common tasks. `make` builds the UI and a release `ox` with the UI embedded.
 
-.PHONY: all ui ox desktop android android-key test test-rust test-ui e2e dev docs docs-serve icons clean
+.PHONY: all ui ox desktop android android-key plugins check-builds test test-rust test-ui e2e dev docs docs-serve icons clean
 
 all: ox
 
@@ -11,13 +11,35 @@ ui/node_modules: ui/package.json
 ui: ui/node_modules
 	cd ui && npm run build
 
-ox: ui
-	cargo build --release
+# The plugins a build holds (docs/src/install.md): all of them, or
+#   make desktop WITHOUT="github team"    all but these
+#   make desktop ONLY="templates export"  these alone
+# or the choice kept in ox-build.toml. For `make ox`, `make desktop` and `make android`.
+WITHOUT ?=
+ONLY ?=
+# STRIP=none keeps the names of functions in the program, for the backtrace of a crash.
+STRIP ?= symbols
+CHOICE = OX_BUILD=1 OX_WITHOUT="$(WITHOUT)" OX_ONLY="$(ONLY)"
+CHOSEN_UI = $(CHOICE) node ui/plugins.mjs check && cd ui && $(CHOICE) npm run build
+LEFT_OUT = left=$$($(CHOICE) node ui/plugins.mjs left-out) && export OX_LEFT_OUT="$$left" CARGO_PROFILE_RELEASE_STRIP=$(STRIP)
+SAY_LEFT_OUT = test -z "$$left" || echo "Left out: $$left"
+
+plugins:
+	@$(CHOICE) node ui/plugins.mjs list
+
+ox: ui/node_modules
+	$(CHOSEN_UI)
+	@$(LEFT_OUT) && features=$$($(CHOICE) node ui/plugins.mjs features ox-cli/) && \
+	cargo build --release -p ox-cli -p ox-logbook --no-default-features --features "$$features" && $(SAY_LEFT_OUT)
+	@ls -lh target/release/ox | awk '{print "Size: " $$5}'
 	@echo "Built target/release/ox. Run: target/release/ox ~/notes"
 
 # Needs the WebKitGTK development packages on Linux (see docs/src/install.md).
-desktop: ui
-	cd desktop && cargo build --release
+desktop: ui/node_modules
+	$(CHOSEN_UI)
+	@$(LEFT_OUT) && features=$$($(CHOICE) node ui/plugins.mjs features) && \
+	(cd desktop && cargo build --release --no-default-features --features "custom-protocol,$$features") && $(SAY_LEFT_OUT)
+	@ls -lh desktop/target/release/ox-desktop | awk '{print "Size: " $$5}'
 	@echo "Built desktop/target/release/ox-desktop. Run: desktop/target/release/ox-desktop ~/notes"
 
 # Android (docs/src/android.md): the SDK, NDK and a JDK 21, by default in ~/.local/share.
@@ -31,8 +53,11 @@ ANDROID_ENV = ANDROID_HOME=$(ANDROID_HOME) JAVA_HOME=$(ANDROID_JAVA) PATH=$(ANDR
 	NDK_HOME=$(ANDROID_HOME)/ndk/$$(ls $(ANDROID_HOME)/ndk | sort -V | tail -1)
 ANDROID_KEY ?= $(HOME)/.config/ox/android-release.jks
 
-android: ui
-	cd desktop && $(ANDROID_ENV) cargo tauri android build --apk --target $(ANDROID_TARGET) $(ANDROID_PROFILE)
+android: ui/node_modules
+	$(CHOSEN_UI)
+	@$(LEFT_OUT) && features=$$($(CHOICE) node ui/plugins.mjs features) && \
+	(cd desktop && $(ANDROID_ENV) cargo tauri android build --apk --target $(ANDROID_TARGET) $(ANDROID_PROFILE) \
+		--features "custom-protocol,$$features" -- --no-default-features) && $(SAY_LEFT_OUT)
 	@find desktop/gen/android/app/build/outputs/apk -name '*.apk' -newer desktop/Cargo.toml
 
 # A signing key of your own for release builds, made once. Its password is random and kept in
@@ -59,6 +84,18 @@ test-ui: ui/node_modules
 e2e: ui
 	cargo build
 	cd ui && npm run e2e
+
+# Every lighter build that differs in kind: the UI with each plugin left out alone, the core with
+# each of its plugin features off alone, and both with nothing at all.
+check-builds: ui/node_modules
+	cd ui && node test/builds.mjs
+	for f in $$(node ui/plugins.mjs features | tr , ' '); do \
+		rest=$$(node ui/plugins.mjs features | tr , '\n' | grep -vx $$f | paste -sd,) && echo "The core without $$f" && \
+		cargo clippy -q -p ox-core --no-default-features --features "desktop,$$rest" -- -D warnings || exit 1; done
+	cargo clippy -q -p ox-cli --no-default-features -- -D warnings
+	cargo clippy -q -p ox-core --no-default-features -- -D warnings
+	cargo build -q -p ox-cli --no-default-features --target-dir target/light
+	cd ui && node test/e2e-light.mjs
 
 # User guide (docs/src, mdBook) as HTML in target/docs. Uses mdbook from PATH, or installs
 # a pinned copy into .tools/ (no system-wide install).

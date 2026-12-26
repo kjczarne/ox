@@ -1,0 +1,12 @@
+{
+  "id": "tabletab",
+  "name": "Table tab",
+  "description": "A note's table in a tab of its own: every row, and the depth tags (3DMD) as written, in a grid edited cell by cell, the note following as you type. For a table with depth tags, which is not edited in place, or a long or wide one. A button on rendered tables, or table:tab.",
+  "defaultEnabled": true,
+  "contributes": {
+    "views": [
+      {"id":"table","title":"Table"}
+    ],
+    "settings": []
+  }
+}

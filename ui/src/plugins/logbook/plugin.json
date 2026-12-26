@@ -1,0 +1,16 @@
+{
+  "id": "logbook",
+  "name": "Logbook",
+  "description": "Logbooks: folders of records (entities, and entries about them) whose rules keep what was recorded from changing. A bar above each record, a Log panel (also the log of any note, from the notes that link to it in their properties), a matrix of results, an import of plate exports, commands to make, derive, seal and correct records, and blocks that show a log or a matrix in a note. The rules hold with the plugin off.",
+  "defaultEnabled": true,
+  "cargo": ["sheets"],
+  "contributes": {
+    "views": [
+      {"id":"logbook-matrix","title":"Matrix"},
+      {"id":"logbook-import","title":"Plate import"}
+    ],
+    "settings": [
+      {"key":"user","name":"Your name in records","desc":"Who records a record (`recorded_by`). Empty: Git's user.name.","type":"text","default":"","device":true}
+    ]
+  }
+}

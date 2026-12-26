@@ -1,0 +1,14 @@
+{
+  "id": "calendar",
+  "name": "Calendar",
+  "description": "A month calendar in the sidebar. Click a day to open its daily note in the active tab; Ctrl+click opens a new tab.",
+  "defaultEnabled": true,
+  "contributes": {
+    "settings": [
+      {"key":"week_start","type":"select","name":"Week starts on","default":"monday","options":[{"value":"monday","label":"Monday"},{"value":"sunday","label":"Sunday"}]},
+      {"key":"week_numbers","type":"toggle","name":"Week numbers","desc":"Show ISO week numbers beside each week.","default":true},
+      {"key":"confirm_create","type":"toggle","name":"Ask before creating a note","desc":"When you click a day that has no daily note yet.","default":true},
+      {"key":"words_per_dot","type":"number","name":"Words per dot","desc":"A day's dots grow with its note, one per so many words (up to five). 0 shows one dot for any note.","default":250,"min":0,"max":10000,"unit":"words"}
+    ]
+  }
+}

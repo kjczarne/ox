@@ -1,0 +1,9 @@
+# The plugins `make desktop`, `make ox` and `make android` build. Copy this file to ox-build.toml,
+# which Git ignores, and keep one of the two lines. `make plugins` lists the plugins and shows
+# the choice. WITHOUT or ONLY on the command line is used in place of this file.
+
+# Everything but these:
+without = ["github", "team"]
+
+# Or these alone:
+# only = ["templates", "calendar", "export", "mermaid"]

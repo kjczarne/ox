@@ -4,7 +4,8 @@
 
 import { openView } from "../../actions";
 import { api } from "../../api";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { notify } from "../../state";
 import { assignTask, editCursorTask, type ViewTask } from "./people";
 import { promptModal } from "../../components/modals";
@@ -34,21 +35,7 @@ async function askEstimate(current: string, dayHours: number): Promise<string | 
   return v.trim();
 }
 
-export const teamPlugin: PluginSpec = {
-  id: "team",
-  name: "Team",
-  description: "Who tasks are for ([assignee:: …]), how long they take ([estimate:: 4h]), and each person's hours a week: a Team tab with everyone's load, a forecast and triage.",
-  defaultEnabled: true,
-  views: [{ id: "team", title: "Team" }],
-  settings: [
-    { key: "capacity", type: "text", name: "Hours a week", desc: "For someone whose entry under People gives none, such as 30h.", default: "30h", placeholder: "30h" },
-    { key: "day_hours", type: "number", name: "Hours in a day", desc: "For estimates in days (1.5d).", default: 8, min: 1, max: 24, unit: "h" },
-    { key: "work_days", type: "text", name: "Work days", desc: "The days people work: mon tue wed thu fri, or a range, mon-fri.", default: "mon tue wed thu fri" },
-    { key: "default_estimate", type: "text", name: "Estimate for tasks without one", desc: "What a task without an estimate counts in a person's load. Such tasks are listed in Triage, and every load says how many there are.", default: "2h" },
-    { key: "my_work", type: "text", multiline: true, name: "My work", desc: "A Tasks query whose tasks count as mine as well as those assigned to me (a work board, say).", default: "", placeholder: "path includes Work\nnot done" },
-    { key: "team", type: "text", name: "Team shown first", desc: "The team the Team tab opens on (a team named in People); empty: everyone.", default: "" },
-    { key: "delegated", type: "text", name: "Delegated list", desc: "Moving a Kanban card into a list of this name asks who it is for.", default: "Delegated" },
-  ],
+export const teamPlugin = definePlugin(manifest, {
   activate(ctx) {
     ctx.registerView({ id: "team", title: "Team", mount: (el, vctx) => mountTeam(el, vctx, ctx) });
     ctx.registerCommand(
@@ -74,4 +61,4 @@ export const teamPlugin: PluginSpec = {
       },
     );
   },
-};
+});

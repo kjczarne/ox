@@ -10,7 +10,8 @@ import { createAndOpen, currentView, currentPath, notePathFor, setNewNoteContent
 import { flushAll } from "../../docs";
 import { pickFrom, pickTemplate, promptModal } from "../../components/modals";
 import { config, fileMap, notify } from "../../state";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { answerTemplate, parseFolderRules, ruleFor, type Filled } from "./fill";
 
 async function render(template: string, path: string, selection?: string): Promise<Filled | null> {
@@ -71,23 +72,7 @@ async function newNoteFromTemplate() {
   placeCursor(filled.cursor);
 }
 
-export const templatesPlugin: PluginSpec = {
-  id: "templates",
-  name: "Templates",
-  description: "Insert templates, start notes from them, and give new notes in a folder that folder's template. Placeholders: {{title}}, {{date}}, {{time}}, {{cursor}}, {{prompt:…}} and more; with ox-template: jinja, conditions, loops, includes and lookups into the vault.",
-  defaultEnabled: true,
-  settings: [
-    {
-      key: "folder_templates",
-      type: "text",
-      multiline: true,
-      name: "Folder templates",
-      desc: "One rule per line: a folder, =, and a template. A new note created in Ox in that folder (or below it) starts from the template; the most specific folder wins. Use / for the whole vault.",
-      default: "",
-      placeholder: "Projects = Templates/Project Template\nPeople = Templates/Person Template",
-    },
-    { key: "folder_templates_on", type: "toggle", name: "Use folder templates", desc: "Turn the rules above off without deleting them.", default: true },
-  ],
+export const templatesPlugin = definePlugin(manifest, {
   activate(ctx) {
     ctx.registerCommand(
       { id: "template:insert", title: "Insert template", run: insertTemplate },
@@ -106,4 +91,4 @@ export const templatesPlugin: PluginSpec = {
     });
     ctx.onDisable(() => setNewNoteContent(null));
   },
-};
+});

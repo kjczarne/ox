@@ -7,7 +7,7 @@ import { api, call } from "../api";
 import { openPath, runCommand, savePerson, saveSettings } from "../actions";
 import type { McpStatus, TagRegistryInfo } from "../types";
 import type { AgentInfo } from "../plugins/agent/model";
-import { allPlugins, getPlugin, pluginEnabled, pluginSettings, type SettingSpec } from "../plugins";
+import { absentPlugins, allPlugins, getPlugin, pluginEnabled, pluginSettings, type SettingSpec } from "../plugins";
 import { closeModal, config, features, openModal, theme } from "../state";
 import { applyAppearance, COLOR_KEYS, HEADING_KEYS, HEADING_SIZES, parseSize } from "../appearance";
 
@@ -388,6 +388,20 @@ function PluginsSection(props: { open: (id: string) => void }) {
           </div>
         )}
       </For>
+      <Show when={absentPlugins().length}>
+        <h3>Not in this build</h3>
+        <p class="settings-note">Left out when this Ox was built. Their settings in .ox/config.toml are kept for builds that have them.</p>
+        <For each={absentPlugins()}>
+          {(p) => (
+            <div class="setting-row plugin-absent" data-plugin={p.id}>
+              <div class="setting-info">
+                <div class="setting-name">{p.name}</div>
+                <div class="setting-desc">{p.description}</div>
+              </div>
+            </div>
+          )}
+        </For>
+      </Show>
     </>
   );
 }

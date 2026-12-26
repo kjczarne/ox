@@ -1,5 +1,5 @@
-//! Terminal sessions where there are none (builds without the `desktop` feature, such as
-//! Android): the same interface as `term.rs`, saying no terminal can open here.
+//! Terminal sessions where there are none (Android, and builds without
+//! the `terminal` feature): the same interface as `term.rs`, saying no terminal can open here.
 
 use crate::vault::Event;
 use serde::Serialize;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 pub type Emit = Arc<dyn Fn(Event) + Send + Sync>;
 
-const NONE: &str = "there is no terminal on this platform";
+const NONE: &str = "there is no terminal on this platform, or it was left out of this build of Ox";
 
 #[derive(Default)]
 pub struct Terminals {

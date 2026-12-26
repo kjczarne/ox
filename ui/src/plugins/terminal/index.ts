@@ -3,7 +3,8 @@
 import { openPath } from "../../actions";
 import { activeNoteEditor } from "../../bridge";
 import { activeTab, leaves, markActive, selectTab } from "../../layout";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { notify } from "../../state";
 import { lastTerminal, mountTerminal, pasteInto, queueLaunch } from "./terminal";
 
@@ -28,29 +29,10 @@ function focusTerminal(): boolean {
   return false;
 }
 
-export const terminalPlugin: PluginSpec = {
-  id: "terminal",
-  name: "Terminal",
-  description: "Shells in tabs, in the vault folder, for running Claude Code next to your notes. Claude Code reaches Ox through its MCP server.",
-  defaultEnabled: true,
-  views: [{ id: "terminal", title: "Terminal" }],
-  settings: [
-    { key: "shell", type: "text", name: "Shell", desc: "The command a terminal runs. Empty: your login shell ($SHELL).", default: "", placeholder: "/bin/bash" },
-    { key: "claude_command", type: "text", name: "Claude Code command", desc: "What “Start Claude Code” types into a new terminal.", default: "claude" },
-    {
-      key: "placement",
-      type: "select",
-      name: "New terminals open",
-      default: "right",
-      options: [
-        { value: "right", label: "In a split to the right" },
-        { value: "down", label: "In a split below" },
-        { value: "tab", label: "In a new tab" },
-      ],
-    },
-    { key: "font_size", type: "number", name: "Font size", default: 13, min: 8, max: 32, unit: "px" },
-    { key: "scrollback", type: "number", name: "Scrollback", desc: "Lines kept above the screen.", default: 5000, min: 100, max: 100000, unit: "lines" },
-  ],
+export const shared = { queueLaunch };
+
+export const terminalPlugin = definePlugin(manifest, {
+  shared,
   activate(ctx) {
     ctx.registerView({ id: "terminal", title: "Terminal", mount: (el, vctx) => mountTerminal(el, vctx, ctx) });
     ctx.registerCommand(
@@ -94,4 +76,4 @@ export const terminalPlugin: PluginSpec = {
       },
     );
   },
-};
+});

@@ -8,7 +8,8 @@ import type { EditorView } from "@codemirror/view";
 import { currentEditor, focusActive, openViewWith, stem } from "../../actions";
 import { setTableTabCommand, setTableTabOpener } from "../../editor/tablegrid";
 import { leaves, markActive, selectTab } from "../../layout";
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { refreshRenderedBlocks } from "../../plugins";
 import { notify } from "../../state";
 import { findTables, tableAtLine, tabTitle } from "./model";
@@ -48,14 +49,7 @@ function openAtCursor() {
   openTable(ed.path, v.state.doc.toString(), v.state.doc.lineAt(pos).number - 1);
 }
 
-export const tableTabPlugin: PluginSpec = {
-  id: "tabletab",
-  name: "Table tab",
-  description:
-    "A note's table in a tab of its own: every row, and the depth tags (3DMD) as written, in a grid edited cell by cell, the note following as you type. For a table with depth tags, which is not edited in place, or a long or wide one. A button on rendered tables, or table:tab.",
-  defaultEnabled: true,
-  settings: [],
-  views: [{ id: "table", title: "Table" }],
+export const tableTabPlugin = definePlugin(manifest, {
   activate(ctx) {
     ctx.registerView({ id: "table", title: "Table", mount: (el, vctx) => mountTableTab(el, vctx) });
     ctx.registerCommand({ id: "table:tab", title: "Table: edit in a tab of its own", run: () => openAtCursor() });
@@ -68,4 +62,4 @@ export const tableTabPlugin: PluginSpec = {
       refreshRenderedBlocks();
     });
   },
-};
+});

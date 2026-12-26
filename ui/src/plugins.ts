@@ -140,7 +140,40 @@ export interface PluginSpec {
   settings: SettingSpec[];
   /** Views the plugin adds, so a saved tab can name its plugin while the plugin is off. */
   views?: { id: string; title: string }[];
+  /** Works only where the platform and the core have this (`features()`). */
+  needs?: "terminal" | "send_to";
+  /** What other plugins may use of this one, through `pluginApi`. */
+  shared?: object;
   activate(ctx: PluginContext): void;
+}
+
+/** A plugin left out of this build (ui/plugins.mjs), known by name so Ox can say so. */
+export type AbsentPlugin = Pick<PluginSpec, "id" | "name" | "description"> & { views: { id: string; title: string }[] };
+
+/** A plugin's plugin.json. `requires`, `uses`, `cargo` and `libraries` are for the build
+ * (ui/plugins.mjs): plugins it cannot work without, plugins it uses when they are there, and
+ * the core's features and the libraries that only it needs. */
+interface Manifest {
+  id: string;
+  name: string;
+  description: string;
+  defaultEnabled: boolean;
+  needs?: string;
+  contributes: { settings: object[]; views?: { id: string; title: string }[] };
+}
+
+/** A built-in plugin: its plugin.json and its code. */
+export function definePlugin(m: Manifest, code: Pick<PluginSpec, "activate" | "shared">): PluginSpec {
+  return {
+    id: m.id,
+    name: m.name,
+    description: m.description,
+    defaultEnabled: m.defaultEnabled,
+    needs: m.needs as PluginSpec["needs"],
+    settings: m.contributes.settings as SettingSpec[],
+    views: m.contributes.views,
+    ...code,
+  };
 }
 
 interface Active {
@@ -151,6 +184,7 @@ interface Active {
 }
 
 const specs = new Map<string, PluginSpec>();
+let absent: AbsentPlugin[] = [];
 const active = new Map<string, Active>();
 const views = new Map<string, { view: ViewSpec; plugin: string }>();
 const fileViews = new Map<string, FileViewSpec>();
@@ -166,6 +200,22 @@ export function registerPlugin(spec: PluginSpec) {
 export function allPlugins(): PluginSpec[] {
   version();
   return [...specs.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The plugins left out of this build. */
+export function setAbsentPlugins(list: AbsentPlugin[]) {
+  absent = list;
+}
+
+export function absentPlugins(): AbsentPlugin[] {
+  return [...absent].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** What another plugin shares, or undefined when it is not in this build (or not for this platform).
+ * It may be switched off: ask `pluginEnabled` where that matters. Plugins never import each
+ * other's index (its types aside): that would put a plugin left out back in. */
+export function pluginApi<T extends object>(id: string): T | undefined {
+  return specs.get(id)?.shared as T | undefined;
 }
 
 export function getPlugin(id: string): PluginSpec | undefined {
@@ -184,6 +234,7 @@ function rawSettings(id: string): Record<string, unknown> {
 
 export function pluginEnabled(id: string): boolean {
   version();
+  if (!specs.has(id)) return false;
   const v = rawSettings(id).enabled;
   return typeof v === "boolean" ? v : (specs.get(id)?.defaultEnabled ?? false);
 }
@@ -382,7 +433,13 @@ export function viewOwner(path: string): PluginSpec | undefined {
   return [...specs.values()].find((s) => s.views?.some((v) => v.id === id));
 }
 
+/** The plugin that provides a view, when it was left out of this build. */
+export function absentViewOwner(path: string): AbsentPlugin | undefined {
+  const id = path.slice(VIEW_PREFIX.length);
+  return absent.find((s) => s.views.some((v) => v.id === id));
+}
+
 export function viewTitle(path: string): string {
   const id = path.slice(VIEW_PREFIX.length);
-  return viewFor(path)?.title ?? viewOwner(path)?.views?.find((v) => v.id === id)?.title ?? id;
+  return viewFor(path)?.title ?? (viewOwner(path) ?? absentViewOwner(path))?.views?.find((v) => v.id === id)?.title ?? id;
 }

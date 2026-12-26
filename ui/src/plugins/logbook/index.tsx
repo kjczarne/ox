@@ -4,7 +4,8 @@
 // record bar, the Log panel, the matrix, the commands that make and seal records, the `logbook`
 // and `logbook-matrix` blocks, and blob links (`sha256:…`).
 
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { blobAddress } from "./model";
 import { recordBar } from "./bar";
 import { mountMatrixView, renderLogBlock, renderMatrixBlock } from "./blocks";
@@ -13,26 +14,7 @@ import { mountImportView } from "./import";
 import { LogPanel } from "./panel";
 import { showBlob } from "./views";
 
-export const logbookPlugin: PluginSpec = {
-  id: "logbook",
-  name: "Logbook",
-  description:
-    "Logbooks: folders of records (entities, and entries about them) whose rules keep what was recorded from changing. A bar above each record, a Log panel (also the log of any note, from the notes that link to it in their properties), a matrix of results, an import of plate exports, commands to make, derive, seal and correct records, and blocks that show a log or a matrix in a note. The rules hold with the plugin off.",
-  defaultEnabled: true,
-  views: [
-    { id: "logbook-matrix", title: "Matrix" },
-    { id: "logbook-import", title: "Plate import" },
-  ],
-  settings: [
-    {
-      key: "user",
-      name: "Your name in records",
-      desc: "Who records a record (`recorded_by`). Empty: Git's user.name.",
-      type: "text",
-      default: "",
-      device: true,
-    },
-  ],
+export const logbookPlugin = definePlugin(manifest, {
   activate(ctx) {
     ctx.registerEditorExtension(({ path }) => recordBar(path));
     ctx.registerPanel({ id: "logbook", title: "Log", render: () => <LogPanel />, home: { side: "right", section: "top" } });
@@ -46,4 +28,4 @@ export const logbookPlugin: PluginSpec = {
     });
     ctx.registerCommand(...commands);
   },
-};
+});

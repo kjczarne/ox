@@ -1,0 +1,9 @@
+{
+  "id": "database",
+  "name": "Database",
+  "description": "Tables and cards over your notes' properties, in the format of Obsidian Bases: .base files, base code blocks and embeds.",
+  "defaultEnabled": true,
+  "contributes": {
+    "settings": []
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "mermaid",
+  "name": "Mermaid diagrams",
+  "description": "Draws mermaid code blocks as diagrams: flowcharts, sequence and state diagrams, Gantt charts and more. Off, they show as code, in notes and in exports.",
+  "defaultEnabled": true,
+  "libraries": ["mermaid"],
+  "contributes": {
+    "settings": [
+      {"key":"theme","type":"select","name":"Theme","desc":"The colours of diagrams. A diagram can choose its own in its frontmatter or an init line.","default":"auto","options":[{"value":"auto","label":"Follow Ox's light or dark theme"},{"value":"default","label":"Default"},{"value":"neutral","label":"Neutral (greys)"},{"value":"forest","label":"Forest"},{"value":"dark","label":"Dark"},{"value":"base","label":"Base"}]},
+      {"key":"look","type":"select","name":"Look","desc":"How boxes and lines are drawn, in the kinds of diagram that support it.","default":"classic","options":[{"value":"classic","label":"Classic"},{"value":"handDrawn","label":"Hand-drawn"}]},
+      {"key":"layout","type":"select","name":"Layout","desc":"What places the boxes of flowcharts and similar diagrams. ELK often does better with large ones, and is slower.","default":"dagre","options":[{"value":"dagre","label":"Dagre (Mermaid's usual)"},{"value":"elk","label":"ELK"}]}
+    ]
+  }
+}

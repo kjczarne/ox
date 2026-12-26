@@ -10,7 +10,7 @@ import { draggingPath, draggingTab, endPaneDrag, setDraggingTab, zoneAt, type Dr
 import { editorTick, features, fileMap } from "../state";
 import { imageAuxClick, imageContextMenu, imageMouseDown, openExternal } from "../render/imagemenu";
 import { basename, editorMode, focusActive, handleOpenError, openPath, runCommand, saveSettings, stem, tabView } from "../actions";
-import { fileViewFor, isViewPath, onFileViewLine, viewFor, viewOwner, viewTitle, type FileViewSpec, type ViewSpec } from "../plugins";
+import { absentViewOwner, fileViewFor, isViewPath, onFileViewLine, viewFor, viewOwner, viewTitle, type FileViewSpec, type ViewSpec } from "../plugins";
 import { openMergeDialog } from "./MergeDialog";
 import { keepScroll } from "../viewscroll";
 import { narrow } from "../screen";
@@ -349,7 +349,7 @@ function PluginView(props: { tab: Tab }) {
       fallback={
         <div class="empty-view">
           <p>
-            {owner() ? `“${viewTitle(props.tab.path!)}” comes from the ${owner()!.name} plugin, which is off.` : `No plugin provides ${props.tab.path}.`}
+            {owner() ? `“${viewTitle(props.tab.path!)}” comes from the ${owner()!.name} plugin, which is off.` : absentViewOwner(props.tab.path!) ? `“${viewTitle(props.tab.path!)}” comes from the ${absentViewOwner(props.tab.path!)!.name} plugin, which is not in this build of Ox.` : `No plugin provides ${props.tab.path}.`}
           </p>
           <Show when={owner()}>
             <button class="btn" onClick={() => void saveSettings({ [`plugins.${owner()!.id}.enabled`]: true })}>

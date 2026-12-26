@@ -4,16 +4,18 @@
 // diagrams before HTML and PDF are saved, so the files need nothing from the network.
 
 import { isMarkdownPath, noteStem } from "../../notekind";
-import { activeDepth } from "../threedmd";
 import { depthChoices } from "../threedmd/scan";
 import katex from "katex";
 import { createResource, createSignal, For, onMount, Show } from "solid-js";
 import { api, RpcError } from "../../api";
 import { currentPath } from "../../actions";
-import type { PluginContext, PluginSpec } from "../../plugins";
-import { mermaidToSvg } from "../../render/mermaid";
+import { definePlugin, pluginApi, pluginEnabled, type PluginContext } from "../../plugins";
+import manifest from "./plugin.json";
 import { drawBlocks } from "./snapshot";
 import { closeModal, features, notify, openModal } from "../../state";
+
+/** The depth the note is shown at, when the 3DMD plugin is there. */
+const activeDepth = (path: string) => pluginApi<typeof import("../threedmd").shared>("threedmd")?.activeDepth(path) ?? null;
 
 export type ExportFormat = "gfm" | "commonmark" | "html" | "pdf";
 
@@ -52,12 +54,14 @@ export async function typeset(html: string): Promise<string> {
     const display = el.classList.contains("math-display");
     el.innerHTML = katex.renderToString(el.textContent ?? "", { displayMode: display, throwOnError: false, strict: "ignore", output: "mathml" });
   }
-  for (const code of doc.querySelectorAll<HTMLElement>("pre > code.language-mermaid")) {
+  // Without the Mermaid plugin, diagrams stay as code.
+  const mermaid = pluginEnabled("mermaid") ? pluginApi<typeof import("../mermaid").shared>("mermaid") : undefined;
+  for (const code of mermaid ? doc.querySelectorAll<HTMLElement>("pre > code.language-mermaid") : []) {
     const pre = code.parentElement!;
     try {
       const fig = doc.createElement("figure");
       fig.className = "mermaid";
-      fig.innerHTML = await mermaidToSvg(code.textContent ?? "");
+      fig.innerHTML = await mermaid!.toSvg(code.textContent ?? "");
       pre.replaceWith(fig);
     } catch {
       /* keep the diagram's source */
@@ -226,27 +230,7 @@ function ExportDialog(props: { path: string; ctx: PluginContext; initial: Export
   );
 }
 
-export const exportPlugin: PluginSpec = {
-  id: "export",
-  name: "Export",
-  description: "Export the open note as GitHub-flavored Markdown, CommonMark, HTML or PDF.",
-  defaultEnabled: true,
-  settings: [
-    { key: "folder", type: "text", name: "Export folder", desc: "Where exported files go. Empty: your Downloads folder.", default: "", placeholder: "~/Downloads" },
-    {
-      key: "format",
-      type: "select",
-      name: "Format chosen first",
-      default: "pdf",
-      options: FORMATS.map((f) => ({ value: f.id, label: f.name })),
-    },
-    { key: "embeds", type: "toggle", name: "Copy embedded notes in", desc: "![[Note]] on its own line becomes that note's text (three levels deep at most).", default: true },
-    { key: "queries", type: "toggle", name: "Query results instead of queries", desc: "tasks, query and timeline blocks become their results: drawn as in the note in HTML and PDF, lists and tables in Markdown.", default: true },
-    { key: "frontmatter", type: "toggle", name: "Keep the frontmatter", desc: "In Markdown exports.", default: false },
-    { key: "title", type: "toggle", name: "Note name as the title", desc: "In HTML and PDF exports.", default: true },
-    { key: "comments", type: "toggle", name: "Keep comments", desc: "Comments stay in exports, as footnotes with who wrote them. Off: they are left out, with the highlights they added.", default: false },
-    { key: "citations", type: "toggle", name: "Format citations", desc: "HTML and PDF: citations in the citation style, with the references at the end. Markdown: Pandoc citations, with a CSL JSON file of the references beside the export.", default: true },
-  ],
+export const exportPlugin = definePlugin(manifest, {
   activate(ctx) {
     // Notes, and notebooks (with their outputs).
     const exportable = (p: string) => isMarkdownPath(p) || /\.ipynb$/i.test(p);
@@ -271,4 +255,4 @@ export const exportPlugin: PluginSpec = {
       { id: "export:pdf", title: "Export note as PDF", run: quick("pdf") },
     );
   },
-};
+});

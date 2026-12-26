@@ -1,34 +1,12 @@
+import type { JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { api, inApp, onEvent } from "./api";
 import { advancePinnedDaily, applyConfigPayload, defaultLayout, flushWorkspaceSave, focusActive, handleEvent, registerCommands, restoreWorkspace } from "./actions";
 import { flushAll } from "./docs";
 import { installKeymap } from "./keymap";
 import { installDragCleanup } from "./dnd";
-import { registerPlugin } from "./plugins";
-import { calendarPlugin } from "./plugins/calendar";
-import { agentPlugin } from "./plugins/agent";
-import { databasePlugin } from "./plugins/database";
-import { kanbanPlugin } from "./plugins/kanban";
-import { notebookPlugin } from "./plugins/notebook";
-import { threedmdPlugin } from "./plugins/threedmd";
-import { citationsPlugin } from "./plugins/citations";
-import { syncthingPlugin } from "./plugins/syncthing";
-import { gitPlugin } from "./plugins/git";
-import { bannersPlugin } from "./plugins/banners";
-import { remindersPlugin } from "./plugins/reminders";
-import { CaptureWindow, inboxPlugin } from "./plugins/inbox";
-import { commentsPlugin } from "./plugins/comments";
-import { tableTabPlugin } from "./plugins/tabletab";
-import { exportPlugin } from "./plugins/export";
-import { templatesPlugin } from "./plugins/templates";
-import { terminalPlugin } from "./plugins/terminal";
-import { sendtoPlugin } from "./plugins/sendto";
-import { quartoPlugin } from "./plugins/quarto";
-import { lintPlugin } from "./plugins/lint";
-import { githubPlugin } from "./plugins/github";
-import { teamPlugin } from "./plugins/team";
-import { timelinePlugin } from "./plugins/timeline";
-import { logbookPlugin } from "./plugins/logbook";
+import { absent, plugins } from "virtual:ox-plugins";
+import { registerPlugin, setAbsentPlugins } from "./plugins";
 import { features, setFiles, setFolders, setModalFocusFallback, setTheme, setVault, theme } from "./state";
 import { App } from "./components/App";
 import { VaultChooser } from "./components/VaultChooser";
@@ -42,26 +20,6 @@ async function boot() {
   if (new URLSearchParams(location.search).has("capture")) return bootCapture();
   registerCommands();
   registerBuiltinPanels();
-  registerPlugin(timelinePlugin);
-  registerPlugin(teamPlugin);
-  registerPlugin(githubPlugin);
-  registerPlugin(calendarPlugin);
-  registerPlugin(templatesPlugin);
-  registerPlugin(exportPlugin);
-  registerPlugin(agentPlugin);
-  registerPlugin(databasePlugin);
-  registerPlugin(kanbanPlugin);
-  registerPlugin(notebookPlugin);
-  registerPlugin(threedmdPlugin);
-  registerPlugin(tableTabPlugin);
-  registerPlugin(citationsPlugin);
-  registerPlugin(syncthingPlugin);
-  registerPlugin(gitPlugin);
-  registerPlugin(bannersPlugin);
-  registerPlugin(remindersPlugin);
-  registerPlugin(inboxPlugin);
-  registerPlugin(commentsPlugin);
-  registerPlugin(logbookPlugin);
   installKeymap();
   installDragCleanup();
   onEvent((e) => void handleEvent(e));
@@ -71,13 +29,10 @@ async function boot() {
 
   const info = await api.info();
   setVault(info);
-  // Plugins for what this platform has (no terminal on Android).
-  if (features().terminal) registerPlugin(terminalPlugin);
-  if (features().send_to) registerPlugin(sendtoPlugin);
-  // The linter runs through Send to.
-  if (features().send_to) registerPlugin(lintPlugin);
-  // Its commands only where programs can run; its shortcode and tabsets everywhere.
-  registerPlugin(quartoPlugin);
+  // The plugins of this build (ui/plugins.mjs) that this platform and the core have the means for.
+  const have = features();
+  for (const p of plugins) if (!p.needs || have[p.needs]) registerPlugin(p);
+  setAbsentPlugins(absent);
   document.title = `${info.name} · Ox`;
   const f = await api.files();
   setFiles(f.files);
@@ -117,7 +72,12 @@ function bootCapture() {
   document.documentElement.classList.add("capture-only");
   const root = document.getElementById("root")!;
   root.textContent = "";
-  render(() => <CaptureWindow />, root);
+  const inbox = plugins.find((p) => p.id === "inbox")?.shared as { CaptureWindow: () => JSX.Element } | undefined;
+  if (!inbox) {
+    root.textContent = "This build of Ox was made without the Inbox plugin, which captures.";
+    return;
+  }
+  render(() => <inbox.CaptureWindow />, root);
 }
 
 /** In the app, until a vault is open: the chooser. */

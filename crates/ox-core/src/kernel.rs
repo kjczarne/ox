@@ -12,9 +12,12 @@
 //! everything it started). Its connection file and process ID are kept in `.ox/kernels/`, so a
 //! kernel left over from a crash is stopped the next time the vault opens.
 
-// Without the `desktop` feature (Android) kernels are found but never started, so the session
+// Without the `kernels` feature, and on Android, kernels are found but never started, so the session
 // machinery is unused there.
-#![cfg_attr(not(feature = "desktop"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(all(feature = "kernels", not(target_os = "android"))),
+    allow(dead_code, unused_imports)
+)]
 
 use crate::notebook::{J, Notebook, line_list};
 use crate::vault::{Event, Vault};
@@ -24,7 +27,7 @@ use jupyter_protocol::{
     InterruptRequest, JupyterKernelspec, JupyterMessage, JupyterMessageContent, KernelInfoRequest,
     ReplyStatus, ShutdownRequest, Transport,
 };
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "kernels", not(target_os = "android")))]
 use jupyter_zmq_client as jz;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -656,19 +659,19 @@ fn err(what: &str, e: impl std::fmt::Display) -> String {
     format!("{what}: {e}")
 }
 
-/// Builds without the `desktop` feature (Android) run no kernels.
-#[cfg(not(feature = "desktop"))]
+/// Builds without the `kernels` feature, and Android, run no kernels.
+#[cfg(not(all(feature = "kernels", not(target_os = "android"))))]
 async fn drive(
     _sess: &Arc<Session>,
     _rx: mpsc::UnboundedReceiver<Cmd>,
     _vault: &Weak<Vault>,
 ) -> Result<(), String> {
-    Err("Jupyter kernels do not run on this platform".into())
+    Err("Jupyter kernels do not run on this platform, or were left out of this build of Ox".into())
 }
 
 /// Start the kernel, connect, and serve the notebook's requests until it is shut down or dies.
 /// Returns an error message when the kernel could not start or stopped by itself.
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "kernels", not(target_os = "android")))]
 async fn drive(
     sess: &Arc<Session>,
     mut rx: mpsc::UnboundedReceiver<Cmd>,
@@ -1165,7 +1168,7 @@ fn comm_event(m: &JupyterMessage, data: &serde_json::Map<String, Value>) -> Valu
     })
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "kernels", not(target_os = "android")))]
 async fn interrupt(
     kernel: &KernelInfo,
     control: &mut jz::ClientControlConnection,

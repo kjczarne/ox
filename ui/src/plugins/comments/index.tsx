@@ -13,7 +13,8 @@
 // draws the references and folds the definitions (editor/livepreview.ts) while this plugin is
 // on; the panel lists the threads.
 
-import type { PluginSpec } from "../../plugins";
+import { definePlugin } from "../../plugins";
+import manifest from "./plugin.json";
 import { refreshRenderedBlocks } from "../../plugins";
 import { onIndexChange } from "../../bus";
 import { commentKind, threadSummary } from "../../comments";
@@ -96,21 +97,7 @@ function step(dir: 1 | -1) {
   pointAt(r.id);
 }
 
-export const commentsPlugin: PluginSpec = {
-  id: "comments",
-  name: "Comments",
-  description:
-    "Comments on a note's text, kept in the note as footnotes (c1, c2…) with who wrote them and when, so they read in Obsidian too. A panel lists the note's threads, or the vault's; reply, edit and resolve from it or with commands. Agents comment through MCP.",
-  defaultEnabled: true,
-  settings: [
-    {
-      key: "agents_resolve",
-      name: "Agents may resolve comments",
-      desc: "Off: agents (through MCP) may add comments and reply, and resolving is left to people.",
-      type: "toggle",
-      default: false,
-    },
-  ],
+export const commentsPlugin = definePlugin(manifest, {
   activate(ctx) {
     // Live preview folds the threads' footnotes away while the panel can show them.
     setCommentPanel(true);
@@ -163,4 +150,4 @@ export const commentsPlugin: PluginSpec = {
     );
     ctx.registerPanel({ id: "comments", title: "Comments", render: () => <CommentsPanel />, home: { side: "right", section: "top" } });
   },
-};
+});
