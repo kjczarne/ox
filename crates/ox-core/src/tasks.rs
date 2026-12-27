@@ -89,6 +89,11 @@ pub struct Task {
     pub due: Option<NaiveDate>,
     pub scheduled: Option<NaiveDate>,
     pub start: Option<NaiveDate>,
+    /// The scheduled and start dates as written (but tidied) when they are counted from another
+    /// of the task's dates (`due-2d`). `scheduled` and `start` hold the days worked out, or
+    /// `None` when the task lacks the date named.
+    pub scheduled_rule: Option<String>,
+    pub start_rule: Option<String>,
     pub created: Option<NaiveDate>,
     pub done: Option<NaiveDate>,
     pub cancelled: Option<NaiveDate>,
@@ -263,6 +268,37 @@ impl RelativeRemind {
     }
 }
 
+/// A scheduled or start date counted from another of the task's dates (`due-2d`, `start+1w`),
+/// tidied. `None` for any other field, for a rule naming the field itself, and for one with a
+/// time.
+pub fn parse_date_rule(field: &str, s: &str) -> Option<String> {
+    let r = parse_relative_remind(s)?;
+    (matches!(field, "scheduled" | "start") && r.anchor != field && r.time.is_none())
+        .then(|| r.text())
+}
+
+/// Work out the scheduled and start dates written as rules. One may be counted from the other,
+/// so this goes round twice; two counted from each other stay without a date.
+fn resolve_date_rules(t: &mut Task) {
+    let day = |rule: &Option<String>, t: &Task| {
+        let at = remind_at(rule.as_deref()?, t.due, t.scheduled, t.start)?;
+        parse_date(&at)
+    };
+    for _ in 0..2 {
+        if t.scheduled_rule.is_some() {
+            t.scheduled = day(&t.scheduled_rule, t);
+        }
+        if t.start_rule.is_some() {
+            t.start = day(&t.start_rule, t);
+        }
+    }
+}
+
+/// A date after its emoji, or a rule, which there needs its offset (`🛫 due-2d`, `🛫 due+0d`):
+/// a bare word after an emoji is text.
+const EMOJI_DATE_VALUE: &str =
+    r"(?:\d{4}-\d{2}-\d{2}|(?i:due|scheduled|start)\s*[+-]\s*\d{1,4}\s*(?i:days?|d|weeks?|w)\b)";
+
 /// A reminder's value: a date, or a date and a time (`2026-12-10 14:30`, `2026-12-10T9:05`,
 /// seconds ignored), as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM`; or a time relative to the task's
 /// due, scheduled or start date (`due-2d`, `scheduled 17:00`), tidied (`due - 2 days` is
@@ -331,6 +367,19 @@ pub fn parse_fields(status: char, body: &str) -> Task {
         let m = cap.get(0).unwrap();
         let key = cap[1].to_lowercase();
         let val = cap[2].trim();
+        // A scheduled or start date counted from another date. Ox's own form, so like a reminder
+        // it does not make the line a Dataview-format task.
+        if let Some(rule) = parse_date_rule(&key, val) {
+            if key == "start" {
+                t.start_rule = Some(rule);
+            } else {
+                t.scheduled_rule = Some(rule);
+            }
+            any_field = true;
+            kept.push_str(&body[last..m.start()]);
+            last = m.end();
+            continue;
+        }
         let known = match key.as_str() {
             "due" => parse_date(val).map(|d| t.due = Some(d)).is_some(),
             "scheduled" => parse_date(val).map(|d| t.scheduled = Some(d)).is_some(),
@@ -415,10 +464,17 @@ pub fn parse_fields(status: char, body: &str) -> Task {
     if desc.chars().any(|c| EMOJI_MARKS.contains(c)) {
         let mut emoji = false;
         for (mark, field) in EMOJI_DATES {
-            let re =
-                Regex::new(&format!(r"{mark}\u{{FE0F}}?\s*(\d{{4}}-\d{{2}}-\d{{2}})")).unwrap();
+            let re = Regex::new(&format!(r"{mark}\u{{FE0F}}?\s*({EMOJI_DATE_VALUE})")).unwrap();
             if let Some(cap) = re.captures(&desc.clone()) {
                 let d = parse_date(&cap[1]);
+                if !cap[1].starts_with(|c: char| c.is_ascii_digit()) {
+                    match (field, parse_date_rule(field, &cap[1])) {
+                        ("start", Some(r)) => t.start_rule = Some(r),
+                        ("scheduled", Some(r)) => t.scheduled_rule = Some(r),
+                        // Not a date this field takes: it stays as text.
+                        _ => continue,
+                    }
+                }
                 match field {
                     "due" => t.due = d,
                     "scheduled" => t.scheduled = d,
@@ -502,6 +558,7 @@ pub fn parse_fields(status: char, body: &str) -> Task {
         }
     }
     t.description = desc.split_whitespace().collect::<Vec<_>>().join(" ");
+    resolve_date_rules(&mut t);
     t.remind_at = t
         .remind
         .as_deref()
@@ -855,6 +912,12 @@ pub fn set_date_field(
     date: Option<NaiveDate>,
     cfg: &TasksConfig,
 ) -> String {
+    let value = date.map(|d| d.format("%Y-%m-%d").to_string());
+    set_date_value(line, field, value.as_deref(), cfg)
+}
+
+/// The same, with the value as text: a date, or a rule from `parse_date_rule`.
+fn set_date_value(line: &str, field: &str, value: Option<&str>, cfg: &TasksConfig) -> String {
     let Some(task) = parse_task_line(line) else {
         return line.to_string();
     };
@@ -874,16 +937,20 @@ pub fn set_date_field(
     static KANBAN_DUE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(\s?)@\{\d{4}-\d{2}-\d{2}\}").unwrap());
     if field == "due" && KANBAN_DUE.is_match(line) {
-        return match date {
-            Some(d) => KANBAN_DUE
-                .replace(line, format!("${{1}}@{{{}}}", d.format("%Y-%m-%d")))
+        return match value {
+            Some(v) => KANBAN_DUE
+                .replace(line, format!("${{1}}@{{{v}}}"))
                 .into_owned(),
             None => KANBAN_DUE.replace(line, "").trim_end().to_string(),
         };
     }
+    // After an emoji a rule always has its offset, to read back as one.
+    let emoji_value = |v: &str| match v {
+        "due" | "scheduled" | "start" => format!("{v}+0d"),
+        v => v.to_string(),
+    };
     // Change an existing value where it stands, so edits keep the line's layout.
-    if let Some(d) = date {
-        let value = d.format("%Y-%m-%d").to_string();
+    if let Some(value) = value {
         let dv = Regex::new(&format!(r"([\[(]{key}::\s*)[^\])]*?(\s*[\])])")).unwrap();
         if dv.is_match(line) {
             return dv
@@ -891,9 +958,11 @@ pub fn set_date_field(
                 .into_owned();
         }
         for m in marks {
-            let re = Regex::new(&format!(r"({m}\u{{FE0F}}?\s*)\d{{4}}-\d{{2}}-\d{{2}}")).unwrap();
+            let re = Regex::new(&format!(r"({m}\u{{FE0F}}?\s*){EMOJI_DATE_VALUE}")).unwrap();
             if re.is_match(line) {
-                return re.replace(line, format!("${{1}}{value}")).into_owned();
+                return re
+                    .replace(line, format!("${{1}}{}", emoji_value(value)))
+                    .into_owned();
             }
         }
     }
@@ -901,15 +970,14 @@ pub fn set_date_field(
     let dv = Regex::new(&format!(r"\s*[\[(]{key}::\s*[^\])]*[\])]")).unwrap();
     let mut out = dv.replace_all(line, "").into_owned();
     for m in marks {
-        let re = Regex::new(&format!(r"\s*{m}\u{{FE0F}}?\s*\d{{4}}-\d{{2}}-\d{{2}}")).unwrap();
+        let re = Regex::new(&format!(r"\s*{m}\u{{FE0F}}?\s*{EMOJI_DATE_VALUE}")).unwrap();
         out = re.replace_all(&out, "").into_owned();
     }
-    let Some(d) = date else {
+    let Some(value) = value else {
         return out.trim_end().to_string();
     };
-    let value = d.format("%Y-%m-%d").to_string();
     let addition = match fmt {
-        TaskFormat::Emoji => format!(" {} {value}", emoji_for(field)),
+        TaskFormat::Emoji => format!(" {} {}", emoji_for(field), emoji_value(value)),
         _ => format!("  [{key}:: {value}]"),
     };
     // Keep a trailing block ID last.
@@ -922,6 +990,46 @@ pub fn set_date_field(
         ),
         None => format!("{trimmed}{addition}"),
     }
+}
+
+/// Set or remove several of a task's start, scheduled and due dates at once; values are dates or
+/// rules. A date counted from another (`due-2d`) that comes out right once the others are
+/// written stays as it is, so moving a whole task keeps its rules. Set alone, a date replaces
+/// the rule.
+pub fn set_dates(line: &str, changes: &[(&str, Option<String>)], cfg: &TasksConfig) -> String {
+    let Some(task) = parse_task_line(line) else {
+        return line.to_string();
+    };
+    let current = |t: &Task, field: &str| match field {
+        "start" => (t.start, t.start_rule.clone()),
+        "scheduled" => (t.scheduled, t.scheduled_rule.clone()),
+        _ => (t.due, None),
+    };
+    // Plain dates first, then rules, one counted from another rule last.
+    let mut order: Vec<_> = changes.iter().collect();
+    order.sort_by_key(|(field, _)| match current(&task, field).1 {
+        None => 0,
+        Some(r) => {
+            let on_rule = (r.starts_with("start") && task.start_rule.is_some())
+                || (r.starts_with("scheduled") && task.scheduled_rule.is_some());
+            1 + i32::from(on_rule)
+        }
+    });
+    let mut out = line.to_string();
+    for (field, value) in order {
+        let (date, rule) = parse_task_line(&out)
+            .map(|t| current(&t, field))
+            .unwrap_or_default();
+        let date = date.map(|d| d.format("%Y-%m-%d").to_string());
+        let same = match &rule {
+            None => *value == date,
+            Some(_) => *value == rule || (changes.len() > 1 && value.is_some() && *value == date),
+        };
+        if !same {
+            out = set_date_value(&out, field, value.as_deref(), cfg);
+        }
+    }
+    out
 }
 
 fn set_status(line: &str, symbol: char) -> String {
@@ -996,18 +1104,30 @@ pub fn set_status_line(
     let mut new_line = set_status(line, ' ');
     new_line = set_date_field(&new_line, "done", None, cfg);
     new_line = set_date_field(&new_line, "cancelled", None, cfg);
-    for (field, d) in [
-        ("due", task.due),
-        ("scheduled", task.scheduled),
-        ("start", task.start),
+    // A date counted from another (`due-2d`) stays as written: it follows that date. When it is
+    // the one the recurrence goes by, the date it is counted from moves by as much as it does.
+    let by_rule = task.due.is_none()
+        && match task.scheduled {
+            Some(_) => task.scheduled_rule.is_some(),
+            None => task.start_rule.is_some(),
+        };
+    for (field, d, rule) in [
+        ("due", task.due, None),
+        ("scheduled", task.scheduled, task.scheduled_rule.as_ref()),
+        ("start", task.start, task.start_rule.as_ref()),
     ] {
-        if let Some(d) = d {
-            let base = if when_done && Some(d) == task.due.or(task.scheduled).or(task.start) {
-                today
+        if let Some(d) = d
+            && rule.is_none()
+        {
+            let main = task.due.or(task.scheduled).or(task.start);
+            let to = if let (true, true, Some(m)) = (when_done, by_rule, main) {
+                d.checked_add_signed(next - m)
+            } else if when_done && Some(d) == main {
+                today.checked_add_signed(shift)
             } else {
-                d
+                d.checked_add_signed(shift)
             };
-            new_line = set_date_field(&new_line, field, base.checked_add_signed(shift), cfg);
+            new_line = set_date_field(&new_line, field, to, cfg);
         }
     }
     // A reminder keeps its distance from the task's date (due, else scheduled, else start), and
@@ -1264,7 +1384,7 @@ fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
 }
 
 /// Changes to a task's fields. Absent fields stay as they are; for dates, `null` or "" removes
-/// the date. `recurrence: ""` removes the rule; `priority: "none"` removes the priority.
+/// the date, and `start` and `scheduled` also take one counted from another date (`due-2d`). `recurrence: ""` removes the rule; `priority: "none"` removes the priority.
 #[derive(serde::Deserialize, Default, Debug, Clone)]
 pub struct FieldEdits {
     #[serde(default)]
@@ -1429,20 +1549,25 @@ pub fn set_fields(
             l = set_recurrence(&l, Some(r), cfg);
         }
     }
-    for (field, value, current) in [
-        ("start", &e.start, task.start),
-        ("scheduled", &e.scheduled, task.scheduled),
-        ("due", &e.due, task.due),
+    let mut dates = vec![];
+    for (field, value) in [
+        ("start", &e.start),
+        ("scheduled", &e.scheduled),
+        ("due", &e.due),
     ] {
         let Some(value) = value else { continue };
-        let date = match value.as_deref().map(str::trim) {
+        let value = match value.as_deref().map(str::trim) {
             None | Some("") => None,
-            Some(s) => Some(parse_date(s).ok_or_else(|| format!("not a date for {field}: {s:?}"))?),
+            Some(s) => Some(
+                parse_date(s)
+                    .map(|d| d.format("%Y-%m-%d").to_string())
+                    .or_else(|| parse_date_rule(field, s))
+                    .ok_or_else(|| format!("not a date for {field}: {s:?}"))?,
+            ),
         };
-        if date != current {
-            l = set_date_field(&l, field, date, cfg);
-        }
+        dates.push((field, value));
     }
+    l = set_dates(&l, &dates, cfg);
     if let Some(value) = &e.remind {
         let r = match value.as_deref().map(str::trim) {
             None | Some("") => None,
@@ -2194,6 +2319,121 @@ mod tests {
             lines[0],
             "- [ ] Stretch 🔁 every day when done [remind:: due]"
         );
+    }
+
+    #[test]
+    fn scheduled_and_start_relative_to_another_date() {
+        let cfg = TasksConfig {
+            set_done_date: true,
+            set_created_date: false,
+            recurrence_on_next_line: false,
+            ..Default::default()
+        };
+        let read = |l: &str| parse_task_line(l).unwrap();
+        // Dataview, with a chain, and a reminder counted from a date that is itself counted.
+        let t = read(
+            "- [ ] Pack [start:: scheduled - 1 week] [scheduled:: due-2d] [due:: 2026-12-20] [remind:: scheduled-1d]",
+        );
+        assert_eq!(t.scheduled, Some(d("2026-12-18")));
+        assert_eq!(t.start, Some(d("2026-12-11")));
+        assert_eq!(t.start_rule.as_deref(), Some("scheduled-7d"));
+        assert_eq!(t.remind_at.as_deref(), Some("2026-12-17"));
+        assert_eq!(t.description, "Pack");
+        // Emoji, and the Dataview form on an emoji line, which stays one.
+        let t = read("- [ ] Pack 🛫 due-2d ⏳ due - 1 day 📅 2026-12-20 #trip");
+        assert_eq!(t.start, Some(d("2026-12-18")));
+        assert_eq!(t.scheduled, Some(d("2026-12-19")));
+        assert_eq!(t.description, "Pack #trip");
+        let t = read("- [ ] Pack 📅 2026-12-20 [start:: due]");
+        assert_eq!(t.start, Some(d("2026-12-20")));
+        assert_eq!(t.format, TaskFormat::Emoji);
+        // Without the date named, or counted from each other: kept, with no date.
+        let t = read("- [ ] Pack [start:: due-2d]");
+        assert_eq!((t.start, t.start_rule.as_deref()), (None, Some("due-2d")));
+        let t = read("- [ ] Pack [start:: scheduled-1d] [scheduled:: start+1d]");
+        assert_eq!((t.start, t.scheduled), (None, None));
+        // Not a rule for that field: text.
+        for bad in [
+            "[start:: start-1d]",
+            "[start:: due-1d 09:00]",
+            "[due:: start+1d]",
+            "🛫 due soon",
+            "🛫 start-1d",
+        ] {
+            let t = read(&format!("- [ ] Pack {bad}"));
+            assert_eq!((t.start, t.start_rule, t.due), (None, None, None), "{bad}");
+            assert_eq!(t.description, format!("Pack {bad}"));
+        }
+
+        let today = d("2026-12-07");
+        let set = |l: &str, e: serde_json::Value| {
+            set_fields(l, &serde_json::from_value(e).unwrap(), today, &cfg).unwrap()[0].clone()
+        };
+        let line = "- [ ] Pack 📅 2026-12-20 [start:: due-2d]";
+        // The due date alone: the start follows. The whole task moved: the rule stays.
+        let moved = "- [ ] Pack 📅 2026-12-23 [start:: due-2d]";
+        assert_eq!(set(line, serde_json::json!({ "due": "2026-12-23" })), moved);
+        assert_eq!(
+            set(
+                line,
+                serde_json::json!({ "start": "2026-12-21", "due": "2026-12-23" })
+            ),
+            moved
+        );
+        // Set alone, a date replaces the rule, the day it stood for included.
+        assert_eq!(
+            set(line, serde_json::json!({ "start": "2026-12-18" })),
+            "- [ ] Pack 📅 2026-12-20 [start:: 2026-12-18]"
+        );
+        assert_eq!(
+            set(line, serde_json::json!({ "start": null })),
+            "- [ ] Pack 📅 2026-12-20"
+        );
+        assert_eq!(
+            set(
+                "- [ ] Pack [start:: due-2d]",
+                serde_json::json!({ "start": "" })
+            ),
+            "- [ ] Pack"
+        );
+        // Written in the line's format, and read back.
+        assert_eq!(
+            set(
+                "- [ ] Pack 📅 2026-12-20",
+                serde_json::json!({ "start": "due - 2 days", "scheduled": "due" })
+            ),
+            "- [ ] Pack 📅 2026-12-20 🛫 due-2d ⏳ due+0d"
+        );
+        assert_eq!(
+            set(
+                "- [ ] Pack 🛫 due-2d 📅 2026-12-20",
+                serde_json::json!({ "start": "due-1w" })
+            ),
+            "- [ ] Pack 🛫 due-7d 📅 2026-12-20"
+        );
+        let own = FieldEdits {
+            start: Some(Some("start-1d".into())),
+            ..Default::default()
+        };
+        assert!(set_fields(line, &own, today, &cfg).is_err());
+
+        // Recurring tasks keep the rule, `when done` too, and when the recurrence goes by it.
+        for (before, after) in [
+            (
+                "- [ ] Rent 🔁 every month ⏳ due-3d 📅 2026-12-10",
+                "- [ ] Rent 🔁 every month ⏳ due-3d 📅 2027-01-10",
+            ),
+            (
+                "- [ ] Water 🔁 every week when done 🛫 due-1d 📅 2026-12-01",
+                "- [ ] Water 🔁 every week when done 🛫 due-1d 📅 2026-12-14",
+            ),
+            (
+                "- [ ] Air 🔁 every week when done 🛫 2026-12-01 ⏳ start+2d",
+                "- [ ] Air 🔁 every week when done 🛫 2026-12-12 ⏳ start+2d",
+            ),
+        ] {
+            assert_eq!(set_status_line(before, 'x', today, &cfg)[0], after);
+        }
     }
 
     #[test]

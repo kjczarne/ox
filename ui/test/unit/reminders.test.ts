@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asRule, parseRule, parseTime, parseWhen, remindLabel, resolveRemind, ruleParts } from "../../src/render/dateinput.ts";
+import { asRule, parseDateRule, parseRule, parseTime, parseWhen, remindLabel, resolveDates, resolveRemind, ruleParts } from "../../src/render/dateinput.ts";
 import { bodyOf, dueNow, dueText, missedWindow, nextAt, pruneShown, reminderId, remindAt, titleOf, untilText, whenText } from "../../src/plugins/reminders/model.ts";
 import type { Reminder } from "../../src/types.ts";
 
@@ -155,4 +155,17 @@ test("reminders: a time from the task's own date (due-2d), as typed and as writt
   assert.deepEqual(remindLabel("due-2d", "2026-12-18"), { text: "2026-12-18", title: "reminder: due-2d", missing: false });
   assert.deepEqual(remindLabel("start-1d", null), { text: "start-1d", title: "reminder start-1d: the task has no start date", missing: true });
   assert.deepEqual(remindLabel("2026-12-09", "2026-12-09"), { text: "2026-12-09", title: "reminder", missing: false });
+});
+
+test("tasks: scheduled and start dates counted from another date", () => {
+  assert.equal(parseDateRule("start", "2 days before due"), "due-2d");
+  assert.equal(parseDateRule("scheduled", "start+1w"), "start+7d");
+  assert.equal(parseDateRule("start", "start-1d"), null, "not from itself");
+  assert.equal(parseDateRule("start", "due-1d 09:00"), null, "a date has no time");
+  assert.equal(parseDateRule("due", "start+1d"), null, "a due date is a day");
+  assert.equal(parseDateRule("start", "2026-12-01"), null);
+  assert.deepEqual(resolveDates({ due: "2026-12-20", scheduled: "due-2d", start: "scheduled-7d" }), { due: "2026-12-20", scheduled: "2026-12-18", start: "2026-12-11" });
+  assert.deepEqual(resolveDates({ due: "2026-12-20", scheduled: "start+1d", start: "due-7d" }), { due: "2026-12-20", scheduled: "2026-12-14", start: "2026-12-13" });
+  assert.deepEqual(resolveDates({ scheduled: "start+1d", start: "scheduled-1d" }), { due: null, scheduled: null, start: null });
+  assert.deepEqual(remindLabel("due-2d", null, "start date"), { text: "due-2d", title: "start date due-2d: the task has no due date", missing: true });
 });

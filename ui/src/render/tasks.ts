@@ -178,7 +178,12 @@ export function taskItem(t: TaskOut, hide: Set<string>, opts: { short?: boolean 
   if (!hide.has("recurrence rule") && t.recurrence) html += ` <span class="ox-task-field">🔁 ${escapeHtml(t.recurrence)}</span>`;
   for (const [field, icon, name] of DATE_FIELDS) {
     const v = t[field] as string | null;
-    if (v && !hide.has(name)) html += ` <span class="ox-task-field ox-date-${String(field)}" title="${name}">${icon} ${v}</span>`;
+    const rule = field === "start" ? t.start_rule : field === "scheduled" ? t.scheduled_rule : null;
+    if (rule && !hide.has(name)) {
+      // Counted from another date: the day it comes to, or the rule, marked, without that date.
+      const l = remindLabel(rule, v, name);
+      html += ` <span class="ox-task-field ox-date-${String(field)}${l.missing ? " missing" : ""}" title="${escapeHtml(l.title)}">${icon} ${escapeHtml(l.text)}</span>`;
+    } else if (v && !hide.has(name)) html += ` <span class="ox-task-field ox-date-${String(field)}" title="${name}">${icon} ${v}</span>`;
   }
   if (t.remind && !hide.has("reminder")) html += ` ${remindChip(t.remind, t.remind_at)}`;
   html += teamChips(t, hide);

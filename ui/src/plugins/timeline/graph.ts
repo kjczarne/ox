@@ -436,6 +436,8 @@ export function graphTask(n: GraphNode) {
     start: n.start,
     scheduled: n.scheduled,
     due: n.due,
+    start_rule: n.start_rule,
+    scheduled_rule: n.scheduled_rule,
     recurrence: n.recurrence,
     remind: n.remind,
     assignees: n.assignees,

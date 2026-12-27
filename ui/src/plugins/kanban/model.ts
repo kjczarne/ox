@@ -32,6 +32,7 @@
 //
 // No DOM here, so unit tests can import it.
 
+import { parseDateRule, resolveDates } from "../../render/dateinput";
 import { splitNames } from "../team/model";
 import { diffDays } from "../timeline/dates";
 
@@ -208,6 +209,9 @@ const EMOJI: [string, keyof CardInfo][] = [
   ["🛫", "start"],
   ["✅", "done"],
 ];
+/** A date counted from another after its emoji (`🛫 due-2d`), as the core reads it. */
+const EMOJI_RULE = "(?:due|scheduled|start)\\s*[+-]\\s*\\d{1,4}\\s*(?:days?|d|weeks?|w)\\b";
+const EMOJI_RULES = new RegExp(`[⏳🛫]\\uFE0F?\\s*${EMOJI_RULE}`, "giu");
 const PRIORITIES: [string, string][] = [
   ["🔺", "highest"],
   ["⏫", "high"],
@@ -222,7 +226,7 @@ export function cardInfo(c: Card): CardInfo {
   for (const m of t.matchAll(DV)) {
     const k = m[1].toLowerCase();
     const v = m[2].trim();
-    if (k === "due" || k === "scheduled" || k === "start") info[k] = v.slice(0, 10);
+    if (k === "due" || k === "scheduled" || k === "start") info[k] = parseDateRule(k, v) ?? v.slice(0, 10);
     else if (k === "completion") info.done = v.slice(0, 10);
     else if (k === "priority") info.priority = v.toLowerCase();
     else if ((k === "assignee" || k === "assignees") && !info.assignees.length) info.assignees = splitNames(v);
@@ -232,9 +236,13 @@ export function cardInfo(c: Card): CardInfo {
   for (const [mark, key] of EMOJI) {
     const m = new RegExp(`${mark}\\uFE0F?\\s*(\\d{4}-\\d{2}-\\d{2})`).exec(t);
     if (m && !info[key]) (info as any)[key] = m[1];
+    const r = (key === "scheduled" || key === "start") && !info[key] ? new RegExp(`${mark}\\uFE0F?\\s*(${EMOJI_RULE})`, "i").exec(t) : null;
+    if (r) (info as any)[key] = parseDateRule(key as "scheduled" | "start", r[1]);
   }
   const k = /(?:^|\s)@\{(\d{4}-\d{2}-\d{2})\}/.exec(t);
   if (k && !info.due) info.due = k[1];
+  // Dates counted from another (`due-2d`): the days they come to.
+  Object.assign(info, resolveDates(info));
   for (const [mark, p] of PRIORITIES) if (!info.priority && t.includes(mark)) info.priority = p;
   for (const m of t.matchAll(/(?:^|\s)#([^\s#,.;:!?()[\]]+)/g)) info.tags.push(m[1]);
   info.link = /\[\[([^\]|#]+)/.exec(t.replace(DV, ""))?.[1]?.trim() ?? null;
@@ -251,6 +259,7 @@ export function textLabel(text: string): string {
   return text
     .replace(DV, "")
     .replace(/[📅⏳🛫➕✅❌]️?\s*\d{4}-\d{2}-\d{2}/gu, "")
+    .replace(EMOJI_RULES, "")
     .replace(/(?:^|\s)@@?\{[^}]*\}/g, " ")
     .replace(/[🔺⏫🔼🔽⏬]️?/gu, "")
     .replace(/🔁[^📅⏳🛫➕✅❌]*/gu, "")

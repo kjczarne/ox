@@ -13,8 +13,8 @@ Ox reads task fields in both formats the Obsidian Tasks plugin writes:
 | Field | Dataview format | Emoji format |
 | --- | --- | --- |
 | Due | `[due:: 2026-12-01]` | `📅 2026-12-01` |
-| Scheduled | `[scheduled:: …]` | `⏳ …` |
-| Start | `[start:: …]` | `🛫 …` |
+| Scheduled | `[scheduled:: …]`, or from another date: `[scheduled:: due-2d]` | `⏳ …`, `⏳ due-2d` |
+| Start | `[start:: …]`, or from another date: `[start:: due-1w]` | `🛫 …`, `🛫 due-1w` |
 | Created | `[created:: …]` | `➕ …` |
 | Done | `[completion:: …]` | `✅ …` |
 | Cancelled | `[cancelled:: …]` | `❌ …` |
@@ -33,6 +33,24 @@ When Ox changes a task, it keeps the format the line already uses. New fields us
 
 Statuses beyond `[ ]` and `[x]` (such as `[/]` in progress or `[-]` cancelled) come from the Tasks plugin's settings, including what each one becomes when clicked; you can also set them in the [configuration](config.md#tasks).
 
+### Dates counted from another date
+
+A scheduled or start date can be counted from another of the task's dates, as a [reminder](reminders.md#a-time-from-the-tasks-own-date) can:
+
+```markdown
+- [ ] Renew the passport [due:: 2027-03-01] [scheduled:: due-2w] [start:: scheduled-3d]
+- [ ] Pay rent 🔁 every month 🛫 due-5d 📅 2027-01-01
+```
+
+- **It stands for the day it comes to** everywhere: in queries, on the timeline, on Kanban boards and for reminders. Task lists show that day, with the rule in its tooltip.
+- **It follows the date it is counted from.** Move the due date and the others move with it. Moving the whole task, or completing a recurring one, keeps the rule as written.
+- **Setting the date itself,** such as dragging the start of its bar on the timeline, puts a fixed date in place of the rule.
+- **The forms** are a reminder's, without a time: `due-2d`, `due+1d`, `due-1w`, `start+3d`, `due` alone. After an emoji the offset is needed: `🛫 due+0d`. The task editor also takes `2 days before due`.
+- **If the task has no such date,** it has no scheduled or start date either: task lists show the rule crossed out.
+- The due date itself is always a fixed date.
+
+This is Ox's own: Obsidian's Tasks plugin does not read such a date.
+
 ## Completing, rescheduling and editing
 
 In live preview and in any task list:
@@ -42,7 +60,7 @@ In live preview and in any task list:
 - **⏩** moves the due (or scheduled) date: type `tomorrow`, `+3d`, `-1d`, `2w`, `fri` or a date.
 - **✎** opens the task editor.
 
-The **task editor** has fields for the description, status, priority, recurrence, the start, scheduled and due dates, a reminder, an estimate and the assignees (with everyone in [People](team.md#people) to pick from), and shows the exact line it will write. A task from [GitHub](github.md) is edited the same way, and its changes are pushed. Dates accept `2026-12-01`, `today`, `tomorrow`, `+3d`, `-1d`, `2w` and weekday names. The reminder takes a time as well: `tomorrow 9am`, `2h`, `2026-12-10 09:00` ([Reminders](reminders.md#setting-a-reminder)). Enter saves; Esc cancels.
+The **task editor** has fields for the description, status, priority, recurrence, the start, scheduled and due dates, a reminder, an estimate and the assignees (with everyone in [People](team.md#people) to pick from), and shows the exact line it will write. A task from [GitHub](github.md) is edited the same way, and its changes are pushed. Dates accept `2026-12-01`, `today`, `tomorrow`, `+3d`, `-1d`, `2w` and weekday names; start and scheduled also take [one counted from another date](#dates-counted-from-another-date), such as `due-2d`. The reminder takes a time as well: `tomorrow 9am`, `2h`, `2026-12-10 09:00` ([Reminders](reminders.md#setting-a-reminder)). Enter saves; Esc cancels.
 
 For a task in a note, the editor also shows what it **waits for** and what it **blocks**, its **ID**, and its graph: see [Dependencies](#dependencies) below.
 

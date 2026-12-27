@@ -75,11 +75,11 @@ The editor, the CLI and the MCP server share one save path and one index. Saves 
 
 ```sh
 make test              # everything below
-cargo test             # 578 tests: the core (456, and 3 run by hand: a real kernel, a corpus of
+cargo test             # 580 tests: the core (458, and 3 run by hand: a real kernel, a corpus of
                        # real notes, timings at scale), the Logbook's rules (104), ox-gate (4),
                        # and Hydrox's acceptance list through `ox` (14)
-cd ui && npm test      # 232 UI unit tests, in node without a DOM
-cd ui && npm run e2e   # 215 end-to-end checks in headless Chrome against a throwaway vault
+cd ui && npm test      # 233 UI unit tests, in node without a DOM
+cd ui && npm run e2e   # 216 end-to-end checks in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 make docs              # the user guide, with mdBook (installed into .tools/ on first use)
 ```

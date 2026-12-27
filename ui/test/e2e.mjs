@@ -1176,6 +1176,22 @@ const openNote = async (q, title) => {
   await press("Enter");
   await waitTab(title);
 };
+/** Open a file just written: the switcher lists it once the core has indexed it. */
+const openFresh = async (q, title, row = title) => {
+  await waitFor(async () => {
+    await chord(["Control"], "o");
+    await page.waitForSelector(".picker-input");
+    await type(q);
+    const found = await waitFor(async () => (await pickerRows())[0]?.startsWith(row), `${title} row`, 1000).then(
+      () => true,
+      () => false,
+    );
+    if (!found) await press("Escape");
+    return found;
+  }, `${title} in the switcher`, 8000);
+  await press("Enter");
+  await waitTab(title);
+};
 const rightTab = (name) =>
   page.evaluate((n) => [...document.querySelectorAll(".sidebar.right .side-tabs button")].find((b) => b.textContent === n).click(), name);
 
@@ -1842,6 +1858,27 @@ await check("a reminder two days before the due date (due-2d) comes then, and a 
   );
   // Neither comes in the rest of the run; finish both.
   put("Relative.md", disk("Relative.md").replaceAll("- [ ] ", "- [x] "));
+  await chord(["Control"], "w");
+});
+
+await check("start and scheduled dates counted from the due date (due-2d) show their day, and follow it in the task editor", async () => {
+  put("Counted.md", `# Counted\n- [ ] pack the bags 📅 ${plus(20)} [start:: due-7d] ⏳ due-2d\n- [ ] no deadline [start:: due-1d]\n\n\`\`\`tasks\npath includes Counted\nsort by description reverse\n\`\`\`\n`);
+  await openFresh("counted", "Counted");
+  const chips = () => page.$$eval(".pane.active .ox-date-start, .pane.active .ox-date-scheduled", (cs) => cs.map((c) => `${c.textContent}|${c.title}|${c.classList.contains("missing")}`).join(";"));
+  const want = (due) => `🛫 ${plus(due - 7)}|start date: due-7d|false;⏳ ${plus(due - 2)}|scheduled date: due-2d|false;🛫 due-1d|start date due-1d: the task has no due date|true`;
+  await waitFor(async () => (await chips()) === want(20), `the days worked out (${await chips()})`, 8000);
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .ox-task")].find((t) => t.textContent.includes("pack the bags")).querySelector('[title="Edit task"]').click());
+  await page.waitForSelector(".task-editor input.date-start");
+  assert((await page.$eval(".task-editor input.date-start", (i) => i.value)) === "due-7d", "the start as written");
+  // The due date alone changes: both follow, in the hint and on the line.
+  await page.focus(".task-editor input.date-due");
+  await type(plus(25));
+  await waitFor(() => page.$eval(".task-editor", (e, d) => e.textContent.includes(`→ ${d}`), plus(18)), "the start's new day");
+  await page.focus(".task-editor input.date-scheduled");
+  await type("3 days before due");
+  await press("Enter");
+  await waitFor(() => disk("Counted.md").includes(`- [ ] pack the bags 📅 ${plus(25)} [start:: due-7d] ⏳ due-3d\n`), `written as rules (${disk("Counted.md")})`, 5000);
+  put("Counted.md", "# Counted\n");
   await chord(["Control"], "w");
 });
 
@@ -4974,23 +5011,6 @@ const commentCards = () =>
     })),
   );
 const notices = () => page.$$eval(".notice", (n) => n.map((x) => x.textContent).join("|"));
-
-/** Open a file just written: the switcher lists it once the core has indexed it. */
-const openFresh = async (q, title, row = title) => {
-  await waitFor(async () => {
-    await chord(["Control"], "o");
-    await page.waitForSelector(".picker-input");
-    await type(q);
-    const found = await waitFor(async () => (await pickerRows())[0]?.startsWith(row), `${title} row`, 1000).then(
-      () => true,
-      () => false,
-    );
-    if (!found) await press("Escape");
-    return found;
-  }, `${title} in the switcher`, 8000);
-  await press("Enter");
-  await waitTab(title);
-};
 
 await check("Comments: a comment on the selected words, drawn in its author's colour; footnotes folded away", async () => {
   put(REPORT, REPORT_TEXT);

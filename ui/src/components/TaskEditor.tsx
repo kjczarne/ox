@@ -9,7 +9,7 @@ import { rank } from "../fuzzy";
 import { parseHours, splitNames } from "../plugins/team/model";
 import { labelText } from "../plugins/timeline/dates";
 import { graphTask, TaskGraphView } from "../plugins/timeline/graph";
-import { parseDateInput, parseWhen, resolveRemind, ruleParts } from "../render/dateinput";
+import { parseDateInput, parseDateRule, parseWhen, resolveDates, resolveRemind, ruleParts } from "../render/dateinput";
 import type { EditableTask } from "../render/host";
 import { closeModal, config, openModal } from "../state";
 import { changeTask, pushMode, setTaskFields } from "../taskedit";
@@ -22,6 +22,17 @@ const DATES: [DateKey, string][] = [
   ["scheduled", "Scheduled"],
   ["due", "Due"],
 ];
+
+/** A date field's text as it would be written: a day, or (for a task in a note) a rule such as
+ * `due-2d`; null if it is neither. */
+function dateValue(t: EditableTask, k: DateKey, text: string, now = new Date()): string | null {
+  return (t.source ? null : parseDateRule(k, text)) ?? parseDateInput(text, t[k] ?? null, now);
+}
+
+/** What a date field holds now, as written: the rule, if it is one. */
+function dateWritten(t: EditableTask, k: DateKey): string | null {
+  return (k === "start" ? t.start_rule : k === "scheduled" ? t.scheduled_rule : null) ?? t[k] ?? null;
+}
 
 /** The changed fields, or an error for a date that does not parse. */
 export function fieldChanges(
@@ -37,9 +48,9 @@ export function fieldChanges(
   if (v.recurrence.trim() !== (t.recurrence ?? "").trim()) fields.recurrence = v.recurrence.trim();
   for (const [k, label] of DATES) {
     const text = v[k].trim();
-    const date = text ? parseDateInput(text, t[k] ?? null, now) : null;
-    if (text && !date) error ??= `${label}: not a date (try 2026-12-01, tomorrow, +3d, fri)`;
-    else if (date !== (t[k] ?? null)) fields[k] = date;
+    const date = text ? dateValue(t, k, text, now) : null;
+    if (text && !date) error ??= `${label}: not a date (try 2026-12-01, tomorrow, +3d, fri${k === "due" || t.source ? "" : ", due-2d"})`;
+    else if (date !== dateWritten(t, k)) fields[k] = date;
   }
   if (v.remind !== undefined) {
     const text = v.remind.trim();
@@ -211,7 +222,7 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
   const [status, setStatus] = createSignal(t.status);
   const [priority, setPriority] = createSignal(t.priority || "none");
   const [recurrence, setRecurrence] = createSignal(t.recurrence ?? "");
-  const [dates, setDates] = createSignal<Record<DateKey, string>>({ start: t.start ?? "", scheduled: t.scheduled ?? "", due: t.due ?? "" });
+  const [dates, setDates] = createSignal<Record<DateKey, string>>({ start: dateWritten(t, "start") ?? "", scheduled: dateWritten(t, "scheduled") ?? "", due: t.due ?? "" });
   const [remind, setRemind] = createSignal(t.remind ?? "");
   const [assignees, setAssignees] = createSignal((t.assignees ?? []).join(", "));
   const [estimate, setEstimate] = createSignal(t.estimate ?? "");
@@ -397,11 +408,19 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
     el.select();
   });
 
+  /** The days the dates stand for as they are in the form, rules worked out. */
+  const days = () => {
+    const day = (k: DateKey) => dateValue(t, k, dates()[k].trim());
+    return resolveDates({ due: day("due"), scheduled: day("scheduled"), start: day("start") });
+  };
+
   const resolved = (k: DateKey) => {
     const text = dates()[k].trim();
     if (!text || /^\d{4}-\d{2}-\d{2}$/.test(text)) return "";
-    const d = parseDateInput(text, t[k] ?? null);
-    return d ? `→ ${d}` : "?";
+    const v = dateValue(t, k, text);
+    if (!v) return "?";
+    const d = days()[k];
+    return d ? `→ ${d}` : `? no ${ruleParts(v)?.anchor} date`;
   };
 
   const estimateHint = () => {
@@ -419,11 +438,7 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
     // One relative to the task's date: when it comes, from the dates as they stand in the form.
     const rule = ruleParts(v);
     if (rule) {
-      const day = (k: DateKey) => {
-        const d = dates()[k].trim();
-        return d ? parseDateInput(d, t[k] ?? null) : null;
-      };
-      const at = resolveRemind(v, { due: day("due"), scheduled: day("scheduled"), start: day("start") });
+      const at = resolveRemind(v, days());
       return at ? `→ ${at}` : `? no ${rule.anchor} date`;
     }
     return text === t.remind ? "" : `→ ${v}`;
@@ -497,7 +512,7 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
                 ref={(el) => (dateInputs[k] = el)}
                 class={`date-${k}`}
                 value={dates()[k]}
-                placeholder="YYYY-MM-DD, +3d, fri"
+                placeholder={k === "due" || t.source ? "YYYY-MM-DD, +3d, fri" : "YYYY-MM-DD, +3d, due-2d"}
                 spellcheck={false}
                 onFocus={(e) => e.currentTarget.select()}
                 onInput={(e) => {

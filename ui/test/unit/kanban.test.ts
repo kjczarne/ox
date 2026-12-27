@@ -79,6 +79,10 @@ test("cards: status, label and fields in Dataview, emoji and Kanban form", () =>
   assert.equal(cardLabel(b), "Book flights");
   const e = newCard("Call [[Ann Lee]] ⏫ 📅 2026-12-05");
   assert.deepEqual([cardInfo(e).due, cardInfo(e).priority, cardInfo(e).link], ["2026-12-05", "high", "Ann Lee"]);
+  // Dates counted from another come to their day.
+  const r = newCard("Pack 🛫 due-1w [scheduled:: due - 2 days] 📅 2026-12-20");
+  assert.deepEqual([cardInfo(r).start, cardInfo(r).scheduled, cardLabel(r)], ["2026-12-13", "2026-12-18", "Pack"]);
+  assert.equal(cardInfo(newCard("Pack [start:: due-2d]")).start, null);
   const edited = setCardText(b, "Book trains\nnote under it");
   assert.deepEqual(edited.lines, ["- [ ] Book trains", "    note under it", "    - [x] compare prices  [completion:: 2026-11-20]"]);
 });

@@ -10,8 +10,8 @@ use crate::config::TasksConfig;
 use crate::index::Index;
 use crate::taskgraph::{self, PushMode, TaskGraph};
 use crate::tasks::{
-    FieldEdits, StatusType, Task, next_occurrence_id, parse_task_line, set_date_field,
-    set_depends_on, set_task_id, status_of, valid_task_id,
+    FieldEdits, StatusType, Task, next_occurrence_id, parse_task_line, set_dates, set_depends_on,
+    set_task_id, status_of, valid_task_id,
 };
 use crate::vault::{Error, LineChange, LineEdit, Result, Vault};
 use chrono::{Duration, NaiveDate};
@@ -391,16 +391,19 @@ pub fn change(v: &Vault, c: &Change) -> Result<Outcome> {
                 None => pend(v, &mut pending, &index, &node.key)?,
             };
             if let Some(t) = parse_task_line(&p.text) {
-                for (field, date) in [
+                // Together, so that a date counted from another (`due-2d`) stays so.
+                let dates: Vec<_> = [
                     ("start", t.start),
                     ("scheduled", t.scheduled),
                     ("due", t.due),
-                ] {
-                    if let Some(d) = date {
-                        p.text =
-                            set_date_field(&p.text, field, Some(d + Duration::days(m.days)), tc);
-                    }
-                }
+                ]
+                .into_iter()
+                .filter_map(|(field, date)| {
+                    let d = date? + Duration::days(m.days);
+                    Some((field, Some(d.format("%Y-%m-%d").to_string())))
+                })
+                .collect();
+                p.text = set_dates(&p.text, &dates, tc);
             }
             moved.push(Moved {
                 key: node.key.clone(),
@@ -938,6 +941,19 @@ mod tests {
         update_many(&v, &out.undo).unwrap();
         assert_eq!(read(&d, "B.md"), PUSH[1].1);
         assert_eq!(read(&d, "A.md"), PUSH[0].1);
+    }
+
+    #[test]
+    fn a_push_keeps_dates_counted_from_another() {
+        let (d, v) = vault(&[
+            PUSH[0],
+            ("B.md", "- [ ] Letter ⛔ b 🛫 due-1d 📅 2026-12-10\n"),
+        ]);
+        reschedule(&v, "2026-12-12", PushMode::UseSlack, false);
+        assert_eq!(
+            line(&d, "B.md", 0),
+            "- [ ] Letter ⛔ b 🛫 due-1d 📅 2026-12-14"
+        );
     }
 
     #[test]

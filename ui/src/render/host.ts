@@ -35,6 +35,9 @@ export interface EditableTask {
   start: string | null;
   scheduled: string | null;
   due: string | null;
+  /** Those two as written when counted from another date (`due-2d`). */
+  start_rule?: string | null;
+  scheduled_rule?: string | null;
   recurrence: string | null;
   /** `[remind:: …]`, where the caller knows it. */
   remind?: string | null;

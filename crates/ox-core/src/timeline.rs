@@ -219,6 +219,9 @@ pub struct Row {
     pub tags: Vec<String>,
     pub start: Option<NaiveDate>,
     pub scheduled: Option<NaiveDate>,
+    /// Those two as written when counted from another date (`due-2d`).
+    pub start_rule: Option<String>,
+    pub scheduled_rule: Option<String>,
     pub due: Option<NaiveDate>,
     pub done: Option<NaiveDate>,
     pub recurrence: Option<String>,
@@ -400,6 +403,8 @@ fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
         tags: task.tags.clone(),
         start: task.start,
         scheduled: task.scheduled,
+        start_rule: task.start_rule.clone(),
+        scheduled_rule: task.scheduled_rule.clone(),
         due: task.due,
         done: task.done,
         recurrence: task.recurrence.clone(),

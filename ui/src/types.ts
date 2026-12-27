@@ -278,6 +278,9 @@ export interface TaskOut {
   status_name: string;
   description: string;
   due: string | null;
+  /** The start and scheduled dates as written when counted from another date (`due-2d`). */
+  start_rule?: string | null;
+  scheduled_rule?: string | null;
   scheduled: string | null;
   start: string | null;
   created: string | null;
@@ -460,6 +463,7 @@ export interface TaskFields {
   /** YYYY-MM-DD, YYYY-MM-DD HH:MM, or relative to the task's date (`due-2d`); null or ""
    * removes the reminder. */
   remind?: string | null;
+  /** Dates: YYYY-MM-DD; start and scheduled also take one counted from another (`due-2d`). */
   start?: string | null;
   scheduled?: string | null;
   due?: string | null;
@@ -529,6 +533,9 @@ export interface GraphNode {
   start: string | null;
   scheduled: string | null;
   due: string | null;
+  /** The start and scheduled dates as written when counted from another date (`due-2d`). */
+  start_rule?: string | null;
+  scheduled_rule?: string | null;
   done: string | null;
   recurrence: string | null;
   remind: string | null;
@@ -583,6 +590,9 @@ export interface TimelineRow {
   start: string | null;
   scheduled: string | null;
   due: string | null;
+  /** The start and scheduled dates as written when counted from another date (`due-2d`). */
+  start_rule?: string | null;
+  scheduled_rule?: string | null;
   done: string | null;
   recurrence: string | null;
   remind?: string | null;

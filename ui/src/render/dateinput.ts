@@ -145,6 +145,23 @@ export function parseRule(input: string): string | null {
   return r ? ruleText(r) : null;
 }
 
+/** A scheduled or start date counted from another of the task's dates ("due-2d", "2 days before
+ * due"), as Ox writes it; null for one with a time, one naming the field itself, or a due date. */
+export function parseDateRule(field: Anchor, input: string): string | null {
+  const r = ruleParts(input);
+  return r && !r.time && field !== "due" && r.anchor !== field ? ruleText(r) : null;
+}
+
+/** The days a task's dates stand for, with the rules among them worked out: one from another,
+ * and null where the date named is missing (or two are counted from each other). */
+export function resolveDates(d: TaskDates): Record<Anchor, string | null> {
+  const out: Record<Anchor, string | null> = { due: d.due ?? null, scheduled: null, start: null };
+  const fields = ["scheduled", "start"] as const;
+  for (const k of fields) if (d[k] && !parseDateRule(k, d[k]!)) out[k] = d[k]!;
+  for (let i = 0; i < 2; i++) for (const k of fields) if (d[k] && parseDateRule(k, d[k]!)) out[k] = resolveRemind(d[k]!, out);
+  return out;
+}
+
 function shiftDay(day: string, n: number): string {
   const d = new Date(`${day}T12:00:00`);
   d.setDate(d.getDate() + n);
@@ -177,11 +194,11 @@ export function asRule(at: string, rule: string, dates: TaskDates): string {
   return ruleText({ anchor: r.anchor, days: daysBetween(day, m[1]), time: m[2] ?? null });
 }
 
-/** What a task line shows for its reminder: when it comes, or the rule when the task lacks the
+/** What a task line shows for its reminder (or, by `name`, a date written as a rule): when it comes, or the rule when the task lacks the
  * date it names. */
-export function remindLabel(remind: string, at: string | null | undefined): { text: string; title: string; missing: boolean } {
+export function remindLabel(remind: string, at: string | null | undefined, name = "reminder"): { text: string; title: string; missing: boolean } {
   const r = ruleParts(remind);
-  if (!r) return { text: remind, title: "reminder", missing: false };
-  if (!at) return { text: remind, title: `reminder ${remind}: the task has no ${r.anchor} date`, missing: true };
-  return { text: at, title: `reminder: ${remind}`, missing: false };
+  if (!r) return { text: remind, title: name, missing: false };
+  if (!at) return { text: remind, title: `${name} ${remind}: the task has no ${r.anchor} date`, missing: true };
+  return { text: at, title: `${name}: ${remind}`, missing: false };
 }

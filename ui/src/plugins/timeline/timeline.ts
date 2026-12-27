@@ -4,6 +4,7 @@
 // tasks.set_fields one at a time, drawn at once, and confirmed when the index reports back.
 
 import { host, type OpenMode } from "../../render/host";
+import { resolveDates } from "../../render/dateinput";
 import { errorBox } from "../../render/tasks";
 import { escapeHtml } from "../../render/inline";
 import { colorOf, initials } from "../../people";
@@ -535,6 +536,12 @@ export class Timeline {
       // Draw the change now; the index catches up a moment later.
       Object.assign(cur, { raw: r.lines[0], line: r.line });
       for (const k of ["start", "scheduled", "due"] as const) if (k in fields) (cur as any)[k] = fields[k] ?? null;
+      // A date counted from another (`due-2d`) follows it, unless it was set itself.
+      if ("start" in fields && !("due" in fields)) cur.start_rule = null;
+      if ("scheduled" in fields && !("due" in fields)) cur.scheduled_rule = null;
+      const days = resolveDates({ due: cur.due, scheduled: cur.scheduled_rule ?? cur.scheduled, start: cur.start_rule ?? cur.start });
+      cur.start = days.start;
+      cur.scheduled = days.scheduled;
       if ("status" in fields) return;
       this.recompute(cur);
       this.localEdits = true;
