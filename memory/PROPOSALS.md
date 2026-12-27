@@ -5,7 +5,7 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # Ox proposals
@@ -38,6 +38,7 @@ Features proposed after M4 and the first round of UI changes. Each proposal is a
 | [P21](proposals/P21-agent-note-access.md) | Notes-only conversations: an agent that sees only the notes you give it. Their text goes with the question, Ox's tools reach only them, and a harness runs in a folder of its own, in a bubblewrap sandbox that hides the vault, with an MCP token of the conversation's own | about 5.25 days; agreed and built 2026-12-23 | — (all taken on 2026-12-23; now OX-198–201 in the design doc) |
 | [P22](proposals/P22-plugin-standard.md) | An open standard for plugins (a manifest, a small versioned API), a loader that runs outside plugins from `.ox/extensions/` with full access once allowed on the device, `ox plugin` commands for authors, and an Agent Skill for writing plugins | a little over 2 hours of an agent's time; agreed and built 2026-12-26 | — (all taken on 2026-12-26; now OX-207–211 in the design doc) |
 | [P23](proposals/P23-build-selection.md) | Choosing the plugins a build holds: `make desktop WITHOUT="…"` or `ONLY="…"`, down to the core's libraries, and two savings for every build | agreed and built 2026-12-26 | — (all taken on 2026-12-26; now OX-202–206 in the design doc) |
+| [P24](proposals/P24-flashcards.md) | Flashcards: cards written in Quarto's syntax (divs, cloze spans, definition lists), reviewed with FSRS in a tab and on Android, with progress in `.ox/flashcards/` only; and Refinery rewritten in Rust to convert Anki packages to these cards and back | about 2.75 hours of an agent's time, one of them for Refinery; proposed 2026-12-27 | the syntax, the order, whether review logs are committed |
 
 ## History
 
@@ -53,3 +54,4 @@ Features proposed after M4 and the first round of UI changes. Each proposal is a
 - **P20,** task dependencies and a task graph, was proposed on 2026-12-22, agreed the same day with the user's answers to its decisions, and built (OX-189 to OX-196).
 - **P21,** notes-only conversations for the Agent panel (file access control for harnesses), was proposed on 2026-12-23, agreed the same day with the recommendations for each of its decisions, and built (OX-198 to OX-201).
 - **P22 and P23,** an open standard for plugins with a skill for agents, and choosing the plugins a build holds, were proposed and agreed on 2026-12-26, and P23 was built the same day (OX-202 to OX-206), then P22 (OX-207 to OX-211). They share a plugin manifest. Outside plugins get full access, at the user's own responsibility, instead of the sandbox first proposed.
+- **P24,** flashcards in Ox and a converter for Anki's packages, was proposed on 2026-12-27, with four of its decisions taken that day.
