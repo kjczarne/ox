@@ -184,4 +184,4 @@ Taken by the user on 2026-12-26.
   - `ox.render`, `ox.notes.blob` and `ox.ui.openUrl`, as plain HTML from Markdown has no working note links or pictures, and a click on a web link took Ox's page away. Such links now open outside;
   - fixes to the template and the skill: colours, done dates on ticked tasks, drawings that finish late, notes to test with.
 - **A bug in Ox came to light and was fixed:** two saves close together could be announced as a change on disk, though nothing had come in.
-- **The licence:** the standard's page says that Ox's copyright holders allow plugins to be combined with Ox under their own licences. Whether `LICENSE` needs a formal exception for it is still to be checked by the user before the standard is published.
+- **The licence:** the standard's page says that Ox's copyright holders allow plugins to be combined with Ox under their own licences. The user settled this on 2026-12-27: it is fine as it stands, with no change to `LICENSE`.
