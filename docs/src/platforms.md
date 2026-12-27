@@ -100,5 +100,12 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Flashcards: writing cards in notes, reviewing them with spaced repetition, decks, cramming and statistics (P24) | Proposed | Proposed | Proposed: offline, with large grade buttons and swipes |
 | A reminder that flashcards are due (P24) | Proposed: while Ox is open | Proposed: while Ox is open | Proposed: a notification from the system, whether Ox is open or not |
 | Converting Anki packages to flashcards and back, with Refinery, a separate program (P24) | Proposed | Proposed | No: a command-line program, and the phone runs no other programs. Converted notes sync to it |
+| Metadata on a note's sections, in a `meta` block under a heading (P26) | Planned | Planned | Planned |
+| Calendar views of a day, 3 days, 5 days and a week, with events from list items, notes and sections of notes, and times on tasks (P25) | Planned | Planned | Planned: day and 3 days first; the month shows dots, with the selected day's items below |
+| Late and coming-up tasks under today, a list by day, and a calendar block in notes (P25) | Planned | Planned | Planned |
+| Moving, resizing and making calendar items by dragging (P25) | Planned | Planned | Planned: press and hold a box to drag it, tap it for handles |
+| The day's meetings as headings in a new daily note, from its template (P25) | Planned | Planned | Planned |
+| Reminders of events (P25) | Planned: while Ox is open | Planned: while Ox is open | Planned: a notice in Ox while it is open, as for tasks |
+| Calendars from Outlook or Google shown read-only, `.ics` import and export (P25, phase B) | Planned | Planned | Planned |
 
 The vault itself is the same folder everywhere; Ox keeps nothing about your notes outside it except, on Android, the settings for that device, and on every device how to reach Syncthing there and its Git token.
