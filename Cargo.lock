@@ -1941,7 +1941,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
 name = "ox-cli"
-version = "1.13.1"
+version = "1.14.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1963,7 +1963,7 @@ dependencies = [
 
 [[package]]
 name = "ox-core"
-version = "1.13.1"
+version = "1.14.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "ox-logbook"
-version = "1.13.1"
+version = "1.14.0"
 dependencies = [
  "calamine",
  "csv",
