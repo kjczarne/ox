@@ -15,7 +15,7 @@ import { linkAt } from "./editor/links";
 import { checklistAction, lineChanges, type Change } from "./editor/checklist";
 import { docKind, markdownLike, type EditorEnv, type EditorMode, type FollowMode } from "./editor/setup";
 import { linkHandlersList, urlHandlerFor } from "./editor/pluginext";
-import { emitAgentEvent, emitAgentResync, emitFileEvent, emitIndexChange, emitLibraryChange, emitSourcesEvent, emitTermEvent } from "./bus";
+import { emitAgentEvent, emitAgentResync, emitFileEvent, emitFlashcards, emitIndexChange, emitLibraryChange, emitSourcesEvent, emitTermEvent } from "./bus";
 import { handleUiRequest, noteFocused } from "./bridge";
 import { editMeta } from "./editor/metablock";
 import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
@@ -798,6 +798,10 @@ export async function handleEvent(e: OxEvent) {
       }
       if (e.file === "extensions") {
         await syncExtensions();
+        break;
+      }
+      if (e.file === "flashcards") {
+        emitFlashcards();
         break;
       }
       await reloadConfig(true);

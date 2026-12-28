@@ -24,12 +24,13 @@ tokio = { version = "1.54.1", features = ["full"] }
 
 [features]
 # What belongs to plugins, for a build that leaves some out (`make ox WITHOUT=…`).
-default = ["terminal", "kernels", "libgit", "citations", "sheets"]
+default = ["terminal", "kernels", "libgit", "citations", "sheets", "flashcards"]
 terminal = ["ox-core/terminal"]
 kernels = ["ox-core/kernels", "dep:jupyter-protocol", "dep:jupyter-zmq-client"]
 libgit = ["ox-core/libgit"]
 citations = ["ox-core/citations"]
 sheets = ["ox-core/sheets"]
+flashcards = ["ox-core/flashcards"]
 
 [dev-dependencies]
 

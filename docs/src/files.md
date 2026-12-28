@@ -18,6 +18,7 @@ Everything Ox keeps is in a `.ox/` folder in the vault, hidden from the file tre
 | `.ox/agents.json` | The notes agents changed on this device, until a commit names them ([Who wrote what](authorship.md#agents)) | Yes: the next commit names no agent |
 | `.ox/sendto.json` | The command lines this device has approved for [Send to](send-to.md#asking-first) | Yes: each is asked about again |
 | `.ox/review.toml` | When the inbox was last reviewed, for every device ([Capture and review](inbox.md)) | Yes: a review is due on the next review day |
+| `.ox/flashcards/` | Your progress with [flashcards](flashcards.md#where-progress-is-kept), a log for each device: sync it and commit it | Your progress is gone; the cards stay in their notes |
 | `.ox/chats/` | The [Agent panel](agent-chat.md#conversations)'s conversations, a file each (`<date>-<time>-<code>.jsonl`): synced, never committed | Yes: the conversations are gone |
 | `.ox/github/` | This device's copy of its [GitHub projects and searches](github.md#the-cache), and the edits not pushed yet: never committed | Yes: the next pull fills it again, but edits not pushed yet are lost. Leave it out of sync |
 | `.ox/kernels/` | While a [notebook](notebooks.md)'s kernel runs, its connection file (with the key that signs its messages) and process ID: never committed | Not while a kernel runs: Ox removes them when it stops one, and uses them to stop a kernel left over from a crash the next time the vault opens |

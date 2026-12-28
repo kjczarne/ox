@@ -1,0 +1,10 @@
+{
+  "cards": [
+    { "kind": "term", "line": 1, "end": 2, "id": "q8d1ve", "deck": "spanish/animals", "tags": ["animals"], "front": "perro", "back": "dog", "asks": ["", "/r"] },
+    { "kind": "term", "line": 4, "end": 5, "id": "w2f5ht", "deck": "spanish/animals", "tags": ["animals"], "front": "gato", "back": "cat", "asks": ["", "/r"] },
+    { "kind": "term", "line": 9, "end": 14, "id": null, "deck": "lists", "tags": [], "front": "el **agua**", "back": "water\n\nIt is feminine, but takes *el*.\n\nrain, in the plural", "asks": [""] },
+    { "kind": "term", "line": 16, "end": 18, "id": null, "deck": "lists", "tags": [], "front": "casa [grande]{.x}", "back": "big house\nor mansion", "asks": [""] },
+    { "kind": "term", "line": 22, "end": 24, "id": "code-1", "deck": "lists", "tags": [], "front": "`a]b`", "back": "code\non two lines", "asks": [""] }
+  ],
+  "problems": []
+}

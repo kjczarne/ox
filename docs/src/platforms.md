@@ -97,9 +97,10 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | Outside plugins from `.ox/extensions/`, with full access, each allowed on the device first ([Plugins of your own](plugins.md)) | Yes | Yes | Yes: allowed on the phone itself. A plugin that needs programs, or a wide window, does not work there |
 | `ox plugin` commands and the skill for writing plugins ([Command line](cli.md#plugins)) | Yes | Yes, with the `ox` command line built beside it | No: there is no command line on the phone |
 | Builds that leave out chosen plugins ([A lighter build](install.md#a-lighter-build), P23) | Yes (`make ox`) | Yes (`make desktop`) | Yes (`make android`) |
-| Flashcards: writing cards in notes, reviewing them with spaced repetition, decks, cramming and statistics (P24) | Proposed | Proposed | Proposed: offline, with large grade buttons and swipes |
-| A reminder that flashcards are due (P24) | Proposed: while Ox is open | Proposed: while Ox is open | Proposed: a notification from the system, whether Ox is open or not |
-| Converting Anki packages to flashcards and back, with Refinery, a separate program (P24) | Proposed | Proposed | No: a command-line program, and the phone runs no other programs. Converted notes sync to it |
+| [Flashcards](flashcards.md): writing cards in notes, reviewing them with spaced repetition, decks, cramming and statistics | Yes | Yes | Yes: offline, with large grade buttons and, if switched on, swipes |
+| A daily reminder that [flashcards](flashcards.md) are due | Yes: while Ox is open | Yes: while Ox is open | Yes: a notification from the system, whether Ox is open or not |
+| Definition lists, spans (`[text]{.class}`) and sound (`![[word.mp3]]`) drawn in notes ([Quarto](quarto.md#spans)) | Yes | Yes: sound needs the system's GStreamer plugins for its format | Yes |
+| Converting Anki packages to [flashcards](flashcards.md#anki) and back, with Refinery, a separate program | Yes | Yes | No: a command-line program, and the phone runs no other programs. Converted notes sync to it |
 | Metadata on a note's sections, in a `meta` block under a heading ([Metadata on sections](sections.md)) | Yes | Yes | Yes |
 | [Calendar](calendar.md) views of a day, 3 days, 5 days and a week, with events from list items, notes and sections of notes, and times on tasks | Yes | Yes | Yes: day and 3 days first; the month shows dots, with the selected day's items below |
 | Late and coming-up tasks under today, a list by day, and a calendar block in notes | Yes | Yes | Yes |

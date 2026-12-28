@@ -80,6 +80,8 @@ const TAKEN_IDS: &[&str] = &[
     "file",
     "files",
     "filetree",
+    "flashcard",
+    "flashcards",
     "fold",
     "frontmatter",
     "git",

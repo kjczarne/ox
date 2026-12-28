@@ -253,6 +253,7 @@ static HEADING: LazyLock<Regex> =
 static SOLE_EMBED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*!\[\[([^\]\n]+)\]\]\s*$").unwrap());
 
+const AUDIO_EXT: &[&str] = &["mp3", "ogg", "oga", "opus", "wav", "m4a", "aac", "flac"];
 const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "avif"];
 
 struct Conv<'a> {
@@ -673,6 +674,12 @@ impl Conv<'_> {
             }
             return format!("![{}]({url})", escape_md(alt));
         }
+        if self.flavor == Flavor::Html && AUDIO_EXT.contains(&ext.as_str()) {
+            let src = self
+                .data_uri(&path, &ext)
+                .unwrap_or_else(|| relative_url(&self.root_dir, &path));
+            return format!("<audio src=\"{src}\" controls></audio>");
+        }
         self.wikilink(inner, from)
     }
 
@@ -685,6 +692,11 @@ impl Conv<'_> {
             "webp" => "image/webp",
             "bmp" => "image/bmp",
             "avif" => "image/avif",
+            "mp3" => "audio/mpeg",
+            "ogg" | "oga" | "opus" => "audio/ogg",
+            "wav" => "audio/wav",
+            "m4a" | "aac" => "audio/mp4",
+            "flac" => "audio/flac",
             _ => "image/png",
         };
         Some(format!(
@@ -1237,6 +1249,7 @@ fn to_html(md: &str, safe: bool) -> String {
         | O::ENABLE_STRIKETHROUGH
         | O::ENABLE_TASKLISTS
         | O::ENABLE_MATH
+        | O::ENABLE_DEFINITION_LIST
         | O::ENABLE_GFM;
     let mut events: Vec<Event> = Parser::new_ext(md, opts)
         .map(|e| match e {
@@ -1340,6 +1353,10 @@ ul:has(> li > input[type=checkbox]) { list-style: none; }
 .callout-danger, .callout-error, .callout-failure, .callout-fail, .callout-missing, .callout-bug { --c: #d64545; }
 .callout-example { --c: #8a5cf5; }
 .callout-quote, .callout-cite { --c: #8a8a96; }
+dl { margin: 0 0 1em; } dt { font-weight: 600; } dd { margin: 0 0 0.5em 1.6em; }
+.cloze { border-bottom: 2px solid var(--accent); }
+.flashcard, .flashcards { border: 1px solid var(--border); border-radius: 6px; padding: 0.8em 1em 0; margin: 0 0 1em; break-inside: avoid; }
+hr.flashcard-line { margin: 0 0 0.8em; }
 .embed { border-left: 2px solid var(--border); padding-left: 1em; margin: 0 0 1em; }
 .ox-block { margin: 0 0 1.2em; overflow-x: auto; }
 .ox-block .ox-render { font-size: 14px; }
@@ -1733,6 +1750,27 @@ $$\nE = mc^2\n$$ {#eq-energy}\n\n\
         }
         for not in ["{#", ":::", "#|", "%%|", "{python}"] {
             assert!(!h.contains(not), "{not:?} left in\n{h}");
+        }
+    }
+
+    #[test]
+    fn flashcards_spans_and_definition_lists_in_html() {
+        let note = "::: {.flashcard #abc234 deck=\"x\"}\nWhat *is* it? ![[s.mp3]]\n\n. . .\n\nIt [is [so]{.cloze n=2} `]{.x}`]{.cloze n=1}\n:::\n\n::: {.flashcards}\n[perro]{#dog234}\n:   a **dog** {#not-a-caption}\n\n    more\n:::\n\nterm\n: other\n\n. . .\n";
+        let (_d, v) = vault(&[("Cards.md", note), ("s.mp3", "x")]);
+        let h = render(&v, "Cards.md", Format::Html, &Options::default())
+            .unwrap()
+            .text;
+        for want in [
+            "<div id=\"abc234\" class=\"flashcard\" data-deck=\"x\">",
+            "<p>What <em>is</em> it? <audio src=\"data:audio/mpeg;base64,eA==\" controls></audio></p>\n<hr class=\"flashcard-line\">",
+            "It <span class=\"cloze\" data-n=\"1\">is <span class=\"cloze\" data-n=\"2\">so</span> <code>]{.x}</code></span>",
+            "<dt><span id=\"dog234\">perro</span></dt>\n<dd>",
+            "a <strong>dog</strong> {#not-a-caption}",
+            "<p>more</p>\n</dd>",
+            "<dt>term</dt>\n<dd>other</dd>",
+            "<p>. . .</p>",
+        ] {
+            assert!(h.contains(want), "missing {want:?} in\n{h}");
         }
     }
 

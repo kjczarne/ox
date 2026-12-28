@@ -49,6 +49,8 @@
         <!-- The review's notification: the alarm, and setting it again after a restart or an
              update (ReviewAlarm.kt). -->
         <receiver android:name=".ReviewReceiver" android:exported="false" />
+        <!-- The flashcards' (CardsAlarm.kt). -->
+        <receiver android:name=".CardsReceiver" android:exported="false" />
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

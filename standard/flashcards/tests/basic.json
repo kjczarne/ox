@@ -1,0 +1,8 @@
+{
+  "cards": [
+    { "kind": "basic", "line": 6, "end": 12, "id": "k7m2xa", "deck": "spanish", "tags": [], "front": "What is the capital of Kenya?", "back": "**Nairobi**", "asks": [""] },
+    { "kind": "basic", "line": 14, "end": 22, "id": null, "deck": "spanish/animals", "tags": ["nouns", "short"], "front": "perro", "back": "dog\n\n. . .\n\nwoof", "asks": ["", "/r"] },
+    { "kind": "basic", "line": 25, "end": 35, "id": "in-side", "deck": "spanish", "tags": [], "front": "A question\nover two lines", "back": "- an answer\n- in a list", "asks": [""] }
+  ],
+  "problems": []
+}

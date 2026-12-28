@@ -71,6 +71,23 @@ Live preview dims them away from the cursor. A heading's attributes are not part
 
 [Depth tags](depth.md) such as `{d2}` are not attributes: only `#id`, `.class` and `key=value` words count.
 
+### Spans
+
+`[text]{.class}` gives a part of a line a class, an id or attributes. Live preview shows the text alone; `.underline`, `.smallcaps` and `.mark` are drawn as Quarto draws them, and `.cloze` is a [flashcard](flashcards.md)'s. HTML exports keep the class.
+
+Subscripts and superscripts are written as HTML: `H<sub>2</sub>O`, `x<sup>2</sup>`.
+
+### Definition lists
+
+```markdown
+Term
+:   Its definition.
+
+    A second paragraph of it.
+```
+
+The term is a line of its own, and the definition starts with a colon (or `~`) and a space, right under it or after one blank line. Live preview and exports show the term in bold with the definitions indented below it.
+
 ### Fenced divs and callouts
 
 `:::` fences make a block with attributes, which may hold any Markdown, other divs included:

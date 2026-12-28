@@ -61,6 +61,14 @@ export async function schemaForPath(path: string): Promise<{ id: string; schema:
 // ---------------------------------------------------------------------------------------------
 // Diagnostics
 
+/** Fixes for problems a plugin knows about, by the problem's source: buttons in its tooltip. */
+type Fixes = (d: LintResult["diagnostics"][number]) => { name: string; apply(view: EditorView, from: number): void }[];
+const fixes = new Map<string, Fixes>();
+export function registerFixes(source: string, f: Fixes): () => void {
+  fixes.set(source, f);
+  return () => fixes.delete(source);
+}
+
 function toCm(state: EditorState, r: LintResult): CmDiagnostic[] {
   const doc = state.doc;
   const pos = (line: number, col: number) => {
@@ -72,7 +80,7 @@ function toCm(state: EditorState, r: LintResult): CmDiagnostic[] {
     let to = pos(d.end_line, d.end_col);
     if (to <= from) to = Math.min(doc.lineAt(from).to, from + 1);
     const source = d.source === "schema" && r.schema ? `schema ${r.schema.id}` : d.code ? `${d.source} ${d.code}` : d.source;
-    return { from, to, severity: d.severity, message: d.message, source };
+    return { from, to, severity: d.severity, message: d.message, source, actions: fixes.get(d.source)?.(d) };
   });
 }
 

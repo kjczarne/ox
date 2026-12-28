@@ -1,0 +1,12 @@
+{
+  "cards": [
+    { "kind": "basic", "line": 19, "end": 27, "id": "d", "deck": "problems", "tags": [], "front": "::: {.flashcard #e}\nInside\n. . .\nanother\n:::", "back": "is part of it.", "asks": [""] }
+  ],
+  "problems": [
+    { "line": 0, "code": "no-answer" },
+    { "line": 4, "code": "no-answer" },
+    { "line": 10, "code": "no-question" },
+    { "line": 15, "code": "empty-list" },
+    { "line": 29, "code": "not-closed" }
+  ]
+}

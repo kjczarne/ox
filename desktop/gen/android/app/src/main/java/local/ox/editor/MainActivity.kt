@@ -1,5 +1,6 @@
 package local.ox.editor
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
@@ -29,5 +30,12 @@ class MainActivity : TauriActivity() {
       view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  // A notification or a share can start Ox again in its old task. Android then gives the intent
+  // here before the plugins are loaded: kept as the activity's, CapturePlugin finds it when it is.
+  override fun onNewIntent(intent: Intent) {
+    setIntent(intent)
+    super.onNewIntent(intent)
   }
 }

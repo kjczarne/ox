@@ -358,7 +358,7 @@ fn scan_line(text: &str, from: usize, to: usize, in_comment: &mut bool, out: &mu
             }
         }
         match b[i] {
-            b'\\' => i += 2,
+            b'\\' => i += 1 + text[i + 1..].chars().next().map_or(0, char::len_utf8),
             b'`' => {
                 let n = b[i..to].iter().take_while(|&&x| x == b'`').count();
                 let fence = &text[i..i + n];
@@ -435,6 +435,11 @@ mod tests {
 
     fn loc(k: &str, v: &str) -> Option<(String, String)> {
         Some((k.into(), v.into()))
+    }
+
+    #[test]
+    fn a_backslash_before_any_letter() {
+        assert_eq!(keys("a \\é \\[@no] [@yes] \\"), ["yes"]);
     }
 
     #[test]

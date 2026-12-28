@@ -585,6 +585,9 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
     if method.starts_with("logbook.") {
         return crate::logbook::ops::dispatch(v, method, p);
     }
+    if method.starts_with("flashcards.") {
+        return Ok(crate::flashcards::dispatch(v, method, p)?);
+    }
     match method {
         "vault.info" => {
             let mut info = config_payload(v);
@@ -772,6 +775,11 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                         "bmp" => "image/bmp",
                         "avif" => "image/avif",
                         "ico" => "image/x-icon",
+                        "mp3" => "audio/mpeg",
+                        "ogg" | "oga" | "opus" => "audio/ogg",
+                        "wav" => "audio/wav",
+                        "m4a" | "aac" => "audio/mp4",
+                        "flac" => "audio/flac",
                         _ => "application/octet-stream",
                     }
                     .to_string()

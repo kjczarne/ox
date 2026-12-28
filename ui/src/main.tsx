@@ -2,6 +2,7 @@ import type { JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { api, inApp, onEvent } from "./api";
 import { advancePinnedDaily, applyConfigPayload, defaultLayout, flushWorkspaceSave, focusActive, handleEvent, registerCommands, restoreWorkspace } from "./actions";
+import { emitStarted } from "./bus";
 import { flushAll } from "./docs";
 import { installKeymap } from "./keymap";
 import { installDragCleanup } from "./dnd";
@@ -49,6 +50,7 @@ async function boot() {
   render(() => <App />, root);
   focusActive();
   setModalFocusFallback(focusActive);
+  emitStarted();
 
   window.addEventListener("blur", () => void flushAll());
   document.addEventListener("visibilitychange", () => {

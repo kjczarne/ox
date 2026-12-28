@@ -51,6 +51,18 @@ export function emitLibraryChange() {
   for (const f of [...librarySubs]) f();
 }
 
+// The progress of flashcards changed: reviews here, or another device's that synced (P24).
+const flashcardSubs = new Set<Fn>();
+
+export function onFlashcards(f: Fn): () => void {
+  flashcardSubs.add(f);
+  return () => flashcardSubs.delete(f);
+}
+
+export function emitFlashcards() {
+  for (const f of [...flashcardSubs]) f();
+}
+
 // Tasks from sources (a GitHub project) changed, or the edits waiting to be sent did.
 const sourcesSubs = new Set<(e: OxEvent) => void>();
 
@@ -120,3 +132,9 @@ export function onAgentResync(f: () => void): () => void {
 export function emitAgentResync() {
   for (const f of [...agentResyncs]) f();
 }
+
+let markStarted: () => void;
+/** Ox has started: the tabs of last time are back. What a plugin opens before that, as for a
+ * notification that started Ox, would be replaced by them. */
+export const started = new Promise<void>((done) => (markStarted = done));
+export const emitStarted = () => markStarted();

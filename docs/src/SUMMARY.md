@@ -42,6 +42,7 @@
 - [Tasks](tasks.md)
 - [Reminders](reminders.md)
 - [Capture and review](inbox.md)
+- [Flashcards](flashcards.md)
 - [Queries](queries.md)
   - [Example: a timeline from a query](examples/deadline-timeline-query.md)
 - [Deadline timeline](timeline.md)

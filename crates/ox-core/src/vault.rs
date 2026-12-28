@@ -96,7 +96,7 @@ pub enum Event {
     /// Folders appeared or disappeared.
     Tree,
     /// A configuration file changed: "config", "keymap", "vimrc", "tags", "schemas" or
-    /// "extensions" (outside plugins).
+    /// "extensions" (outside plugins); or "flashcards", the progress of cards.
     Config {
         file: &'static str,
     },
@@ -353,6 +353,8 @@ pub struct Vault {
     pub(crate) github: crate::github::State,
     /// Outside plugins (P22).
     pub extensions: crate::extensions::State,
+    /// The vault's flashcards and their schedule (P24).
+    pub flashcards: crate::flashcards::State,
 }
 
 #[derive(Default)]
@@ -598,6 +600,7 @@ impl Vault {
             sources: RwLock::new(Vec::new()),
             github: crate::github::State::default(),
             extensions: crate::extensions::State::default(),
+            flashcards: crate::flashcards::State::default(),
             root,
         });
         // Their records are read when first asked for; their guard is always there.
@@ -857,6 +860,7 @@ impl Vault {
                 path,
                 &note,
             ));
+            found.extend(crate::flashcards::lint_note(self, path, &note));
             if !found.is_empty() {
                 r.diagnostics.extend(found);
                 r.diagnostics.sort_by_key(|d| (d.line, d.col));
@@ -2825,6 +2829,10 @@ impl Vault {
                         && !r.rsplit('/').next().unwrap_or("").starts_with("data.json") =>
                     {
                         configs.insert("extensions");
+                    }
+                    // Another device's reviews arrived (or this one's were written).
+                    r if r.starts_with(crate::flashcards::DIR) => {
+                        configs.insert("flashcards");
                     }
                     _ => {}
                 }

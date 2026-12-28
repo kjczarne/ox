@@ -7,7 +7,7 @@ import { yamlLanguage } from "@codemirror/lang-yaml";
 import { parseMixed } from "@lezer/common";
 import { Tag, tags as t } from "@lezer/highlight";
 import type { BlockContext, DelimiterType, InlineContext, LeafBlock, Line, MarkdownConfig } from "@lezer/markdown";
-import { crossrefKind, divFence, parseAttrs } from "./pandoc";
+import { crossrefKind, definitionAt, definitionFollows, divFence, parseAttrs, spanAt } from "./pandoc";
 
 export const oxTags = {
   wikilink: Tag.define(),
@@ -131,6 +131,44 @@ function attrBlock(cx: InlineContext, next: number, pos: number): number {
   return cx.addElement(cx.elt("AttrBlock", pos, pos + close + 2));
 }
 
+/** `[text]{.class}`: a span, its text parsed as any other. */
+function span(cx: InlineContext, next: number, pos: number): number {
+  if (next !== BRACKET) return -1;
+  const s = spanAt(cx.slice(pos, cx.end), 0);
+  if (!s) return -1;
+  const inner = cx.parser.parseInline(cx.slice(pos + 1, pos + s.textEnd), pos + 1);
+  return cx.addElement(cx.elt("Span", pos, pos + s.end, [cx.elt("SpanMark", pos, pos + 1), ...inner, cx.elt("SpanMark", pos + s.textEnd, pos + s.end)]));
+}
+
+/** The lines right above the one being parsed, as far as a definition needs them. */
+function linesAbove(cx: BlockContext): string[] {
+  const from = Math.max(0, cx.lineStart - 1000);
+  const read = (cx as unknown as { input: { read(from: number, to: number): string } }).input.read(from, cx.lineStart);
+  const lines = read.split("\n");
+  lines.pop();
+  if (from > 0) lines.shift();
+  return lines;
+}
+
+/** A definition list's definition, `:   text`, under its term (Pandoc's syntax). It holds
+ * blocks, as a list item does; the term above is an ordinary paragraph of one line. */
+function definition(cx: BlockContext, line: Line): boolean | null {
+  if (line.next !== 58 && line.next !== 126 /* ~ */) return false;
+  const width = definitionAt(line.text.slice(line.pos));
+  if (width < 0 || divFence(line.text.slice(line.pos)) || !definitionFollows(linesAbove(cx))) return false;
+  const base = line.baseIndent;
+  cx.startComposite("Definition", line.basePos, 4);
+  cx.addElement(cx.elt("DefinitionMark", cx.lineStart + line.pos, cx.lineStart + line.pos + 1));
+  line.moveBaseColumn(base + (line.pos - line.basePos) + width);
+  return null;
+}
+
+/** A definition right under its term ends the term's paragraph; under another definition, that
+ * one's. */
+function definitionEnds(cx: BlockContext, line: Line): boolean {
+  return (line.next === 58 || line.next === 126) && definitionAt(line.text.slice(line.pos)) >= 0 && !divFence(line.text.slice(line.pos)) && definitionFollows(linesAbove(cx));
+}
+
 /** `@fig-growth`, `-@fig-growth`: a cross-reference, by Quarto's label prefixes. */
 function crossRef(cx: InlineContext, next: number, pos: number): number {
   const at = next === 45 /* - */ && cx.char(pos + 1) === AT ? pos + 1 : next === AT ? pos : -1;
@@ -200,6 +238,20 @@ export const obsidianMarkdown: MarkdownConfig = {
     { name: "InlineMath", style: oxTags.math },
     { name: "MathMark", style: oxTags.mark },
     { name: "DivFence", block: true, style: oxTags.pandoc },
+    { name: "Span" },
+    { name: "SpanMark", style: oxTags.pandoc },
+    {
+      // Its next blocks are indented by two spaces or more.
+      name: "Definition",
+      block: true,
+      composite: (_cx, line, value) => {
+        if (line.next < 0) return true;
+        if (line.indent < line.baseIndent + 2) return false;
+        line.moveBaseColumn(Math.min(line.indent, line.baseIndent + value));
+        return true;
+      },
+    },
+    { name: "DefinitionMark", style: oxTags.pandoc },
     { name: "Shortcode", style: oxTags.pandoc },
     { name: "AttrBlock", style: oxTags.pandoc },
     { name: "CrossRef", style: oxTags.crossref },
@@ -207,6 +259,7 @@ export const obsidianMarkdown: MarkdownConfig = {
   parseBlock: [
     { name: "Frontmatter", parse: frontmatter, before: "HorizontalRule" },
     { name: "DivFence", parse: divFenceBlock, endLeaf: divFenceEnds, before: "HorizontalRule" },
+    { name: "Definition", parse: definition, endLeaf: definitionEnds, before: "HorizontalRule" },
   ],
   wrap: parseMixed((node) => (node.name === "FrontmatterContent" ? { parser: yamlLanguage.parser } : null)),
   parseInline: [
@@ -216,6 +269,7 @@ export const obsidianMarkdown: MarkdownConfig = {
     { name: "CrossRef", parse: crossRef, before: "Emphasis" },
     { name: "InlineMath", parse: math, before: "Emphasis" },
     { name: "WikiLink", parse: wikilink, before: "Link" },
+    { name: "Span", parse: span, before: "Link" },
     { name: "Hashtag", parse: hashtag, before: "Emphasis" },
     { name: "Highlight", parse: highlight, after: "Emphasis" },
   ],

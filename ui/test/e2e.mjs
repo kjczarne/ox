@@ -6719,6 +6719,182 @@ await check("the calendar on a phone: a month of dots with the day below, a swip
   }
 });
 
+// Flashcards (P24). Their notes are written here, so that no earlier check has cards to count.
+const fcCard = () => page.$eval(".pane.active .fc-ask", (e) => e.innerText.replace(/\s+/g, " ").trim());
+const fcLog = () => {
+  const dir = join(vault, ".ox/flashcards");
+  const files = existsSync(dir) ? readdirSync(dir) : [];
+  assert(files.length <= 1, `one log: ${files}`);
+  return files.length ? disk(`.ox/flashcards/${files[0]}`).trim().split("\n").map((l) => JSON.parse(l)) : [];
+};
+await check("flashcards in a note: a box with its deck and when it is due, clozes, definition lists and sound", async () => {
+  // A tenth of a second of silence.
+  const wav = Buffer.alloc(844);
+  wav.write("RIFF", 0), wav.writeUInt32LE(836, 4), wav.write("WAVEfmt ", 8), wav.writeUInt32LE(16, 16), wav.writeUInt16LE(1, 20), wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24), wav.writeUInt32LE(8000, 28), wav.writeUInt16LE(1, 32), wav.writeUInt16LE(8, 34), wav.write("data", 36), wav.writeUInt32LE(800, 40);
+  wav.fill(128, 44);
+  put("Cards/perro.wav", wav);
+  put("Cards/Capitals.md", "---\ndeck: geography\n---\n# Capitals\n\n::: {.flashcard}\nWhat is the capital of **Kenya**?\n\n. . .\n\nNairobi, on the [[Athi]].\n:::\n\n::: {.flashcard #cloz22}\n[Quito]{.cloze n=1 hint=\"city\"} is the capital of [Ecuador]{.cloze n=2}.\n:::\n\nThe end.\n");
+  put("Cards/Spanish.md", "---\ndeck: spanish/animals\n---\n# Spanish\n\n::: {.flashcards .both}\nperro\n:   dog\n\n    ![[perro.wav]]\n\n[gato]{#gato22}\n:   cat\n:::\n\nA term\n:   and its *definition*, H<sub>2</sub>O\n\nThe end.\n");
+  // The check before this one ends on a phone: the page loads again for the desktop.
+  await page.waitForSelector(".app:not(.phone) .pane.active");
+  await openFresh("Capitals", "Capitals");
+  const box = await waitFor(() => page.$eval(".pane.active .fc-card", (e) => e.innerText.includes("Nairobi") && e.innerText.includes("geography") && e.innerText), "the card's box", 8000);
+  if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "fc-note.png") });
+  assert(!box.includes(":::") && !box.includes(". . .") && box.includes("new"), box);
+  assert((await page.$$(".pane.active .fc-card hr")).length === 1, "one line between question and answer");
+  assert((await page.$$eval(".pane.active .cm-ox-span-cloze", (e) => e.map((x) => x.textContent).join())) === "Quito,Ecuador", "the clozes, without their marks");
+  await openFresh("Spanish", "Spanish");
+  await waitFor(() => page.$eval(".pane.active .fc-card .fc-card-due", (e) => e.textContent === "2 new"), "a list's cards");
+  await waitFor(() => page.$eval(".pane.active .fc-card audio", (e) => e.src.startsWith("blob:") && e.duration > 0), "the sound");
+  const term = await page.evaluate(() => [...document.querySelectorAll(".pane.active .cm-ox-term")].map((e) => [e.textContent, getComputedStyle(e).fontWeight]));
+  assert(JSON.stringify(term) === '[["perro","600"],["gato","600"],["A term","600"]]', JSON.stringify(term));
+  assert(await page.evaluate(() => [...document.querySelectorAll(".pane.active .cm-ox-definition")].some((e) => e.textContent === "and its definition, H2O")), "a definition outside a card, without its colon");
+  if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "fc-list.png") });
+  await heightsAgree("cards");
+});
+
+await check("commands write flashcards: a new one, a cloze, a list, and a new ID for a copy", async () => {
+  put("Cards/Drafts.md", "# Drafts\n\nThe Nile is long.\n\n- uno: one\n- dos: two\n\n::: {.flashcard #gato22}\nq\n. . .\na\n:::\n");
+  await openFresh("Drafts", "Drafts");
+  await ex("3");
+  await type("0w");
+  await ex("ox flashcard:cloze");
+  await waitFor(() => /::: \{\.flashcard #[a-z][a-z2-9]{5}\}\nThe \[Nile\]\{\.cloze n=1\} is long\.\n:::\n\n- uno/.test(disk("Cards/Drafts.md")), "the paragraph as a cloze card");
+  await ex("7");
+  await type("Vj");
+  await chord(["Control"], "p");
+  await page.waitForSelector(".picker-input");
+  await type("Flashcards from the selected list");
+  await press("Enter");
+  await waitFor(() => disk("Cards/Drafts.md").includes("\n\n::: {.flashcards}\nuno\n:   one\n\ndos\n:   two\n:::\n\n::: {.flashcard #gato22}"), "the list as cards");
+  await ex("$");
+  await ex("ox flashcard:new");
+  await waitFor(() => page.evaluate(() => document.querySelector(".pane.active .cm-content").innerText.includes(". . .")), "a new card");
+  await type("iWhy?");
+  await press("Escape");
+  await waitFor(() => /\n::: \{\.flashcard #[a-z][a-z2-9]{5}\}\nWhy\?\n\n\. \. \.\n\n\n:::\s*$/.test(disk("Cards/Drafts.md")), "the question typed in it");
+  // `gato22` is in Spanish.md too, and Drafts.md comes first: the one there is marked.
+  await openFresh("Spanish", "Spanish");
+  await waitFor(() => page.$eval(".pane.active .fc-card-due", (e) => e.textContent.includes("used twice")), "the repeated ID");
+  const line = disk("Cards/Spanish.md").split("\n").findIndex((l) => l.includes("gato22")) + 1;
+  await ex(String(line));
+  await ex("ox flashcard:new-id");
+  await waitFor(() => /\[gato\]\{#(?!gato22)[a-z][a-z2-9]{5}\}/.test(disk("Cards/Spanish.md")), "its own ID");
+  await waitFor(() => disk("Cards/Drafts.md").includes("#gato22"), "the other is left");
+});
+
+await check("a review: the answer on Space, grades, undo, burying, and progress in .ox only", async () => {
+  const before = disk("Cards/Capitals.md");
+  await palette("Flashcards: decks");
+  await page.waitForSelector(".pane.active .fc-decks");
+  const row = (n) => page.evaluate((n) => [...document.querySelectorAll(".pane.active .fc-deck")].find((r) => r.children[1].textContent === n)?.innerText.trim().split(/\s+/).slice(1).join(" "), n);
+  // One of a card's asks a day: three cards in the deck, of which two notes' worth are new.
+  await waitFor(async () => (await row("geography")) === "0 0 2 3", "geography's counts").catch(async (e) => { throw new Error(`${e.message}: ${await row("geography")}`); });
+  assert((await row("animals")) === "0 0 2 4", `under spanish: ${await row("animals")}`);
+  await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("fc-page")), "the keyboard");
+  while ((await page.$eval(".pane.active .fc-deck.at .fc-deck-name", (e) => e.textContent)) !== "geography") await press("j");
+  await press("Enter");
+  await waitFor(async () => (await fcCard()).includes("capital of Kenya?"), "the question");
+  assert(!(await fcCard()).includes("Nairobi"), "no answer yet");
+  await press("3");
+  assert(fcLog().length === 0, "no grade before the answer");
+  await press("Space");
+  await waitFor(async () => (await fcCard()).includes("Nairobi, on the Athi."), "the answer");
+  const grades = await page.$$eval(".pane.active .fc-grade", (e) => e.map((x) => x.innerText.replace(/\s+/g, " ")));
+  assert(grades[0].startsWith("Again 1 1 min") && /^Easy 4 \d+ d$/.test(grades[3]), grades.join("|"));
+  await press("4");
+  await waitFor(async () => (await fcCard()).includes("city is the capital of Ecuador."), "a cloze, with its hint");
+  const text = disk("Cards/Capitals.md");
+  const id = /\{\.flashcard #([a-z][a-z2-9]{5})\}\nWhat/.exec(text)?.[1];
+  assert(id && text === before.replace("{.flashcard}", `{.flashcard #${id}}`), "only the ID is written to the note");
+  await waitFor(() => fcLog().length === 1 && fcLog()[0].c === id && fcLog()[0].g === 4, "the log");
+  await press("u");
+  await waitFor(async () => (await fcCard()).includes("capital of Kenya?"), "undone, asked again");
+  await press("Space", "4");
+  await waitFor(async () => (await fcCard()).includes("city is the capital"), "the cloze again");
+  await press("b");
+  await waitFor(async () => (await fcCard()).includes("Quito is the capital of …"), "its other cloze");
+  await press("Space");
+  await waitFor(() => page.$eval(".pane.active .fc-back .cm-ox-span-cloze-shown", (e) => e.textContent === "Ecuador"), "the word left out");
+  await press("Space");
+  // Being learnt, it is all that is left: asked again before its ten minutes.
+  await waitFor(async () => (await fcCard()).includes("Quito is the capital of …") && fcLog().length === 5, "learning");
+  await press("Space", "3");
+  await waitFor(() => page.$(".pane.active .fc-end"), "the end");
+  await press("Escape");
+  await waitFor(async () => (await row("geography")) === "0 0 0 3", "nothing left");
+  assert(/^1 /.test(await page.$eval(".pane.active .fc-aside summary", (e) => e.textContent.replace(/\D+/g, "") + " ")), "one set aside");
+  // The box in the note says when.
+  await openFresh("Capitals", "Capitals");
+  await waitFor(() => page.$eval(".pane.active .fc-card-due", (e) => /^in \d+ d$/.test(e.textContent)), "when it is due");
+});
+
+await check("cramming changes nothing, the statistics count, and a review goes on after a reload", async () => {
+  const n = fcLog().length;
+  await palette("Flashcards: decks");
+  await page.waitForSelector(".pane.active .fc-decks");
+  await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("fc-page")), "the keyboard");
+  while ((await page.$eval(".pane.active .fc-deck.at .fc-deck-name", (e) => e.textContent)) !== "geography") await press((await page.$eval(".pane.active .fc-deck.at", (e) => e.sectionRowIndex)) > 1 ? "k" : "j");
+  await press("c");
+  await waitFor(() => page.$eval(".pane.active .fc-left", (e) => e.textContent === "Cramming: 3 left"), "three cards");
+  for (let i = 2; i >= 0; i--) {
+    await press("Space", "3");
+    await waitFor(() => page.$eval(".pane.active .fc-left", (e, i) => e.textContent === `Cramming: ${i} left`, i), `${i} left`);
+  }
+  assert(fcLog().length === n, "nothing in the log");
+  await press("Escape", "t");
+  await waitFor(() => page.$eval(".pane.active .fc-stats", (e) => e.innerText.includes("1\nday in a row")), "the streak");
+  const today = await page.$$eval(".pane.active .fc-chart", (e) => [...e[0].querySelectorAll(".fc-bar")].pop().title);
+  assert(/: 3 reviews \(2 good, 1 easy\)$/.test(today), today);
+  if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "fc-stats.png") });
+  await palette("Review flashcards");
+  await waitFor(() => fcCard(), "a card");
+  const was = await fcCard();
+  // The layout is saved a moment after a change.
+  await waitFor(() => disk(".ox/workspace.json").includes('"review"'), "the layout saved");
+  await page.reload();
+  await waitFor(async () => (await fcCard()) === was, "the same card after a reload", 8000);
+});
+
+await check("flashcards on a phone: a tap shows the answer, large grades below, a swipe, and back leaves", async () => {
+  await page.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: true });
+  try {
+    await waitFor(() => page.$(".fc.phone .fc-ask"), "the phone's review", 8000);
+    const n = fcLog().length;
+    await page.tap(".fc-ask");
+    await page.waitForSelector(".fc-grade-3");
+    const g = await page.$$eval(".fc-grade", (e) => e.map((x) => x.getBoundingClientRect()).map((r) => [r.left, r.right, r.bottom, r.height]));
+    assert(g.length === 4 && g.every(([l, r, b, h]) => l >= 0 && r <= 412 && b <= 860 && b > 700 && h >= 60), JSON.stringify(g));
+    if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "fc-phone.png") });
+    const swipe = async (from, to) => {
+      await page.touchscreen.touchStart(from, 400);
+      await page.touchscreen.touchMove((from + to) / 2, 402);
+      await page.touchscreen.touchMove(to, 404);
+      await page.touchscreen.touchEnd();
+    };
+    await swipe(320, 100);
+    await sleep(300);
+    assert(fcLog().length === n, "swiping is off until it is switched on");
+    put(".ox/config.toml", `${existsSync(join(vault, ".ox/config.toml")) ? disk(".ox/config.toml") : ""}\n[plugins.flashcards]\nswipe = true\n`);
+    await page.waitForSelector(".fc-ask.swipe");
+    await waitFor(async () => {
+      if (fcLog().length === n + 1) return true;
+      if (!(await page.$(".fc-grade-3"))) await page.tap(".fc-ask");
+      await swipe(100, 320);
+      await sleep(300);
+      return fcLog().length === n + 1;
+    }, "a swipe to the right", 8000).catch(async (e) => { if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "fc-swipe.png") }); throw e; });
+    assert(fcLog().pop().g === 3, "is Good");
+    await page.goBack({ waitUntil: "load", timeout: 500 }).catch(() => {});
+    await waitFor(() => page.$(".fc.phone .fc-decks"), "back to the decks");
+    if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "fc-decks.png") });
+  } finally {
+    await page.setViewport({ width: 1400, height: 900 });
+  }
+  await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));

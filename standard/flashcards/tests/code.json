@@ -1,0 +1,6 @@
+{
+  "cards": [
+    { "kind": "basic", "line": 0, "end": 23, "id": "abc234", "deck": "code", "tags": [], "front": "What does this print?\n\n```python\nprint(\". . .\")\n# not the pause:\n. . .\n::: {.x}\n```\n\n::: {.callout-tip}\nInside a div, not the pause either:\n\n. . .\n:::", "back": "A line with `[x]{.cloze}` in code is not a cloze.\n\n~~~\n:::\n~~~", "asks": [""] }
+  ],
+  "problems": []
+}

@@ -1,0 +1,8 @@
+{
+  "cards": [
+    { "kind": "basic", "line": 0, "end": 15, "id": "flds22", "deck": "fields", "tags": [], "front": "perro", "back": "dog\n\nEl perro ladra.", "asks": [""] },
+    { "kind": "cloze", "line": 17, "end": 24, "id": "flds23", "deck": "fields", "tags": [], "front": "A [perro]{.cloze n=1} barks.", "back": "Animals", "asks": ["/1"],
+      "clozes": [{ "n": 1, "text": "perro", "hint": null }] }
+  ],
+  "problems": []
+}

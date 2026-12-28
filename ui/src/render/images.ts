@@ -1,4 +1,4 @@
-// Vault images as blob URLs (the core sends bytes; works in the browser and in Tauri).
+// Vault images (and sound) as blob URLs (the core sends bytes; works in the browser and in Tauri).
 
 import { api } from "../api";
 import { onFileChange } from "../bus";
@@ -24,4 +24,5 @@ export function imageUrl(path: string): Promise<string> {
   return p;
 }
 
+export const AUDIO_EXT = /\.(mp3|ogg|oga|opus|wav|m4a|aac|flac)$/i;
 export const IMAGE_EXT = /\.(png|jpe?g|gif|svg|webp|bmp|avif|ico)$/i;

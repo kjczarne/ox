@@ -1,0 +1,22 @@
+{
+  "id": "flashcards",
+  "name": "Flashcards",
+  "description": "Cards written in your notes (::: {.flashcard}), asked again just before you would forget them (FSRS): question and answer, two-way cards, words left out, and lists of terms. Review them in the Flashcards tab, on the phone too.",
+  "defaultEnabled": true,
+  "cargo": ["flashcards"],
+  "contributes": {
+    "views": [
+      {"id":"flashcards","title":"Flashcards"}
+    ],
+    "settings": [
+      {"key":"retention","type":"number","name":"Cards to remember","desc":"The share of cards you want to remember when they come up. Higher: more reviews.","default":90,"min":70,"max":97,"unit":"%"},
+      {"key":"new_per_day","type":"number","name":"New cards a day","desc":"How many cards you have not seen yet come up each day.","default":20,"min":0,"max":9999,"unit":"cards"},
+      {"key":"reviews_per_day","type":"number","name":"Reviews a day","desc":"How many cards due come up each day, at most. Cards still being learnt are not counted.","default":200,"min":0,"max":9999,"unit":"cards"},
+      {"key":"max_interval","type":"number","name":"Longest interval","desc":"A card comes up again after this long at most.","default":3650,"min":1,"max":36500,"unit":"days"},
+      {"key":"day_start","type":"number","name":"A day starts at","desc":"The hour a new day of reviews starts, so that a review after midnight counts for the day before.","default":4,"min":0,"max":23,"unit":"o'clock"},
+      {"key":"reminder","type":"text","name":"Reminder","desc":"When to say each day how many cards are due (24-hour HH:MM). Empty: never.","default":"18:00","placeholder":"18:00"},
+      {"key":"system","type":"toggle","name":"System notification","desc":"Give the reminder as a notification from the system too: on the desktop while Ox is open, on Android whether it is open or not.","default":true},
+      {"key":"swipe","type":"toggle","name":"Swipe to grade","desc":"On a touch screen, swiping an answer to the right grades it Good, and to the left Again.","default":false}
+    ]
+  }
+}

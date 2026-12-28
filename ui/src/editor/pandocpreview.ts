@@ -19,7 +19,7 @@ export interface Div {
   attrs: Attrs;
 }
 
-const CONTAINERS = new Set(["Document", "Blockquote", "BulletList", "OrderedList", "ListItem"]);
+const CONTAINERS = new Set(["Definition", "Document", "Blockquote", "BulletList", "OrderedList", "ListItem"]);
 const divCache = new WeakMap<Tree, Div[]>();
 
 /** The note's fenced divs, outermost first, with their fences paired. */

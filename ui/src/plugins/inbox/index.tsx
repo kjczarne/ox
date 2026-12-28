@@ -6,7 +6,7 @@
 import { createSignal, onMount, Show } from "solid-js";
 import { openView } from "../../actions";
 import { api, inApp } from "../../api";
-import { onIndexChange } from "../../bus";
+import { onIndexChange, started } from "../../bus";
 import { copiedFilesHidden, imageMime, seenIn } from "../../editor/attach";
 import { definePlugin, type PluginContext } from "../../plugins";
 import manifest from "./plugin.json";
@@ -271,12 +271,12 @@ function activate(ctx: PluginContext) {
   const onVisible = () => {
     if (document.visibilityState !== "visible") return;
     void refresh();
-    void pending();
+    void started.then(pending);
   };
   document.addEventListener("visibilitychange", onVisible);
   const unSettings = ctx.onSettingsChange(() => void refresh());
   void refresh();
-  void pending();
+  void started.then(pending);
   ctx.onDisable(() => {
     off = true;
     clearTimeout(timer);

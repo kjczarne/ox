@@ -116,6 +116,13 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `reminders:test` | Show a test reminder, in Ox and from the system | |
 | `capture:quick` | Quick capture into the inbox ([Capture and review](inbox.md)) | Alt+C |
 | `review:inbox` | Review the inbox: one key for each item | |
+| `flashcards:review` | Review flashcards ([Flashcards](flashcards.md)) | |
+| `flashcards:open` | Flashcards: decks | |
+| `flashcards:stats` | Flashcards: statistics | |
+| `flashcard:new`, `flashcard:new-both` | New flashcard, or a two-way one | |
+| `flashcard:cloze` | Flashcard: leave the selection out (cloze) | |
+| `flashcard:from-list` | Flashcards from the selected list | |
+| `flashcard:new-id` | Give the flashcard a new ID | |
 | `calendar:show` | Show the calendar | |
 | `kanban:new` | New Kanban board | |
 | `kanban:timeline` | Show this board on the timeline | |

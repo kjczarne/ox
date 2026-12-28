@@ -4,6 +4,7 @@
 import type { Conflict as SyncConflict, SyncStatus } from "./plugins/syncthing/model";
 import type { BlameData, Commit, GitOverview, GitRepoList, GitStatus, Person } from "./plugins/git/model";
 import type { Acted, Action, ReviewItem, ReviewStatus, Step } from "./plugins/inbox/model";
+import type { Asked, CardRef, CardsStatus, DeckList, Next, NoteCard, Stats } from "./plugins/flashcards/model";
 import type { ListedThread, Thread } from "./comments";
 import type { Listing as SendToListing, Outcome as SendToOutcome } from "./plugins/sendto/model";
 import type { AgentInfo, AgentSessionEntry, AgentSnapshot } from "./plugins/agent/model";
@@ -337,6 +338,10 @@ export const api = {
     call("app.pending_capture"),
   /** The system's notification that a review is due, at `at` (ms since 1970; null: none). */
   appScheduleReview: (p: { at: number | null; title: string; text: string }): Promise<unknown> => call("app.schedule_review", p),
+  /** The system's notifications of flashcards due, one a day (Android). */
+  appScheduleCards: (items: { at: number; title: string; text: string }[]): Promise<unknown> => call("app.schedule_cards", { items }),
+  /** Whether the flashcards' notification opened Ox, since last asked (Android). */
+  appPendingCards: (): Promise<{ cards: boolean }> => call("app.pending_cards"),
   /** Android: open the settings page that grants All files access. */
   appRequestStorage: (): Promise<unknown> => call("app.request_storage"),
   /** The desktop app: save the image files on the clipboard (a file manager's copy, which
@@ -547,6 +552,20 @@ export const api = {
   /** Into the inbox: text, and a picture or file (base64, with its extension). */
   captureAdd: (p: { text: string; source?: string; ext?: string; data?: string }): Promise<{ path: string; attachment?: string }> => call("capture.add", p),
   /** What the review goes through, in order. */
+  /** Every deck, with what is left in each today, and the cards set aside. */
+  cardDecks: (): Promise<DeckList> => call("flashcards.decks"),
+  /** The card to ask now of these decks (none: all); `keep`: the card on screen again. */
+  cardNext: (decks: string[], keep?: string): Promise<Next> => call("flashcards.next", { decks, keep }),
+  cardAnswer: (p: { card: CardRef; ask: string; grade: number; decks: string[] }): Promise<Next> => call("flashcards.answer", p),
+  /** Set a card aside or bring it back; without `ask`, all that it asks. */
+  cardAct: (p: { card: CardRef; ask?: string; op: "suspend" | "resume" | "bury" | "reset"; decks: string[] }): Promise<Next> => call("flashcards.act", p),
+  cardUndo: (lines: [number, string][], decks: string[]): Promise<Next> => call("flashcards.undo", { lines, decks }),
+  cardCram: (decks: string[]): Promise<{ cards: Asked[] }> => call("flashcards.cram", { decks }),
+  cardStats: (): Promise<Stats> => call("flashcards.stats"),
+  cardStatus: (): Promise<CardsStatus> => call("flashcards.status"),
+  cardsOfNote: (path: string): Promise<{ cards: NoteCard[] }> => call("flashcards.note", { path }),
+  /** An ID no card has. */
+  cardNewId: (): Promise<{ id: string }> => call("flashcards.new_id"),
   reviewItems: (): Promise<{ items: ReviewItem[] }> => call("review.items"),
   /** How many items wait, and when the review is due. */
   reviewStatus: (): Promise<ReviewStatus> => call("review.status"),

@@ -91,6 +91,8 @@ Other kinds of link, `file:` among them, are not opened from a note, so clicking
 
 Embedded notes can embed others, up to three levels deep.
 
+A sound (`![[word.mp3]]`; also `.ogg`, `.opus`, `.wav`, `.m4a`, `.flac`) shows a player.
+
 An embedded image opens in a tab of its own with a middle-click or Ctrl+click, or in a split with Alt+click. Right-click it for the rest: open it in a new tab or a split, open it with the default app for its type (on the desktop), reveal it in the file tree, or copy its path. An image in its own tab is fitted to the tab, shows its size above it, with *Open with default app* (`file:open-external`), and has the same menu. To put a new image into a note, paste it; see [Pasting images](editing.md#pasting-images).
 
 ## Renaming and moving

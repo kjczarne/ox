@@ -21,7 +21,7 @@ import { colorOf, initials } from "../people";
 import { cachedHeight, createFrame, hash, lazyFrame, optsIntoScripts, rememberHeight } from "../render/frames";
 import { host } from "../render/host";
 import { wireImage } from "../render/imagemenu";
-import { IMAGE_EXT, imageUrl } from "../render/images";
+import { AUDIO_EXT, IMAGE_EXT, imageUrl } from "../render/images";
 import { escapeHtml } from "../render/inline";
 import { renderMath } from "../render/math";
 import { renderOutputs } from "../render/outputs";
@@ -32,7 +32,7 @@ import { codeBlocks } from "./codeblocks";
 import { markdownSupport } from "./lang";
 import { META_LANG } from "./metablock";
 import { findSubpath } from "./outline";
-import { attrGet, calloutKind, fenceBraced, fenceLang, includePath, isCellOption, parseAttrs, projectRoot, referenceText, shortcodes, type Attrs } from "./pandoc";
+import { attrGet, calloutKind, definitionAt, fenceBraced, fenceLang, includePath, isCellOption, parseAttrs, projectRoot, referenceText, shortcodes, type Attrs } from "./pandoc";
 import { CrossRefWidget, crossrefGroup, divsOf, labelsFor, shortcodeWidget, type Div } from "./pandocpreview";
 import { setTableEditing, TableGrid, tableEditing, tableTabOpener } from "./tablegrid";
 import { urlHandlerFor } from "./pluginext";
@@ -438,6 +438,47 @@ class ImageWidget extends WidgetType {
   }
 }
 
+/** A sound in the vault (`![[word.mp3]]`): the system's player, small. */
+class AudioWidget extends WidgetType {
+  constructor(
+    readonly src: string,
+    readonly from: string,
+    readonly markdown: boolean,
+  ) {
+    super();
+  }
+  eq(o: AudioWidget) {
+    return o.src === this.src && o.from === this.from && o.markdown === this.markdown;
+  }
+  toDOM() {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-ox-audio";
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "metadata";
+    audio.title = this.src;
+    wrap.append(audio);
+    if (/^https?:/i.test(this.src)) audio.src = this.src;
+    else {
+      void api
+        .resolve(this.markdown ? decodeURIComponent(this.src) : this.src, this.from, this.markdown)
+        .then((r) => {
+          if (!r.path) throw new Error("missing");
+          return imageUrl(r.path);
+        })
+        .then((u) => (audio.src = u))
+        .catch(() => {
+          wrap.classList.add("cm-ox-missing");
+          wrap.textContent = `⚠ ${this.src}`;
+        });
+    }
+    return wrap;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Block widgets
 
@@ -698,6 +739,11 @@ class EmbedWidget extends BlockWidget {
         el.append(new ImageWidget(path, this.path, alias ?? "", false, false).toDOM());
         return;
       }
+      if (AUDIO_EXT.test(path)) {
+        el.classList.add("cm-ox-embed-audio");
+        el.append(new AudioWidget(path, this.path, false).toDOM());
+        return;
+      }
       el.append(head);
       if (/\.html?$/i.test(path)) {
         const html = (await api.read(path)).content;
@@ -913,8 +959,32 @@ function buildInline(view: EditorView): { deco: DecorationSet; atomic: Decoratio
           case "Image": {
             if (rev(n.from) || aloneOnLine(n)) return false;
             const m = /^!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?/.exec(slice(n.from, n.to));
-            if (m) replace(n.from, n.to, new ImageWidget(m[2], from, m[1], false, true));
+            if (m) replace(n.from, n.to, AUDIO_EXT.test(m[2]) ? new AudioWidget(m[2], from, true) : new ImageWidget(m[2], from, m[1], false, true));
             return false;
+          }
+          case "Span": {
+            // `[text]{.class}`: its text, marked with its classes.
+            const [open, close] = n.node.getChildren("SpanMark");
+            const attrs = open && close ? parseAttrs(slice(close.from + 2, close.to - 1)) : null;
+            if (!attrs) return;
+            if (!rev(open.from)) hide(open.from, open.to);
+            if (!rev(close.from)) hide(close.from, close.to);
+            const hint = attrs.classes.includes("cloze") ? attrGet(attrs, "hint") : undefined;
+            mark(open.to, close.from, ["cm-ox-span", ...attrs.classes.map((c) => `cm-ox-span-${c}`)].join(" "), hint ? { title: hint } : undefined);
+            return;
+          }
+          case "Definition": {
+            const first = doc.lineAt(n.from);
+            const term = n.node.prevSibling;
+            if (term?.name === "Paragraph") lineClass(term.from, "cm-ox-term");
+            for (let p = Math.max(n.from, vf); p <= Math.min(n.to, vt); ) {
+              const l = doc.lineAt(p);
+              lineClass(l.from, "cm-ox-definition");
+              const lead = l.from === first.from ? definitionAt(l.text) : /^ {0,4}/.exec(l.text)![0].length;
+              if (!rev(l.from) && lead > 0) hide(l.from, l.from + lead);
+              p = l.to + 1;
+            }
+            return;
           }
           case "URL":
             if (n.node.parent?.name !== "Link" && n.node.parent?.name !== "Image" && !rev(n.from)) {
@@ -954,12 +1024,25 @@ function buildInline(view: EditorView): { deco: DecorationSet; atomic: Decoratio
             const target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
             const alias = pipe >= 0 ? inner.slice(pipe + 1) : "";
             if (IMAGE_EXT.test(target.split("#")[0])) replace(n.from, n.to, new ImageWidget(target, from, alias, false, false));
+            else if (AUDIO_EXT.test(target)) replace(n.from, n.to, new AudioWidget(target, from, false));
             else {
               hide(n.from, n.from + 3);
               mark(n.from + 3, n.to - 2, "cm-ox-link cm-ox-embed-link", { "data-link": target });
               hide(n.to - 2, n.to);
             }
             return false;
+          }
+          case "HTMLTag": {
+            // `H<sub>2</sub>O`: the tags hidden, the text set lower or higher.
+            const m = /^<(sub|sup)>$/i.exec(slice(n.from, n.to));
+            if (!m) return;
+            let end = n.node.nextSibling;
+            while (end && !(end.name === "HTMLTag" && slice(end.from, end.to).toLowerCase() === `</${m[1].toLowerCase()}>`)) end = end.nextSibling;
+            if (!end || rev(n.from) || rev(end.from)) return;
+            hide(n.from, n.to);
+            hide(end.from, end.to);
+            mark(n.to, end.from, `cm-ox-${m[1].toLowerCase()}`);
+            return;
           }
           case "Hashtag":
             mark(n.from, n.to, "cm-ox-tag", { "data-tag": slice(n.from + 1, n.to) });
@@ -1131,6 +1214,7 @@ function buildBlocks(state: EditorState): DecorationSet {
         case "BulletList":
         case "OrderedList":
         case "ListItem":
+        case "Definition":
         case "Blockquote":
           return true;
         case "FencedCode": {
@@ -1193,6 +1277,10 @@ function buildBlocks(state: EditorState): DecorationSet {
             // A figure: `![Growth](g.png){#fig-growth width=50%}` shows "Figure 1: Growth" under it.
             const attrs = m[3] !== undefined ? parseAttrs(m[3]) : null;
             if (m[3] !== undefined && !attrs) return false;
+            if (AUDIO_EXT.test(m[2])) {
+              decos.push(Decoration.replace({ widget: new AudioWidget(m[2], path, true) }).range(a.from, b.to));
+              return false;
+            }
             const label = attrs?.id ? labelsFor(doc).find((l) => l.id === attrs.id) : undefined;
             const caption = label ? `${referenceText(label)}${m[1] ? `: ${m[1]}` : ""}` : "";
             block(a.from, b.to, new BlockImageWidget(new ImageWidget(m[2], path, m[1], true, true, attrs, caption)));

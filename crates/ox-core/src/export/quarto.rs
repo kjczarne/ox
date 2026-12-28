@@ -56,6 +56,9 @@ struct Div {
     cap_attr: Option<String>,
     /// Where its lines start in the output.
     start: usize,
+    /// A `.flashcard`, and a `.flashcards` list.
+    card: bool,
+    list: bool,
 }
 
 pub(super) struct Html {
@@ -180,6 +183,8 @@ impl Html {
                             label: id,
                             cap_attr,
                             start: out.len(),
+                            card: a.has_class("flashcard"),
+                            list: a.has_class("flashcards"),
                         });
                     }
                     None => match divs.pop() {
@@ -211,6 +216,11 @@ impl Html {
                 }
                 continue;
             }
+            // A flashcard's question and answer, one after the other with a line between.
+            if t == ". . ." && divs.last().is_some_and(|d| d.card) {
+                out.push("\n<hr class=\"flashcard-line\">\n".into());
+                continue;
+            }
             // Headings: only the id and classes reach pulldown-cmark.
             if let Some(h) = HEADING.captures(line)
                 && let Some((at, a)) = pandoc::trailing_attrs(&h[2])
@@ -230,6 +240,7 @@ impl Html {
             // A table's caption: `: Totals {#tbl-totals}`.
             if let Some(cap) = t.strip_prefix("Table:").or_else(|| t.strip_prefix(':'))
                 && cap.starts_with(' ')
+                && !divs.iter().any(|d| d.list)
                 && let Some((at, a)) = pandoc::trailing_attrs(cap)
             {
                 let text = self.inline(cap[..at].trim());
@@ -310,7 +321,7 @@ impl Html {
             });
             out.push_str(&self.shortcodes(&s));
         }
-        out
+        spans_html(&out)
     }
 
     /// "Figure 2", linked; just "2" when `bare` (`[-@fig-a]`); `?@fig-a` when there is no such
@@ -441,7 +452,33 @@ fn id_attr(id: Option<&str>) -> String {
 
 /// A div's opening tag: its id, classes and other attributes (as `data-` ones).
 fn div_open(a: &Attrs) -> String {
-    let mut s = format!("<div{}", id_attr(a.id.as_deref()));
+    tag_open("div", a)
+}
+
+/// `[text]{.class}` spans as HTML; their text stays Markdown.
+fn spans_html(line: &str) -> String {
+    if !line.contains("]{") {
+        return line.to_string();
+    }
+    let mut out = String::new();
+    let mut at = 0;
+    for s in crate::flashcards::format::spans(line) {
+        // One inside another is written with it.
+        if s.start < at {
+            continue;
+        }
+        out.push_str(&line[at..s.start]);
+        out.push_str(&tag_open("span", &s.attrs));
+        out.push_str(&spans_html(&line[s.text.0..s.text.1]));
+        out.push_str("</span>");
+        at = s.end;
+    }
+    out.push_str(&line[at..]);
+    out
+}
+
+fn tag_open(tag: &str, a: &Attrs) -> String {
+    let mut s = format!("<{tag}{}", id_attr(a.id.as_deref()));
     if !a.classes.is_empty() {
         s.push_str(&format!(" class=\"{}\"", escape_html(&a.classes.join(" "))));
     }

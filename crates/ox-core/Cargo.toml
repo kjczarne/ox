@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["desktop", "terminal", "kernels", "libgit", "citations", "sheets"]
+default = ["desktop", "terminal", "kernels", "libgit", "citations", "sheets", "flashcards"]
 # What needs a desktop: running programs (Send to, agent harnesses), opening files in other
 # apps. Android builds leave it off.
 desktop = ["dep:open"]
@@ -21,6 +21,8 @@ libgit = ["dep:git2"]
 citations = ["dep:hayagriva"]
 # Spreadsheets in the Logbook's plate import (CSV needs no feature).
 sheets = ["ox-logbook/xlsx"]
+# Scheduling flashcards (FSRS) and keeping their progress.
+flashcards = ["dep:rs-fsrs"]
 
 [dependencies]
 base64 = "0.23.1"
@@ -35,6 +37,7 @@ ox-logbook = { path = "../ox-logbook" }
 parking_lot = "0.13.0"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 rayon = "1.12.0"
+rs-fsrs = { version = "1.2.1", optional = true }
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

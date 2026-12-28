@@ -106,6 +106,11 @@ pub struct ParsedNote {
     /// Lines of `meta` blocks that are not right under a heading.
     #[serde(skip)]
     pub stray_meta: Vec<u32>,
+    /// Flashcards (P24, flashcards/format.rs), and what is wrong with those that are not.
+    #[serde(skip)]
+    pub flashcards: Vec<crate::flashcards::format::Card>,
+    #[serde(skip)]
+    pub flashcard_problems: Vec<crate::flashcards::format::Problem>,
 }
 
 /// One key cited in a note: `@key` at bytes `start..end`, on a zero-based line.
@@ -1183,6 +1188,7 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
     if text.contains("@") {
         note.cites = cite_spans(text);
     }
+    (note.flashcards, note.flashcard_problems) = crate::flashcards::format::read(text);
     note
 }
 

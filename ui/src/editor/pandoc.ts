@@ -437,3 +437,57 @@ export function frontmatterValue(text: string, key: string): string | null {
   }
   return null;
 }
+
+/** A span, `[text]{.class key="value"}`, that starts at `at` in `text`: where its text and the
+ * whole of it end. The text may hold other spans and links; brackets in code, maths and
+ * wikilinks do not count. */
+export function spanAt(text: string, at: number): { textEnd: number; end: number; attrs: Attrs } | null {
+  if (text[at] !== "[" || text[at + 1] === "^" || /^\[\[[^\[\]\n]*\]\]/.test(text.slice(at, at + 500))) return null;
+  let depth = 0;
+  for (let i = at; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === "\n" && /^\n[ \t]*\n/.test(text.slice(i, i + 40))) return null;
+    else if (c === "`") {
+      const run = /^`+/.exec(text.slice(i))![0];
+      const rest = text.slice(i + run.length);
+      const close = new RegExp(`(?<!\`)${run}(?!\`)`).exec(rest);
+      i += run.length - 1 + (close ? close.index + run.length : 0);
+    } else if (c === "$") {
+      const m = /^(\$\$[^]+?\$\$|\$(?!\s)(?:\\.|[^$\\])*?(?<!\s)\$)/.exec(text.slice(i));
+      if (m) i += m[0].length - 1;
+    } else if (c === "[") {
+      const wiki = /^\[\[[^\[\]\n]*\]\]/.exec(text.slice(i));
+      if (wiki) i += wiki[0].length - 1;
+      else depth++;
+    } else if (c === "]" && --depth === 0) {
+      if (text[i + 1] !== "{") return null;
+      const line = text.slice(i + 2).split("\n", 1)[0];
+      for (let j = line.indexOf("}"); j >= 0; j = line.indexOf("}", j + 1)) {
+        const attrs = parseAttrs(line.slice(0, j));
+        if (attrs) return { textEnd: i, end: i + 2 + j + 1, attrs };
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+/** Where a definition's text starts on `line` (`:   text`, `~ text`), or -1. */
+export function definitionAt(line: string): number {
+  const m = /^ {0,3}[:~][ \t]+(?=\S)/.exec(line);
+  return m ? m[0].length : -1;
+}
+
+/** Whether a definition may follow these lines (the ones right above it, the nearest last): a
+ * term, a line of its own; or another definition. A table's caption (`: Caption`) may not. */
+export function definitionFollows(above: string[]): boolean {
+  let end = above.length;
+  if (end && !above[end - 1].trim()) end--;
+  let from = end;
+  while (from > 0 && above[from - 1].trim() && !divFence(above[from - 1])) from--;
+  const block = above.slice(from, end);
+  if (!block.length) return false;
+  if (block.some((l) => definitionAt(l) >= 0) || /^ {2}/.test(block[0])) return true;
+  return block.length === 1 && !/^\s*(\||#{1,6}\s|[-*+]\s|\d+[.)]\s|>|```|~~~)/.test(block[0]);
+}

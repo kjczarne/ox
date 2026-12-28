@@ -8,17 +8,19 @@ tags:
   - plugins
   - flashcards
 created: 2026-12-27
-updated: 2026-12-27
-status: proposed
+updated: 2026-12-28
+status: implemented
 ---
 
 # P24. Flashcards, and a Converter for Anki
 
 [P24](P24-flashcards.md). Proposed on 2026-12-27, from the user's request: a flashcards plugin that works fully in the Android app, and a way to convert Anki's cards, as a program outside Ox.
 
+Built on 2026-12-28, on the branch `feature/flashcards`, as OX-228 to OX-237 in the [design doc](../DESIGN_DOC.md); Refinery on the branch `rust` of its repository. Section 8 says what turned out differently.
+
 It has two parts. **Part 1** is a Flashcards plugin in Ox. **Part 2** is [Refinery](https://github.com/kjczarne/refinery-api), the user's older flashcard converter, rewritten in Rust to turn Anki packages into Ox's cards and back. The two share one thing, the written format of a card (section 2).
 
-The user's directions so far are the first rows of [Decisions](#6-decisions); the open ones are for the user to take before anything is built.
+The user's directions so far are the first rows of [Decisions](#6-decisions); the user then asked for it to be built, and the open ones were taken as recommended.
 
 ## 1. Today
 
@@ -180,9 +182,9 @@ About an hour and three quarters for Part 1 and an hour for Part 2. The user's r
 | 2 | Where does progress live? | **In `.ox` only** (the user, 2026-12-27) |
 | 3 | What does the converter convert? | **Content in both directions, never progress** (the user, 2026-12-27) |
 | 4 | Where does the converter live? | **In `refinery-api`, rewritten in Rust** (the user, 2026-12-27) |
-| 5 | Is the syntax in section 2 right? | Open. Recommended: as shown. It is the hardest part to change later |
-| 6 | Ox or Refinery first? | Open. Recommended: the specification, then Ox, then Refinery, so the format is used before decks are converted to it |
-| 7 | Are the review logs committed to Git with the vault? | Open. Recommended: yes, so that progress reaches devices that sync through Git |
+| 5 | Is the syntax in section 2 right? | **As shown** (2026-12-28: as recommended, when the user asked for it to be built) |
+| 6 | Ox or Refinery first? | **The specification, then Ox, then Refinery** (2026-12-28: as recommended) |
+| 7 | Are the review logs committed to Git with the vault? | **Yes** (2026-12-28: as recommended), so that progress reaches devices that sync through Git |
 
 ## 7. Risks
 
@@ -192,3 +194,16 @@ About an hour and three quarters for Part 1 and an hour for Part 2. The user's r
 - **The logs only grow.** At about 100 bytes a review, 100 reviews a day make some 4 MB a year; the cached schedule keeps this from slowing Ox down.
 - **HTML to Markdown and back** keeps the meaning of a card, not every colour or font.
 - **Anki's package format changes** now and then. Refinery names the versions it knows and refuses others with a clear message.
+
+## 8. What turned out differently
+
+- **Sound was not drawn in notes,** as section 1 said it was. Embedded sound files now have a player, in every note, and exports hold them.
+- **Clozes in maths and code do not count,** in the specification too: `[x]{.cloze}` there is maths or code. Anki allows a cloze inside a formula; Refinery leaves the whole formula out, and says so.
+- **`.field` divs** are part of the specification, since cards from Anki's own note types need them.
+- **The core's part is a folder,** `flashcards/`, with the reader (`format.rs`) always built and the scheduler (`review.rs`) only with the plugin.
+- **A card being learnt** comes up to 20 minutes early when nothing else is left, so that a review does not end in waiting.
+- **The Android notification** is worked out for two weeks ahead, and stops after two weeks without opening Ox.
+- **Random cards** taken through Refinery and into Ox found faults the written tests had not. One was older, in Ox: a backslash before a letter such as `é` stopped the indexing of a vault.
+- **Note types** of imported cards are all kept, also Anki's own, since Anki updates a card only if its note type has the same ID.
+- **Exporting a card without an ID** works, but Anki takes it for a new one after its ID is added. Refinery names such cards and does not write IDs itself.
+- **A notification that starts Ox** opened no review at first: Android gives the request before the plugins are loaded, and Ox then restores its tabs over what a plugin opened. Both are fixed, for the inbox's review and capture as well.

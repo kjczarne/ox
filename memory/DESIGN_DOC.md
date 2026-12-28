@@ -6,7 +6,7 @@ tags:
   - logbook
   - requirements
 created: 2026-11-26
-updated: 2026-12-27
+updated: 2026-12-28
 status: draft
 ---
 
@@ -484,6 +484,21 @@ Of Hydrox's other requirements: NFR-2 and NFR-3, the scale, are measured in the 
 | OX-226 | The MCP tool `calendar` lists events and tasks for a range of days. | S |
 | OX-227 | On a phone: a swipe changes the days, a month shows dots with the selected day below, a held box is dragged, and a tapped one shows handles. | S |
 
+**Flashcards** — added 2026-12-28 from [P24](proposals/P24-flashcards.md), when it was implemented.
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| OX-228 | Flashcards are written in notes with Pandoc's and Quarto's syntax only: a `.flashcard` div with `. . .` between question and answer, `.cloze` spans, `.field` divs, and `.flashcards` divs holding a definition list; `.both` asks both ways. The format is specified in `standard/flashcards/` with test files, under MIT, which Ox's reader passes. | S |
+| OX-229 | A card has an ID (`#k7m2xa`), added by the command that makes it or at its first review, through the normal save path. Its deck comes from the div, the note's `deck` or the note's name; its tags from both. Lint reports cards without an answer, and an ID used twice, with a fix. | S |
+| OX-230 | Progress is kept only in `.ox/flashcards/`, an append-only log for each device, merged in order of time, so devices never conflict; synced and committed. The schedule worked out from them (FSRS) is cached in the index. Deleting the folder resets progress and touches no note. | S |
+| OX-231 | A Flashcards tab: decks as a tree with counts, a review of one, several or all, by keys, buttons or taps, with undo, burying, suspending, editing beside the review and playing sound; siblings wait a day; limits a day for new cards and reviews. Commands `flashcards:open`, `flashcards:review`, `flashcards:stats`. | S |
+| OX-232 | Cramming goes through a deck without changing its schedule. Statistics show reviews a day, what is due, and the share remembered. | S |
+| OX-233 | Live preview draws cards as boxes with their deck and when they are due. In every note it draws spans, definition lists, sub- and superscripts and sound, and exports keep them. | S |
+| OX-234 | Commands make a card, a two-way card, a cloze from the selection, cards from a list, and a new ID. | S |
+| OX-235 | A count in the status bar, and a daily reminder; on Android a notification from the system, whether Ox is open or not. | S |
+| OX-236 | On a phone, reviewing works offline: a tap shows the answer, four large buttons grade it, swiping can be switched on, back returns to the decks, and a review goes on after Android closed Ox. | S |
+| OX-237 | Cards are converted to and from Anki packages by a separate program, [Refinery](https://github.com/kjczarne/refinery-api), which shares only the format's specification and tests. It converts what is on the cards, never progress. | S |
+
 ## Architecture
 
 ```mermaid
@@ -519,7 +534,7 @@ flowchart LR
 - **Headless core, thin UI.** `ox-core` owns files, parsing, the index, schemas and the MCP server, and runs either inside the desktop app or as `ox serve` without a UI. Agents and the editor use the same core, so they see the same index and the same save path.
 - **Desktop shell:** Tauri 2 (Rust backend, system webview). It is lighter than Electron and the Rust core is shared with the CLI. The risk is Linux: Tauri uses WebKitGTK there, which is slower and less consistent than Chromium. Test the HTML rendering rules on Fedora in M0; if WebKitGTK fails the targets, move the same TypeScript UI to Electron and keep the Rust core as a sidecar.
 - **Index:** SQLite with FTS5, holding notes, headings, links, tags, tasks, frontmatter fields, and the Logbook's records, references and results (OX-158). Rebuilt incrementally from file-watch events; `ox index --rebuild` reproduces it.
-- **Config lives in `.ox/`:** `config.toml`, `keymap.toml`, `vimrc`, `tags.yaml`, `schemas/`, `templates/` (or a configured folder such as `Templates/`), `extensions/`, `workspace.json`. As with a logbook's `.logbook/`, the dot-directory keeps infrastructure out of the way.
+- **Config lives in `.ox/`:** `config.toml`, `keymap.toml`, `vimrc`, `tags.yaml`, `schemas/`, `templates/` (or a configured folder such as `Templates/`), `extensions/`, `flashcards/` (progress, a log for each device), `workspace.json`. As with a logbook's `.logbook/`, the dot-directory keeps infrastructure out of the way.
 - **Obsidian coexistence:** Ox ignores `.obsidian/` except for one-time imports (hotkeys, vimrc, daily-note settings). Both apps can open the same vault during the switch-over.
 
 ## Non-functional requirements
@@ -597,6 +612,7 @@ After M4, features are proposed in [proposals/](proposals/), one note each (P1, 
 - **Outside plugins:** OX-207–211, built 2026-12-26 ([P22](proposals/P22-plugin-standard.md)), on the branch `proposal-22-plugin-standard`. Core tests for allowing, changes, the manifest's problems and their lines, names taken, and the skill's copies; twelve end-to-end checks in a vault of their own (`ui/test/e2e-plugins.mjs`), with both examples, a plugin that uses every part of the standard, and typing in a note a plugin changes. Checked in WebKitGTK off screen and on the Android 16 emulator (an example allowed and drawn). The skill was tried by three fresh agents, and what they found was fixed.
 - **Metadata on sections:** OX-213–215, built 2026-12-27 ([P26](proposals/P26-section-metadata.md)), on the branch `calendar`. Core tests for reading, extent, attributes, one key changed, checks and exports; unit tests for the block's line and the command; end to end in headless Chrome.
 - **Events and the calendar:** OX-216–227, built 2026-12-27 ([P25](proposals/P25-calendar.md), phase A), on the branch `calendar`. Core tests for events in every form, repeats, matching by title, each kind of change and its Undo, reminders, templates and the MCP tool; unit tests for the spans, boxes, drags and typed times; end to end in headless Chrome at desktop and phone size; dragging, resizing and keys in WebKitGTK off screen with Gdk events; holding, dragging, resizing, scrolling and swiping on the Android emulator with real touches. Indexing 5,000 made-up notes takes as long as before (about 0.65 s). Phase B, calendars from elsewhere, is not built.
+- **Flashcards:** OX-228–237, built 2026-12-28 ([P24](proposals/P24-flashcards.md)), on the branch `feature/flashcards`; Refinery on the branch `rust` of its own repository. Core tests for the format (the specification's files), the schedule, merging logs, IDs, limits and exports; unit tests for the model and the syntax; end to end in headless Chrome at desktop and phone size; a review by keys in WebKitGTK off screen; on the Android emulator with real touches, the daily notification with Ox closed, starting the review from it, tapping, swiping, going on after Android closed Ox, and back. Refinery reads and writes packages that Anki 26.11's own importer takes back as updates, with 1,500 random cards among others.
 
 **Acceptance tests (end-to-end):**
 

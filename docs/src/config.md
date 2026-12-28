@@ -194,6 +194,22 @@ Each plugin has a table with `enabled` and its options.
 
 A folder outside the vault, a day that is not a weekday or a time that is not `HH:MM` is refused when saved. When the inbox was last reviewed is in `.ox/review.toml`.
 
+**`[plugins.flashcards]`** ([Flashcards](flashcards.md))
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `retention` | `90` | Percent of cards to remember when they come up, 70 to 97 |
+| `new_per_day` | `20` | New cards a day |
+| `reviews_per_day` | `200` | Cards due a day, at most |
+| `max_interval` | `3650` | The longest a card waits, in days |
+| `day_start` | `4` | The hour a day of reviews starts |
+| `reminder` | `"18:00"` | When to say how many cards are left; `""`: never |
+| `system` | `true` | Also a notification from the system |
+| `swipe` | `false` | On a touch screen, swipe an answer right for Good, left for Again |
+
+Progress is in `.ox/flashcards/`, not here.
+
 **`[plugins.comments]`** ([Comments](comments.md))
 
 | Key | Default | Meaning |

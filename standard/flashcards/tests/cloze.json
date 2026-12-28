@@ -1,0 +1,176 @@
+{
+  "cards": [
+    {
+      "kind": "cloze",
+      "line": 0,
+      "end": 2,
+      "id": "p3x9rd",
+      "deck": "geography/africa",
+      "tags": [],
+      "front": "[Nairobi]{.cloze n=1 hint=\"city\"} is the capital of [Kenya]{.cloze n=2}.",
+      "back": "",
+      "asks": [
+        "/1",
+        "/2"
+      ],
+      "clozes": [
+        {
+          "n": 1,
+          "text": "Nairobi",
+          "hint": "city"
+        },
+        {
+          "n": 2,
+          "text": "Kenya",
+          "hint": null
+        }
+      ]
+    },
+    {
+      "kind": "cloze",
+      "line": 4,
+      "end": 10,
+      "id": null,
+      "deck": "cloze",
+      "tags": [],
+      "front": "[One]{.cloze}, [two]{.cloze n=4}, [three]{.cloze} and [four]{.cloze n=4}; not a [link](x.md) or `[code]{.cloze}`.",
+      "back": "Counting.",
+      "asks": [
+        "/4",
+        "/5",
+        "/6"
+      ],
+      "clozes": [
+        {
+          "n": 5,
+          "text": "One",
+          "hint": null
+        },
+        {
+          "n": 4,
+          "text": "two",
+          "hint": null
+        },
+        {
+          "n": 6,
+          "text": "three",
+          "hint": null
+        },
+        {
+          "n": 4,
+          "text": "four",
+          "hint": null
+        }
+      ]
+    },
+    {
+      "kind": "cloze",
+      "line": 12,
+      "end": 15,
+      "id": "nested",
+      "deck": "cloze",
+      "tags": [],
+      "front": "The [mitochondrion [of a cell]{.cloze n=2 hint=\"where?\"}]{.cloze n=1} makes [ATP\nin **quantity**]{.cloze n=1}.",
+      "back": "",
+      "asks": [
+        "/1",
+        "/2"
+      ],
+      "clozes": [
+        {
+          "n": 1,
+          "text": "mitochondrion [of a cell]{.cloze n=2 hint=\"where?\"}",
+          "hint": null
+        },
+        {
+          "n": 2,
+          "text": "of a cell",
+          "hint": "where?"
+        },
+        {
+          "n": 1,
+          "text": "ATP\nin **quantity**",
+          "hint": null
+        }
+      ]
+    },
+    {
+      "kind": "cloze",
+      "line": 17,
+      "end": 19,
+      "id": "badnum",
+      "deck": "cloze",
+      "tags": [],
+      "front": "[A]{.cloze n=x} and [B [link](b.md)]{.cloze n=1}",
+      "back": "",
+      "asks": [
+        "/1",
+        "/2"
+      ],
+      "clozes": [
+        {
+          "n": 2,
+          "text": "A",
+          "hint": null
+        },
+        {
+          "n": 1,
+          "text": "B [link](b.md)",
+          "hint": null
+        }
+      ]
+    },
+    {
+      "kind": "cloze",
+      "line": 21,
+      "end": 23,
+      "id": "maths",
+      "deck": "cloze",
+      "tags": [],
+      "front": "If $[x]{.cloze}$ is maths, [[a link]] a link and \\[y]{.cloze} is not a span, [z]{.cloze} is.",
+      "back": "",
+      "asks": [
+        "/1"
+      ],
+      "clozes": [
+        {
+          "n": 1,
+          "text": "z",
+          "hint": null
+        }
+      ]
+    },
+    {
+      "kind": "cloze",
+      "line": 25,
+      "end": 27,
+      "id": "quotes",
+      "deck": "cloze",
+      "tags": [],
+      "front": "[[Lake]{.cloze n=2} Victoria]{.cloze n=1 hint=\"the \\\"great\\\" one, \\\\o/\"} is partly in [[Uganda]].",
+      "back": "",
+      "asks": [
+        "/1",
+        "/2"
+      ],
+      "clozes": [
+        {
+          "n": 1,
+          "text": "[Lake]{.cloze n=2} Victoria",
+          "hint": "the \"great\" one, \\o/"
+        },
+        {
+          "n": 2,
+          "text": "Lake",
+          "hint": null
+        }
+      ]
+    }
+  ],
+  "problems": [
+    {
+      "line": 17,
+      "code": "bad-cloze-number"
+    }
+  ]
+}

@@ -239,6 +239,8 @@ fn app_call<R: Runtime>(
         // notification (Android; elsewhere, nothing).
         "pending_capture" => pending_capture(app),
         "schedule_review" => schedule_review(app, params),
+        "schedule_cards" => cards_plugin(app, "scheduleCards", params, json!({})),
+        "pending_cards" => cards_plugin(app, "pendingCards", json!({}), json!({ "cards": false })),
         "paste_files" => paste_files(app, state, params),
         "copied_file" => first_copied(&copied_files(app)?, COPIED_LIMIT).map_err(|e| err("io", e)),
         _ => Err(err("not_found", format!("no method app.{method}"))),
@@ -420,6 +422,24 @@ fn pending_capture<R: Runtime>(app: &AppHandle<R>) -> Result<Value, RpcError> {
     }
     let _ = app;
     Ok(json!({ "shared": [], "open": false, "review": false }))
+}
+
+/// The flashcards' daily notifications, and whether one opened Ox (Android; `elsewhere`, that).
+fn cards_plugin<R: Runtime>(
+    app: &AppHandle<R>,
+    command: &str,
+    params: Value,
+    elsewhere: Value,
+) -> Result<Value, RpcError> {
+    #[cfg(target_os = "android")]
+    if let Some(c) = app.try_state::<Capture<R>>() {
+        return c
+            .0
+            .run_mobile_plugin::<Value>(command, params)
+            .map_err(|e| err("internal", e.to_string()));
+    }
+    let _ = (app, command, params);
+    Ok(elsewhere)
 }
 
 /// The system's notification that a review is due, at `at` (ms since 1970; null: none).
