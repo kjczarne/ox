@@ -155,6 +155,7 @@ export const HELP: Record<string, string> = {
   "fold:unfold-all": "Unfolds everything in the note.",
   "view:toggle-source": "Switches the open Markdown note between live preview (formatting shown as you write) and plain Markdown source. For an HTML note, between the rendered page and its source.",
   "view:toggle-reading": "Switches the open note between live preview and reading view, where nothing can be changed by accident.",
+  "section:edit-metadata": "Goes to the metadata of the section the cursor is in: the meta block of YAML right under its heading. Makes one if there is none.",
   "frontmatter:insert-required": "Adds the frontmatter keys the note's schema requires and the note lacks, with empty values to fill in.",
 
   // Daily notes
@@ -189,7 +190,18 @@ export const HELP: Record<string, string> = {
   "help:command": "Pick a command to read what it does, its keys and its ID. Enter runs it from the help window.",
 
   // Plugins: timeline
-  "timeline:open": "Opens the Deadlines view: open tasks as bars from their start or scheduled date to their due date. Drag a bar to reschedule (with Undo); moving a task later moves the tasks waiting for it as Settings → Tasks says, and Shift+drag moves it alone. Dependencies show as arrows. Press c (or the Calendar button) for a month calendar of the same tasks, and g (or Graph) for the tasks and what they wait for as a graph: Alt+click or f on a task shows it and its neighbours, Esc shows all again, and p outlines the critical path.",
+  "timeline:open": "Opens the Deadlines view: open tasks as bars from their start or scheduled date to their due date. Drag a bar to reschedule (with Undo); moving a task later moves the tasks waiting for it as Settings → Tasks says, and Shift+drag moves it alone. Dependencies show as arrows. Press c (or the Calendar button) for a calendar of the same tasks with your events, and g (or Graph) for the tasks and what they wait for as a graph: Alt+click or f on a task shows it and its neighbours, Esc shows all again, and p outlines the critical path.",
+  "timeline:calendar": "Opens the Deadlines view as a calendar: tasks on the days they are due and in the hours they are planned for, and events from your notes. 1, 3, 5, w, m and a show a day, 3 days, the working week, a week, a month or a list. n makes something at the selected time; Enter goes into a day's items, where r asks for another time, H and L move an item a day, J and K a step of time, < and > shorten and lengthen it, and N goes to its notes. Drag a box to move it, its ends to resize it, and over empty hours to make one. Every change can be undone from its notice.",
+  "timeline:calendar-day": "Opens the calendar at today, one day as a column of hours.",
+  "timeline:calendar-3": "Opens the calendar at today and the two days after it.",
+  "timeline:calendar-5": "Opens the calendar at this working week, Monday to Friday (at a weekend, the next one).",
+  "timeline:calendar-week": "Opens the calendar at this week, as columns of hours.",
+  "timeline:calendar-month": "Opens the calendar at this month.",
+  "timeline:calendar-list": "Opens the calendar as a list: two weeks from today, each day with its items in order of time.",
+  "events:to-note": "Makes the event at the cursor (a list item with a date and a startTime) a note of its own in the events folder, with its date and times as properties, and leaves a link in its place.",
+  "events:from-heading": "Makes the section the cursor is in an event: asks when (14-15, fri 9am+1:30, all day), offers a time it finds in the heading, and writes it in the section's metadata.",
+  "events:take-notes": "Goes to the section with the notes of a meeting in that day's daily note, and makes it if there is none: a heading with the meeting's title. The meeting is the event at the cursor, else one you pick from the day's.",
+  "events:add-sections": "Puts a heading in the daily note for each of the day's meetings that has none, ready for notes. In the daily note that is open, else in today's. Where a template left {{meetings}} as it is (Obsidian does), the headings go in its place.",
   "tasks:wait-for": "Picks an open task for the task at the cursor to wait for, and adds its ID to the cursor's line (⛔ id, or [dependsOn:: id] in Dataview format). A task with no ID is given one: in the editor when it is in the same note, or written to its own note with Undo. A task can wait for several; run it again to add another.",
   "tasks:block": "Picks an open task that is to wait for the task at the cursor: the cursor's task is given an ID if it has none (🆔 id, or [id:: id]), and the other task's line names it (⛔ id). A task can hold up several others.",
   "tasks:graph": "Opens the Deadlines view as a graph around the task at the cursor: it, the tasks it waits for and those waiting for it, as many levels each way as Settings → Tasks says. Without a task at the cursor, the whole graph.",

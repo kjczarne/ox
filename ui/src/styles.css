@@ -1538,6 +1538,11 @@ mark {
   padding: 4px 0;
   max-width: var(--readable-width);
 }
+/* A section's metadata (P26): one quiet line under the heading. */
+.ox-meta-line {
+  color: var(--muted);
+  font-size: 0.88em;
+}
 .cm-ox-edit-block {
   position: absolute;
   top: 2px;
@@ -2963,7 +2968,8 @@ h5.ox-group {
   text-align: center;
   border-radius: 10px;
 }
-.dc-day.today .dc-num {
+.dc-day.today .dc-num,
+.dc-num.now {
   background: var(--tl-today);
   color: var(--bg);
   font-weight: 600;
@@ -3007,6 +3013,8 @@ h5.ox-group {
 .dc-item.k-repeat,
 .dc-item.k-scheduled {
   border-left-style: dashed;
+  /* WebKitGTK draws only a stub of a dashed edge with round corners. */
+  border-radius: 0;
   background: transparent;
 }
 .dim-blocked .dc-item.blocked {
@@ -3021,6 +3029,571 @@ h5.ox-group {
     font-size: 11px;
     padding: 1px 3px;
   }
+}
+/* The calendar's hours, list and dragging (P25) */
+.dl-calendar .dl-zoom,
+.ox-deadlines:not(.dl-calendar) .dl-span,
+.ox-deadlines:not(.dl-calendar) .dl-new,
+.ox-deadlines:not(.dl-calendar) .dl-layer[data-layers="events"],
+.ox-deadlines:not(.dl-calendar) .dl-layer[data-layers="late"],
+.dl-calendar:not(.dl-hours) .dl-layer[data-layers="late"],
+.dl-calendar .dl-layer[data-layers="deps"],
+.dl-calendar .dl-layer[data-layers="crit"],
+.dl-hours .dl-layer[data-layers="sched"] {
+  display: none;
+}
+.dc-errors {
+  padding: 6px 10px;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+.ox-dcal .dc-item {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.dc-item.k-event {
+  --c-own: var(--c, var(--accent));
+  border-left-color: var(--c-own);
+  background: color-mix(in srgb, var(--c-own) 16%, var(--bg));
+}
+.dc-item.k-event:hover {
+  background: color-mix(in srgb, var(--c-own) 28%, var(--bg));
+}
+.dc-item.sitting {
+  border-left-style: double;
+}
+.dc-item.past {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.dc-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.dc-item.cont {
+  border-left-style: dotted;
+}
+.draggable .dc-item.can-move {
+  cursor: grab;
+}
+.ox-dcal.dragging,
+.ox-dcal.dragging .dc-item {
+  cursor: grabbing;
+}
+.dc-item.dragging {
+  opacity: 0.45;
+}
+.dc-more,
+.dc-fold {
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  border: none;
+  background: none;
+  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dc-more:hover,
+.dc-fold:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.dc-more:focus-visible,
+.dc-fold:focus-visible,
+.dc-dayhead:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.dc-fold.late {
+  color: var(--tl-over);
+}
+.dc-drop {
+  background: var(--accent-soft) !important;
+}
+.dc-tip.tl-drag-tip {
+  position: fixed;
+  bottom: auto;
+  transform: none;
+  z-index: 60;
+}
+
+/* Hours */
+.ox-dcal.hours:not([hidden]) {
+  display: block;
+  position: relative;
+}
+.dc-top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.dc-corner {
+  border-right: 1px solid var(--border);
+}
+.dc-allday {
+  font-size: 10px;
+  color: var(--muted);
+  text-align: right;
+  padding: 5px 5px 0 0;
+}
+.dc-dayheads,
+.dc-strip {
+  display: grid;
+  grid-template-columns: repeat(var(--days), minmax(0, 1fr));
+}
+.dc-headcell {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 2px 6px 2px 2px;
+  min-width: 0;
+}
+.dc-dayhead {
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dc-dayhead b {
+  color: var(--text);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.dc-dayhead:hover {
+  background: var(--bg-hover);
+}
+.dc-dayhead.sel {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.dc-dayhead.today,
+.dc-dayhead.today b {
+  color: var(--tl-today);
+}
+.dc-planned {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.dc-strip {
+  max-height: 176px;
+  overflow-y: auto;
+  padding-bottom: 4px;
+  min-height: 26px;
+}
+.dc-stripday,
+.dc-col {
+  border-right: 1px solid var(--border);
+}
+.dc-stripday:last-of-type,
+.dc-col:last-child {
+  border-right: none;
+}
+.dc-stripday.weekend,
+.dc-col.weekend {
+  background-color: var(--bg-alt);
+}
+.dc-strip > .dc-item,
+.dc-strip > .dc-fold {
+  align-self: center;
+  justify-self: stretch;
+  max-width: none;
+  margin: 0 4px 0 2px;
+  z-index: 1;
+}
+.dc-strip > .dc-item.goes-on {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  margin-right: 0;
+}
+.dc-strip > .dc-item.under {
+  margin-left: 12px;
+}
+.dc-grid {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+}
+.dc-gutter {
+  position: relative;
+  border-right: 1px solid var(--border);
+}
+.dc-hour {
+  position: absolute;
+  right: 5px;
+  transform: translateY(-50%);
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.dc-cols {
+  display: grid;
+  grid-template-columns: repeat(var(--days), minmax(0, 1fr));
+  background-image: linear-gradient(to bottom, var(--border) 1px, transparent 1px);
+}
+.dc-col {
+  position: relative;
+  min-width: 0;
+  touch-action: pan-y;
+  container-type: inline-size;
+}
+/* Too narrow for the times: the grid says them. */
+@container (max-width: 90px) {
+  .dc-item.box .dc-time {
+    display: none;
+  }
+  .dc-item.box {
+    padding: 1px 2px;
+  }
+}
+.dc-col.weekend {
+  background-color: color-mix(in srgb, var(--bg-alt) 60%, transparent);
+}
+.dc-off {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  pointer-events: none;
+}
+.dc-item.box {
+  position: absolute;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 2px 6px;
+  overflow: hidden;
+  z-index: 1;
+  background: color-mix(in srgb, var(--c, var(--tl-later)) 16%, var(--bg));
+}
+.dc-item.box.k-event {
+  background: color-mix(in srgb, var(--c-own) 16%, var(--bg));
+}
+.dc-item.box.small {
+  display: block;
+  padding: 0 6px;
+}
+.dc-item.box.k-done {
+  background: var(--bg-alt);
+}
+.dc-item.box.k-done .dc-time {
+  text-decoration: none;
+}
+.dc-item.box .dc-box-title {
+  white-space: normal;
+  overflow: hidden;
+  flex: 0 1 auto;
+  min-height: 1.3em;
+}
+.dc-item.box:hover,
+.dc-item.box:focus-visible {
+  z-index: 3;
+}
+.draggable .dc-item.box.can-move::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
+.draggable .dc-item.box.can-move::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: min(6px, 25%);
+  cursor: ns-resize;
+}
+.dc-item.box.assumed {
+  border-bottom: 1px dashed color-mix(in srgb, var(--c, var(--accent)) 50%, transparent);
+}
+.dc-item.touched {
+  touch-action: none;
+  outline: 2px solid var(--accent);
+  z-index: 4;
+}
+.dc-item.box.touched::before,
+.dc-item.box.touched::after {
+  left: calc(50% - 14px) !important;
+  right: auto !important;
+  width: 28px;
+  height: 5px !important;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.dc-now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 2px solid var(--tl-over);
+  z-index: 2;
+  pointer-events: none;
+}
+.dc-now::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tl-over);
+}
+.dc-cursor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--accent-soft);
+  pointer-events: none;
+}
+.ox-dcal:focus .dc-cursor {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.ox-dcal:focus .dc-cursor::after {
+  content: attr(data-at);
+  position: absolute;
+  right: 4px;
+  top: -1px;
+  font-size: 10px;
+  color: var(--accent);
+}
+.dc-ghost {
+  position: absolute;
+  left: 0;
+  right: 3px;
+  border: 1.5px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  font-size: 11px;
+  padding: 1px 5px;
+  overflow: hidden;
+  z-index: 4;
+  pointer-events: none;
+}
+
+/* A list of days */
+.dc-list {
+  padding: 4px 12px 12px;
+}
+.dc-listday {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.dc-listday.sel {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.dc-listhead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-left: 6px;
+}
+.dc-listhead .dc-planned {
+  padding-left: 6px;
+}
+.dc-listitems {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.dc-listday .dc-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  align-self: stretch;
+  white-space: normal;
+  font-size: 13px;
+  padding: 2px 8px;
+}
+.dc-listday .dc-item .dc-time {
+  flex: 0 0 86px;
+}
+.dc-list-title {
+  overflow-wrap: anywhere;
+}
+
+/* A month on a narrow screen: dots, and the day's items below */
+.dc-dots {
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+}
+.dc-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--c, var(--tl-later));
+}
+.dc-dots i.k-event {
+  background: var(--accent);
+}
+.ox-dcal.narrow .dc-day {
+  min-height: 44px;
+  padding: 2px;
+  align-items: center;
+}
+.ox-dcal.narrow .dc-num {
+  align-self: center;
+}
+.ox-dcal.narrow .dc-row {
+  flex: 0 0 auto;
+}
+.dc-below {
+  border-top: 1px solid var(--border);
+  padding: 6px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.dc-below .dc-item {
+  align-self: stretch;
+  font-size: 13px;
+  padding: 5px 8px;
+}
+.dc-below-head {
+  align-self: flex-start;
+  font: inherit;
+  font-weight: 600;
+  background: none;
+  border: none;
+  color: var(--text);
+  padding: 4px 0;
+}
+.dc-none {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+@media (max-width: 640px) {
+  .dc-listday {
+    grid-template-columns: 78px minmax(0, 1fr);
+  }
+  .dc-top,
+  .dc-grid {
+    grid-template-columns: 38px minmax(0, 1fr);
+  }
+  .dl-keys-cal {
+    display: none;
+  }
+  .dc-headcell .dc-planned {
+    display: none;
+  }
+  .span-day .dc-headcell .dc-planned {
+    display: inline;
+  }
+}
+
+/* A calendar in a note */
+.ox-timeline-block .ox-dcal {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  outline: none;
+  overflow: auto;
+  max-height: 420px;
+  display: flex;
+  flex-direction: column;
+}
+.ox-timeline-block .ox-dcal.hours {
+  display: block;
+}
+.ox-timeline-block .ox-dcal:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.ox-timeline-block .ox-dcal.span-month {
+  max-height: none;
+}
+.dc-blockbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.dc-blockbar .dl-range {
+  margin-left: 6px;
+}
+
+/* Its dialogs */
+.event-kinds {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  justify-self: start;
+}
+.event-kinds button {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border: none;
+  border-left: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+.event-kinds button:first-child {
+  border-left: none;
+}
+.event-kinds button[aria-checked="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.event-kinds button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.event-where,
+.event-when-shown {
+  padding: 8px 16px 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.event-when-shown {
+  padding-bottom: 12px;
+}
+.event-warning {
+  color: var(--warn);
+}
+.task-editor .event-all-day input {
+  width: auto;
+  justify-self: start;
+  margin: 7px 0;
+}
+.event-scope .prompt-buttons {
+  flex-wrap: wrap;
+}
+.btn.danger {
+  color: var(--danger);
+}
+.cal-day.has-events .cal-num {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 @media (prefers-reduced-motion: reduce) {
   .switch,

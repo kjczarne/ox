@@ -449,6 +449,8 @@ export interface Reminder {
   start?: string | null;
   priority: string;
   recurrence: string | null;
+  /** An event's (P25): when it is. Its `raw` may be a heading's line, or empty for a note. */
+  event?: { date: string; start: string | null; end: string | null } | null;
 }
 
 export interface TaskFields {
@@ -477,6 +479,8 @@ export interface TaskFields {
   id?: string | null;
   /** The IDs it waits for (`⛔`, `[dependsOn:: …]`); an empty list removes the field. */
   depends_on?: string[];
+  /** The time the line begins with (`09:00 - 10:30`, or `09:00`); null or "" removes it. */
+  time?: string | null;
 }
 
 /** `[tasks] push_waiting`: off, or how waiting tasks move when one moves later. */
@@ -615,6 +619,92 @@ export interface TimelineRow {
   /** A task from a source: its key is `source:id`, and it has no line. */
   source?: string;
   item?: SourceItem;
+  /** The time its line begins with (`HH:MM`), the day that is for, and the text without it. */
+  time?: { date: string; start: string; end: string | null; title: string };
+}
+
+export type EventKind = "inline" | "note" | "section";
+
+/** An event on one of its days (P25). */
+export interface CalendarEvent {
+  key: string;
+  path: string;
+  line: number;
+  raw: string;
+  kind: EventKind;
+  title: string;
+  /** Its day by the rule: what a change to one day of a repeating event names. */
+  day: string;
+  date: string;
+  end_date: string;
+  /** `HH:MM`; no end: the default length. */
+  start: string | null;
+  end: string | null;
+  all_day: boolean;
+  repeat: string | null;
+  first: string;
+  until: string | null;
+  remind: string | null;
+  color: string | null;
+  wants_notes: boolean;
+  tags: string[];
+  /** The section with its notes in that day's daily note. */
+  notes: { path: string; line: number; raw: string; written: boolean; times: boolean } | null;
+  /** The task this is time for. */
+  task: { line: number; raw: string; done: boolean } | null;
+  warning: string | null;
+}
+
+export interface EventFields {
+  title?: string;
+  date?: string;
+  end_date?: string | null;
+  start?: string | null;
+  end?: string | null;
+  all_day?: boolean;
+  repeat?: string | null;
+  until?: string | null;
+  remind?: string | null;
+  color?: string | null;
+  notes?: boolean;
+}
+
+export type EventScope = "this" | "later" | "all";
+
+/** Which event, on which of its days. */
+export interface EventRef {
+  path: string;
+  line: number;
+  raw: string;
+  kind: EventKind;
+  day: string;
+}
+
+export interface EventCreate {
+  what: "event" | "task" | "section" | "repeat" | "note";
+  title: string;
+  date: string;
+  end_date?: string | null;
+  start?: string | null;
+  end?: string | null;
+  all_day?: boolean;
+  repeat?: string | null;
+  remind?: string | null;
+  /** The note for repeating events, when the setting names none. */
+  note?: string | null;
+}
+
+/** A change to events: where, and what takes it back. */
+export interface EventDone {
+  path: string;
+  line: number;
+  written: boolean;
+  undo: LineEdit[];
+  created?: string;
+  /** From, to. */
+  renamed?: [string, string];
+  /** Where a deleted note went. */
+  trashed?: string;
 }
 
 export interface TimelineResult {
@@ -639,12 +729,22 @@ export interface TimelineResult {
     show_critical?: boolean;
     /** "graph": a block drawn as a dependency graph. */
     layout?: string;
+    /** The calendar's span: "day", "3", "5", "week", "month" or "list". */
+    span?: string;
+    show_events?: boolean;
+    show_late?: boolean;
     later_chips: number;
     soon_days: number;
     week_days: number;
   };
   /** What each layer has in the range, shown or not. */
-  layers: { done: number; scheduled: number; recurrences: number; dependencies: number; critical?: number };
+  layers: { done: number; scheduled: number; recurrences: number; dependencies: number; critical?: number; events?: number; late?: number };
+  /** For the calendar: the events of these days, and the open tasks that are late or due soon. */
+  events?: CalendarEvent[];
+  late?: TimelineRow[];
+  soon?: TimelineRow[];
+  /** For a calendar in a note: the day the note is about. */
+  note_date?: string | null;
   /** Sources of tasks from outside the vault, for the view's toggles. */
   sources?: { name: string; title: string; tasks: number; iterations?: { id: string; title: string; start: string; end: string }[] }[];
   ms: number;

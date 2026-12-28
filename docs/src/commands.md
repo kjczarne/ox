@@ -56,6 +56,7 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `view:toggle-source` | Live preview ↔ Markdown source | Ctrl+E |
 | `view:toggle-reading` | Toggle reading view | |
 | `template:insert` | Insert template at the cursor | |
+| `section:edit-metadata` | Edit this section's metadata | |
 | `frontmatter:insert-required` | Insert the schema's required frontmatter keys | |
 
 ## Tables
@@ -99,6 +100,12 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `daily:today` | Open today's daily note | |
 | `daily:prev`, `daily:next` | Previous, next daily note | |
 | `timeline:open` | Open the Deadlines tab | |
+| `timeline:calendar` | Open the [calendar](calendar.md) | |
+| `timeline:calendar-day`, `timeline:calendar-3`, `timeline:calendar-5`, `timeline:calendar-week`, `timeline:calendar-month`, `timeline:calendar-list` | Open it as a day, 3 days, the working week, a week, a month, a list | |
+| `events:take-notes` | Take notes on the meeting at the cursor, or one of the day's | |
+| `events:add-sections` | Add a heading to the daily note for each of the day's meetings that has none | |
+| `events:from-heading` | Make the section at the cursor an event | |
+| `events:to-note` | Make the event at the cursor a note | |
 | `timeline:insert-block` | Insert a deadline timeline block | |
 | `tasks:wait-for` | Make the task at the cursor wait for another (picked by description; it is given an ID if it has none) | |
 | `tasks:block` | Make another task wait for the one at the cursor | |

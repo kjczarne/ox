@@ -461,7 +461,10 @@ put("Cites.md", "# Cites\n\nAs shown [@smith2020, p. 3]. See [[@doe2021]] and [@
 let failures = 0;
 let passes = 0;
 const log = (...a) => console.log(...a);
+/** OX_E2E_ONLY: a pattern for the names of the checks to run, while working on them. */
+const only = process.env.OX_E2E_ONLY ? new RegExp(process.env.OX_E2E_ONLY) : null;
 async function check(name, fn) {
+  if (only && !only.test(name)) return;
   currentTest = name;
   try {
     await fn();
@@ -1481,7 +1484,7 @@ await check("the Deadlines view: Finished hides finished tasks, and each layer s
   await setDlFilter("#layers");
   // Finished and recurrences are shown at first; scheduled-only tasks are not.
   await waitFor(async () => (await dlTexts()) === "open item|shipped draft|weekly sync", "the #layers tasks", 8000);
-  const counts = () => page.$$eval(".pane.active [data-layer-count]", (els) => els.map((e) => `${e.dataset.layerCount}=${e.textContent}`).join(" "));
+  const counts = () => page.$$eval(".pane.active [data-layer-count]", (els) => els.filter((e) => e.offsetParent).map((e) => `${e.dataset.layerCount}=${e.textContent}`).join(" "));
   await waitFor(async () => (await counts()) === "done=1 rec=1 sched=1 deps=0 crit=0", `layer counts (${await counts()})`);
   assert(await page.$eval('.pane.active [data-layer="deps"]', (b) => b.closest(".dl-layer").classList.contains("empty")), "an empty layer is dimmed");
   await toggleLayer("done");
@@ -1495,8 +1498,10 @@ await check("the Deadlines view: Finished hides finished tasks, and each layer s
 });
 
 await check("the Deadlines view's calendar: tasks on their days, ] and [ by month, a click edits, c back to the timeline", async () => {
+  // Wide enough for the tasks' names: a month in a narrow pane shows dots.
+  await page.setViewport({ width: 1800, height: 900 });
   await page.click('.pane.active .ox-deadlines [data-layout="calendar"]');
-  await page.waitForSelector(".pane.active .ox-dcal .dc-day");
+  await page.waitForSelector(".pane.active .ox-dcal:not(.narrow) .dc-day");
   assert(await page.$eval(".pane.active .ox-deadlines", (v) => v.classList.contains("dl-calendar")), "calendar layout");
   const month = await page.$eval(".pane.active .dl-range", (e) => e.textContent);
   await page.focus(".pane.active .ox-dcal");
@@ -1532,6 +1537,7 @@ await check("the Deadlines view's calendar: tasks on their days, ] and [ by mont
   await press("c");
   await waitFor(() => page.$eval(".pane.active .ox-deadlines", (v) => !v.classList.contains("dl-calendar")), "c: the timeline again");
   await page.waitForSelector(".pane.active .ox-deadlines .tl-task");
+  await page.setViewport({ width: 1400, height: 900 });
   // Leave the view as the checks after this one expect it.
   await setDlFilter("#proj/a");
   await waitFor(async () => (await dlTexts()) === "alpha milestone|beta follow-up", "filtered to #proj/a again");
@@ -1878,6 +1884,7 @@ await check("start and scheduled dates counted from the due date (due-2d) show t
   await type("3 days before due");
   await press("Enter");
   await waitFor(() => disk("Counted.md").includes(`- [ ] pack the bags 📅 ${plus(25)} [start:: due-7d] ⏳ due-3d\n`), `written as rules (${disk("Counted.md")})`, 5000);
+  await waitFor(async () => !(await page.$(".task-editor")), "the editor closed");
   put("Counted.md", "# Counted\n");
   await chord(["Control"], "w");
 });
@@ -3199,13 +3206,14 @@ await check("a tab shows its note or database where it was left, after another t
   // What is in view once it holds still: CodeMirror measures the lines it scrolled past, and the
   // view can move for a while after the scroll.
   let note = await v();
+  let still = 0;
   await waitFor(async () => {
     await sleep(300);
     const now = await v();
-    const same = JSON.stringify(now) === JSON.stringify(note);
+    still = JSON.stringify(now) === JSON.stringify(note) ? still + 1 : 0;
     note = now;
-    return same;
-  }, "the note at rest");
+    return still >= 3; // once is not enough on a busy machine
+  }, "the note at rest", 10000);
   assert(note.line > 20, `scrolled down (${JSON.stringify(note)})`);
   // A database in a new tab, scrolled sideways.
   await chord(["Control"], "t");
@@ -6365,6 +6373,350 @@ await check("the Mermaid plugin: its theme, look and layout apply to diagrams at
   await waitFor(async () => !(await page.$(".pane.active .ox-mermaid")) && (await editorText()).includes("Seed --> Sprout"), "the diagram as code");
   await flip();
   await waitFor(svg, "drawn again", 8000);
+});
+
+// Section metadata (P26) and the calendar (P25). 14 January 2031 is a Tuesday, far from what the
+// checks before these have.
+
+const CAL_DAY = "Daily/2031-01-14.md";
+const MEETINGS = "Calendar/Meetings.md";
+const WORK = "Calendar/Mill work.md";
+const calBox = (title, date) =>
+  page.evaluate(
+    (title, date) => {
+      const el = [...document.querySelectorAll(`.pane.active .ox-dcal ${date ? `.dc-col[data-date="${date}"] ` : ""}.dc-item`)].find((e) => e.textContent.includes(title));
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height, text: el.textContent, cls: el.className };
+    },
+    title,
+    date ?? null,
+  );
+/** Show the hours from `hour` on. */
+const calScroll = (hour) =>
+  page.evaluate((hour) => {
+    const frame = document.querySelector(".pane.active .ox-dcal");
+    frame.scrollIntoView({ block: "center" });
+    frame.scrollTop = hour * 48;
+  }, hour);
+/** Where a time of a day is on the page (which must be in sight). */
+const calPoint = (date, time) =>
+  page.evaluate(
+    (date, time) => {
+      const [h, m] = time.split(":").map(Number);
+      const frame = document.querySelector(".pane.active .ox-dcal");
+      const r = frame.querySelector(`.dc-col[data-date="${date}"]`).getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + (h + m / 60) * 48 };
+    },
+    date,
+    time,
+  );
+const calDrag = async (from, to, during) => {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 3 });
+  await page.mouse.move(to.x, to.y, { steps: 3 });
+  try {
+    if (during) await during();
+  } finally {
+    await page.mouse.up();
+  }
+};
+const calFocus = async (title) => {
+  await page.evaluate((title) => [...document.querySelectorAll(".pane.active .ox-dcal .dc-item")].find((e) => e.textContent.includes(title)).focus(), title);
+};
+
+await check("a section's metadata: a command makes the block under its heading, which shows as a line and is checked", async () => {
+  put("Calendar/Harvest sections.md", "# Sections\n\n## Harvest talk\nWhat was said.\n\n## Loose end\nNothing.\n");
+  await openFresh("Harvest sections", "Harvest sections");
+  await editorFocused();
+  await putCursor(disk("Calendar/Harvest sections.md").indexOf("What was"));
+  await palette("Edit this section's metadata");
+  await press("i");
+  await type("startTime: 9:30");
+  await waitFor(() => /## Harvest talk\n+```meta\nstartTime: 9:30\n```\n+What was said\./.test(disk("Calendar/Harvest sections.md")), "the block written under the heading");
+  await press("Escape");
+  await putCursor(0);
+  await waitFor(() => page.$eval(".pane.active .ox-meta-line", (e) => e.textContent.includes("9:30")), "shown as a line");
+});
+
+await check("a calendar in a daily note: the note's day and the two after it, with its tasks and events", async () => {
+  put(MEETINGS, "# Meetings\n\n- Weekly sync #cal [date:: 2031-01-07] [startTime:: 14:00] [endTime:: 15:00] [repeat:: every week on Tuesday]\n");
+  put(WORK, "# Work\n\n- [ ] send the invoice #cal [due:: 2031-01-15]\n- Fair #cal [date:: 2031-01-15] [endDate:: 2031-01-16] [allDay:: true]\n");
+  put(CAL_DAY, `# Tuesday\n\n${fence}timeline\ntags include #cal\nlayout calendar\nspan 3 days\n${fence}\n\n## Day planner\n- [ ] 09:00 - 10:00 water the hedge #cal\n- Visit the mill #cal [startTime:: 11:00] [endTime:: 12:00]\n`);
+  await openFresh("2031-01-14", "2031-01-14");
+  await waitFor(() => calBox("water the hedge", "2031-01-14"), "the task in its hours", 10000);
+  const hedge = await calBox("water the hedge", "2031-01-14");
+  assert(Math.abs(hedge.h - 46) < 3 && hedge.text.includes("09:00 – 10:00"), `an hour high: ${JSON.stringify(hedge)}`);
+  assert(await calBox("Visit the mill", "2031-01-14"), "an inline event of the note's day");
+  assert((await calBox("Weekly sync", "2031-01-14")).text.includes("↻"), "a repeating event on its day");
+  const strip = await page.$$eval(".pane.active .dc-strip .dc-item", (els) => els.map((e) => `${e.style.gridColumn} ${e.textContent}`));
+  assert(strip.length === 2 && strip.some((s) => s.startsWith("2 / 4 Fair")) && strip.some((s) => s.startsWith("2 / 3 send the invoice")), `the strip: ${strip}`);
+  assert((await page.$$eval(".pane.active .dc-planned", (els) => els.map((e) => e.textContent))).join() === "3h", "hours planned");
+});
+
+await check("dragging in the calendar: a task moves to another time and day, an event is resized, and each is undone", async () => {
+  await calScroll(8);
+  const at = await calPoint("2031-01-14", "09:30");
+  const to = await calPoint("2031-01-15", "10:00");
+  await calDrag(at, to, async () => {
+    const tip = await page.$eval(".dc-tip", (e) => e.textContent);
+    assert(tip === "Planned Wed 15 Jan, 09:30 – 10:30", `the tip while dragging: ${tip}`);
+  });
+  await waitFor(() => /- \[ \] 09:30 - 10:30 water the hedge #cal.*2031-01-15/.test(disk(CAL_DAY)), "the time and a scheduled date written");
+  await waitFor(() => calBox("water the hedge", "2031-01-15"), "drawn on the other day");
+  await noticeUndo("Planned Wed 15 Jan");
+  await waitFor(() => disk(CAL_DAY).includes("- [ ] 09:00 - 10:00 water the hedge #cal\n"), "undone");
+  // An event's end.
+  const mill = await waitFor(() => calBox("Visit the mill", "2031-01-14"), "the event");
+  await calDrag({ x: mill.x + mill.w / 2, y: mill.y + mill.h - 2 }, { x: mill.x + mill.w / 2, y: mill.y + mill.h + 36 });
+  await waitFor(() => disk(CAL_DAY).includes("- Visit the mill #cal [startTime:: 11:00] [endTime:: 12:45]"), "its new end");
+  // Esc drops a drag.
+  const p = await calPoint("2031-01-14", "11:30");
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(p.x, p.y + 60, { steps: 3 });
+  await press("Escape");
+  await page.mouse.up();
+  assert(!(await page.$(".dc-tip")) && !(await page.$(".modal")), "the drag is over");
+  await sleep(150);
+  assert(disk(CAL_DAY).includes("[startTime:: 11:00] [endTime:: 12:45]"), "nothing moved");
+});
+
+await check("a due task dragged into the hours is planned, and due when it was; onto another day it is due then", async () => {
+  await calScroll(8);
+  const due = await waitFor(() => calBox("send the invoice"), "the task in the strip");
+  const to = await calPoint("2031-01-14", "10:00");
+  await calDrag({ x: due.x + due.w / 2, y: due.y + due.h / 2 }, to);
+  await waitFor(() => /- \[ \] 10:00 send the invoice #cal.*\[due:: 2031-01-15\].*2031-01-14/.test(disk(WORK)), "planned");
+  await waitFor(() => calBox("send the invoice", "2031-01-14"), "a box on the day");
+  const strip = await waitFor(() => page.evaluate(() => {
+    const el = [...document.querySelectorAll(".pane.active .dc-strip .dc-item")].find((e) => e.textContent.includes("send the invoice"));
+    const r = el?.getBoundingClientRect();
+    return r && { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width };
+  }), "still due in the strip");
+  await calDrag(strip, { x: strip.x + strip.w + 8, y: strip.y });
+  await waitFor(() => disk(WORK).includes("[due:: 2031-01-16]"), "due a day later");
+});
+
+await check("a repeating event asks which days a change is for; one day alone goes into that day's daily note", async () => {
+  await calScroll(11);
+  await calDrag(await calPoint("2031-01-14", "14:20"), await calPoint("2031-01-15", "15:20"));
+  await page.waitForSelector(".event-scope");
+  assert((await page.$$eval(".event-scope [data-scope]", (b) => b.map((x) => x.dataset.scope))).join() === "this,later,all", "the three");
+  await press("Escape");
+  await waitFor(async () => !(await page.$(".event-scope")), "called off");
+  assert(disk(MEETINGS).includes("[startTime:: 14:00]") && !disk(MEETINGS).includes("skipDates"), "nothing written");
+  await waitFor(() => calBox("Weekly sync", "2031-01-14"), "where it was");
+  await calDrag(await calPoint("2031-01-14", "14:20"), await calPoint("2031-01-15", "15:20"));
+  await page.waitForSelector(".event-scope");
+  await press("t");
+  await waitFor(() => disk(MEETINGS).includes("[skipDates:: 2031-01-14]"), "that day taken out");
+  await waitFor(() => existsSync(join(vault, "Daily/2031-01-15.md")) && /- Weekly sync.*\[startTime:: 15:00\].*\[endTime:: 16:00\]/.test(disk("Daily/2031-01-15.md")), "an event of its own in the new day's note");
+});
+
+await check("by keys in the calendar: move, lengthen, type another time, and take notes", async () => {
+  await waitFor(() => calBox("Visit the mill", "2031-01-14"), "the event");
+  await calFocus("Visit the mill");
+  await press("J", "J", ">");
+  await waitFor(() => disk(CAL_DAY).includes("[startTime:: 11:30] [endTime:: 13:30]"), "half an hour later and longer", 8000);
+  await waitFor(() => page.evaluate(() => document.activeElement?.textContent.includes("Visit the mill")), "it keeps the focus");
+  await press("r");
+  await page.waitForSelector(".event-when input");
+  await type("+1d");
+  await waitFor(() => page.$eval(".event-when-shown", (e) => e.textContent.includes("Wed 15 Jan, 11:30 – 13:30")), "what it reads as");
+  await page.$eval(".event-when input", (i) => i.select());
+  await type("9am+45m");
+  await press("Enter");
+  await waitFor(() => disk(CAL_DAY).includes("[startTime:: 09:00] [endTime:: 09:45]"), "the typed time");
+  await waitFor(() => page.evaluate(() => document.activeElement?.textContent.includes("Visit the mill")), "the focus again");
+  await press("N");
+  await waitFor(() => disk(CAL_DAY).includes("\n## Visit the mill\n"), "a section for its notes");
+});
+
+await check("a drag over empty hours makes an event in that day's daily note; n makes a task", async () => {
+  await openNote("2031-01-14", "2031-01-14");
+  await waitFor(() => page.$(".pane.active .dc-col"), "the calendar", 8000);
+  await calScroll(13);
+  const a = await calPoint("2031-01-16", "15:00");
+  await calDrag({ x: a.x, y: a.y + 3 }, { x: a.x, y: a.y + 70 });
+  await page.waitForSelector(".event-new");
+  await waitFor(() => page.$eval(".event-new .event-when", (i) => i.value === "2031-01-16 15:00-16:30"), "the hours drawn");
+  await page.click('.event-new [data-kind="event"]');
+  await page.focus(".event-new .event-title");
+  await type("Tasting #cal");
+  await press("Enter");
+  await waitFor(() => existsSync(join(vault, "Daily/2031-01-16.md")) && disk("Daily/2031-01-16.md").includes("- Tasting #cal [startTime:: 15:00] [endTime:: 16:30]"), "written under the planner heading");
+  await waitFor(() => calBox("Tasting", "2031-01-16"), "drawn");
+  await waitFor(() => page.evaluate(() => document.activeElement?.textContent.includes("Tasting")), "and selected");
+  await press("Escape", "n");
+  await page.waitForSelector(".event-new");
+  await type("wash the glasses #cal");
+  await page.click('.event-new [data-kind="task"]');
+  await press("Enter");
+  await waitFor(() => /- \[ \] \d\d:\d\d - \d\d:\d\d wash the glasses #cal.*2031-01-16/.test(disk("Daily/2031-01-16.md")), "a planned task");
+});
+
+await check("the event editor changes a title and a time, and deletes", async () => {
+  await waitFor(() => calBox("Tasting", "2031-01-16"), "the event");
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .dc-item")].find((e) => e.textContent.includes("Tasting")).click());
+  await page.waitForSelector(".event-editor");
+  await page.$eval(".event-editor .event-end", (i) => i.select());
+  await page.focus(".event-editor .event-end");
+  await page.keyboard.down("Control");
+  await page.keyboard.press("a");
+  await page.keyboard.up("Control");
+  await type("5pm");
+  await press("Enter");
+  await waitFor(() => disk("Daily/2031-01-16.md").includes("[startTime:: 15:00] [endTime:: 17:00]"), "the end written");
+  await waitFor(async () => (await calBox("Tasting", "2031-01-16"))?.text.includes("17:00"), "drawn");
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .dc-item")].find((e) => e.textContent.includes("Tasting")).click());
+  await page.waitForSelector(".event-editor .btn.danger");
+  await page.click(".event-editor .btn.danger");
+  await waitFor(() => !disk("Daily/2031-01-16.md").includes("Tasting"), "deleted");
+  await noticeUndo("Deleted");
+  await waitFor(() => disk("Daily/2031-01-16.md").includes("Tasting"), "and back");
+});
+
+await check("meetings as headings: offered after ## in a daily note, and added by a command", async () => {
+  put(MEETINGS, "# Meetings\n\n- Weekly sync #cal [date:: 2031-01-07] [startTime:: 14:00] [endTime:: 15:00] [repeat:: every week on Tuesday]\n- Stock check #cal [date:: 2031-01-07] [startTime:: 16:00] [repeat:: every week on Tuesday]\n");
+  put("Daily/2031-01-21.md", "# Tuesday\n\n## Notes\nx\n");
+  await openFresh("2031-01-21", "2031-01-21");
+  await editorFocused();
+  await press("G", "o");
+  await type("## ");
+  await waitFor(async () => (await completions()).join() === "Weekly sync,Stock check", "the day's meetings offered", 6000);
+  await sleep(150); // CodeMirror ignores Enter in the first moment a list shows
+  await press("Enter");
+  await press("Escape");
+  await waitFor(() => disk("Daily/2031-01-21.md").includes("## Weekly sync"), "the title taken");
+  await palette("events: add headings");
+  await waitFor(() => /## Weekly sync\n+## Stock check\n/.test(disk("Daily/2031-01-21.md")), `the other one added (${JSON.stringify(disk("Daily/2031-01-21.md"))})`);
+});
+
+await check("a daily template's {{meetings}}: notes taken on a meeting to come make that day's note with its headings", async () => {
+  const template = disk("Templates/Daily.md");
+  put("Templates/Daily.md", "# {{title}}\n\n{{meetings}}\n\n## Log\n");
+  put("Daily/2031-01-27.md", "# Monday\n\n```timeline\nlayout calendar\nspan 3 days\n#cal\n```\n");
+  try {
+    await openFresh("2031-01-27", "2031-01-27");
+    await waitFor(() => calBox("Weekly sync", "2031-01-28"), "the meeting", 8000);
+    await calFocus("Weekly sync");
+    await press("N");
+    await waitTab("2031-01-28");
+    await waitFor(() => /^# 2031-01-28\n\n## Weekly sync\n+## Stock check\n+## Log\n$/.test(disk("Daily/2031-01-28.md")), "one heading for each meeting");
+  } finally {
+    put("Templates/Daily.md", template);
+  }
+});
+
+await check("a section made an event: the time in its heading is offered, and written under it", async () => {
+  put("Calendar/Mill plans.md", "# Plans\n\n## 14:00 Roof talk\n\nSlates.\n");
+  await openFresh("Mill plans", "Mill plans");
+  await editorFocused();
+  await putCursor(disk("Calendar/Mill plans.md").indexOf("Slates"));
+  await palette("events: make this section an event");
+  await waitFor(() => page.evaluate(() => document.activeElement?.value === "14:00"), "the heading's time offered");
+  await chord(["Control"], "a");
+  await type("2031-01-29 14-15:30");
+  await press("Enter");
+  await waitFor(() => /## 14:00 Roof talk\n+```meta\n[^`]*date: 2031-01-29\n[^`]*```\n+Slates\./.test(disk("Calendar/Mill plans.md")), "its metadata");
+  const text = disk("Calendar/Mill plans.md");
+  assert(/startTime: "?14:00"?\n/.test(text) && /endTime: "?15:30"?\n/.test(text), text);
+});
+
+await check("a list item made an event note leaves a link; Undo puts it back", async () => {
+  await openNote("Mill work", "Mill work");
+  await editorFocused();
+  await putCursor(disk(WORK).indexOf("Fair"));
+  await palette("events: make this event a note");
+  await waitFor(() => existsSync(join(vault, "Events/2031-01-15 Fair.md")), "the note");
+  assert(disk("Events/2031-01-15 Fair.md").includes("endDate: 2031-01-16"), disk("Events/2031-01-15 Fair.md"));
+  assert(disk(WORK).includes("- [[2031-01-15 Fair|Fair]]\n") && /tags:.*cal/s.test(disk("Events/2031-01-15 Fair.md")), disk(WORK));
+  await noticeUndo("Made an event note");
+  await waitFor(() => !existsSync(join(vault, "Events/2031-01-15 Fair.md")) && disk(WORK).includes("- Fair #cal [date:: 2031-01-15]"), "undone");
+});
+
+await check("the calendar opens by its commands; 1, 3, 5, w, m and a change its days, and the task editor has a time", async () => {
+  await palette("timeline:calendar-week");
+  await waitTab("Deadlines");
+  const cols = () => page.$$eval(".pane.active .ox-deadlines .dc-col", (els) => els.length);
+  await waitFor(async () => (await cols()) === 7, "a week", 8000);
+  await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("ox-dcal")), "the focus");
+  for (const k of ["g", "c"]) {
+    await press(k);
+    await waitFor(() => page.$eval(".pane.active .ox-deadlines", (v) => !v.classList.contains("dl-calendar")), `${k}: another layout`);
+    assert(!(await page.$eval(".pane.active .ox-deadlines .ox-dcal", (e) => e.offsetHeight)), `${k}: the hours are gone`);
+    await palette("timeline:calendar-week");
+    await waitFor(async () => (await cols()) === 7 && page.evaluate(() => document.activeElement?.classList.contains("ox-dcal")), "the week again", 8000);
+  }
+  await press("1");
+  await waitFor(async () => (await cols()) === 1, "a day");
+  assert(await page.$(`.pane.active .dc-col[data-date="${TODAY}"] .dc-now`), "the line at the time it is");
+  await press("3");
+  await waitFor(async () => (await cols()) === 3, "3 days");
+  await press("5");
+  await waitFor(async () => (await cols()) === 5, "5 days");
+  await press("a");
+  await waitFor(async () => (await page.$$(".pane.active .dc-listday")).length === 14, "a list of two weeks");
+  await press("m");
+  await waitFor(() => page.$(".pane.active .ox-deadlines .dc-day"), "a month");
+  await setDlFilter("#clock");
+  put("Calendar/Clock.md", `# Clock\n\n- [ ] 09:00 - 10:00 wind the clock #clock [scheduled:: ${TODAY}]\n- [ ] old thing #clock [due:: ${plus(-3)}]\n`);
+  await page.focus(".pane.active .ox-deadlines .ox-dcal");
+  await press("t", "1");
+  await waitFor(() => calBox("wind the clock", TODAY), "today's task", 8000);
+  const late = await waitFor(() => page.$eval(".pane.active .dc-fold.late", (e) => e.textContent), "what is late, folded");
+  assert(late.includes("1 late"), late);
+  await page.click(".pane.active .dc-fold.late");
+  await waitFor(() => page.$eval(".pane.active .dc-strip .dc-item.under", (e) => e.textContent.includes("3d late")), "unfolded");
+  await page.evaluate(() => [...document.querySelectorAll(".pane.active .dc-item")].find((e) => e.textContent.includes("wind the clock")).click());
+  await page.waitForSelector(".task-editor input.time");
+  assert((await editorDesc()) === "wind the clock #clock" && (await page.$eval(".task-editor input.time", (i) => i.value)) === "09:00 - 10:00", "the time apart from the text");
+  await page.focus(".task-editor input.time");
+  await type("8+2h");
+  await press("Enter");
+  await waitFor(() => disk("Calendar/Clock.md").includes("- [ ] 08:00 - 10:00 wind the clock #clock"), "the time written");
+});
+
+await check("the sidebar's calendar marks days with events", async () => {
+  put("Calendar/Today.md", `# Today\n\n- Brass band [date:: ${TODAY}] [startTime:: 19:00]\n`);
+  if (!(await page.$(".cal-day"))) await palette("calendar:show");
+  await waitFor(() => page.$eval(`.cal-day[data-date="${TODAY}"]`, (e) => e.classList.contains("has-events") && e.title.includes("19:00 Brass band")), "today marked", 8000);
+});
+
+await check("the calendar on a phone: a month of dots with the day below, a swipe to the next days, and a box held to drag it", async () => {
+  await page.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: true });
+  try {
+    const frame = ".pane.active .ox-deadlines .ox-dcal";
+    await page.waitForSelector(frame);
+    await waitFor(() => calBox("wind the clock", TODAY), "the task");
+    const label = () => page.$eval(".pane.active .dl-range", (e) => e.textContent);
+    const before = await label();
+    const r = await page.$eval(frame, (e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
+    const y = r.y + r.h - 40;
+    await page.touchscreen.touchStart(r.x + r.w - 40, y);
+    await page.touchscreen.touchMove(r.x + r.w - 140, y);
+    await page.touchscreen.touchMove(r.x + 80, y);
+    await page.touchscreen.touchEnd();
+    await waitFor(async () => (await label()) !== before, "the next day");
+    await page.click(".pane.active .dl-today");
+    await waitFor(async () => (await label()) === before, "today again");
+    await waitFor(() => calBox("wind the clock", TODAY), "the task again");
+    await calScroll(6);
+    const p = await calPoint(TODAY, "09:00");
+    await page.touchscreen.touchStart(p.x, p.y);
+    await sleep(500);
+    await page.touchscreen.touchMove(p.x, p.y + 24);
+    await page.touchscreen.touchMove(p.x, p.y + 48);
+    await page.touchscreen.touchEnd();
+    await waitFor(() => disk("Calendar/Clock.md").includes("- [ ] 09:00 - 11:00 wind the clock"), "an hour later");
+    await page.click('.pane.active [data-span="month"]');
+    await waitFor(() => page.$(".pane.active .dc-below .dc-item"), "the day's items below");
+    assert((await page.$$(".pane.active .dc-day .dc-dots i")).length > 0, "dots");
+  } finally {
+    await page.setViewport({ width: 1400, height: 900 });
+  }
 });
 
 await check("no errors in the page", async () => {

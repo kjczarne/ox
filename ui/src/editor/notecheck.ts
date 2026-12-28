@@ -11,6 +11,7 @@ import { createSignal } from "solid-js";
 import { api } from "../api";
 import type { LintResult, TagCount, TagRegistryInfo } from "../types";
 import type { PathOf } from "./complete";
+import { metaBlockAt } from "./metablock";
 import { applyProtection, protection } from "./protect";
 
 // ---------------------------------------------------------------------------------------------
@@ -112,6 +113,38 @@ function frontmatterOf(state: EditorState): FmPos | null {
   }
   return null;
 }
+
+/** The metadata a line is in: the note's frontmatter, or its section's `meta` block (P26), with
+ * the schema that block names. */
+function metadataAt(state: EditorState, lineNo: number): (FmPos & { section?: { kind: string | null } }) | null {
+  const doc = state.doc;
+  const fm = frontmatterOf(state);
+  if (fm && lineNo <= fm.close) return lineNo > fm.open && lineNo < fm.close ? fm : null;
+  const b = metaBlockAt((n) => doc.line(n + 1).text, doc.lines, lineNo - 1);
+  if (!b || lineNo - 1 <= b.open || lineNo - 1 >= b.close) return null;
+  let kind: string | null = null;
+  for (let n = b.open + 2; n <= b.close; n++) kind ??= /^kind\s*:\s*["']?([\w./-]+)/.exec(doc.line(n).text)?.[1] ?? null;
+  return { open: b.open + 1, close: b.close + 1, section: { kind } };
+}
+
+async function schemaFor(path: string | null, at: { section?: { kind: string | null } }): Promise<{ id: string; schema: any } | null> {
+  if (!at.section) return path ? await schemaForPath(path) : null;
+  const id = at.section.kind;
+  const schema = id ? await schemaJson(id) : null;
+  return schema ? { id: id!, schema } : null;
+}
+
+/** Keys offered in a section's block besides its schema's: those the calendar reads (P25). */
+const SECTION_KEYS: [string, string][] = [
+  ["startTime", "14:00"],
+  ["endTime", "15:00"],
+  ["date", "the day, if not the note's"],
+  ["endDate", "the last day"],
+  ["allDay", "true"],
+  ["event", "the meeting these notes are for"],
+  ["remind", "start-15m"],
+  ["color", ""],
+];
 
 /** The top-level key a frontmatter line belongs to (the line itself, or the key above a list). */
 function keyAbove(state: EditorState, lineNo: number, fm: FmPos): string | null {
@@ -217,10 +250,9 @@ export function noteCompletionSource(pathOf: PathOf) {
     const state = ctx.state;
     const line = state.doc.lineAt(ctx.pos);
     const before = line.text.slice(0, ctx.pos - line.from);
-    const fm = frontmatterOf(state);
-    const inFm = fm && line.number > fm.open && line.number < fm.close;
+    const fm = metadataAt(state, line.number);
 
-    if (!inFm) {
+    if (!fm) {
       // #tags in the body
       const m = /(?:^|[\s(,;])(#[\p{L}\p{N}_\-/]*)$/u.exec(before);
       // A lone "#" may be a heading being typed: wait for a letter unless asked.
@@ -230,8 +262,7 @@ export function noteCompletionSource(pathOf: PathOf) {
       return ctx.aborted ? null : { from, options, validFor: /^#[\p{L}\p{N}_\-/]*$/u };
     }
 
-    const path = pathOf(ctx.view!);
-    const sch = path ? await schemaForPath(path) : null;
+    const sch = await schemaFor(pathOf(ctx.view!) ?? null, fm);
     const props = sch ? schemaProps(sch.schema) : {};
 
     // A key at the start of a line
@@ -253,7 +284,8 @@ export function noteCompletionSource(pathOf: PathOf) {
           boost: required.has(k) ? 20 : 0,
           type: "property",
         }));
-      for (const k of ["tags", "aliases", "kind"]) if (!present.has(k) && !props[k]) options.push({ label: k, apply: `${k}: `, type: "property", boost: -10 });
+      if (fm.section) for (const [k, detail] of SECTION_KEYS) if (!present.has(k) && !props[k]) options.push({ label: k, detail, apply: `${k}: `, type: "property" });
+      for (const k of fm.section ? ["tags", "kind"] : ["tags", "aliases", "kind"]) if (!present.has(k) && !props[k]) options.push({ label: k, apply: `${k}: `, type: "property", boost: -10 });
       return { from: line.from, options, validFor: /^[\w-]*$/ };
     }
 
@@ -292,13 +324,12 @@ async function fetchSchemaIds(): Promise<string[]> {
 
 function keyHover(pathOf: PathOf) {
   return hoverTooltip(async (view, pos) => {
-    const fm = frontmatterOf(view.state);
     const line = view.state.doc.lineAt(pos);
-    if (!fm || line.number <= fm.open || line.number >= fm.close) return null;
+    const fm = metadataAt(view.state, line.number);
+    if (!fm) return null;
     const m = /^([A-Za-z_][\w-]*)\s*:/.exec(line.text);
     if (!m || pos > line.from + m[1].length) return null;
-    const path = pathOf(view);
-    const sch = path ? await schemaForPath(path) : null;
+    const sch = await schemaFor(pathOf(view) ?? null, fm);
     if (!sch) return null;
     const p = schemaProps(sch.schema)[m[1]];
     if (!p) return null;

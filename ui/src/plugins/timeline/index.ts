@@ -1,5 +1,6 @@
 // The deadline timeline plugin: a `timeline` code block for daily notes and a Deadlines view, and
-// (P20) the task graph, with help for writing what tasks wait for.
+// (P20) the task graph, with help for writing what tasks wait for; (P25) the calendar, with
+// commands for events.
 
 import { currentView, openView } from "../../actions";
 import { notify } from "../../state";
@@ -7,7 +8,9 @@ import { definePlugin } from "../../plugins";
 import manifest from "./plugin.json";
 import { renderTimelineBlock } from "./block";
 import { block, depCompletions, depHover, showGraph, waitFor } from "./deps";
-import { mountDeadlinesView } from "./view";
+import { SPANS } from "./calendar-model";
+import { addSections, eventFromHeading, eventToNote, meetingCompletions, takeNotes } from "./eventcmds";
+import { mountDeadlinesView, showCalendar } from "./view";
 
 const BLOCK = "```timeline\nnot done\nwindow 3 days before, 3 weeks after\n```\n";
 
@@ -16,9 +19,16 @@ export const timelinePlugin = definePlugin(manifest, {
     ctx.registerRenderer("timeline", (el, src, rctx) => renderTimelineBlock(el, src, rctx.path, ctx));
     ctx.registerView({ id: "timeline", title: "Deadlines", mount: (el, vctx) => mountDeadlinesView(el, vctx, ctx) });
     ctx.registerCompletionSource(depCompletions);
+    ctx.registerCompletionSource(meetingCompletions);
     ctx.registerEditorExtension(({ path }) => (/\.md$/i.test(path) ? depHover(path) : []));
     ctx.registerCommand(
       { id: "timeline:open", title: "Open deadlines view", run: () => openView("timeline") },
+      { id: "timeline:calendar", title: "Open calendar", run: () => showCalendar() },
+      ...SPANS.map(([span, label]) => ({ id: `timeline:calendar-${span}`, title: `Open calendar: ${label.toLowerCase()}`, run: () => showCalendar(span) })),
+      { id: "events:to-note", title: "Events: make this event a note", run: () => eventToNote() },
+      { id: "events:from-heading", title: "Events: make this section an event", run: () => eventFromHeading() },
+      { id: "events:take-notes", title: "Events: take notes on a meeting", run: () => takeNotes() },
+      { id: "events:add-sections", title: "Events: add headings for the day's meetings", run: () => addSections() },
       { id: "tasks:wait-for", title: "Tasks: make this task wait for another", run: () => void waitFor() },
       { id: "tasks:block", title: "Tasks: make another task wait for this one", run: () => void block() },
       { id: "tasks:graph", title: "Tasks: show this task's graph", run: () => showGraph() },

@@ -84,17 +84,73 @@ pub fn render_with(
     text: &str,
     ctx: &Ctx,
     inputs: &Inputs,
-    lookup: impl FnOnce() -> Arc<dyn jinja::Lookup>,
+    lookup: impl Fn() -> Arc<dyn jinja::Lookup>,
 ) -> Result<Output, String> {
     if jinja::opts_in(text) {
         return jinja::render(name, text, ctx, inputs, lookup());
     }
+    let mut out = render(text, ctx);
+    if MEETINGS.is_match(&out) {
+        let events = lookup().events(ctx.date);
+        out = MEETINGS
+            .replace_all(&out, |c: &Captures| {
+                let level = c.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(2);
+                meetings(&events, level)
+            })
+            .into_owned();
+        out = drop_nothing(&out);
+    }
     Ok(Output {
         engine: "plain",
-        text: Some(render(text, ctx)),
+        text: Some(out),
         cursor: None,
         questions: vec![],
     })
+}
+
+/// `{{meetings}}`, or `{{meetings:3}}` for headings of level 3 (P25).
+pub(crate) static MEETINGS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\{\{\s*meetings\s*(?::\s*(\d)\s*)?\}\}").unwrap());
+
+/// What stands for no meetings, until `drop_nothing` takes its line out.
+const NOTHING: &str = "\u{E000}ox-nothing\u{E000}";
+
+/// A heading for each of the day's meetings: its events with a time that want notes.
+pub(crate) fn meetings(events: &[serde_json::Value], level: usize) -> String {
+    let heads: Vec<String> = events
+        .iter()
+        .filter(|e| e["all_day"] == false && e["notes"] == true)
+        .map(|e| crate::events::heading(level, e["title"].as_str().unwrap_or("")))
+        .collect();
+    if heads.is_empty() {
+        NOTHING.to_string()
+    } else {
+        heads.join("\n\n")
+    }
+}
+
+/// On a day without meetings, `{{meetings}}` goes with its line, and one of the blank lines
+/// around it.
+pub(crate) fn drop_nothing(text: &str) -> String {
+    if !text.contains(NOTHING) {
+        return text.to_string();
+    }
+    let mut out: Vec<&str> = vec![];
+    let mut dropped = false;
+    for l in text.split('\n') {
+        if l.contains(NOTHING) && l.replace(NOTHING, "").trim().is_empty() {
+            dropped = true;
+            continue;
+        }
+        if std::mem::take(&mut dropped)
+            && l.trim().is_empty()
+            && out.last().is_none_or(|p| p.trim().is_empty())
+        {
+            continue;
+        }
+        out.push(l);
+    }
+    out.join("\n").replace(NOTHING, "")
 }
 
 static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
@@ -308,5 +364,14 @@ mod tests {
             fill_interactive(t, &all, false).unwrap(),
             "A  B Ana C So D  pasted"
         );
+    }
+
+    #[test]
+    fn a_day_without_meetings_loses_the_line() {
+        let none = meetings(&[], 2);
+        let d = |t: &str| drop_nothing(&t.replace("MM", &none));
+        assert_eq!(d("# T\n\nMM\n\n## Log\n"), "# T\n\n## Log\n");
+        assert_eq!(d("# T\nMM\n## Log\n"), "# T\n## Log\n");
+        assert_eq!(d("Today: MM."), "Today: .");
     }
 }

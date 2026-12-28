@@ -3,7 +3,7 @@
 
 import { isoDay, parseTime } from "../../render/dateinput";
 import type { Reminder } from "../../types";
-import { diffDays, labelText } from "../timeline/dates";
+import { dayDate, diffDays, labelText } from "../timeline/dates";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -81,14 +81,22 @@ export function dueText(due: string | null, today: string): string {
 }
 
 /** A reminder's title: the task's text without links, tags or fields. */
-export function titleOf(r: Pick<Reminder, "description">): string {
-  return labelText(r.description) || r.description || "Task";
+export function titleOf(r: Pick<Reminder, "description" | "event">): string {
+  return labelText(r.description) || r.description || (r.event ? "Event" : "Task");
 }
 
-/** A reminder's second line: when the task is due, and its note. */
-export function bodyOf(r: Pick<Reminder, "due" | "path">, today: string): string {
+/** When an event is: "14:00 – 15:00", "Tomorrow, 14:00", "Fri 15 Jan, all day". */
+export function eventText(e: NonNullable<Reminder["event"]>, today: string): string {
+  const n = diffDays(today, e.date);
+  const day = n === 0 ? "" : n === 1 ? "Tomorrow" : n === -1 ? "Yesterday" : dayDate(e.date);
+  const time = e.start ? `${e.start}${e.end ? ` – ${e.end}` : ""}` : n === 0 ? "All day" : "all day";
+  return [day, time].filter(Boolean).join(", ");
+}
+
+/** A reminder's second line: when the task is due, or the event takes place, and its note. */
+export function bodyOf(r: Pick<Reminder, "due" | "path" | "event">, today: string): string {
   const note = r.path.replace(/^.*\//, "").replace(/\.md$/, "");
-  return [dueText(r.due, today), note].filter(Boolean).join(" · ");
+  return [r.event ? eventText(r.event, today) : dueText(r.due, today), note].filter(Boolean).join(" · ");
 }
 
 /** When a reminder is, said relative to `now`: "in 5 min", "today at 14:30", "tomorrow at

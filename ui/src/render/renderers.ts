@@ -1,10 +1,12 @@
 // Code-block renderers: a fenced block whose language has a renderer shows the renderer's
-// output instead of code (OX-6). Built in: tasks, query, math; the rest come from plugins (Mermaid too).
+// output instead of code (OX-6). Built in: tasks, query, math, meta; the rest come from plugins (Mermaid too).
 
 import type { Attrs, Shortcode } from "../editor/pandoc";
+import { metaSummary } from "../editor/metablock";
+import { inlineHtml } from "./inline";
 import { renderMath } from "./math";
 import { renderQueryBlock } from "./query";
-import { renderTasksBlock } from "./tasks";
+import { renderTasksBlock, wireLinks } from "./tasks";
 
 export interface RenderContext {
   /** The note the block is in. */
@@ -21,6 +23,16 @@ export type Renderer = (el: HTMLElement, source: string, ctx: RenderContext) => 
 const renderers = new Map<string, Renderer>([
   ["tasks", (el, src, ctx) => renderTasksBlock(el, src, ctx.path)],
   ["query", (el, src, ctx) => renderQueryBlock(el, src, ctx.path)],
+  [
+    // A section's metadata (P26), as one quiet line. Live preview asks for it only right under
+    // a heading.
+    "meta",
+    (el, src, ctx) => {
+      el.classList.add("ox-meta-line");
+      el.innerHTML = metaSummary(src).map(inlineHtml).join(" · ") || "no metadata";
+      wireLinks(el, () => ctx.path);
+    },
+  ],
   [
     "math",
     (el, src) => {

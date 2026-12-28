@@ -25,12 +25,13 @@ Your note stays as it is; the exported file is plain Markdown or HTML that other
 | `%%comments%%` and block IDs (` ^abc123`) | Removed |
 | [Comments](comments.md) (`==words==[^c1]` and their footnotes) | Left out, with the highlights they added, unless **Keep comments** is on: then footnotes with who wrote them |
 | Task statuses such as `[/]` or `[-]` | `[ ]` or `[x]`, by the status's type |
-| `tasks`, `query` and `timeline` blocks | Their results as of the export. In HTML and PDF they are drawn as they look in the note: the deadline timeline as its chart, tasks with their dates and links, query tables, and what a query's `VIEW` script draws. In Markdown they become task lists, tables and lists of deadlines. |
+| `tasks`, `query` and `timeline` blocks | Their results as of the export (a calendar in Markdown is a list of its days). In HTML and PDF they are drawn as they look in the note: the deadline timeline as its chart, tasks with their dates and links, query tables, and what a query's `VIEW` script draws. In Markdown they become task lists, tables and lists of deadlines. |
 | Maths | Left as `$…$` in Markdown; typeset in HTML and PDF |
 | Mermaid diagrams | Left as code in Markdown (GitHub draws them); drawn in HTML and PDF, while the Mermaid plugin is on |
 | [Quarto's syntax](quarto.md#quartos-syntax-in-every-note): fenced divs, attributes, cross-references, shortcodes | Kept as written in Markdown, except that GitHub-flavoured exports make callout divs GitHub alerts. In HTML and PDF: divs and callouts as boxes, headings with their ids, numbered figure and table captions and equations, `@fig-growth` as a linked "Figure 1", and shortcodes drawn (`meta`, `kbd`, `video`, `pagebreak`, and those a plugin draws). `{{< include >}}` copies the file in, and `{{< embed >}}` a cell's outputs, in every format. |
 | Code cells of a [notebook or a note that runs](notebooks.md#exporting-with-outputs), and `![[Analysis.ipynb#^label]]` | The cell's saved outputs after its code, `#\| echo`, `output` and `include` applied. HTML and PDF show them as Ox does (Plotly charts as pictures); Markdown has text in code blocks and images in a folder beside the export (`Note_files/`). |
 | Frontmatter | Left out, unless **Keep the frontmatter** is on (Markdown formats) |
+| A section's [metadata](sections.md) (a `meta` block under its heading) | Left out |
 | [Depth tags](depth.md) (`{d2}`, `{sd3}`…`{e}`) | The note at the tab's depth (or the dialog's **Depth**, or `--depth`), tags removed; without a depth, all of it, tags removed |
 | [Citations](citations.md): `[@key]`, and `[[@key]]` links to a reference in the library | In HTML and PDF, formatted in the citation style, with the references at the end (or at a `[bibliography]` line). In Markdown, Pandoc citations (`[@key]`), with the references as CSL JSON beside the export (`Note.json`) and named in the frontmatter if it is kept. |
 

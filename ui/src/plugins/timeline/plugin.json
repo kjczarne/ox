@@ -1,7 +1,7 @@
 {
   "id": "timeline",
   "name": "Deadline timeline",
-  "description": "Open tasks as bars from their start or scheduled date to their due date: a timeline block for notes and a Deadlines view, with a calendar and a graph of what each task waits for.",
+  "description": "Open tasks as bars from their start or scheduled date to their due date: a timeline block for notes and a Deadlines view, with a calendar of tasks and events and a graph of what each task waits for.",
   "defaultEnabled": true,
   "contributes": {
     "views": [
@@ -15,10 +15,18 @@
       {"key":"later_chips","type":"number","name":"Further-out chips","desc":"How many tasks due after a block's window to list under it.","default":8,"min":0,"max":50},
       {"key":"bar_from","type":"select","name":"Bars start at","desc":"The date a bar starts from; tasks with neither date show as a point on their due date.","default":"earliest","options":[{"value":"earliest","label":"Earlier of start and scheduled"},{"value":"start","label":"Start date"},{"value":"scheduled","label":"Scheduled date"}]},
       {"key":"query","type":"text","multiline":true,"name":"Lines for every timeline","desc":"Tasks query lines added to every timeline and the Deadlines view, e.g. path does not include Archive.","default":"","placeholder":"path does not include Projects/Chores.md"},
-      {"key":"drag","type":"toggle","name":"Drag to reschedule","desc":"Drag a bar's ends to change its start or due date, or its middle to move both. Changes are written at once, with Undo.","default":true},
+      {"key":"drag","type":"toggle","name":"Drag to reschedule","desc":"Drag a bar's ends to change its start or due date, or its middle to move both; and what is in the calendar to another day or time. Changes are written at once, with Undo.","default":true},
       {"key":"arrows","type":"toggle","name":"Dependency arrows","desc":"Arrows from a task (id) to the tasks waiting for it (dependsOn). Red when one starts before the other is due.","default":true},
       {"key":"dim_blocked","type":"toggle","name":"Dim blocked tasks","desc":"Fade tasks that wait for an unfinished task.","default":true},
-      {"key":"default_zoom","type":"select","name":"Deadlines view zoom","desc":"The zoom a new Deadlines tab starts with.","default":"week","options":[{"value":"day","label":"Days"},{"value":"week","label":"Weeks"},{"value":"month","label":"Months"}]}
+      {"key":"default_zoom","type":"select","name":"Deadlines view zoom","desc":"The zoom a new Deadlines tab starts with.","default":"week","options":[{"value":"day","label":"Days"},{"value":"week","label":"Weeks"},{"value":"month","label":"Months"}]},
+      {"key":"step","type":"number","name":"Calendar step","desc":"What a drag or a key moves a time by in the calendar.","default":15,"min":5,"max":60,"unit":"minutes"},
+      {"key":"event_minutes","type":"number","name":"Usual length","desc":"How long something with no end time is drawn in the calendar, and how long a new item is.","default":30,"min":5,"max":480,"unit":"minutes"},
+      {"key":"work_start","type":"text","name":"Working day starts","desc":"The calendar's hours open here; those before are shaded.","default":"08:00","placeholder":"08:00"},
+      {"key":"work_end","type":"text","name":"Working day ends","desc":"The hours after it are shaded.","default":"18:00","placeholder":"18:00"},
+      {"key":"planner_heading","type":"text","name":"Day planner heading","desc":"The heading in daily notes where new events and tasks go, and under which a time at the start of a task counts for that day. Empty: the whole note.","default":"Day planner","placeholder":"Day planner"},
+      {"key":"repeating_note","type":"text","name":"Note for repeating events","desc":"The note that lists meetings that repeat, a line each. Empty: asked when one is made.","default":"","placeholder":"Recurring meetings"},
+      {"key":"events_folder","type":"text","name":"Events folder","desc":"Where event notes go.","default":"Events","placeholder":"Events"},
+      {"key":"event_template","type":"text","name":"Event note template","desc":"A template for new event notes. Empty: the event's properties and a heading.","default":"","placeholder":"Templates/Event"}
     ]
   }
 }

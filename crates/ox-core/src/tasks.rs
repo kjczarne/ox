@@ -586,6 +586,7 @@ pub struct ListTracker {
     stack: Vec<(u32, u32, bool)>, // (indent, line, task-or-under-task)
     heading: Option<String>,
     pub items: Vec<ListItem>,
+    pub events: Vec<crate::parse::ListEvent>,
 }
 
 impl ListTracker {
@@ -607,6 +608,19 @@ impl ListTracker {
             let under_task = self.stack.last().is_some_and(|&(_, _, t)| t);
             let task = split_task_line(line).map(|(_, s, body)| parse_fields(s, body));
             let is_task = task.is_some();
+            if !is_task && crate::events::may_be_event(line) {
+                let task = parent.filter(|p| {
+                    self.items
+                        .iter()
+                        .rev()
+                        .any(|i| i.line == *p && i.task.is_some())
+                });
+                self.events.push(crate::parse::ListEvent {
+                    line: n,
+                    raw: line.to_string(),
+                    task,
+                });
+            }
             if is_task || under_task {
                 let text = match split_task_line(line) {
                     Some((_, _, body)) => body.to_string(),
@@ -1425,6 +1439,10 @@ pub struct FieldEdits {
     /// The IDs it waits for (`⛔` or `[dependsOn:: …]`); an empty list removes the field.
     #[serde(default)]
     pub depends_on: Option<Vec<String>>,
+    /// The time the line begins with (`09:00 - 10:30`, or `09:00`), for its scheduled day (P25);
+    /// `null` or "" removes it.
+    #[serde(default, deserialize_with = "present")]
+    pub time: Option<Option<String>>,
 }
 
 impl FieldEdits {
@@ -1445,6 +1463,7 @@ impl FieldEdits {
             && self.iteration.is_none()
             && self.id.is_none()
             && self.depends_on.is_none()
+            && self.time.is_none()
     }
 }
 
@@ -1511,6 +1530,22 @@ pub fn set_field(line: &str, keys: &[&str], value: Option<&str>, cfg: &TasksConf
     }
 }
 
+/// Set, replace or remove the time a task's line begins with (Day Planner's form).
+pub fn set_time(line: &str, time: Option<&str>) -> String {
+    let Some((_, _, body)) = split_task_line(line) else {
+        return line.to_string();
+    };
+    let at = body.as_ptr() as usize - line.as_ptr() as usize;
+    let rest = &body[crate::events::leading_time(body).map_or(0, |t| t.2)..];
+    let tail = &line[at + body.len()..];
+    match time {
+        Some(t) => format!("{}{t} {rest}{tail}", &line[..at]),
+        None => format!("{}{rest}{tail}", &line[..at]),
+    }
+    .trim_end()
+    .to_string()
+}
+
 /// Apply several field changes to a task line, keeping its format. A status change to done
 /// can add the next occurrence of a recurring task, so this returns one or two lines.
 pub fn set_fields(
@@ -1534,6 +1569,19 @@ pub fn set_fields(
             return Err("the description is empty".into());
         }
         l = set_description(&l, d);
+    }
+    if let Some(value) = &e.time {
+        let v = value.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        let time = match v {
+            None => None,
+            Some(v) => Some(
+                crate::events::leading_time(v)
+                    .filter(|t| t.2 == v.len())
+                    .map(|(a, b, _)| crate::events::time_text(a, b))
+                    .ok_or_else(|| format!("not a time (try 09:00 or 09:00 - 10:30): {v:?}"))?,
+            ),
+        };
+        l = set_time(&l, time.as_deref());
     }
     if let Some(p) = &e.priority {
         let p = Priority::parse(p).ok_or_else(|| format!("unknown priority {p:?}"))?;
@@ -2543,5 +2591,41 @@ mod tests {
             .unwrap(),
             line
         );
+    }
+
+    #[test]
+    fn the_time_a_line_begins_with() {
+        let cfg = TasksConfig::default();
+        let set = |line: &str, j: serde_json::Value| {
+            let e: FieldEdits = serde_json::from_value(j).unwrap();
+            set_fields(line, &e, "2027-01-12".parse().unwrap(), &cfg).map(|l| l[0].clone())
+        };
+        let l = "  - [ ] Write 📅 2027-01-15 ^a";
+        let t = set(
+            l,
+            serde_json::json!({ "time": "9:00-10:30", "scheduled": "2027-01-12" }),
+        )
+        .unwrap();
+        assert_eq!(
+            t,
+            "  - [ ] 09:00 - 10:30 Write 📅 2027-01-15 ⏳ 2027-01-12 ^a"
+        );
+        assert_eq!(
+            set(&t, serde_json::json!({ "time": "11:00" })).unwrap(),
+            t.replace("09:00 - 10:30", "11:00")
+        );
+        assert_eq!(
+            set(&t, serde_json::json!({ "time": null, "scheduled": null })).unwrap(),
+            l
+        );
+        assert_eq!(
+            set(
+                &t,
+                serde_json::json!({ "description": "Read", "time": "11:00" })
+            )
+            .unwrap(),
+            t.replace("09:00 - 10:30 Write", "11:00 Read")
+        );
+        assert!(set(l, serde_json::json!({ "time": "soon" })).is_err());
     }
 }

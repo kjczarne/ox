@@ -439,6 +439,21 @@ impl Conv<'_> {
                     j += 1;
                 }
                 let end = j.min(lines.len() - 1);
+                // A section's metadata is left out, as frontmatter is.
+                if c[3].trim() == crate::sections::LANG
+                    && out
+                        .iter()
+                        .rfind(|l| !l.trim().is_empty())
+                        .is_some_and(|l| l.trim_start().starts_with('#'))
+                {
+                    i = end + 1;
+                    while out.last().is_some_and(|l| l.is_empty())
+                        && lines.get(i).is_some_and(|l| l.trim().is_empty())
+                    {
+                        i += 1;
+                    }
+                    continue;
+                }
                 if self.opts.queries && matches!(lang.as_str(), "tasks" | "query" | "timeline") {
                     let body = lines[i + 1..j.min(lines.len())].join("\n");
                     let list = self.query_block(&lang, &body, from);
@@ -814,6 +829,11 @@ impl Conv<'_> {
             "query" => "query.run",
             _ => "timeline.query",
         };
+        if lang == "timeline"
+            && let Some(days) = crate::mcp::calendar_block(self.v, body, from)
+        {
+            return days;
+        }
         let params = if lang == "timeline" {
             json!({ "source": body, "path": from })
         } else {
@@ -2035,6 +2055,31 @@ $$\nE = mc^2\n$$ {#eq-energy}\n\n\
         assert!(
             h.contains("<span class=\"internal-link\" title=\"B.md\">B</span>"),
             "{h}"
+        );
+    }
+
+    #[test]
+    fn section_metadata_and_calendars() {
+        let (_d, v) = vault(&[
+            (
+                "A.md",
+                "## Sync\n\n```meta\nstartTime: 14:00\n```\n\ntext\n\n```meta\nx: 1\n```\n",
+            ),
+            (
+                "B.md",
+                "---\ndate: 2027-01-12\n---\n- Dentist [startTime:: 14:00] [endTime:: 15:00]\n\n```timeline\nlayout calendar\nspan 3 days\n```\n",
+            ),
+        ]);
+        let out = md(&v, "A.md", Format::Gfm);
+        assert!(out.contains("## Sync\n\ntext"), "{out}");
+        assert!(
+            out.contains("x: 1"),
+            "one that is not right under a heading is code: {out}"
+        );
+        let out = md(&v, "B.md", Format::Gfm);
+        assert!(
+            out.contains("**Tuesday, 12 January 2027**\n\n- 14:00–15:00 Dentist"),
+            "{out}"
         );
     }
 

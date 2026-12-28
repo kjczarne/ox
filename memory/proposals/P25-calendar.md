@@ -9,7 +9,7 @@ tags:
   - calendar
 created: 2026-12-27
 updated: 2026-12-27
-status: agreed
+status: implemented
 ---
 
 # P25. A Full Calendar: Events, Day and Week Views, Dragging
@@ -17,6 +17,8 @@ status: agreed
 [P25](P25-calendar.md). Proposed on 2026-12-27, from the user's request: events as inline items or whole notes, shown in a calendar; views of a day, three days and five days beside the month; and changing dates by dragging and resizing boxes, as in Outlook. The Deadlines tab's calendar is the starting point. Agreed the same day, with the user's changes to how repeats are written ([Decisions](#5-decisions)).
 
 It comes in two phases. **Phase A** is the calendar itself. **Phase B** shows calendars from elsewhere (Outlook, Google) read-only, and exports events. Phase A is useful without phase B.
+
+Phase A was built on 2026-12-27, on the branch `calendar`, as OX-216 to OX-227 in the [design doc](../DESIGN_DOC.md). Phase B (calendars from elsewhere, 3.10) waits until phase A has been in use. Section 7 says what turned out differently.
 
 ## 1. Today
 
@@ -358,3 +360,13 @@ Taken by the user on 2026-12-27: the recommendations, except for 7 and 12, which
 - **Headings are made once,** when the note is. A meeting changed or cancelled afterwards leaves its heading behind; Ox removes none by itself.
 - **Matching by title is by its words.** A heading spelt differently is not matched, and a title changed by hand in the list loses its earlier sections (nothing in them changes). Offering the titles while typing, and the question when a title is changed in the calendar, are there to prevent both.
 - **More in the index:** every list item is now looked at for event fields. The indexing time is to be compared before and after step 1.
+
+## 7. What turned out differently
+
+- **`events.convert` became four calls,** each for one thing: `events.to_note`, `events.take_notes`, `events.add_sections`, and `section.set` for a heading made an event.
+- **Sealed notes** can be picked up in the calendar; the change is then refused, with the reason. The calendar does not know which notes are sealed until it writes.
+- **Snoozing an event** is kept on the device. Rewriting `start-15m` in a line that repeats would have moved the reminder for every later day.
+- **`events:from-heading`** leaves the heading as it is, time included, so that links to it keep working.
+- **The scroll at the grid's edges** waits a moment, so that a drag only passing over an edge does not move the hours.
+- **An event note made from a line** takes the line's tags as its own; the link left behind has none.
+- **The count of what would show** (Risks) was not made: it needs a copy of a real vault, which the work had no access to.

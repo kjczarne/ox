@@ -45,6 +45,7 @@
 - [Queries](queries.md)
   - [Example: a timeline from a query](examples/deadline-timeline-query.md)
 - [Deadline timeline](timeline.md)
+- [Calendar](calendar.md)
 - [Kanban boards](kanban.md)
 - [Team planning](team.md)
 - [GitHub Projects](github.md)
@@ -54,6 +55,7 @@
 
 - [Tags and the tag registry](tags.md)
 - [Frontmatter schemas](schemas.md)
+- [Metadata on sections](sections.md)
 - [Logbooks](logbook.md)
 
 # Agents

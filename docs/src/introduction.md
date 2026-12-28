@@ -9,7 +9,7 @@ What it does:
 - **Writing:** CodeMirror with full Vim mode and your vimrc, live preview, wikilinks with completion, and renames that update links across the vault.
 - **HTML as a note format:** `.html` files and HTML blocks inside Markdown render in sandboxed frames, so agent-written reports sit next to your notes without slowing the editor.
 - **Finding things:** a quick switcher, a command palette with a hotkey and help for every command, back and forward, an outline, full-text search, backlinks, a local graph and a tag tree, in sidebars you arrange yourself.
-- **Daily work:** daily notes with a calendar, templates with questions and folder rules, tasks in the Obsidian Tasks format with a compatible `tasks` block, a Dataview-like `query` block, and a deadline timeline.
+- **Daily work:** daily notes with a calendar, templates with questions and folder rules, tasks in the Obsidian Tasks format with a compatible `tasks` block, a Dataview-like `query` block, a deadline timeline, and a [calendar](calendar.md) of your tasks and events.
 - **Structure:** a tag registry and frontmatter schemas, with completion and inline problems.
 - **Agents:** an MCP server, so Claude Code can read your notes and see what you have open, a terminal to run Claude Code beside your notes, and a chat panel for an agent on a local model in Ollama.
 - **Sharing:** export a note as GitHub-Flavored Markdown, CommonMark, HTML or PDF.

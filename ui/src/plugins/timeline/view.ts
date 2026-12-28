@@ -1,7 +1,7 @@
 // The Deadlines view (`ox:timeline`): the timeline in a tab of its own, for looking further
 // ahead. Zoom by days, weeks or months, move through time, group into lanes, and add finished
-// tasks, recurrences and scheduled-only tasks; or see a month as a calendar, or the tasks and
-// what they wait for as a graph (P20). Its settings are saved with the tab.
+// tasks, recurrences and scheduled-only tasks; or see tasks and events in a calendar of days,
+// weeks or a month (P25), or the tasks and what they wait for as a graph (P20). Its settings are saved with the tab.
 
 import { createEffect, createRoot, on } from "solid-js";
 import { api } from "../../api";
@@ -12,10 +12,11 @@ import type { PeopleList } from "../../types";
 import { type PluginContext, pluginEnabled, pluginSettings, type ViewContext } from "../../plugins";
 import { hoursText, loadLevel } from "../team/model";
 import { errorBox } from "../../render/tasks";
-import { monthStart, shiftMonth } from "../calendar/grid";
-import { DeadlineCalendar } from "./calendar";
-import { calendarCount, calendarRange } from "./calendar-model";
-import { addDays, filterLine, labelText, monthLong, rangeLabel, sourceLine, todayIso, whoLine } from "./dates";
+import { openView } from "../../actions";
+import { minutes } from "../../render/dateinput";
+import { type CalendarOptions, DeadlineCalendar } from "./calendar";
+import { calendarCount, isSpan, shiftSpan, type Span, SPANS, spanLabel, spanRange } from "./calendar-model";
+import { addDays, filterLine, labelText, rangeLabel, sourceLine, todayIso, whoLine } from "./dates";
 import { TaskGraphView } from "./graph";
 import { Timeline, type Scale, type TeamOverlay } from "./timeline";
 
@@ -34,7 +35,9 @@ const LANES: [string, string, string][] = [
   ["none", "None", ""],
 ];
 /** The layers: the state's key, the label, what it shows, and its count in the core's result. */
-const LAYERS: [string, string, string, "done" | "recurrences" | "scheduled" | "dependencies" | "critical"][] = [
+const LAYERS: [string, string, string, "done" | "recurrences" | "scheduled" | "dependencies" | "critical" | "events" | "late"][] = [
+  ["events", "Events", "Meetings and other events, from list items, notes and sections", "events"],
+  ["late", "Late and soon", "Under today: open tasks past their date, and those due soon", "late"],
   ["done", "Finished", "Finished tasks, with a ✓ on the day they were done", "done"],
   ["rec", "Recurrences", "Next dates of recurring tasks", "recurrences"],
   ["sched", "Scheduled only", "Tasks with a scheduled date and no due date", "scheduled"],
@@ -48,8 +51,11 @@ interface State {
   layout: Layout;
   zoom: Scale;
   from: string | null;
-  /** The calendar's month ("2026-12-01"); null: this month. */
-  month: string | null;
+  /** The calendar's span, and the date it is at; null: today. */
+  span: Span;
+  date: string | null;
+  events?: boolean;
+  late?: boolean;
   lanes: string;
   done: boolean;
   rec: boolean;
@@ -72,18 +78,55 @@ export function viewSource(s: State, sources: string[] = []): string {
   const lines = [filterLine(s.filter), whoLine(s.who), sourceLine(s.src, s.srcOff, sources), LANES.find((l) => l[0] === s.lanes)?.[2] ?? ""];
   if (s.done) lines.push("show done");
   if (s.rec) lines.push("show recurrences");
-  if (s.sched) lines.push("show scheduled");
+  const calendar = s.layout === "calendar";
+  // In the hours and the list, what is planned for a day is always there.
+  if (s.sched || (calendar && s.span !== "month")) lines.push("show scheduled");
+  if (calendar && s.events === false) lines.push("hide events");
+  if (calendar && s.late === false) lines.push("hide late");
   lines.push(s.deps ? "show dependencies" : "hide dependencies");
   if (s.crit) lines.push("show critical path");
   return lines.filter(Boolean).join("\n");
 }
 
+/** The calendar's options from the plugin's settings. */
+export function calendarSettings(s: Record<string, any>): Pick<CalendarOptions, "drag" | "step" | "length" | "workStart" | "workEnd" | "repeatingNote"> {
+  const start = minutes(s.work_start) ?? 480;
+  const end = minutes(s.work_end) ?? 1080;
+  return {
+    drag: !!s.drag,
+    step: Math.max(5, Math.min(60, Math.round(s.step) || 15)),
+    length: Math.max(5, Math.round(s.event_minutes) || 30),
+    workStart: start,
+    workEnd: end > start ? end : 1440,
+    repeatingNote: String(s.repeating_note ?? ""),
+  };
+}
+
+/** The Deadlines tabs open, for commands that change what one shows. */
+const open = new Set<{ isActive: () => boolean; show: (span?: Span) => void }>();
+let wanted: { span?: Span; at: number } | null = null;
+
+/** Open the Deadlines view in its calendar, in a span if one is given. */
+export async function showCalendar(span?: Span) {
+  wanted = { span, at: Date.now() };
+  await openView("timeline");
+  for (const v of open)
+    if (wanted && v.isActive()) {
+      wanted = null;
+      v.show(span);
+    }
+}
+
 export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: PluginContext): () => void {
-  const saved = vctx.state as Partial<State>;
+  const saved = vctx.state as Partial<State> & { month?: unknown };
   const defaults = plugin.settings();
   const st: State = {
     layout: saved.layout === "calendar" || saved.layout === "graph" ? saved.layout : "timeline",
-    month: typeof saved.month === "string" ? saved.month : null,
+    // On a phone a day at a time.
+    span: isSpan(saved.span) ? saved.span : window.innerWidth < 640 ? "day" : "month",
+    date: typeof saved.date === "string" ? saved.date : typeof saved.month === "string" ? saved.month : null,
+    events: saved.events ?? true,
+    late: saved.late ?? true,
     zoom: saved.zoom && saved.zoom in SCALES ? saved.zoom : ((defaults.default_zoom as Scale) ?? "week"),
     from: typeof saved.from === "string" ? saved.from : null,
     lanes: typeof saved.lanes === "string" ? saved.lanes : "tag",
@@ -105,12 +148,14 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   el.classList.add("ox-deadlines");
   el.innerHTML = `
     <div class="dl-toolbar">
-      <span class="seg dl-layout" role="group" aria-label="Layout"><button type="button" data-layout="timeline" title="Tasks as bars in lanes (c)">Timeline</button><button type="button" data-layout="calendar" title="A month, with the tasks due each day (c)">Calendar</button><button type="button" data-layout="graph" title="The tasks and what they wait for, as a graph (g)">Graph</button></span>
+      <span class="seg dl-layout" role="group" aria-label="Layout"><button type="button" data-layout="timeline" title="Tasks as bars in lanes (c)">Timeline</button><button type="button" data-layout="calendar" title="Days, weeks or a month, with tasks and events (c)">Calendar</button><button type="button" data-layout="graph" title="The tasks and what they wait for, as a graph (g)">Graph</button></span>
       <span class="seg dl-zoom" role="group" aria-label="Zoom">${(Object.keys(SCALES) as Scale[]).map((z) => `<button type="button" data-zoom="${z}">${SCALES[z].label}</button>`).join("")}</span>
+      <span class="seg dl-span" role="group" aria-label="Days shown">${SPANS.map(([v, l, k]) => `<button type="button" data-span="${v}" title="${l} (${k})">${l}</button>`).join("")}</span>
       <span class="seg dl-time" role="group" aria-label="Move through time">
         <button type="button" class="dl-prev" title="Earlier ([)">‹</button><button type="button" class="dl-today" title="Today (t)">Today</button><button type="button" class="dl-next" title="Later (])">›</button>
       </span>
       <span class="dl-range"></span>
+      <button type="button" class="btn small dl-new" title="A new event or task at the selected time (n)">+ New</button>
       <label class="dl-field dl-lanes-field">Lanes <select class="dl-lanes">${LANES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
       <label class="dl-field dl-who-field">Whose <select class="dl-who"><option value="">Everyone's</option><option value="me">Mine</option></select></label>
       <span class="dl-sources" hidden><label class="dl-field dl-layer" data-tip="Tasks from sources, such as GitHub projects"><input type="checkbox" data-src-all> Sources</label><span class="dl-source-list"></span></span>
@@ -120,7 +165,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       <span class="dl-count"></span>
     </div>
     <div class="dl-body"></div>
-    <div class="dl-keys dl-keys-cal"><span><kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd> day</span><span><kbd>Enter</kbd> its tasks</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>o</kbd> open</span><span><kbd>Esc</kbd> back to the days</span><span><kbd>[</kbd><kbd>]</kbd> month</span><span><kbd>t</kbd> today</span><span><kbd>c</kbd> timeline</span><span><kbd>g</kbd> graph</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>
+    <div class="dl-keys dl-keys-cal"><span><kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd> day, time</span><span><kbd>Enter</kbd> its items, edit</span><span><kbd>n</kbd> new</span><span><kbd>r</kbd> when</span><span><kbd>H</kbd><kbd>L</kbd> day ∓1</span><span><kbd>J</kbd><kbd>K</kbd> later, earlier</span><span><kbd>&lt;</kbd><kbd>&gt;</kbd> shorter, longer</span><span><kbd>N</kbd> notes</span><span><kbd>x</kbd> complete</span><span><kbd>o</kbd> open</span><span><kbd>Esc</kbd> back to the days</span><span><kbd>[</kbd><kbd>]</kbd> move</span><span><kbd>t</kbd> today</span><span><kbd>1</kbd><kbd>3</kbd><kbd>5</kbd><kbd>w</kbd><kbd>m</kbd><kbd>a</kbd> days shown</span><span><kbd>c</kbd> timeline</span><span><kbd>g</kbd> graph</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>
     <div class="dl-keys dl-keys-tl"><span><kbd>j</kbd><kbd>k</kbd> select</span><span><kbd>h</kbd><kbd>l</kbd> due ∓1 day</span><span><kbd>H</kbd><kbd>L</kbd> start ∓1</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>a</kbd> assign</span><span><kbd>o</kbd> open</span><span><kbd>[</kbd><kbd>]</kbd> earlier, later</span><span><kbd>t</kbd> today</span><span><kbd>+</kbd><kbd>-</kbd> zoom</span><span><kbd>c</kbd> calendar</span><span><kbd>g</kbd> graph</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>
     <div class="dl-keys dl-keys-graph"><span><kbd>h</kbd><kbd>l</kbd> along the arrows</span><span><kbd>j</kbd><kbd>k</kbd> up and down a column</span><span><kbd>Enter</kbd> edit</span><span><kbd>x</kbd> complete</span><span><kbd>a</kbd> assign</span><span><kbd>o</kbd> open</span><span><kbd>f</kbd> or Alt+click: around it</span><span><kbd>Esc</kbd> all</span><span><kbd>p</kbd> critical path</span><span><kbd>+</kbd><kbd>-</kbd><kbd>0</kbd> zoom</span><span><kbd>g</kbd> timeline</span><span class="dl-legend"><i class="lg over"></i>late <i class="lg today"></i>today <i class="lg soon"></i>soon <i class="lg week"></i>this week <i class="lg later"></i>later</span></div>`;
   const $ = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
@@ -186,11 +231,14 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     },
   });
   const weekStart = (): 0 | 1 => (pluginSettings("calendar").week_start === "sunday" ? 0 : 1);
-  const monthFirst = () => st.month ?? monthStart(todayIso());
+  const date = () => st.date ?? todayIso();
+  const setSpan = (span: Span) => update({ span, date: cal.selected === todayIso() ? null : cal.selected });
   const cal = new DeadlineCalendar(body, {
     openMode: "tab",
     onKey: (e) => {
-      if (e.key === "[") shift(-1);
+      const span = SPANS.find(([, , k]) => k === e.key)?.[0];
+      if (span) setSpan(span);
+      else if (e.key === "[") shift(-1);
       else if (e.key === "]") shift(1);
       else if (e.key === "t") today();
       else if (e.key === "c") setLayout("timeline");
@@ -201,7 +249,10 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       } else return false;
       return true;
     },
-    onLeave: (date) => update({ month: monthStart(date) }),
+    ...calendarSettings(s),
+    onShow: (date, span) => update(span ? { date, span } : { date }),
+    onSwipe: (dir) => shift(dir),
+    refresh: () => refresh(),
   });
   cal.frame.classList.toggle("dim-blocked", !!s.dim_blocked);
   const graph = new TaskGraphView(body, {
@@ -234,7 +285,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   };
 
   const range = () => {
-    if (st.layout === "calendar") return calendarRange(monthFirst(), weekStart());
+    if (st.layout === "calendar") return spanRange(st.span, date(), weekStart());
     const sc = SCALES[st.zoom];
     const from = st.from ?? addDays(todayIso(), -sc.back);
     return { from, to: addDays(from, sc.days - 1) };
@@ -264,17 +315,25 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     }
   };
 
-  const run = async () => {
+  let latest: Promise<void> = Promise.resolve();
+  const run = () => (latest = query());
+  /** Ask again, and wait until what the last question found is drawn. */
+  const refresh = async () => {
+    void run();
+    for (let p: Promise<void> | null = null; p !== latest; ) await (p = latest);
+  };
+  const query = async (): Promise<void> => {
     const my = ++seq;
     if (st.layout === "graph") return runGraph(my);
     $<HTMLElement>(".dl-focus").hidden = true;
     const calendar = st.layout === "calendar";
     const rg = range();
-    const first = monthFirst();
-    $(".dl-range").textContent = calendar ? `${monthLong(first)} ${first.slice(0, 4)}` : rangeLabel(rg.from, rg.to, false);
+    const shown = { span: st.span, date: date(), weekStart: weekStart() };
+    $(".dl-range").textContent = calendar ? spanLabel(shown.span, shown.date, shown.weekStart) : rangeLabel(rg.from, rg.to, false);
     try {
       // A calendar has no lanes: each task once.
-      const r = await api.timeline(viewSource(calendar ? { ...st, lanes: "none" } : st, sources.map((x) => x.name)), null, rg);
+      const source = viewSource(calendar ? { ...st, lanes: "none" } : st, sources.map((x) => x.name));
+      const r = calendar ? await api.calendar(source, null, rg) : await api.timeline(source, null, rg);
       if (disposed || my !== seq) return;
       const listed = r.sources ?? [];
       if (JSON.stringify(listed.map((x) => x.name)) !== JSON.stringify(sources.map((x) => x.name))) {
@@ -285,7 +344,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       }
       sources = listed;
       const { ms: _ms, ...rest } = r;
-      const j = `${st.layout} ${first} ${JSON.stringify(rest)}`;
+      const j = `${st.layout} ${calendar ? JSON.stringify(shown) : ""} ${JSON.stringify(rest)}`;
       if (j === lastJson && !tl.localEdits) {
         // The same timeline, but forecasts can change without it (an estimate), and an earlier
         // run's overlay was dropped for this one.
@@ -294,14 +353,15 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       }
       lastJson = j;
       let n = r.total;
+      let events = 0;
       if (calendar) {
-        cal.set(first, weekStart(), r);
-        n = calendarCount(cal.shown);
+        cal.set(shown, r);
+        ({ tasks: n, events } = calendarCount(cal.items, cal.counted));
       } else {
         tl.set(r);
         void overlay(my, rg);
       }
-      $(".dl-count").textContent = r.errors.length ? "" : `${n} task${n === 1 ? "" : "s"}`;
+      $(".dl-count").textContent = r.errors.length ? "" : `${n} task${n === 1 ? "" : "s"}${events ? `, ${events} event${events === 1 ? "" : "s"}` : ""}`;
       showLayers(r.layers);
     } catch (e) {
       if (!disposed) (calendar ? cal.frame : tl.frame).replaceChildren(errorBox([(e as Error).message], "Timeline error"));
@@ -342,6 +402,8 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   };
   const syncControls = () => {
     for (const b of el.querySelectorAll<HTMLButtonElement>("[data-layout]")) b.setAttribute("aria-pressed", String(b.dataset.layout === st.layout));
+    for (const b of el.querySelectorAll<HTMLButtonElement>("[data-span]")) b.setAttribute("aria-pressed", String(b.dataset.span === st.span));
+    el.classList.toggle("dl-hours", st.layout === "calendar" && st.span !== "month");
     for (const b of el.querySelectorAll<HTMLButtonElement>("[data-zoom]")) b.setAttribute("aria-pressed", String(b.dataset.zoom === st.zoom));
     for (const c of el.querySelectorAll<HTMLInputElement>("[data-layer]")) c.checked = !!st[c.dataset.layer as "done"];
     lanesSel.value = st.lanes;
@@ -365,14 +427,14 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     void run();
   };
   const shift = (dir: number) => {
-    if (st.layout === "calendar") return update({ month: shiftMonth(monthFirst(), dir) });
+    if (st.layout === "calendar") return update({ date: shiftSpan(st.span, date(), dir) });
     const rg = range();
     update({ from: addDays(rg.from, dir * SCALES[st.zoom].step) });
   };
   const today = () => {
     if (st.layout === "calendar") {
-      cal.select(todayIso());
-      return update({ month: null });
+      cal.today();
+      return update({ date: null });
     }
     update({ from: null });
   };
@@ -397,7 +459,12 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     const t = e.target as HTMLElement;
     const z = t.closest<HTMLElement>("[data-zoom]");
     const lay = t.closest<HTMLElement>("[data-layout]");
+    const span = t.closest<HTMLElement>("[data-span]")?.dataset.span;
     if (lay) setLayout(lay.dataset.layout as Layout);
+    else if (span) {
+      setSpan(span as Span);
+      cal.frame.focus();
+    } else if (t.closest(".dl-new")) void cal.create();
     else if (z) {
       const order: Scale[] = ["day", "week", "month"];
       zoom(order.indexOf(z.dataset.zoom as Scale) - order.indexOf(st.zoom));
@@ -438,6 +505,23 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     }
   });
 
+  const show = (span?: Span) => {
+    const patch: Partial<State> = span ? { span, date: null } : {};
+    if (span) cal.today();
+    st.layout = "calendar";
+    showLayout();
+    frame().focus();
+    update(patch);
+  };
+  const instance = { isActive: () => vctx.isActive(), show };
+  open.add(instance);
+  // Opened for the calendar, by its command.
+  if (wanted && Date.now() - wanted.at < 5000) {
+    st.layout = "calendar";
+    if (wanted.span) Object.assign(st, { span: wanted.span, date: null });
+    vctx.setState({ ...st });
+    wanted = null;
+  }
   showLayout();
   syncControls();
   loadPeople();
@@ -446,6 +530,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   const offSettings = plugin.onSettingsChange(() => {
     const s = plugin.settings();
     Object.assign(tl.opts, { drag: s.drag, arrows: s.arrows, dimBlocked: s.dim_blocked });
+    Object.assign(cal.opts, calendarSettings(s));
     cal.frame.classList.toggle("dim-blocked", !!s.dim_blocked);
     graph.frame.classList.toggle("dim-blocked", !!s.dim_blocked);
     lastJson = "";
@@ -457,6 +542,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     return dispose;
   });
   return () => {
+    open.delete(instance);
     offPeople();
     disposed = true;
     clearTimeout(filterTimer);

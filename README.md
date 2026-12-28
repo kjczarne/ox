@@ -23,7 +23,8 @@ Version 1.13.1 covers milestones M1 to M4 of the design doc (editor and navigati
 | Search and connections | Full-text search with filters, search and replace, backlinks, a local graph, the tag tree | [Search](docs/src/search.md), [Connections](docs/src/connections.md) |
 | Daily notes and templates | Daily notes, a calendar, templates with Obsidian's placeholders or Jinja, made by agents too | [Daily notes and templates](docs/src/daily.md) |
 | Tasks and queries | The Tasks plugin's formats and query language, tasks that wait for others (with help writing them, and moves that push the waiting ones along), a Dataview-like `query` block with sandboxed HTML views | [Tasks](docs/src/tasks.md), [Queries](docs/src/queries.md) |
-| Deadlines and reminders | A deadline timeline, calendar and dependency graph with the critical path; reminders on tasks, at a time or counted from the due date, with notifications | [Timeline](docs/src/timeline.md), [Reminders](docs/src/reminders.md) |
+| Calendar | Tasks and events by the hour, day, week or month, moved and resized by dragging or by keys; repeating meetings, with their notes in the daily note | [Calendar](docs/src/calendar.md) |
+| Deadlines and reminders | A deadline timeline and dependency graph with the critical path; reminders on tasks, at a time or counted from the due date, with notifications | [Timeline](docs/src/timeline.md), [Reminders](docs/src/reminders.md) |
 | Capture and review | An inbox from anywhere (Alt+C, the CLI, Android's Share menu, agents), and a weekly review | [Capture and review](docs/src/inbox.md) |
 | Kanban and Bases | Obsidian Kanban boards and Obsidian Bases, read and written unchanged | [Kanban](docs/src/kanban.md), [Databases](docs/src/database.md) |
 | Team and GitHub | Assignees, estimates and people's hours; a Team tab with each person's load, a forecast and triage; GitHub Projects and issue searches as tasks, edited both ways, with a board and notes tied to items | [Team planning](docs/src/team.md), [GitHub Projects](docs/src/github.md) |
@@ -31,7 +32,7 @@ Version 1.13.1 covers milestones M1 to M4 of the design doc (editor and navigati
 | Comments | Comments as footnotes, in notes, HTML and notebooks, and beside code in a cell's metadata; a Comments panel; agents comment too | [Comments](docs/src/comments.md) |
 | Writing tools | 3DMD depth tags, citations from Zotero or a `.bib` file, banners | [Depth](docs/src/depth.md), [Citations](docs/src/citations.md), [Banners](docs/src/banners.md) |
 | Export, Send to, Lint | Export to Markdown, HTML or PDF; Pandoc, Quarto or any program you allow, with options in the frontmatter; a Markdown linter's problems marked on the note | [Export](docs/src/export.md), [Send to](docs/src/send-to.md), [Lint](docs/src/lint.md) |
-| Tags and schemas | A tag registry, frontmatter schemas with inline checks and completion | [Tags](docs/src/tags.md), [Schemas](docs/src/schemas.md) |
+| Tags and schemas | A tag registry, frontmatter schemas with inline checks and completion, metadata on sections | [Tags](docs/src/tags.md), [Schemas](docs/src/schemas.md) |
 | Logbooks | Strict records of entities and sealed entries, a Git gate, trusted timestamps, signed commits, plate import | [Logbooks](docs/src/logbook.md) |
 | Agents | An MCP server for Claude Code, an Agent panel for local models in Ollama and for harnesses over ACP (Claude Code, Hermes, OpenCode), notes-only conversations that see only the notes you choose (a harness in a sandbox that hides the vault), a terminal | [MCP](docs/src/mcp.md), [Agent chat](docs/src/agent-chat.md), [Terminal](docs/src/terminal.md) |
 | Sync and authorship | Syncthing and Git plugins (several repositories, a Git panel), `ox gitignore` for each machine's own files, who wrote each line, agents named in commits | [Syncthing](docs/src/syncthing.md), [Git](docs/src/git.md), [Who wrote what](docs/src/authorship.md) |
@@ -75,11 +76,11 @@ The editor, the CLI and the MCP server share one save path and one index. Saves 
 
 ```sh
 make test              # everything below
-cargo test             # 580 tests: the core (458, and 3 run by hand: a real kernel, a corpus of
+cargo test             # 610 tests: the core (488, and 3 run by hand: a real kernel, a corpus of
                        # real notes, timings at scale), the Logbook's rules (104), ox-gate (4),
                        # and Hydrox's acceptance list through `ox` (14)
-cd ui && npm test      # 233 UI unit tests, in node without a DOM
-cd ui && npm run e2e   # 216 end-to-end checks in headless Chrome against a throwaway vault
+cd ui && npm test      # 245 UI unit tests, in node without a DOM
+cd ui && npm run e2e   # 231 end-to-end checks in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 make docs              # the user guide, with mdBook (installed into .tools/ on first use)
 ```

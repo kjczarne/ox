@@ -35,7 +35,7 @@ export interface AgentChange {
 export interface GitResult {
   summary: string;
 }
-import type { BaseResult, CellSpan, CellThread, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, Member, PeopleList, SourceEdit, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, GraphResult, LineChange, LineEdit, LinkChange, LinkResult, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { BaseResult, CalendarEvent, EventCreate, EventDone, EventFields, EventRef, EventScope, CellSpan, CellThread, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, Member, PeopleList, SourceEdit, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, GraphResult, LineChange, LineEdit, LinkChange, LinkResult, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 /** What `comments.edit` does (crates/ox-core/src/comments.rs `Op`). */
 export type CommentOp =
@@ -397,6 +397,19 @@ export const api = {
   tasksPreviewFields: (raw: string, fields: TaskFields): Promise<{ lines: string[] }> => call("tasks.preview_fields", { raw, fields }),
   timeline: (source: string, path: string | null, range?: { from: string; to: string }): Promise<TimelineResult> =>
     call("timeline.query", { source, path, ...(range ?? {}) }),
+  /** The same for the calendar: with events, times, and what is late (P25). */
+  calendar: (source: string, path: string | null, range: { from: string; to: string }): Promise<TimelineResult> => call("calendar.query", { source, path, ...range }),
+  /** The events of some days; with a path alone, of the day that daily note is for. */
+  eventsList: (q: { from: string; to?: string } | { path: string }): Promise<CalendarEvent[]> => call("events.list", q),
+  eventsCreate: (e: EventCreate): Promise<EventDone> => call("events.create", e),
+  eventsUpdate: (e: EventRef, change: { scope?: EventScope; set?: EventFields; delete?: boolean }): Promise<EventDone> =>
+    call("events.update", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day, ...change }),
+  eventsToNote: (e: EventRef): Promise<EventDone> => call("events.to_note", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day }),
+  eventsTakeNotes: (e: EventRef): Promise<EventDone> => call("events.take_notes", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day }),
+  /** Headings in a day's daily note for its meetings that have none. */
+  eventsAddSections: (day: string): Promise<EventDone> => call("events.add_sections", { from: day }),
+  /** Change keys of a section's metadata (P26); null takes one away. */
+  sectionSet: (path: string, line: number, raw: string, values: Record<string, unknown>): Promise<unknown> => call("section.set", { path, line, raw, values }),
   queryRun: (query: string, path: string | null): Promise<QueryResult> => call("query.run", { query, path }),
   search: (q: string, limit = 100): Promise<SearchResult> => call("search.query", { q, limit }),
   searchReplace: (q: string, find: string, replace: string, regex: boolean, case_sensitive: boolean, dry_run: boolean): Promise<{ files: { path: string; count: number }[]; total: number; written: boolean }> =>

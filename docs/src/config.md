@@ -171,6 +171,13 @@ Each plugin has a table with `enabled` and its options.
 | `arrows` | `true` | Dependency arrows |
 | `dim_blocked` | `true` | Fade tasks waiting for others |
 | `default_zoom` | `"week"` | The Deadlines tab's starting zoom: `"day"`, `"week"` or `"month"` |
+| `step` | `15` | Minutes a drag or a key moves a time by in the [calendar](calendar.md) |
+| `event_minutes` | `30` | How long something with no end time is drawn, and a new item is |
+| `work_start`, `work_end` | `"08:00"`, `"18:00"` | The working day; the hours outside it are shaded |
+| `planner_heading` | `"Day planner"` | The heading in daily notes for new events and tasks, and under which a task's time counts for that day; `""`: the whole note |
+| `repeating_note` | `""` | The note that lists repeating events; `""`: asked when one is made |
+| `events_folder` | `"Events"` | Where event notes go |
+| `event_template` | `""` | A template for new event notes |
 
 **`[plugins.inbox]`** ([Capture and review](inbox.md))
 

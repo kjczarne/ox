@@ -97,6 +97,15 @@ pub struct ParsedNote {
     /// Quarto's cross-reference labels: `{#fig-growth}`, `#| label: tbl-x`, `{#sec-intro}`…
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<crate::pandoc::Label>,
+    /// Each heading's section, in order, with its own metadata if it has any (sections.rs).
+    #[serde(skip)]
+    pub sections: Vec<crate::sections::Section>,
+    /// List items that may be events, for the calendar (events.rs).
+    #[serde(skip)]
+    pub events: Vec<ListEvent>,
+    /// Lines of `meta` blocks that are not right under a heading.
+    #[serde(skip)]
+    pub stray_meta: Vec<u32>,
 }
 
 /// One key cited in a note: `@key` at bytes `start..end`, on a zero-based line.
@@ -133,6 +142,15 @@ static INLINE_FIELD_LINE: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 static INLINE_FIELD: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"[\[(]([A-Za-z][\w-]*)::\s*([^\])]*?)\s*[\])]").unwrap());
+
+/// A list item without a checkbox that has an event's fields.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListEvent {
+    pub line: u32,
+    pub raw: String,
+    /// The line of the task it is right under.
+    pub task: Option<u32>,
+}
 
 /// Split text into lines, yielding `(line_number, byte_offset, line_without_eol)`.
 /// A trailing newline yields a final empty line, as in CodeMirror.
@@ -843,6 +861,60 @@ struct Cell {
     caption: Option<String>,
 }
 
+/// A section's `meta` block, read: its YAML (`text[ys..ye]`) as the last section's metadata, and
+/// its tags and links as the note's.
+fn section_meta(note: &mut ParsedNote, text: &str, block: (u32, u32), ys: usize, ye: usize) {
+    let read = parse_yaml(&text[ys..ye]);
+    if let Ok(v) = &read {
+        for tag in string_list(v, &["tags", "tag"], true) {
+            let tag = tag.trim_start_matches('#').to_string();
+            if !tag.is_empty() && !note.tags.contains(&tag) {
+                note.tags.push(tag);
+            }
+        }
+        frontmatter_links(note, text, ys, ye);
+    }
+    let Some(s) = note.sections.last_mut() else {
+        return;
+    };
+    s.block = Some(block);
+    s.yaml = Some((ys, ye));
+    match read {
+        Ok(v) => s.meta = Some(v),
+        Err(e) => s.error = Some(e),
+    }
+}
+
+/// Where each section ends, whether anything is written in it, and its heading's attributes.
+fn finish_sections(
+    note: &mut ParsedNote,
+    own: &[u32],
+    attrs: &[Vec<(String, String)>],
+    total: u32,
+) {
+    let n = note.sections.len();
+    // From the last to the first, so what is under a section is known before it.
+    for i in (0..n).rev() {
+        let level = note.sections[i].level;
+        let mut text = own[i] > 0;
+        let mut j = i + 1;
+        while j < n && note.sections[j].level > level {
+            text |= note.sections[j].has_text;
+            // Skip what is under it: its end is known.
+            let end = note.sections[j].end;
+            j += 1;
+            while j < n && note.sections[j].line < end {
+                j += 1;
+            }
+        }
+        let end = note.sections.get(j).map_or(total, |s| s.line);
+        let s = &mut note.sections[i];
+        s.end = end;
+        s.has_text = text;
+        s.meta = crate::sections::merge(s.meta.take(), &attrs[i]);
+    }
+}
+
 pub fn parse_markdown(text: &str) -> ParsedNote {
     let mut note = ParsedNote::default();
     let mut skip_lines = 0u32;
@@ -860,13 +932,30 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
     let mut st = InlineState { in_comment: false };
     let mut prev_paragraph: Option<(u32, usize, String)> = None;
     let mut lists = crate::tasks::ListTracker::default();
+    // How many lines each heading has of its own that are not blank, for its section.
+    let mut own: Vec<u32> = Vec::new();
+    let mut attrs: Vec<Vec<(String, String)>> = Vec::new();
+    // A section's `meta` block being read: where its first line is, and its YAML starts.
+    let mut meta: Option<(u32, usize)> = None;
+    let mut total = 0;
     for (n, off, line) in lines_with_offsets(text) {
+        total = n + 1;
         if n < skip_lines {
             continue;
+        }
+        if meta.is_none()
+            && !line.trim().is_empty()
+            && let Some(c) = own.last_mut()
+        {
+            *c += 1;
         }
         if let Some((c, len)) = fence {
             if fence_close(line, c, len) {
                 fence = None;
+                if let Some((open, ys)) = meta.take() {
+                    let ys = if ys == usize::MAX { off } else { ys };
+                    section_meta(&mut note, text, (open, n), ys, off);
+                }
                 if let Some(Cell {
                     line,
                     label: Some(id),
@@ -875,6 +964,10 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
                 }) = cell.take()
                 {
                     label(&mut note, &id, caption, line);
+                }
+            } else if let Some((_, ys)) = meta.as_mut() {
+                if *ys == usize::MAX {
+                    *ys = off;
                 }
             } else if let Some(cl) = cell.as_mut().filter(|c| c.braced)
                 && let Some((k, v)) = cell_option(line)
@@ -911,6 +1004,21 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
             if let Some(f) = fence_open(line) {
                 fence = Some(f);
                 let info = fence_info(line, f.0, f.1);
+                if info == crate::sections::LANG {
+                    let bare = line.trim_start_matches(' ').starts_with(f.0 as char)
+                        && !line.starts_with("    ");
+                    match own.last_mut() {
+                        Some(c)
+                            if bare
+                                && *c == 1
+                                && note.sections.last().is_some_and(|s| s.block.is_none()) =>
+                        {
+                            *c = 0;
+                            meta = Some((n, usize::MAX));
+                        }
+                        _ => note.stray_meta.push(n),
+                    }
+                }
                 cell = Some(Cell {
                     line: n,
                     braced: crate::pandoc::fence_braced(info),
@@ -955,10 +1063,22 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
             if let Some((level, htext)) = atx_heading(line) {
                 lists.heading(htext);
                 // `## Results {#sec-results .unnumbered}`: the attributes are not the text.
-                let (text, id) = match crate::pandoc::trailing_attrs(htext) {
-                    Some((at, a)) => (&htext[..at], a.id),
-                    None => (htext, None),
+                let (text, id, kv) = match crate::pandoc::trailing_attrs(htext) {
+                    Some((at, a)) => (&htext[..at], a.id, a.kv),
+                    None => (htext, None, vec![]),
                 };
+                if let Some(c) = own.last_mut() {
+                    *c -= 1;
+                }
+                own.push(0);
+                attrs.push(kv);
+                note.sections.push(crate::sections::Section {
+                    line: n,
+                    level,
+                    title: text.to_string(),
+                    raw: line.to_string(),
+                    ..Default::default()
+                });
                 if let Some(id) = &id {
                     label(&mut note, id, Some(text.to_string()), n);
                 }
@@ -980,6 +1100,18 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
                 && line.len() - line.trim_start().len() <= 3
             {
                 let level = if tt.starts_with('=') { 1 } else { 2 };
+                if let Some(c) = own.last_mut() {
+                    *c = c.saturating_sub(2);
+                }
+                own.push(0);
+                attrs.push(vec![]);
+                note.sections.push(crate::sections::Section {
+                    line: *pn,
+                    level,
+                    title: ptext.trim().to_string(),
+                    raw: ptext.to_string(),
+                    ..Default::default()
+                });
                 note.headings.push(Heading {
                     level,
                     text: ptext.trim().to_string(),
@@ -1045,6 +1177,8 @@ pub fn parse_markdown(text: &str) -> ParsedNote {
         };
     }
     note.items = lists.items;
+    note.events = lists.events;
+    finish_sections(&mut note, &own, &attrs, total);
     crate::pandoc::number_labels(&mut note.labels);
     if text.contains("@") {
         note.cites = cite_spans(text);

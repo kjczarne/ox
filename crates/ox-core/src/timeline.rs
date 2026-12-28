@@ -11,9 +11,12 @@
 //! show done | show scheduled | show recurrences | hide dependencies | show critical path
 //! layout graph
 //! later chips 8 | hide later
+//! layout calendar | span day | 3 days | 5 days | week | month | list
+//! hide events | hide late
 //! ```
 
 use crate::config::Config;
+use crate::events;
 use crate::index::Index;
 use crate::taskquery::{self, TaskOut};
 use crate::tasks::{Priority, StatusType, next_date};
@@ -42,6 +45,17 @@ pub struct Settings {
     pub bar_from: String,
     /// Query lines added to every timeline (e.g. `path does not include Archive`).
     pub query: String,
+    // The calendar (P25).
+    /// The heading in daily notes under which a task's leading time counts and new events go;
+    /// empty: the whole note.
+    pub planner_heading: String,
+    /// How long something without an end takes, in minutes.
+    pub event_minutes: u32,
+    /// Where event notes go, and what they are made from.
+    pub events_folder: String,
+    pub event_template: String,
+    /// The note that lists repeating events.
+    pub repeating_note: String,
 }
 
 impl Default for Settings {
@@ -54,6 +68,11 @@ impl Default for Settings {
             later_chips: 8,
             bar_from: "earliest".into(),
             query: String::new(),
+            planner_heading: "Day planner".into(),
+            event_minutes: 30,
+            events_folder: "Events".into(),
+            event_template: String::new(),
+            repeating_note: String::new(),
         }
     }
 }
@@ -106,8 +125,14 @@ pub struct Options {
     pub show_dependencies: bool,
     /// Mark the critical path (P20): its bars and arrows.
     pub show_critical: bool,
-    /// "timeline", or "graph": the block draws its tasks as a dependency graph (`tasks.graph`).
+    /// "timeline", "graph" (the block draws its tasks as a dependency graph, `tasks.graph`) or
+    /// "calendar" (`calendar.query`).
     pub layout: String,
+    /// The calendar's span: "day", "3", "5", "week", "month" or "list".
+    pub span: String,
+    pub show_events: bool,
+    /// Late tasks and those due soon, under today in the calendar.
+    pub show_late: bool,
     pub later_chips: usize,
     pub soon_days: i64,
     pub week_days: i64,
@@ -125,6 +150,9 @@ impl Options {
             show_dependencies: true,
             show_critical: false,
             layout: "timeline".into(),
+            span: "day".into(),
+            show_events: true,
+            show_late: true,
             later_chips: s.later_chips as usize,
             soon_days: s.soon_days as i64,
             week_days: s.week_days as i64,
@@ -190,6 +218,20 @@ pub fn parse_options(source: &str, opts: &mut Options) -> (String, Vec<String>) 
             "show critical path" => opts.show_critical = true,
             "hide critical path" => opts.show_critical = false,
             "layout graph" => opts.layout = "graph".into(),
+            "layout calendar" => opts.layout = "calendar".into(),
+            "show events" => opts.show_events = true,
+            "hide events" => opts.show_events = false,
+            "show late" => opts.show_late = true,
+            "hide late" => opts.show_late = false,
+            "span day" | "span 1 day" => opts.span = "day".into(),
+            "span 3 days" => opts.span = "3".into(),
+            "span 5 days" => opts.span = "5".into(),
+            "span week" | "span 7 days" => opts.span = "week".into(),
+            "span month" => opts.span = "month".into(),
+            "span list" => opts.span = "list".into(),
+            l if l.starts_with("span ") => errors.push(format!(
+                "{line}: expected day, 3 days, 5 days, week, month or list"
+            )),
             "layout timeline" => opts.layout = "timeline".into(),
             "hide later" => opts.later_chips = 0,
             _ => {
@@ -259,6 +301,9 @@ pub struct Row {
     pub source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<taskquery::ItemOut>,
+    /// The time its line begins with, and the day that is for (P25).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<events::TaskTime>,
 }
 
 #[derive(Serialize, Debug)]
@@ -298,6 +343,13 @@ pub struct Output {
     pub layers: Layers,
     /// The sources of tasks from outside the vault, for a view's toggles (P14).
     pub sources: Vec<SourceInfo>,
+    /// For the calendar: the events of these days, and the open tasks that are late or due soon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events: Option<Vec<events::Item>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub late: Vec<Row>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub soon: Vec<Row>,
 }
 
 /// A source a view can show: its name, its title and how many tasks it has.
@@ -321,6 +373,8 @@ pub struct Layers {
     pub dependencies: usize,
     /// Tasks on a critical path.
     pub critical: usize,
+    pub events: usize,
+    pub late: usize,
 }
 
 pub struct Ctx<'a> {
@@ -335,6 +389,8 @@ pub struct Ctx<'a> {
     pub range: Option<(NaiveDate, NaiveDate)>,
     /// The roster and the team's settings (None: the defaults).
     pub team: Option<&'a crate::team::Team>,
+    /// For the calendar: with events, times, and tasks that are late or due soon.
+    pub calendar: bool,
 }
 
 pub(crate) fn level(n: i64, o: &Options) -> &'static str {
@@ -370,7 +426,12 @@ fn occurrences(rule: &str, first: NaiveDate, end: NaiveDate) -> Vec<NaiveDate> {
     out
 }
 
-fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
+fn row(
+    t: &TaskOut,
+    o: &Options,
+    reference: NaiveDate,
+    time: Option<events::TaskTime>,
+) -> Option<Row> {
     let task = &t.task;
     let done = t.status_type == StatusType::Done;
     let (from, to, scheduled_only) = match (task.due, task.scheduled) {
@@ -383,6 +444,11 @@ fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
             (starts.unwrap_or(due).min(due), due, false)
         }
         (None, Some(s)) if o.show_scheduled && !done => (s, s, true),
+        // Planned in a daily note, with a time and no date of its own.
+        (None, _) if time.is_some() => {
+            let d = time.as_ref().map(|t| t.date)?;
+            (d, d, true)
+        }
         _ => return None,
     };
     let days_left = (to - reference).num_days();
@@ -434,6 +500,7 @@ fn row(t: &TaskOut, o: &Options, reference: NaiveDate) -> Option<Row> {
         hours: t.hours,
         source: t.source.clone(),
         item: t.item.clone(),
+        time,
     })
 }
 
@@ -446,6 +513,18 @@ pub fn is_board(index: &Index, path: &str) -> bool {
         .and_then(|e| e.note.as_ref())
         .and_then(|n| n.frontmatter.as_ref())
         .is_some_and(|fm| fm.get("kanban-plugin").is_some())
+}
+
+/// The time a task's line begins with, and its day, where that counts (events.rs).
+fn planned(index: &Index, cfg: &Config, s: &Settings, t: &TaskOut) -> Option<events::TaskTime> {
+    // Cheap for the many tasks that begin with a word.
+    if !t.task.description.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let note = index.files.get(&t.path)?.note.as_deref()?;
+    let item = note.items.iter().find(|i| i.line == t.line)?;
+    let daily = crate::daily::date_of(&cfg.daily, &t.path);
+    events::planned(item, &t.task, daily, s)
 }
 
 pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
@@ -493,6 +572,9 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
                 iterations: s.iterations.clone(),
             })
             .collect(),
+        events: None,
+        late: vec![],
+        soon: vec![],
     };
     if !out.errors.is_empty() {
         return out;
@@ -528,6 +610,7 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
     };
     let mut later: Vec<Row> = Vec::new();
     let mut seen_later: std::collections::HashSet<String> = Default::default();
+    let mut seen_late: std::collections::HashSet<String> = Default::default();
     for g in &tq.groups {
         let mut rows: Vec<Row> = Vec::new();
         for t in &g.tasks {
@@ -535,7 +618,10 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
                 continue;
             }
             // Every row a layer could add is made, to be counted; those whose layer is off go below.
-            let Some(mut r) = row(t, &all_layers, reference) else {
+            let time = (ctx.calendar && t.source.is_none())
+                .then(|| planned(index, ctx.cfg, &settings, t))
+                .flatten();
+            let Some(mut r) = row(t, &all_layers, reference, time) else {
                 continue;
             };
             let done = r.status_type == StatusType::Done;
@@ -563,7 +649,29 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
             if is_board(index, &r.path) {
                 r.board_lane = r.heading.clone();
             }
-            let keep = if done {
+            if ctx.calendar && !done && in_window(ctx.today, ctx.today) {
+                let late = r.due.is_some_and(|d| d < ctx.today)
+                    || r.scheduled.is_some_and(|d| d < ctx.today)
+                        && r.due.is_none_or(|d| d != ctx.today);
+                let soon = r
+                    .due
+                    .is_some_and(|d| d > ctx.today && (d - ctx.today).num_days() <= opts.soon_days);
+                if (late || soon) && seen_late.insert(r.key.clone()) {
+                    out.layers.late += 1;
+                    if opts.show_late {
+                        if late { &mut out.late } else { &mut out.soon }.push(r.clone());
+                    }
+                }
+            }
+            // The calendar shows a task on each of its days.
+            let on_a_day = ctx.calendar
+                && [r.scheduled, r.time.as_ref().map(|t| t.date)]
+                    .into_iter()
+                    .flatten()
+                    .any(|d| in_window(d, d));
+            let keep = if on_a_day && !done {
+                true
+            } else if done {
                 in_window(r.from, r.to) || r.done.is_some_and(|d| in_window(d, d))
             } else if ctx.range.is_none() {
                 // A block: everything due up to the window's end, however late (as in the
@@ -592,14 +700,14 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
             if done {
                 out.layers.done += 1;
             }
-            if r.scheduled_only {
+            if r.scheduled_only && r.time.is_none() {
                 out.layers.scheduled += 1;
             }
             if recurs {
                 out.layers.recurrences += 1;
             }
             if (done && !opts.show_done)
-                || (r.scheduled_only && !opts.show_scheduled)
+                || (r.scheduled_only && !opts.show_scheduled && r.time.is_none())
                 || (by_next_dates && !opts.show_recurrences)
             {
                 continue;
@@ -625,6 +733,46 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
                 .join(" › "),
             rows,
         });
+    }
+    let first = |r: &Row| [r.scheduled, r.due].into_iter().flatten().min();
+    out.late.sort_by_key(|r| (first(r), r.description.clone()));
+    out.soon.sort_by_key(|r| (r.due, r.description.clone()));
+    if ctx.calendar {
+        let all = events::list(index, ctx.cfg, from, to);
+        let plain: Vec<taskquery::Plain> = all
+            .iter()
+            .map(|e| taskquery::Plain {
+                path: &e.path,
+                line: e.line,
+                heading: index
+                    .files
+                    .get(&e.path)
+                    .and_then(|f| f.note.as_deref())
+                    .and_then(|n| crate::sections::around(n, e.line))
+                    .map(|s| s.title.clone()),
+                description: &e.title,
+                tags: &e.tags,
+            })
+            .collect();
+        let keep = taskquery::keeps(
+            index,
+            &query,
+            &taskquery::Ctx {
+                today: ctx.today,
+                query_path: ctx.query_path,
+                this_date: ctx.this_date,
+                cfg: &ctx.cfg.tasks,
+                team: ctx.team,
+            },
+            &plain,
+        );
+        let kept: Vec<events::Item> = all
+            .into_iter()
+            .zip(keep)
+            .filter_map(|(e, k)| k.then_some(e))
+            .collect();
+        out.layers.events = kept.len();
+        out.events = Some(if opts.show_events { kept } else { vec![] });
     }
     later.sort_by(|a, b| a.to.cmp(&b.to).then(a.description.cmp(&b.description)));
     out.later_total = later.len();
@@ -750,6 +898,7 @@ mod tests {
                 cfg: c,
                 range: range.map(|(a, b)| (d(a), d(b))),
                 team: None,
+                calendar: false,
             },
         )
     }
@@ -937,6 +1086,7 @@ mod tests {
             recurrences: 1,
             dependencies: 2,
             critical: 3,
+            ..Default::default()
         };
         assert_eq!((&shown.layers, &hidden.layers), (&want, &want));
         // Marked only when asked for.
@@ -986,5 +1136,77 @@ mod tests {
         let o = run_at(&vault(), "", None, None, &c);
         assert_eq!(o.errors.len(), 1);
         assert!(o.errors[0].contains("plugins.timeline"), "{:?}", o.errors);
+    }
+
+    #[test]
+    fn the_calendar_has_times_events_and_what_is_late() {
+        let mut cfg = Config::default();
+        cfg.daily.folder = "Daily".into();
+        let idx = index(&[
+            (
+                "Daily/2027-01-12.md",
+                "- [ ] 08:00 not in the planner\n\n## Day planner\n- [ ] 09:00 - 10:30 Write\n- [ ] 11:00 Call 📅 2027-01-20\n- Dentist #health [startTime:: 14:00]\n",
+            ),
+            (
+                "A.md",
+                "- [ ] 10am Plan ⏳ 2027-01-13 📅 2027-01-15\n- [ ] 12:00 no day\n- [ ] late 📅 2027-01-05\n- [ ] slipped ⏳ 2027-01-08\n- [ ] soon 📅 2027-01-14\n- [ ] far 📅 2027-03-01\n- [x] 09:30 done ⏳ 2027-01-12 ✅ 2027-01-12\n",
+            ),
+        ]);
+        let run_c = |source: &str| {
+            run(
+                &idx,
+                source,
+                &Ctx {
+                    today: "2027-01-12".parse().unwrap(),
+                    query_path: None,
+                    this_date: None,
+                    cfg: &cfg,
+                    range: Some(("2027-01-12".parse().unwrap(), "2027-01-13".parse().unwrap())),
+                    team: None,
+                    calendar: true,
+                },
+            )
+        };
+        let out = run_c("not done");
+        let timed: Vec<String> = out.lanes[0]
+            .rows
+            .iter()
+            .filter_map(|r| r.time.as_ref())
+            .map(|t| format!("{} {} {:?} {}", t.date, t.start, t.end, t.title))
+            .collect();
+        assert_eq!(timed.len(), 3, "{timed:?}");
+        assert!(
+            timed.contains(&"2027-01-12 09:00 Some(\"10:30\") Write".to_string()),
+            "{timed:?}"
+        );
+        assert!(
+            timed.contains(&"2027-01-12 11:00 None Call".to_string()),
+            "{timed:?}"
+        );
+        assert!(
+            timed.contains(&"2027-01-13 10:00 None Plan".to_string()),
+            "{timed:?}"
+        );
+        let names = |v: &[Row]| v.iter().map(|r| r.description.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&out.late), ["late", "slipped"]);
+        assert_eq!(names(&out.soon), ["soon", "10am Plan"]);
+        assert_eq!(out.events.as_ref().unwrap().len(), 1);
+        // Filters on text, tags and paths hold for events; the rest leave them alone.
+        let events = |q: &str| run_c(q).events.unwrap().len();
+        assert_eq!(events("tags include health"), 1);
+        assert_eq!(events("tags include work"), 0);
+        assert_eq!(events("path includes A.md"), 0);
+        assert_eq!(events("priority is high"), 1);
+        assert_eq!(
+            events("(priority is high) AND (description includes nothing)"),
+            0
+        );
+        assert_eq!(events("NOT (tags include health)"), 0);
+        assert_eq!(events("(tags include work) OR (priority is high)"), 1);
+        assert_eq!(events("hide events"), 0);
+        assert!(run_c("hide late").late.is_empty());
+        let o = run_c("layout calendar\nspan 3 days").options;
+        assert_eq!((o.layout.as_str(), o.span.as_str()), ("calendar", "3"));
+        assert_eq!(run_c("span fortnight").errors.len(), 1);
     }
 }

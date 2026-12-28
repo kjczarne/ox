@@ -8,12 +8,14 @@ tags:
   - metadata
 created: 2026-12-27
 updated: 2026-12-27
-status: agreed
+status: implemented
 ---
 
 # P26. Metadata on Sections
 
 [P26](P26-section-metadata.md). Proposed on 2026-12-27, from the user's request: meeting notes are often written in the daily note, under a heading for the meeting, and such a section should be able to say what it is, as a note does in its frontmatter. The first use is the calendar ([P25](P25-calendar.md)), where such a section is an event. Agreed the same day.
+
+Built on 2026-12-27, on the branch `calendar`, as OX-213 to OX-215 in the [design doc](../DESIGN_DOC.md), before P25.
 
 ## 1. Today
 
@@ -101,3 +103,4 @@ Taken by the user on 2026-12-27: the recommendations. Building waits for the use
 - **A form of Ox's own.** No other tool reads it as metadata. In Obsidian it shows as a small code block, and Obsidian's properties and Bases do not see it.
 - **Sections move.** Cut and pasted with its heading, a section keeps its block. If only the text under the heading is moved, the block may stay behind.
 - **Two places for metadata** can confuse: the same key in the frontmatter and in a section means two things. Nothing being mixed keeps that simple to explain.
+

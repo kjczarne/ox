@@ -29,10 +29,11 @@ Then start Claude Code in the vault, for example with `terminal:claude` in Ox, a
 | `search` | Full-text search, with the [search filters](search.md) |
 | `read_note` | Reads a note (or a range of lines), with its hash; `depth` reads a note with [depth tags](depth.md) at that level of detail |
 | `list_notes` | Lists notes, by folder, tag or a fuzzy name |
-| `outline` | A note's headings |
+| `outline` | A note's headings, with the [metadata](sections.md) of sections that have some |
 | `backlinks` | Notes linking to a note, and optionally unlinked mentions |
 | `query` | Runs a [query](queries.md) |
 | `query_tasks` | Runs a [Tasks query](tasks.md#the-tasks-block), with Ox's statements for assignees, estimates and fields; GitHub's items with a `source` statement ([Team planning](team.md#assignees-and-estimates)) |
+| `calendar` | The [calendar](calendar.md) for a range of days: events, and tasks planned or due, each with its note and line. Read-only |
 | `task_graph` | Which tasks wait for which: for one task (a `path:line` as `query_tasks` lists it), what it waits for and what waits for it, levels deep; otherwise every task a Tasks query finds that waits or is waited for, with the critical path and problems such as IDs no task has, and loops ([Dependencies](tasks.md#dependencies)). Read-only |
 | `team_load` | Each person's planned hours against their capacity, week by week; with a person, their open tasks in the order the forecast works them, each with its forecast finish and whether it is at risk ([Team planning](team.md)). Read-only |
 | `find_reference` | Searches the [reference library](citations.md) by author, title, year or key |

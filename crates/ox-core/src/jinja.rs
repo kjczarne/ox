@@ -43,6 +43,9 @@ pub trait Lookup: Send + Sync {
     fn files(&self, folder: Option<&str>, tag: Option<&str>) -> Vec<String>;
     /// A Tasks query, run from `from`: the `tasks.query` result.
     fn tasks(&self, query: &str, from: &str) -> Result<J, String>;
+    /// The events of a day (P25), in order: `title`, `start`, `end`, `all_day`, `notes` (it
+    /// wants some), `tags`, `path`, `line`.
+    fn events(&self, day: NaiveDate) -> Vec<J>;
     /// A query in the query language, run from `from`: the `query.run` result.
     fn query(&self, query: &str, from: &str) -> Result<J, String>;
     /// A wikilink to a note.
@@ -160,7 +163,13 @@ pub fn translate(src: &str) -> String {
 }
 
 fn translate_part(s: &str) -> String {
-    let s = PLACEHOLDER.replace_all(s, |c: &Captures| {
+    let s = crate::template::MEETINGS.replace_all(s, |c: &Captures| {
+        format!(
+            "{{{{ meetings({}) }}}}",
+            c.get(1).map_or("2", |m| m.as_str())
+        )
+    });
+    let s = PLACEHOLDER.replace_all(&s, |c: &Captures| {
         let name = c[1].to_ascii_lowercase();
         let mut offset = match name.as_str() {
             "yesterday" => "-1d".to_string(),
@@ -705,6 +714,39 @@ pub fn render(
     }
     {
         let lookup = lookup.clone();
+        let day = ctx.date;
+        env.add_function(
+            "events",
+            move |date: Option<String>, offset: Option<String>, kw: Kwargs| {
+                let date = arg(date, &kw, "date")?;
+                let offset = arg(offset, &kw, "offset")?;
+                kw.assert_all_used()?;
+                let day = match date {
+                    Some(d) => parse_when(&d)
+                        .ok_or_else(|| bad(format!("events(): not a date: {d:?}")))?
+                        .date(),
+                    None => day,
+                };
+                let day = shift(day, offset.as_deref())?;
+                Ok::<_, Error>(
+                    lookup
+                        .events(day)
+                        .iter()
+                        .map(|e| with_note(e, &lookup))
+                        .collect::<Vec<_>>(),
+                )
+            },
+        );
+    }
+    {
+        let lookup = lookup.clone();
+        let day = ctx.date;
+        env.add_function("meetings", move |level: Option<usize>| {
+            crate::template::meetings(&lookup.events(day), level.unwrap_or(2))
+        });
+    }
+    {
+        let lookup = lookup.clone();
         let here = here.clone();
         env.add_function("query", move |query: String| {
             let out = lookup
@@ -781,7 +823,7 @@ pub fn render(
     let rendered = env
         .template_from_named_str(name, &prepare(text))
         .and_then(|t| t.render(vars));
-    let text = rendered.map_err(|e| describe(&e, name))?;
+    let text = crate::template::drop_nothing(&rendered.map_err(|e| describe(&e, name))?);
     let asked = std::mem::take(&mut *asked.lock());
     if interactive && !asked.questions.is_empty() {
         return Ok(Output {
@@ -890,6 +932,16 @@ mod tests {
                 { "path": "Projects/Alpha.md", "line": 3, "description": "Write the report", "due": "2026-11-26", "status": " " },
                 { "path": "Projects/Beta.md", "line": 1, "description": "Call Bob", "due": null, "status": " " },
             ]}], "errors": [] }))
+        }
+        fn events(&self, day: NaiveDate) -> Vec<J> {
+            if day.format("%u").to_string() != "2" {
+                return vec![];
+            }
+            vec![
+                json!({ "path": "Projects/Alpha.md", "line": 3, "title": "Weekly sync", "start": "14:00", "end": "15:00", "all_day": false, "notes": true, "tags": [] }),
+                json!({ "path": "Projects/Alpha.md", "line": 4, "title": "Lunch", "start": "12:00", "end": null, "all_day": false, "notes": false, "tags": [] }),
+                json!({ "path": "Projects/Alpha.md", "line": 5, "title": "Fair", "start": null, "end": null, "all_day": true, "notes": true, "tags": [] }),
+            ]
         }
         fn query(&self, _query: &str, _from: &str) -> Result<J, String> {
             Ok(
@@ -1124,5 +1176,39 @@ mod tests {
             e,
             "Templates/T.md, line 1: the template ran too long (a loop over too much?)"
         );
+    }
+
+    #[test]
+    fn events_and_meetings_of_the_day() {
+        let day = ctx(false).date;
+        let tuesday = (0..7)
+            .map(|n| day + chrono::Duration::days(n))
+            .find(|d| d.format("%u").to_string() == "2")
+            .unwrap();
+        let at = format!("events(\"{tuesday}\")");
+        assert_eq!(
+            text(&format!(
+                "{{% for e in {at} if e.notes and not e.all_day %}}{{{{ e.start }}}}–{{{{ e.end }}}} {{{{ e.title }}}} {{{{ e.link }}}}{{% endfor %}}"
+            )),
+            "14:00–15:00 Weekly sync [[Alpha]]"
+        );
+        assert_eq!(
+            translate("{{meetings}} {{ meetings:3 }}"),
+            "{{ meetings(2) }} {{ meetings(3) }}"
+        );
+        let mut c = ctx(false);
+        c.date = tuesday;
+        let t = |c: &Ctx, s: &str| {
+            render("T.md", s, c, &Inputs::default(), fake())
+                .unwrap()
+                .text
+                .unwrap()
+        };
+        assert_eq!(
+            t(&c, "a\n\n{{meetings:3}}\n\nb"),
+            "a\n\n### Weekly sync\n\nb"
+        );
+        c.date = tuesday + chrono::Duration::days(1);
+        assert_eq!(t(&c, "a\n\n{{meetings}}\n\nb"), "a\n\nb");
     }
 }

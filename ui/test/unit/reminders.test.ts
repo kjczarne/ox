@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { asRule, parseDateRule, parseRule, parseTime, parseWhen, remindLabel, resolveDates, resolveRemind, ruleParts } from "../../src/render/dateinput.ts";
-import { bodyOf, dueNow, dueText, missedWindow, nextAt, pruneShown, reminderId, remindAt, titleOf, untilText, whenText } from "../../src/plugins/reminders/model.ts";
+import { bodyOf, dueNow, dueText, eventText, missedWindow, nextAt, pruneShown, reminderId, remindAt, titleOf, untilText, whenText } from "../../src/plugins/reminders/model.ts";
 import type { Reminder } from "../../src/types.ts";
 
 const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -168,4 +168,12 @@ test("tasks: scheduled and start dates counted from another date", () => {
   assert.deepEqual(resolveDates({ due: "2026-12-20", scheduled: "start+1d", start: "due-7d" }), { due: "2026-12-20", scheduled: "2026-12-14", start: "2026-12-13" });
   assert.deepEqual(resolveDates({ scheduled: "start+1d", start: "scheduled-1d" }), { due: null, scheduled: null, start: null });
   assert.deepEqual(remindLabel("due-2d", null, "start date"), { text: "due-2d", title: "start date due-2d: the task has no due date", missing: true });
+});
+
+test("reminders: an event says when it takes place", () => {
+  const e = { date: "2027-01-12", start: "14:00", end: "15:00" };
+  assert.equal(eventText(e, "2027-01-12"), "14:00 – 15:00");
+  assert.equal(eventText({ ...e, end: null }, "2027-01-11"), "Tomorrow, 14:00");
+  assert.equal(eventText({ ...e, start: null, end: null }, "2027-01-12"), "All day");
+  assert.equal(bodyOf(rem("start-15m", { event: e }), "2027-01-12"), "14:00 – 15:00 · Chores");
 });

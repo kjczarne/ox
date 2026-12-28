@@ -316,6 +316,177 @@ fn base_checks(fm: &Value, f: &Fm, out: &mut Vec<Diagnostic>) {
     }
 }
 
+/// YAML text whose first line is line `first`, parsed, with a problem where it does not read.
+fn read_yaml(yaml: &str, first: u32, out: &mut Vec<Diagnostic>) -> Option<Value> {
+    match serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml) {
+        Ok(_) => parse::parse_yaml(yaml).ok(),
+        Err(e) => {
+            let (line, col) = e
+                .location()
+                .map(|l| (l.line() as u32, l.column() as u32))
+                .unwrap_or((1, 1));
+            let line = first + line.saturating_sub(1);
+            let msg = e.to_string();
+            let msg = msg.split(" at line ").next().unwrap_or(&msg);
+            out.push(diag(
+                line,
+                col.saturating_sub(1),
+                col + 2,
+                Severity::Error,
+                "yaml",
+                format!("YAML: {msg}"),
+                None,
+            ));
+            None
+        }
+    }
+}
+
+/// The schema for this metadata, and what it says of it.
+fn check_schema(
+    schemas: &Schemas,
+    cfg: &Config,
+    path: &str,
+    fm: Option<&Value>,
+    tags: &[String],
+    f: &Fm,
+    out: &mut Vec<Diagnostic>,
+) -> Option<Selection> {
+    match schemas.select(&cfg.schemas, path, fm, tags) {
+        Ok(Some((s, sel))) => {
+            let empty = Value::Object(Default::default());
+            for p in schema::validate(s, fm.unwrap_or(&empty)) {
+                let (line, col, end) = f.locate(&p.pointer);
+                out.push(diag(
+                    line,
+                    col,
+                    end,
+                    Severity::Error,
+                    "schema",
+                    p.message,
+                    p.key,
+                ));
+            }
+            Some(sel)
+        }
+        Ok(None) => None,
+        Err(msg) => {
+            let (line, col, end) = f.locate("/kind");
+            out.push(diag(
+                line,
+                col,
+                end,
+                Severity::Warning,
+                "schema",
+                msg,
+                Some("kind".into()),
+            ));
+            None
+        }
+    }
+}
+
+fn undeclared(tag: &str) -> String {
+    format!(
+        "#{tag}: the namespace `{}` is not declared in {}",
+        tagreg::namespace(tag),
+        tagreg::PATH
+    )
+}
+
+/// Tags in metadata whose namespace the registry does not declare.
+fn tag_checks(v: &Value, f: &Fm, reg: &TagRegistry, out: &mut Vec<Diagnostic>) {
+    for key in ["tags", "tag"] {
+        let items: Vec<String> = match v.get(key) {
+            Some(Value::Array(a)) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect(),
+            Some(Value::String(s)) => s
+                .split([',', ' '])
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+            _ => vec![],
+        };
+        for tag in items {
+            let tag = tag.trim().trim_start_matches('#');
+            if tag.is_empty() || tag.contains("{{") || reg.declares(tag) {
+                continue;
+            }
+            // Find the tag's text in the metadata, else point at the key.
+            let spot = f.lines.iter().find_map(|(n, l)| {
+                let at = l.find(tag)?;
+                let before = l[..at].chars().next_back();
+                (before.is_none_or(|c| !c.is_alphanumeric() && c != '/'))
+                    .then(|| (*n, utf16_col(l, at), utf16_col(l, at + tag.len())))
+            });
+            let (line, col, end) = spot.unwrap_or_else(|| f.locate(&format!("/{key}")));
+            out.push(diag(
+                line,
+                col,
+                end,
+                Severity::Warning,
+                "tags",
+                undeclared(tag),
+                Some(key.into()),
+            ));
+        }
+    }
+}
+
+/// The sections' `meta` blocks (P26), checked as frontmatter is; a schema is chosen by `kind`
+/// alone. A block that is not right under a heading is only code, which is worth saying.
+fn section_checks(
+    note: &ParsedNote,
+    text: &str,
+    cfg: &Config,
+    schemas: &Schemas,
+    tags: Option<&TagRegistry>,
+    all_lines: &[&str],
+    out: &mut Vec<Diagnostic>,
+) {
+    for s in &note.sections {
+        let (Some((open, _)), Some((a, b))) = (s.block, s.yaml) else {
+            continue;
+        };
+        let yaml = &text[a..b];
+        let f = Fm {
+            lines: yaml
+                .split('\n')
+                .enumerate()
+                .map(|(i, l)| (open + 1 + i as u32, l.strip_suffix('\r').unwrap_or(l)))
+                .collect(),
+            open,
+        };
+        let Some(v) = read_yaml(yaml, open + 1, out) else {
+            continue;
+        };
+        base_checks(&v, &f, out);
+        if v.get("kind").is_some() {
+            check_schema(schemas, cfg, "", Some(&v), &[], &f, out);
+        }
+        if let Some(reg) = tags {
+            tag_checks(&v, &f, reg, out);
+        }
+    }
+    for &line in &note.stray_meta {
+        let len = all_lines
+            .get(line as usize)
+            .map_or(3, |l| l.encode_utf16().count() as u32);
+        out.push(diag(
+            line,
+            0,
+            len,
+            Severity::Warning,
+            "frontmatter",
+            "A `meta` block counts only right under a heading, once for each: here it is only code"
+                .into(),
+            None,
+        ));
+    }
+}
+
 /// Lint a note's text. `schemas` and `tags` come from the vault (see `Vault::lint`).
 pub fn lint(
     path: &str,
@@ -377,30 +548,7 @@ pub fn lint(
     };
 
     // YAML
-    let mut fm: Option<Value> = None;
-    if let Some((yaml, first)) = fm_text {
-        match serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml) {
-            Ok(_) => fm = parse::parse_yaml(yaml).ok(),
-            Err(e) => {
-                let (line, col) = e
-                    .location()
-                    .map(|l| (l.line() as u32, l.column() as u32))
-                    .unwrap_or((1, 1));
-                let line = first + line.saturating_sub(1);
-                let msg = e.to_string();
-                let msg = msg.split(" at line ").next().unwrap_or(&msg);
-                out.diagnostics.push(diag(
-                    line,
-                    col.saturating_sub(1),
-                    col + 2,
-                    Severity::Error,
-                    "yaml",
-                    format!("YAML: {msg}"),
-                    None,
-                ));
-            }
-        }
-    }
+    let fm = fm_text.and_then(|(yaml, first)| read_yaml(yaml, first, &mut out.diagnostics));
     if let Some(v) = &fm {
         base_checks(v, &f, &mut out.diagnostics);
     }
@@ -408,48 +556,28 @@ pub fn lint(
     // Schema
     let yaml_ok = fm_text.is_none() || fm.is_some();
     if yaml_ok {
-        match schemas.select(&cfg.schemas, path, fm.as_ref(), &note.tags) {
-            Ok(Some((s, sel))) => {
-                let empty = Value::Object(Default::default());
-                for p in schema::validate(s, fm.as_ref().unwrap_or(&empty)) {
-                    let (line, col, end) = f.locate(&p.pointer);
-                    out.diagnostics.push(diag(
-                        line,
-                        col,
-                        end,
-                        Severity::Error,
-                        "schema",
-                        p.message,
-                        p.key,
-                    ));
-                }
-                out.schema = Some(sel);
-            }
-            Ok(None) => {}
-            Err(msg) => {
-                let (line, col, end) = f.locate("/kind");
-                out.diagnostics.push(diag(
-                    line,
-                    col,
-                    end,
-                    Severity::Warning,
-                    "schema",
-                    msg,
-                    Some("kind".into()),
-                ));
-            }
-        }
+        out.schema = check_schema(
+            schemas,
+            cfg,
+            path,
+            fm.as_ref(),
+            &note.tags,
+            &f,
+            &mut out.diagnostics,
+        );
     }
+    section_checks(
+        &note,
+        text,
+        cfg,
+        schemas,
+        tags,
+        &all_lines,
+        &mut out.diagnostics,
+    );
 
     // Tags
     if let Some(reg) = tags {
-        let warn = |tag: &str| {
-            format!(
-                "#{tag}: the namespace `{}` is not declared in {}",
-                tagreg::namespace(tag),
-                tagreg::PATH
-            )
-        };
         for (line, byte, tag) in &note.tag_spans {
             if reg.declares(tag) {
                 continue;
@@ -463,48 +591,12 @@ pub fn lint(
                 end,
                 Severity::Warning,
                 "tags",
-                warn(tag),
+                undeclared(tag),
                 None,
             ));
         }
         if let Some(v) = &fm {
-            for key in ["tags", "tag"] {
-                let items: Vec<String> = match v.get(key) {
-                    Some(Value::Array(a)) => a
-                        .iter()
-                        .filter_map(|x| x.as_str().map(str::to_string))
-                        .collect(),
-                    Some(Value::String(s)) => s
-                        .split([',', ' '])
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .collect(),
-                    _ => vec![],
-                };
-                for tag in items {
-                    let tag = tag.trim().trim_start_matches('#');
-                    if tag.is_empty() || tag.contains("{{") || reg.declares(tag) {
-                        continue;
-                    }
-                    // Find the tag's text in the frontmatter, else point at the key.
-                    let spot = f.lines.iter().find_map(|(n, l)| {
-                        let at = l.find(tag)?;
-                        let before = l[..at].chars().next_back();
-                        (before.is_none_or(|c| !c.is_alphanumeric() && c != '/'))
-                            .then(|| (*n, utf16_col(l, at), utf16_col(l, at + tag.len())))
-                    });
-                    let (line, col, end) = spot.unwrap_or_else(|| f.locate(&format!("/{key}")));
-                    out.diagnostics.push(diag(
-                        line,
-                        col,
-                        end,
-                        Severity::Warning,
-                        "tags",
-                        warn(tag),
-                        Some(key.into()),
-                    ));
-                }
-            }
+            tag_checks(v, &f, reg, &mut out.diagnostics);
         }
     }
     out.diagnostics.sort_by_key(|d| (d.line, d.col));
@@ -588,6 +680,40 @@ mod tests {
         assert_eq!(d.len(), 5, "{d:?}");
         assert!(r.schema.is_none());
         assert_eq!(r.frontmatter_lines, Some((0, 10)));
+    }
+
+    #[test]
+    fn sections_are_checked_as_frontmatter_is() {
+        let (_d, cfg, s) = setup();
+        let text = "# A\n\n```meta\nkind: project\nstatus: paused\ndate: 2026-13-45\n```\n\n## B\n```meta\na: [1\n```\ntext\n```meta\nb: 1\n```\n";
+        let r = lint("x.md", text, &cfg, &s, None);
+        let d = at(&r);
+        assert!(
+            d.iter()
+                .any(|(l, _, m)| *l == 2 && *m == "Missing required key `owner`"),
+            "{d:?}"
+        );
+        assert!(
+            d.iter()
+                .any(|(l, _, m)| *l == 4 && m.starts_with("`status`")),
+            "{d:?}"
+        );
+        assert!(
+            d.contains(&(5, 0, "`date`: 2026-13-45 is not a valid date")),
+            "{d:?}"
+        );
+        assert!(
+            d.iter()
+                .any(|(l, _, m)| (10..=11).contains(l) && m.starts_with("YAML")),
+            "{d:?}"
+        );
+        assert!(
+            d.iter()
+                .any(|(l, _, m)| *l == 13 && m.contains("only code")),
+            "{d:?}"
+        );
+        assert_eq!(d.len(), 5, "{d:?}");
+        assert!(r.schema.is_none(), "the note itself has no schema");
     }
 
     #[test]

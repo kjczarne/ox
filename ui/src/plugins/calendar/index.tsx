@@ -1,6 +1,6 @@
 // The calendar plugin: a month view in a sidebar panel. Days with a daily note show dots (one
 // per so many words); clicking a day opens its daily note in the active pane's current tab,
-// creating it from the daily template if needed.
+// creating it from the daily template if needed. A day with events has a mark.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { api } from "../../api";
@@ -12,7 +12,7 @@ import { definePlugin, type PluginContext } from "../../plugins";
 import manifest from "./plugin.json";
 import { showPanel } from "../../sidebars";
 import { notify } from "../../state";
-import { dayDate, isoWeek, monthLong, todayIso, weekday } from "../timeline/dates";
+import { addDays, dayDate, isoWeek, labelText, monthLong, todayIso, weekday } from "../timeline/dates";
 import { monthGrid, monthStart, shiftMonth } from "./grid";
 
 interface DayNote {
@@ -27,6 +27,7 @@ function Calendar(props: { ctx: PluginContext }) {
   const [today, setToday] = createSignal(todayIso());
   const [month, setMonth] = createSignal(monthStart(todayIso()));
   const [notes, setNotes] = createSignal<Map<string, DayNote>>(new Map());
+  const [events, setEvents] = createSignal<Map<string, string[]>>(new Map());
   const weekStart = () => (settings().week_start === "sunday" ? 0 : 1) as 0 | 1;
   const weeks = createMemo(() => monthGrid(month(), weekStart()));
 
@@ -39,6 +40,11 @@ function Calendar(props: { ctx: PluginContext }) {
       if (my !== seq) return;
       setNotes(new Map(r.notes.map((n) => [n.date, { path: n.path, size: n.size }])));
       if (r.today !== today()) setToday(r.today);
+      const list = await api.eventsList({ from: ws[0][0], to: ws[ws.length - 1][6] });
+      if (my !== seq) return;
+      const by = new Map<string, string[]>();
+      for (const e of list) if (!e.task) for (let d = e.date; d <= e.end_date; d = addDays(d, 1)) by.set(d, [...(by.get(d) ?? []), `${e.start ? `${e.start} ` : ""}${labelText(e.title)}`]);
+      setEvents(by);
     } catch {
       /* not connected: keep what is shown */
     }
@@ -129,9 +135,10 @@ function Calendar(props: { ctx: PluginContext }) {
                       today: d === today(),
                       open: d === openDate(),
                       "has-note": notes().has(d),
+                      "has-events": events().has(d),
                       weekend: weekday(d) === 0 || weekday(d) === 6,
                     }}
-                    title={notes().has(d) ? notes().get(d)!.path : `${dayDate(d)}: no daily note yet`}
+                    title={[notes().has(d) ? notes().get(d)!.path : `${dayDate(d)}: no daily note yet`, ...(events().get(d) ?? [])].join("\n")}
                     onClick={(e) => void pick(d, e)}
                     onAuxClick={(e) => e.button === 1 && void pick(d, e)}
                     onMouseDown={(e) => e.button === 1 && e.preventDefault()}

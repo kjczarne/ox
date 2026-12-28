@@ -93,7 +93,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "outline",
             "Outline of a note",
-            "The headings of a note with their line numbers.",
+            "The headings of a note with their line numbers, and the metadata of sections that have some (a `meta` code block of YAML right under the heading).",
             json!({ "type": "object", "properties": { "path": path }, "required": ["path"] }),
             true,
         ),
@@ -116,6 +116,16 @@ pub fn tools() -> Vec<Value> {
             "Query tasks",
             "Run an Obsidian Tasks query, one statement per line, e.g. \"not done\\ndue before in 1 week\\nsort by due\". Tasks are listed with their file and line. Besides Tasks' statements: assignee is <name> (or is me), assignee in team <team>, has/no assignee, has/no estimate, estimate above 4h, field <key> is <value>, has field <key>, group by assignee. Items from GitHub projects and searches are included only with a source statement: source is github:<owner>/<number>, source includes github.",
             json!({ "type": "object", "properties": { "query": { "type": "string" }, "from_note": { "type": "string" } }, "required": ["query"] }),
+            true,
+        ),
+        tool(
+            "calendar",
+            "Calendar",
+            "The user's calendar for some days: events (list items with [startTime:: 14:00] or [allDay:: true], event notes, sections with such metadata; repeating ones on each of their days) and tasks with a time, scheduled or due. Lists each with its file and line, and says where a meeting has notes. To add an event, append a line such as `- Dentist [date:: 2027-01-12] [startTime:: 14:00] [endTime:: 15:00]` to a note; one that repeats has [repeat:: every week on Tuesday], with date as its first day. Notes on a meeting go in that day's daily note under a heading with the meeting's title.",
+            json!({ "type": "object", "properties": {
+                "from": { "type": "string", "description": "YYYY-MM-DD; default: today" },
+                "to": { "type": "string", "description": "YYYY-MM-DD, at most a year later; default: the same day" }
+            } }),
             true,
         ),
         tool(
@@ -661,9 +671,14 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
             }
             let mut out = format!("{path}\n");
             for h in &note.headings {
+                // A section's own metadata (P26) with it.
+                let meta = crate::sections::at(note, h.line)
+                    .and_then(|s| s.meta.as_ref())
+                    .map(|m| format!(" {m}"))
+                    .unwrap_or_default();
                 let _ = writeln!(
                     out,
-                    "{}{} {} (line {})",
+                    "{}{} {} (line {}){meta}",
                     "  ".repeat(h.level.saturating_sub(1) as usize),
                     "#".repeat(h.level as usize),
                     h.text,
@@ -777,6 +792,26 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
                 }
             }
             Ok(out)
+        }
+        "calendar" => {
+            let day = |k: &str, or: chrono::NaiveDate| match str_arg(args, k) {
+                Some(s) => chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                    .map_err(|_| ToolError(format!("{k} is not a date (YYYY-MM-DD): {s}"))),
+                None => Ok(or),
+            };
+            let from = day("from", Vault::today())?;
+            let to = day("to", from)?;
+            if to < from || (to - from).num_days() > 366 {
+                return Err(ToolError(
+                    "to must be the same day as from, or up to a year later".into(),
+                ));
+            }
+            let r = rpc::dispatch(
+                v,
+                "calendar.query",
+                json!({ "source": "not done", "from": from, "to": to }),
+            )?;
+            Ok(calendar_text(&r, from, to))
         }
         "query_tasks" => {
             let q = req_str(args, "query")?;
@@ -1568,6 +1603,167 @@ impl Scope {
     pub fn has(&self, path: &str) -> bool {
         self.notes.iter().any(|n| n == path)
     }
+}
+
+/// One thing on a day of the calendar: its text as Markdown, where it is, and what else there
+/// is to say of it.
+struct DayLine {
+    text: String,
+    at: String,
+    more: String,
+}
+
+/// A `calendar.query` answer, by day; days with nothing are left out.
+fn calendar_days(
+    r: &Value,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Vec<(chrono::NaiveDate, Vec<DayLine>)> {
+    let at = |x: &Value| {
+        format!(
+            "{}:{}",
+            x["path"].as_str().unwrap_or(""),
+            x["line"].as_u64().unwrap_or(0) + 1
+        )
+    };
+    let time = |a: &Value, b: &Value| match (a.as_str(), b.as_str()) {
+        (Some(a), Some(b)) => format!("{a}–{b}"),
+        (Some(a), None) => a.to_string(),
+        _ => "all day".into(),
+    };
+    let mut out = vec![];
+    for day in from.iter_days().take_while(|d| *d <= to) {
+        let iso = day.to_string();
+        let on = |x: &Value| x.as_str() == Some(iso.as_str());
+        // By their start; what has none first.
+        let mut lines: Vec<(String, DayLine)> = vec![];
+        for e in r["events"].as_array().into_iter().flatten() {
+            if e["date"].as_str() > Some(&iso) || e["end_date"].as_str() < Some(&iso) {
+                continue;
+            }
+            let (when, key) = if on(&e["date"]) {
+                (
+                    time(&e["start"], &e["end"]),
+                    e["start"].as_str().unwrap_or(""),
+                )
+            } else {
+                (format!("(from {})", e["date"].as_str().unwrap_or("")), "")
+            };
+            let mut more = String::new();
+            if let Some(rule) = e["repeat"].as_str() {
+                let _ = write!(more, " repeats {rule}");
+            }
+            if !e["task"].is_null() {
+                more.push_str(" [time for a task]");
+            }
+            if e["notes"]["written"] == true && e["kind"] != "note" {
+                let _ = write!(more, " notes at {}", at(&e["notes"]));
+            }
+            lines.push((
+                key.to_string(),
+                DayLine {
+                    text: format!("{when} {}", e["title"].as_str().unwrap_or("")),
+                    at: at(e),
+                    more,
+                },
+            ));
+        }
+        for lane in r["lanes"].as_array().into_iter().flatten() {
+            for t in lane["rows"].as_array().into_iter().flatten() {
+                let desc = t["description"].as_str().unwrap_or("");
+                let mut add = |key: &str, text: String| {
+                    let l = DayLine {
+                        text,
+                        at: at(t),
+                        more: String::new(),
+                    };
+                    lines.push((key.to_string(), l));
+                };
+                if on(&t["time"]["date"]) {
+                    let title = t["time"]["title"].as_str().unwrap_or(desc);
+                    let when = time(&t["time"]["start"], &t["time"]["end"]);
+                    add(
+                        t["time"]["start"].as_str().unwrap_or(""),
+                        format!("{when} [ ] {title}"),
+                    );
+                } else if on(&t["scheduled"]) && !on(&t["due"]) {
+                    add("", format!("[ ] {desc} (scheduled)"));
+                }
+                if on(&t["due"]) {
+                    add("", format!("[ ] {desc} (due)"));
+                }
+            }
+        }
+        lines.sort_by(|a, b| (&a.0, &a.1.text, &a.1.at).cmp(&(&b.0, &b.1.text, &b.1.at)));
+        // A task in two groups is listed once.
+        lines.dedup_by(|a, b| a.1.text == b.1.text && a.1.at == b.1.at);
+        if !lines.is_empty() {
+            out.push((day, lines.into_iter().map(|(_, l)| l).collect()));
+        }
+    }
+    out
+}
+
+fn calendar_text(r: &Value, from: chrono::NaiveDate, to: chrono::NaiveDate) -> String {
+    let days = calendar_days(r, from, to);
+    if days.is_empty() {
+        return format!("Nothing from {from} to {to}");
+    }
+    let mut out = format!("{from} to {to}\n");
+    for (day, lines) in days {
+        let _ = writeln!(out, "\n{}", day.format("%A %Y-%m-%d"));
+        for l in lines {
+            let _ = writeln!(out, "  {} ({}){}", l.text, l.at, l.more);
+        }
+    }
+    out
+}
+
+/// A `timeline` block with `layout calendar`, for an export: its days as lists. `None` for a
+/// block with another layout.
+pub(crate) fn calendar_block(v: &Vault, source: &str, path: &str) -> Option<String> {
+    use chrono::{Datelike, Duration};
+    let cfg = v.config();
+    let mut o =
+        crate::timeline::Options::from_settings(&crate::timeline::Settings::from_config(&cfg).0);
+    crate::timeline::parse_options(source, &mut o);
+    if o.layout != "calendar" {
+        return None;
+    }
+    let day = v.note_date(path).unwrap_or_else(Vault::today);
+    let monday = day - Duration::days(day.weekday().num_days_from_monday() as i64);
+    let (from, to) = match o.span.as_str() {
+        "3" => (day, day + Duration::days(2)),
+        "5" => (monday, monday + Duration::days(4)),
+        "week" => (monday, monday + Duration::days(6)),
+        "month" => {
+            let first = day.with_day(1)?;
+            (first, first + chrono::Months::new(1) - Duration::days(1))
+        }
+        "list" => (day, day + Duration::days(6)),
+        _ => (day, day),
+    };
+    let r = rpc::dispatch(
+        v,
+        "calendar.query",
+        json!({ "source": source, "path": path, "from": from, "to": to }),
+    )
+    .ok()?;
+    if let Some(e) = r["errors"].as_array().filter(|e| !e.is_empty()) {
+        return Some(format!("> {}", e[0].as_str().unwrap_or("")));
+    }
+    let days: Vec<String> = calendar_days(&r, from, to)
+        .into_iter()
+        .map(|(d, lines)| {
+            let items: Vec<String> = lines.iter().map(|l| format!("- {}", l.text)).collect();
+            format!("**{}**\n\n{}", d.format("%A, %-d %B %Y"), items.join("\n"))
+        })
+        .collect();
+    Some(if days.is_empty() {
+        "*Nothing planned*".into()
+    } else {
+        days.join("\n\n")
+    })
 }
 
 /// The tools a notes-only conversation is offered: those on one of its notes. Left out are the
@@ -2493,6 +2689,7 @@ mod tests {
                 "backlinks",
                 "query",
                 "query_tasks",
+                "calendar",
                 "task_graph",
                 "team_load",
                 "find_reference",
@@ -2516,6 +2713,36 @@ mod tests {
         assert_eq!(r["error"]["code"], -32601);
         let r = handle(&v, &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "nope" } })).unwrap();
         assert_eq!(r["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn agents_see_the_calendar_and_section_metadata() {
+        let (d, v) = vault();
+        std::fs::write(
+            d.path().join("Meetings.md"),
+            "- Weekly sync [repeat:: every week] [date:: 2099-01-06] [startTime:: 14:00] [endTime:: 15:00]\n- [ ] 09:00 Write ⏳ 2099-01-13 📅 2099-01-14\n\n## Board {startTime=\"08:00\"}\n",
+        )
+        .unwrap();
+        v.rescan();
+        let (t, e) = call(
+            &v,
+            "calendar",
+            json!({ "from": "2099-01-13", "to": "2099-01-14" }),
+        );
+        assert!(!e, "{t}");
+        assert!(t.contains("2099-01-13\n  09:00 [ ] Write (Meetings.md:2)\n  14:00–15:00 Weekly sync (Meetings.md:1) repeats every week\n"), "{t}");
+        assert!(
+            t.contains("2099-01-14\n  [ ] 09:00 Write (due) (Meetings.md:2)"),
+            "{t}"
+        );
+        let (t, _) = call(&v, "calendar", json!({ "from": "2099-02-01" }));
+        assert_eq!(t, "Nothing from 2099-02-01 to 2099-02-01");
+        assert!(call(&v, "calendar", json!({ "from": "soon" })).1);
+        let (t, _) = call(&v, "outline", json!({ "path": "Meetings.md" }));
+        assert!(
+            t.contains("## Board (line 4) {\"startTime\":\"08:00\"}"),
+            "{t}"
+        );
     }
 
     #[test]

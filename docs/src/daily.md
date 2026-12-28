@@ -21,7 +21,7 @@ A daily note's date is the date in its file name. Queries in the note can use it
 
 ## The calendar
 
-The Calendar panel (below the file tree, by default) shows a month. Days that have a daily note show dots, more of them for longer notes (one per 250 words, up to five); today is in the accent colour, and the day of the note you have open is highlighted. ‹ and › change the month, **Today** comes back to this one, and the column on the left gives ISO week numbers.
+The Calendar panel (below the file tree, by default) shows a month. Days that have a daily note show dots, more of them for longer notes (one per 250 words, up to five); days with [events](calendar.md) have a mark, today is in the accent colour, and the day of the note you have open is highlighted. ‹ and › change the month, **Today** comes back to this one, and the column on the left gives ISO week numbers.
 
 Click a day to open its daily note in the active pane, in the tab you are on, just as following a link would; middle-click or Ctrl+click opens it in a new tab. A day without a note asks first, then creates it from the daily template. If the active pane is a pinned daily note, it moves to that day.
 
@@ -57,6 +57,7 @@ Placeholders:
 | `{{prompt:Who attended?}}` | Asks you when the template is used; `{{prompt:Who attended?\|the team}}` suggests an answer. The same question asked twice is asked once |
 | `{{selection}}` | The text that was selected (when inserting) |
 | `{{clipboard}}` | The clipboard's text |
+| `{{meetings}}`, `{{meetings:3}}` | A heading for each of the day's meetings, of level 2 or the level given |
 | `{{cursor}}` | Where the cursor goes afterwards |
 
 In a daily note, `{{date}}` is the note's day, not today, so creating next week's note gives next week's date. When Ox makes a note from a template by itself (a new daily note), a prompt takes its suggested answer, the cursor marker is dropped and the selection and clipboard are empty. Other placeholders, including Templater's `<% … %>`, are left as they are.
@@ -67,6 +68,20 @@ folder = "Templates"
 date_format = "YYYY-MM-DD"
 time_format = "HH:mm"
 ```
+
+### The day's meetings
+
+`{{meetings}}` on a line of a daily template becomes a heading for each of the day's meetings, in order of time, ready for your notes:
+
+```markdown
+# {{date:dddd, D MMMM}}
+
+{{meetings}}
+
+## Work Log
+```
+
+Meetings are the [calendar's events](calendar.md) that have a time, repeating or not. All-day events and tasks do not count, nor do events with `[notes:: false]`. On a day with none, the line goes. The headings are made once, with the note: for a meeting added later, run `events:add-sections`. A template with logic can lay them out differently with `events()`, below.
 
 ## Templates with logic
 
@@ -119,9 +134,21 @@ Filters change a value: `{{ title | upper }}`, `{{ note("Alpha").status | defaul
 | `note("Projects/Alpha")` | Another note, by path or by name as in a link. `.frontmatter`, `.title`, `.headings` (each with `level`, `text` and `line`), `.tags`, `.aliases`, `.text`, `.link`, `.name`, `.path`, `.folder`; any other name is a frontmatter field: `note("Alpha").status`. Printed, a note is a link to it |
 | `files(folder="Literature", tag="paper")` | Notes in a folder (and below it) and/or with a tag (or a tag below it), sorted by path |
 | `tasks("not done\ndue today")` | The tasks a [Tasks query](tasks.md) finds, as a `tasks` block would show them: `description`, `due`, `scheduled`, `start`, `done`, `priority`, `tags`, `status`, `path`, `line`, `link` (to its note) and `note` |
+| `events()`, `events("2027-01-12")`, `events(offset="+1d")` | The [events](calendar.md) of the note's date, or of another: `title`, `start`, `end`, `all_day`, `notes` (false when it wants none), `tags`, `path`, `line`, `link` and `note` |
+| `meetings(level)` | What `{{meetings}}` gives |
 | `query("TABLE status FROM #project")` | The rows of a [query](queries.md): each has `file` (the note), `link`, `path`, the columns by name (`r.status`), `cells` in order, and `task` for a TASK query |
 
 `tasks()` runs as a `tasks` block in the new note would, so `this.date` in its query is a daily note's day. `tasks()` and `query()` read the vault as saved: Ox saves open notes first, unless autosave is off.
+
+A heading for each meeting, with its times under it:
+
+```jinja
+{% for e in events() if e.notes and not e.all_day %}
+## {{ e.title }}
+*{{ e.start }} – {{ e.end }}*
+
+{% endfor %}
+```
 
 Two Templater templates written in JavaScript become a few lines each:
 

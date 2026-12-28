@@ -49,6 +49,17 @@ Only open tasks remind you: complete a task anywhere (in Ox, in Obsidian, on the
 
 Reminders come while Ox is open. If Ox was closed when one was due, it comes when Ox next opens, if it was due within the last 7 days (the *Missed reminders* option).
 
+## Events
+
+An [event](calendar.md) takes the same field, and counts from its start in minutes and hours too:
+
+```markdown
+- Dentist [date:: 2027-01-12] [startTime:: 14:00] [remind:: start-15m]
+- Weekly sync [repeat:: every week on Tuesday] [date:: 2027-01-05] [startTime:: 14:00] [remind:: start-1h]
+```
+
+A repeating event reminds you each time. The notice has **Open** and **Snooze**, but no **Done**, as an event has nothing to complete. Snoozing an event is kept on this device and changes nothing in the note.
+
 ## Setting a reminder
 
 Type the field, or put the cursor on the task and run `reminders:set` (*Set a reminder on this task*). It asks when, and takes:

@@ -9,7 +9,7 @@ import { rank } from "../fuzzy";
 import { parseHours, splitNames } from "../plugins/team/model";
 import { labelText } from "../plugins/timeline/dates";
 import { graphTask, TaskGraphView } from "../plugins/timeline/graph";
-import { parseDateInput, parseDateRule, parseWhen, resolveDates, resolveRemind, ruleParts } from "../render/dateinput";
+import { leadingTime, parseDateInput, parseDateRule, parseSlot, parseWhen, resolveDates, resolveRemind, ruleParts, timeText } from "../render/dateinput";
 import type { EditableTask } from "../render/host";
 import { closeModal, config, openModal } from "../state";
 import { changeTask, pushMode, setTaskFields } from "../taskedit";
@@ -34,15 +34,33 @@ function dateWritten(t: EditableTask, k: DateKey): string | null {
   return (k === "start" ? t.start_rule : k === "scheduled" ? t.scheduled_rule : null) ?? t[k] ?? null;
 }
 
+/** A task's time as it is written on its line ("09:00 - 10:30"), "" for none; null if what was
+ * typed is not one. */
+function timeValue(text: string): string | null {
+  if (!text.trim()) return "";
+  const day = "2000-01-03";
+  const s = parseSlot(text, { date: day, start: null, end: null });
+  return s && s.date === day && s.start != null ? timeText(s.start, s.end) : null;
+}
+
 /** The changed fields, or an error for a date that does not parse. */
 export function fieldChanges(
   t: EditableTask,
-  v: { description: string; status: string; priority: string; recurrence: string; start: string; scheduled: string; due: string; remind?: string; assignees?: string; estimate?: string },
+  v: { description: string; time?: string; status: string; priority: string; recurrence: string; start: string; scheduled: string; due: string; remind?: string; assignees?: string; estimate?: string },
   now = new Date(),
 ): { fields: TaskFields; error: string | null } {
   const fields: TaskFields = {};
   let error: string | null = null;
-  if (v.description.trim() !== t.description.trim()) fields.description = v.description;
+  if (v.time === undefined) {
+    if (v.description.trim() !== t.description.trim()) fields.description = v.description;
+  } else {
+    // The time the line begins with is a field of its own here.
+    const was = leadingTime(t.description);
+    const time = timeValue(v.time);
+    if (time === null) error ??= "Time: not a time of day (try 9-10:30, 14:00, 9am+1:30)";
+    else if (v.description.trim() !== was.rest.trim()) fields.description = [time, v.description.trim()].filter(Boolean).join(" ");
+    else if (time !== was.time) fields.time = time || null;
+  }
   if (v.status !== t.status) fields.status = v.status;
   if (v.priority !== (t.priority || "none")) fields.priority = v.priority;
   if (v.recurrence.trim() !== (t.recurrence ?? "").trim()) fields.recurrence = v.recurrence.trim();
@@ -218,7 +236,10 @@ const GRAPH_OPEN = "ox.task-editor.graph";
 
 function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () => void; nav: Nav }) {
   const t = props.task;
-  const [desc, setDesc] = createSignal(t.description);
+  // The time a line in a note begins with has a field of its own (P25).
+  const written = t.source ? { time: "", rest: t.description } : leadingTime(t.description);
+  const [desc, setDesc] = createSignal(written.rest);
+  const [time, setTime] = createSignal(written.time);
   const [status, setStatus] = createSignal(t.status);
   const [priority, setPriority] = createSignal(t.priority || "none");
   const [recurrence, setRecurrence] = createSignal(t.recurrence ?? "");
@@ -304,7 +325,7 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
     return list.some((s) => s.symbol === t.status) ? list : [{ symbol: t.status, name: `[${t.status}]`, next: " ", type: "TODO" }, ...list];
   };
   const changes = () =>
-    fieldChanges(t, { description: desc(), status: status(), priority: priority(), recurrence: recurrence(), ...dates(), remind: t.source ? undefined : remind(), assignees: assignees(), estimate: estimate() });
+    fieldChanges(t, { description: desc(), time: t.source ? undefined : time(), status: status(), priority: priority(), recurrence: recurrence(), ...dates(), remind: t.source ? undefined : remind(), assignees: assignees(), estimate: estimate() });
   const dirty = () => Object.keys(changes().fields).length > 0 || depsChanged();
   const idError = () => {
     const v = id().trim();
@@ -430,6 +451,13 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
     return h == null ? "?" : `= ${Math.round(h * 100) / 100}h`;
   };
 
+  const timeHint = () => {
+    const v = timeValue(time());
+    if (v === null) return "?";
+    if (v && !dates().scheduled.trim() && !written.time) return "needs a scheduled date";
+    return v === time().trim() ? "" : `→ ${v}`;
+  };
+
   const remindHint = () => {
     const text = remind().trim();
     if (!text) return "";
@@ -523,6 +551,14 @@ function TaskEditor(props: { task: EditableTask; focus?: DateKey; onSaved?: () =
             </label>
           )}
         </For>
+        <Show when={!t.source}>
+          <label class="field">
+            <span>
+              Time <em class="field-hint">{timeHint()}</em>
+            </span>
+            <input class="time" value={time()} placeholder="9-10:30, on its scheduled day" spellcheck={false} onFocus={(e) => e.currentTarget.select()} onInput={(e) => setTime(e.currentTarget.value)} />
+          </label>
+        </Show>
         <Show when={!t.source}>
           <label class="field">
             <span>

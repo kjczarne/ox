@@ -172,6 +172,20 @@ pub enum FromTemplate {
     Questions(Vec<template::Question>),
 }
 
+/// Where a line reads `expect`: at `line`, or within 50 lines of it.
+pub fn find_line(text: &str, line: u32, expect: &str) -> Option<u32> {
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+    let expect = expect.trim_end_matches(['\r', '\n']);
+    let at = line as usize;
+    std::iter::once(at)
+        .chain((1..=50usize).flat_map(|d| [at.checked_sub(d), Some(at + d)].into_iter().flatten()))
+        .find(|&i| lines.get(i) == Some(&expect))
+        .map(|i| i as u32)
+}
+
 /// Lines of a note to change (`Vault::stage_lines`): `expect` is what they read now, near
 /// `line`, and `new` what replaces them.
 #[derive(serde::Deserialize, Serialize, Clone, Debug, PartialEq)]
@@ -835,7 +849,14 @@ impl Vault {
             _ => None,
         };
         if let Some(note) = note {
-            let found = crate::taskgraph::lint_note(&self.index.read(), &cfg.tasks, path, &note);
+            let mut found =
+                crate::taskgraph::lint_note(&self.index.read(), &cfg.tasks, path, &note);
+            found.extend(crate::events::lint_note(
+                &self.index.read(),
+                &cfg,
+                path,
+                &note,
+            ));
             if !found.is_empty() {
                 r.diagnostics.extend(found);
                 r.diagnostics.sort_by_key(|d| (d.line, d.col));
@@ -1403,15 +1424,7 @@ impl Vault {
             .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
             .collect();
         let expect = expect.trim_end_matches(['\r', '\n']);
-        let at = line as usize;
-        let idx = if lines.get(at).map(String::as_str) == Some(expect) {
-            Some(at)
-        } else {
-            (1..=50usize)
-                .flat_map(|d| [at.checked_sub(d), Some(at + d)])
-                .flatten()
-                .find(|&i| lines.get(i).map(String::as_str) == Some(expect))
-        };
+        let idx = find_line(&r.content, line, expect).map(|i| i as usize);
         let Some(idx) = idx else {
             return Err(Error::Conflict {
                 path: rel.to_string(),
@@ -3426,6 +3439,27 @@ impl crate::jinja::Lookup for TemplateLookup {
             serde_json::json!({ "query": query, "path": from }),
         )
         .map_err(|e| e.message)
+    }
+
+    fn events(&self, day: NaiveDate) -> Vec<Value> {
+        let cfg = self.0.config();
+        let idx = self.0.index();
+        crate::events::list(&idx, &cfg, day, day)
+            .into_iter()
+            .map(|e| {
+                serde_json::json!({
+                    "title": crate::events::without_tags(&e.title),
+                    "start": e.start,
+                    "end": e.end,
+                    "all_day": e.all_day,
+                    // Time for a task, or a day that began before this one, is no meeting.
+                    "notes": e.wants_notes && e.task.is_none() && e.day == day,
+                    "tags": e.tags,
+                    "path": e.path,
+                    "line": e.line,
+                })
+            })
+            .collect()
     }
 
     fn query(&self, query: &str, from: &str) -> std::result::Result<Value, String> {

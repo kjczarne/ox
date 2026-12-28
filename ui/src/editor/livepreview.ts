@@ -30,6 +30,7 @@ import { checkbox, wireLinks } from "../render/tasks";
 import { config, fileMap } from "../state";
 import { codeBlocks } from "./codeblocks";
 import { markdownSupport } from "./lang";
+import { META_LANG } from "./metablock";
 import { findSubpath } from "./outline";
 import { attrGet, calloutKind, fenceBraced, fenceLang, includePath, isCellOption, parseAttrs, projectRoot, referenceText, shortcodes, type Attrs } from "./pandoc";
 import { CrossRefWidget, crossrefGroup, divsOf, labelsFor, shortcodeWidget, type Div } from "./pandocpreview";
@@ -1138,6 +1139,8 @@ function buildBlocks(state: EditorState): DecorationSet {
           // ```{mermaid} is Quarto's way of writing ```mermaid.
           const lang = fenceLang(infoText).toLowerCase();
           if (!getRenderer(lang)) return false;
+          // `meta` is a section's metadata only right under the heading.
+          if (lang === META_LANG && !/^(ATX|Setext)Heading/.test(n.node.prevSibling?.name ?? "")) return false;
           const a = doc.lineAt(n.from);
           const b = doc.lineAt(n.to);
           if (a.number === b.number || touched(a.from, b.to)) return false;

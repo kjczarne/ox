@@ -1254,6 +1254,86 @@ fn matches(f: &Filter, t: &TaskRef, ctx: &Ctx, facts: &Facts) -> bool {
     }
 }
 
+/// Something that is no task, for `keeps`: an event.
+pub struct Plain<'a> {
+    pub path: &'a str,
+    pub line: u32,
+    pub heading: Option<String>,
+    pub description: &'a str,
+    pub tags: &'a [String],
+}
+
+/// What a filter says of something that is no task: `None` for what only a task can answer
+/// (its status, priority, dates).
+fn says(f: &Filter, t: &TaskRef, ctx: &Ctx, facts: &Facts) -> Option<bool> {
+    match f {
+        Filter::Text("path" | "filename" | "folder" | "root" | "description" | "heading", _)
+        | Filter::Tags(_)
+        | Filter::SameFolder(_)
+        | Filter::Never => Some(matches(f, t, ctx, facts)),
+        Filter::And(a, b) => match (says(a, t, ctx, facts), says(b, t, ctx, facts)) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (None, x) | (x, None) => x,
+            _ => Some(true),
+        },
+        Filter::Or(a, b) => match (says(a, t, ctx, facts), says(b, t, ctx, facts)) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (None, _) | (_, None) => None,
+            _ => Some(false),
+        },
+        Filter::Xor(a, b) => Some(says(a, t, ctx, facts)? != says(b, t, ctx, facts)?),
+        Filter::Not(a) => says(a, t, ctx, facts).map(|x| !x),
+        _ => None,
+    }
+}
+
+/// Which of these a query's filters keep (P25). Lines only a task can answer leave them alone.
+pub fn keeps(index: &Index, source: &str, ctx: &Ctx, items: &[Plain]) -> Vec<bool> {
+    let (q, _) = parse_query(source, ctx);
+    let facts = Facts {
+        not_done_ids: Default::default(),
+        waited_on: Default::default(),
+        critical: Default::default(),
+        index,
+        cfg: ctx.cfg,
+    };
+    items
+        .iter()
+        .map(|p| {
+            let task = Task {
+                status: ' ',
+                description: p.description.to_string(),
+                tags: p.tags.to_vec(),
+                ..Default::default()
+            };
+            let item = ListItem {
+                line: p.line,
+                indent: 0,
+                parent: None,
+                raw: String::new(),
+                text: String::new(),
+                heading: p.heading.clone(),
+                task: None,
+            };
+            let t = TaskRef {
+                path: p.path,
+                item: &item,
+                task: &task,
+                note: index.files.get(p.path).and_then(|e| e.note.as_deref()),
+                ext: None,
+                status: StatusType::Todo,
+                status_name: String::new(),
+                urgency: 0.0,
+                assignees: vec![],
+                hours: None,
+            };
+            q.filters
+                .iter()
+                .all(|f| says(f, &t, ctx, &facts) != Some(false))
+        })
+        .collect()
+}
+
 fn cmp_opt<T: Ord>(a: Option<T>, b: Option<T>) -> Ordering {
     match (a, b) {
         (Some(a), Some(b)) => a.cmp(&b),

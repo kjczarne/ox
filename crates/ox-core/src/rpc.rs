@@ -736,6 +736,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 "headings": note.map(|n| &n.headings), "blocks": note.map(|n| &n.blocks),
                 "aliases": note.map(|n| &n.aliases), "tags": note.map(|n| &n.tags),
                 "frontmatter": note.and_then(|n| n.frontmatter.as_ref()),
+                "sections": note.map(|n| &n.sections),
                 "daily_date": daily::date_of(&v.config().daily, &path).map(|d| d.format("%Y-%m-%d").to_string()),
             }))
         }
@@ -1163,7 +1164,14 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
         "reminders.list" => {
             let cfg = v.config();
             let idx = v.index();
-            Ok(json!({ "reminders": crate::reminders::list(&idx, &cfg.tasks) }))
+            let mut all = crate::reminders::list(&idx, &cfg.tasks);
+            all.extend(crate::events::reminders(
+                &idx,
+                &cfg,
+                chrono::Local::now().naive_local(),
+            ));
+            all.sort_by(|a, b| (&a.remind, &a.path, a.line).cmp(&(&b.remind, &b.path, b.line)));
+            Ok(json!({ "reminders": all }))
         }
         "tasks.toggle" => {
             let t: TaskLineP = params(p)?;
@@ -1291,7 +1299,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                     .map_err(invalid)?;
             Ok(json!({ "lines": lines }))
         }
-        "timeline.query" => {
+        "calendar.query" | "timeline.query" => {
             let t: TimelineP = params(p)?;
             let cfg = v.config();
             let this_date = t.path.as_deref().and_then(|p| v.note_date(p));
@@ -1310,11 +1318,43 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 cfg: &cfg,
                 range,
                 team: Some(&team),
+                calendar: method == "calendar.query",
             };
             let out = crate::timeline::run(&idx, &t.source, &ctx);
             let mut j = serde_json::to_value(out).map_err(|e| invalid(e.to_string()))?;
             j["ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
+            if method == "calendar.query" {
+                // The day a calendar in a note is about.
+                j["note_date"] = json!(this_date);
+            }
             Ok(j)
+        }
+        "events.list" => {
+            // The events of some days, whatever the tab's filter: for the sidebar, a daily
+            // note's headings (by its path; another note has none), agents.
+            let t: TimelineP = params(p)?;
+            let from = match (&t.path, &t.from) {
+                (Some(path), None) => match crate::daily::date_of(&v.config().daily, path) {
+                    Some(d) => d,
+                    None => return Ok(json!([])),
+                },
+                _ => parse_day(&t.from)?,
+            };
+            let to = match &t.to {
+                Some(_) => parse_day(&t.to)?,
+                None => from,
+            };
+            let cfg = v.config();
+            let idx = v.index();
+            ok(crate::events::list(&idx, &cfg, from.min(to), from.max(to)))
+        }
+        "events.create" => ok(crate::eventedit::create(v, &params(p)?)?),
+        "events.update" => ok(crate::eventedit::update(v, &params(p)?)?),
+        "events.to_note" => ok(crate::eventedit::to_note(v, &params(p)?)?),
+        "events.take_notes" => ok(crate::eventedit::take_notes(v, &params(p)?)?),
+        "events.add_sections" => {
+            let t: TimelineP = params(p)?;
+            ok(crate::eventedit::add_sections(v, parse_day(&t.from)?)?)
         }
         "tasks.update" => {
             let t: TaskLineP = params(p)?;
@@ -1437,6 +1477,34 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
                 })),
                 (None, None) => Err(invalid("base.update needs a path or a source")),
             }
+        }
+        "section.set" => {
+            // Keys of a section's metadata (P26); null removes one. The heading is found by its
+            // text, near `line`.
+            #[derive(Deserialize)]
+            struct SectionP {
+                path: String,
+                line: u32,
+                raw: String,
+                values: serde_json::Map<String, Value>,
+            }
+            let q: SectionP = params(p)?;
+            let cur = v.read(&q.path)?;
+            let line = crate::vault::find_line(&cur.content, q.line, &q.raw).ok_or_else(|| {
+                RpcError::from(Error::Conflict {
+                    path: q.path.clone(),
+                    disk_hash: cur.hash.clone(),
+                })
+            })?;
+            let values: Vec<(&str, Value)> = q
+                .values
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.clone()))
+                .collect();
+            let next = crate::sections::set(&cur.content, line, &values)
+                .ok_or_else(|| invalid("no section there, or its metadata does not read"))?;
+            let w = v.write(&q.path, &next, Some(&cur.hash), false)?;
+            Ok(json!({ "written": next != cur.content, "hash": w.hash }))
         }
         "note.set_property" => {
             // One frontmatter property of a note (a database cell); null empties it.

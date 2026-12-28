@@ -68,6 +68,8 @@ Values containing `{{` are template placeholders and are not checked, so templat
 - **Hover** over a key to see its description, type, whether it is required, and its default.
 - **`frontmatter:insert-required`** adds the required keys the note is missing (with the schema's `default` where it has one), creating the frontmatter if there is none.
 
+A [section's metadata](sections.md) gets the same help, with the schema its `kind:` names.
+
 ## Problems
 
 `problems:vault` lists every problem in every note; type to filter, Enter to jump to it. From the command line, `ox validate` prints the same list (and `ox validate NOTE` one note's), and exits with status 1 when there are problems, so you can use it in scripts or a Git hook. Agents get the same answers from the MCP `validate` tool.

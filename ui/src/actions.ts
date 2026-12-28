@@ -17,7 +17,9 @@ import { docKind, markdownLike, type EditorEnv, type EditorMode, type FollowMode
 import { linkHandlersList, urlHandlerFor } from "./editor/pluginext";
 import { emitAgentEvent, emitAgentResync, emitFileEvent, emitIndexChange, emitLibraryChange, emitSourcesEvent, emitTermEvent } from "./bus";
 import { handleUiRequest, noteFocused } from "./bridge";
+import { editMeta } from "./editor/metablock";
 import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
+import { currentHeading, headingsOf } from "./editor/outline";
 import { openLintPanel } from "@codemirror/lint";
 import { host } from "./render/host";
 import { allEditors, configureEditors, destroyEditor, editorFor, existingEditor, TabEditor, type Target } from "./editor/tabeditor";
@@ -1063,6 +1065,24 @@ function withView(fn: (v: EditorView) => void) {
   else notify("No editor is focused", "warn");
 }
 
+/** To the metadata of the section the cursor is in (P26), made if there is none. */
+function editSectionMeta(v: EditorView) {
+  const doc = v.state.doc;
+  const all = headingsOf(v.state);
+  const h = all[currentHeading(all, doc.lineAt(v.state.selection.main.head).to)];
+  if (!h) return notify("The cursor is not under a heading", "warn");
+  const line = (n: number) => doc.line(n + 1).text;
+  const setext = !/^\s{0,3}#/.test(line(h.line));
+  const e = editMeta(line, doc.lines, h.line + (setext ? 1 : 0));
+  if ("goto" in e) v.dispatch({ selection: { anchor: doc.line(e.goto + 1).from }, scrollIntoView: true });
+  else {
+    const at = doc.line(e.after + 1).to;
+    const cursor = at + e.insert.split("\n").slice(0, e.cursor).join("\n").length + 1;
+    v.dispatch({ changes: { from: at, insert: e.insert }, selection: { anchor: cursor }, scrollIntoView: true });
+  }
+  v.focus();
+}
+
 /** A table command on the cell being edited, or the table the cursor is in. */
 function tableOp(op: TableOp) {
   if (tableTabCommand(op)) return;
@@ -1469,6 +1489,11 @@ export function registerCommands() {
         if (!ed?.path) return notify("Open a note first", "warn");
         notify(await insertRequiredKeys(ed.view, ed.path));
       },
+    },
+    {
+      id: "section:edit-metadata",
+      title: "Edit this section's metadata",
+      run: () => withView((v) => editSectionMeta(v)),
     },
     { id: "problems:note", title: "Show problems in this note", run: () => withView((v) => openLintPanel(v)) },
     { id: "problems:vault", title: "Show problems in every note", run: () => showVaultProblems() },

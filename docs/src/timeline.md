@@ -1,6 +1,6 @@
 # Deadline timeline
 
-The deadline timeline plugin (on by default) draws open tasks as bars, from their start or scheduled date to their due date, so you can see what is coming and what is late. It has two forms: a `timeline` block for notes, and the **Deadlines** tab, which can also show the same tasks as a month calendar, or as a graph of what each task waits for.
+The deadline timeline plugin (on by default) draws open tasks as bars, from their start or scheduled date to their due date, so you can see what is coming and what is late. It has two forms: a `timeline` block for notes, and the **Deadlines** tab, which can also show the same tasks as a [calendar](calendar.md) with your events, or as a graph of what each task waits for.
 
 ## The timeline block
 
@@ -38,6 +38,7 @@ Apart from the lines below, a timeline block takes the [Tasks query language](ta
 | `hide dependencies` | No arrows between tasks |
 | `show critical path` | The [critical path](#the-critical-path), outlined |
 | `layout graph` | The tasks it finds as a [graph](#the-graph) of what they wait for, instead of bars |
+| `layout calendar`, `span 3 days` | A [calendar](calendar.md#in-a-note) instead of bars |
 | `later chips 8` / `hide later` | How many tasks due after the window to list |
 
 ## The Deadlines tab
@@ -46,7 +47,7 @@ Apart from the lines below, a timeline block takes the [Tasks query language](ta
 
 - **Days, Weeks, Months:** zoom (also `+` and `-`).
 - **‹ Today ›:** move through time (also `[`, `]` and `t`).
-- **Timeline, Calendar, Graph:** bars over time, [a month calendar](#the-calendar) (also `c`), or [the graph](#the-graph) of what tasks wait for (also `g`).
+- **Timeline, Calendar, Graph:** bars over time, [a calendar](calendar.md) (also `c`), or [the graph](#the-graph) of what tasks wait for (also `g`).
 - **Lanes:** group by tag, note, folder, priority, or board list (a [Kanban board](kanban.md)'s lists; the same as `group by heading`).
 - **Lanes by person:** one lane for each assignee (`group by assignee` in a block). With the [Team plugin](team.md#on-the-timeline) on, each lane has a strip of that person's load week by week, and each bar a `◆` at its forecast finish, with a dashed tail when that is after its due date.
 - **Whose:** everyone's tasks, mine, a team's, or one person's ([People](team.md#people)).
@@ -58,26 +59,7 @@ The tab remembers its settings, and the workspace keeps it open across restarts.
 
 ## The calendar
 
-**Calendar** (or `c` with the timeline focused) shows the Deadlines tab's tasks as a month, a week to a row:
-
-- An open task is on the day it is due.
-- A task with a scheduled date and no due date is on that date, marked ⏳ (with Scheduled only on).
-- A finished task is on the day it was done, struck through and marked ✓ (with Finished on).
-- A recurring task is also on its next dates, marked ↻ (with Recurrences on).
-
-On each day, what is due comes first, then by priority. Weeks start on the day the [calendar plugin](daily.md#the-calendar) starts them. The filter and the layers apply as on the timeline; lanes and zoom do not.
-
-- **Click** a task to edit it; **Ctrl+click** opens its note at the task, and **middle-click** opens it there in a new tab.
-
-With the calendar focused:
-
-| Keys | Does |
-| --- | --- |
-| Arrows, or `h` `j` `k` `l` | Move the selected day (into the next or last month at the edges) |
-| `[` / `]` | The previous / next month |
-| `t` | This month, with today selected |
-| Enter | Go into the day's tasks; there `j` / `k` move, Enter edits, `x` completes, `o` opens, Esc goes back to the days |
-| `c` | Back to the timeline |
+**Calendar** (or `c` with the timeline focused) shows the same tasks on their days and in their hours, with your events: a day, 3 days, a working week, a week, a month or a list. It has a page of its own: [Calendar](calendar.md).
 
 ## The graph
 
@@ -155,5 +137,12 @@ Settings → Plugin options → Deadline timeline:
 | Dependency arrows | on |
 | Dim blocked tasks | on |
 | Deadlines view zoom | Weeks |
+| Calendar step | 15 minutes |
+| Usual length (of what has no end time) | 30 minutes |
+| Working day starts, ends | 08:00, 18:00 |
+| Day planner heading (where new events and tasks go in a daily note) | Day planner |
+| Note for repeating events | none (asked) |
+| Events folder | Events |
+| Event note template | none |
 
 A block's own lines override these.

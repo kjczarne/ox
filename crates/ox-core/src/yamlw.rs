@@ -157,6 +157,13 @@ fn plain_ok(s: &str) -> bool {
     ) {
         return false;
     }
+    // YAML 1.1 reads `14:00` as a number (in base 60), so a time is quoted.
+    if s.contains(':')
+        && s.split(':')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
     if s.parse::<f64>().is_ok() || (s.starts_with("0x") && i64::from_str_radix(&s[2..], 16).is_ok())
     {
         return false;

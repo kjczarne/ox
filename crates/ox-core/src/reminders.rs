@@ -26,6 +26,16 @@ pub struct Reminder {
     pub start: Option<NaiveDate>,
     pub priority: &'static str,
     pub recurrence: Option<String>,
+    /// For an event (P25), when it is. Its line has nothing to complete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<EventTime>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct EventTime {
+    pub date: NaiveDate,
+    pub start: Option<String>,
+    pub end: Option<String>,
 }
 
 /// Every open task with a reminder (not done, cancelled or a non-task), soonest first, then by
@@ -60,6 +70,7 @@ pub fn list(index: &Index, cfg: &TasksConfig) -> Vec<Reminder> {
                 start: task.start,
                 priority: task.priority.name(),
                 recurrence: task.recurrence.clone(),
+                event: None,
             });
         }
     }

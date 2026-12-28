@@ -1,6 +1,6 @@
 // The Reminders plugin: a task with `[remind:: 2026-12-10]` or `[remind:: 2026-12-10 14:30]` is
 // shown when that time comes, as a notice in Ox (Open, Done, Snooze) and a notification from the
-// system. The core lists the open tasks with reminders (`reminders.list`); model.ts decides
+// system. The core lists the open tasks, and the events, with reminders (`reminders.list`); model.ts decides
 // which are due and reads the times people type.
 
 import { isMarkdownPath } from "../../notekind";
@@ -36,6 +36,8 @@ function activate(ctx: PluginContext) {
   let off = false;
   /** Reminders shown on this device whose tasks are still open, oldest first. */
   const pending = new Map<string, Shown>();
+  /** Events put off, until when (while Ox is open). */
+  const later = new Map<string, { r: Reminder; at: number }>();
   // Set on every check (each minute at most), so the status item, which reads the clock too,
   // is drawn again even when the next reminder is the same one.
   const [next, setNext] = createSignal<Reminder | null>(null, { equals: false });
@@ -107,9 +109,13 @@ function activate(ctx: PluginContext) {
       writeShown(pruneShown(shown, now, Math.max(t.missedMs, 30 * 864e5) + 864e5));
       present(due);
     }
+    const again = [...later].filter(([, s]) => s.at <= now);
+    for (const [id] of again) later.delete(id);
+    if (again.length) present(again.map(([, s]) => s.r));
     const n = nextAt(list, now, shown, t);
     setNext(n == null ? null : (list.find((r) => at(r) === n && !(reminderId(r) in shown)) ?? null));
-    if (n != null) timer = window.setTimeout(check, Math.min(n - now + 50, 60e3));
+    const wait = Math.min(n ?? Infinity, ...[...later.values()].map((s) => s.at));
+    if (wait !== Infinity) timer = window.setTimeout(check, Math.min(wait - now + 50, 60e3));
   };
 
   const present = (due: Reminder[]) => {
@@ -125,7 +131,7 @@ function activate(ctx: PluginContext) {
       const body = bodyOf(r, today);
       const notice = notify(`⏰ ${titleOf(r)}${body ? ` — ${body}` : ""}`, "info", 0, [
         { label: "Open", run: () => openTask(id) },
-        { label: "Done", run: () => void complete(id) },
+        ...(r.event ? [] : [{ label: "Done", run: () => void complete(id) }]),
         { label: "Snooze", run: () => void snooze(id, ctx.settings().snooze) },
       ], "reminder");
       pending.set(id, { r, notice });
@@ -172,12 +178,21 @@ function activate(ctx: PluginContext) {
   const complete = async (id: string) => {
     const r = find(id);
     if (!r) return;
+    if (r.event) return void notify("An event has nothing to complete", "warn");
     if (await setTaskFields(r, { status: nextStatus(r.status) }, "Completed")) forget(id);
   };
 
   const snooze = async (id: string, input: string) => {
     const r = find(id);
     if (!r) return;
+    if (r.event) {
+      // The event keeps its reminder; it is this device that is reminded again.
+      const when = remindAt(parseWhen(input, new Date()) ?? "", timing().defaultTime) ?? Date.now() + 15 * 60e3;
+      forget(id);
+      later.set(id, { r, at: when });
+      notify(`Snoozed ${untilText(when, Date.now())}`);
+      return check();
+    }
     const dates = { due: r.due, scheduled: r.scheduled, start: r.start };
     let value = parseWhen(input, new Date()) ?? parseWhen("15m", new Date())!;
     // A rule typed (`due-1d`) comes at its time from the task's date, if the task has that date.

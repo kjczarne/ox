@@ -202,3 +202,94 @@ export function remindLabel(remind: string, at: string | null | undefined, name 
   if (!at) return { text: remind, title: `${name} ${remind}: the task has no ${r.anchor} date`, missing: true };
   return { text: at, title: `${name}: ${remind}`, missing: false };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Times of day in the calendar (P25): "fri 11-13:15", "tomorrow 9am+1:30", "+2d".
+
+/** Minutes from midnight as HH:MM (24:00 is 00:00). */
+export const clock = (min: number) => `${pad(Math.floor((min % 1440) / 60))}:${pad(min % 60)}`;
+
+/** HH:MM as minutes from midnight. */
+export function minutes(s: string | null | undefined): number | null {
+  const t = s ? parseTime(s) : null;
+  return t && t[0] * 60 + t[1];
+}
+
+export interface Slot {
+  date: string;
+  /** Minutes from midnight; null: no time (all day). */
+  start: number | null;
+  /** After `start` (past 1440: the next day); null: none written. */
+  end: number | null;
+}
+
+const T = "\\d{1,2}(?:[:.]\\d{2})?\\s*(?:am|pm)?";
+const LENGTH = /^(?:(\d{1,2}):(\d{2})|(\d+)\s*(?:h|hrs?|hours?)\s*(?:(\d{1,2})\s*(?:m|mins?|minutes?)?)?|(\d+)\s*(?:m|mins?|minutes?)|(\d+(?:\.\d+)?)\s*(?:h|hrs?|hours?)?)$/;
+
+/** A length: "1:30", "2h", "1h30", "90m", "1.5h", "2" (hours). */
+export function parseLength(s: string): number | null {
+  const m = LENGTH.exec(s.trim().toLowerCase());
+  if (!m) return null;
+  const n = m[1] != null ? +m[1] * 60 + +m[2] : m[3] != null ? +m[3] * 60 + +(m[4] ?? 0) : m[5] != null ? +m[5] : Math.round(+m[6] * 60);
+  return n > 0 && n <= 1440 ? n : null;
+}
+
+/**
+ * A day and a time typed for something that is at `base`: "11-13:15", "fri 11", "tomorrow
+ * 9am+1:30", "+2d" (the time stays), "all day", "fri all day". Null if it is not one.
+ * A new start without an end keeps the length.
+ */
+export function parseSlot(input: string, base: Slot, now = new Date()): Slot | null {
+  const s = input.trim().toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g, " ").replace(/^(\d{4}-\d{2}-\d{2})t/, "$1 ");
+  if (!s) return null;
+  const day = (t: string) => (t ? parseDateInput(t, base.date, now) : base.date);
+  const whole = /^(.*?)(?:^| )all[- ]?day$/.exec(s);
+  if (whole) {
+    const date = day(whole[1].trim());
+    return date ? { date, start: null, end: null } : null;
+  }
+  const m = new RegExp(`^(.*?)(?:^| )(?:at )?(${T})(?: ?(?:-|to) ?(${T})| ?\\+ ?([\\d.:]+ ?[a-z]* ?\\d*m?))?$`).exec(s);
+  // "3d", "2w" and a date by itself have no time in them.
+  if (m) {
+    const date = day(m[1].replace(/,$/, "").trim());
+    let start = minutes(m[2]);
+    if (!date || start == null) return null;
+    if (m[3]) {
+      let end = minutes(m[3]);
+      if (end == null) return null;
+      // "1-2pm" is in the afternoon; "11-1pm" begins before noon.
+      if (/pm/.test(m[3]) && !/[ap]m/.test(m[2]) && start < 720 && start + 720 < end) start += 720;
+      if (end === start) return null;
+      if (end < start) end += 1440;
+      return { date, start, end };
+    }
+    if (m[4]) {
+      const n = parseLength(m[4]);
+      return n ? { date, start, end: start + n } : null;
+    }
+    const length = base.start != null && base.end != null ? base.end - base.start : null;
+    return { date, start, end: length == null ? null : start + length };
+  }
+  const date = day(s);
+  return date ? { ...base, date } : null;
+}
+
+/** A slot as it is typed: "2027-01-12 11:00-13:15". */
+export function slotText(s: Slot): string {
+  if (s.start == null) return s.date;
+  return `${s.date} ${clock(s.start)}${s.end == null ? "" : `-${clock(s.end)}`}`;
+}
+
+/** The time a task's text begins with (Day Planner's form), and the text after it, as the core
+ * reads them. */
+export function leadingTime(text: string): { time: string; rest: string } {
+  const one = "\\d{1,2}:\\d{2}(?:\\s*[ap]m)?|\\d{1,2}\\s*[ap]m";
+  const m = new RegExp(`^\\s*(${one})(?:\\s*[-–—]\\s*(${one}))?(?:\\s+|$)`, "i").exec(text);
+  const start = minutes(m?.[1]);
+  const end = minutes(m?.[2]);
+  if (!m || start == null || (m[2] && end == null)) return { time: "", rest: text };
+  return { time: timeText(start, end), rest: text.slice(m[0].length) };
+}
+
+/** `09:00 - 10:30`, as a task's line begins with it. */
+export const timeText = (start: number, end: number | null) => (end == null ? clock(start) : `${clock(start)} - ${clock(end)}`);
