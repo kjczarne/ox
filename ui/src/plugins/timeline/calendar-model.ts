@@ -319,7 +319,7 @@ export type Change = { what: string } & ({ fields: TaskFields } | { set: EventFi
 
 /** Whether an item can be dragged, and by its edges. */
 export function canMove(i: CalItem): boolean {
-  return i.kind === "event" ? !i.event!.task?.done : i.kind !== "done" && i.kind !== "repeat";
+  return i.kind === "event" ? !i.event!.calendar && !i.event!.task?.done : i.kind !== "done" && i.kind !== "repeat";
 }
 export function canResize(i: CalItem): boolean {
   if (!canMove(i)) return false;

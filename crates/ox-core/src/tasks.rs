@@ -742,7 +742,7 @@ const WEEKDAYS: [(&str, Weekday); 7] = [
     ("sunday", Weekday::Sun),
 ];
 
-fn weekday(s: &str) -> Option<Weekday> {
+pub(crate) fn weekday(s: &str) -> Option<Weekday> {
     let s = s.trim().trim_end_matches(',').to_lowercase();
     WEEKDAYS
         .iter()
@@ -750,7 +750,7 @@ fn weekday(s: &str) -> Option<Weekday> {
         .map(|(_, w)| *w)
 }
 
-fn number(s: &str) -> Option<u32> {
+pub(crate) fn number(s: &str) -> Option<u32> {
     const WORDS: [&str; 13] = [
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
         "eleven", "twelve",
@@ -761,7 +761,7 @@ fn number(s: &str) -> Option<u32> {
         .or_else(|| (s == "a" || s == "an").then_some(1))
 }
 
-fn ordinal(s: &str) -> Option<i32> {
+pub(crate) fn ordinal(s: &str) -> Option<i32> {
     let s = s.to_lowercase();
     Some(match s.as_str() {
         "first" => 1,

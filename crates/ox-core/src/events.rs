@@ -30,6 +30,8 @@ pub enum Kind {
     Inline,
     Note,
     Section,
+    /// From a calendar elsewhere, which Ox only reads (calendars/).
+    Calendar,
 }
 
 /// An event as it is written, once however often it repeats.
@@ -51,12 +53,18 @@ pub struct Def {
     pub end: Option<u32>,
     pub all_day: bool,
     pub repeat: Option<String>,
-    /// A note with Full Calendar's `daysOfWeek`: its first day need not be one of them.
-    pub days_of_week: bool,
+    /// A note that repeats in Full Calendar's own keys (`daysOfWeek`, `rrule`), read here in
+    /// Ox's words: a change to its days writes it in those.
+    pub foreign: bool,
+    /// Full Calendar's `rrule`, when Ox has no words for it (`repeat` is then the rule as it is).
+    pub rrule: Option<String>,
     pub skip: Vec<NaiveDate>,
     pub until: Option<NaiveDate>,
     pub remind: Option<String>,
     pub color: Option<String>,
+    pub location: Option<String>,
+    /// A note made from a calendar's event: the event's UID, and the day of its rule.
+    pub ics: Option<(String, Option<NaiveDate>)>,
     /// `notes:: false`: it needs no notes, so `{{meetings}}` leaves it out.
     pub notes: bool,
     pub tags: Vec<String>,
@@ -85,6 +93,18 @@ pub struct Sitting {
     pub done: bool,
 }
 
+/// Where an event comes from that is not in the vault.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct FromCalendar {
+    pub id: String,
+    pub name: String,
+    pub uid: String,
+    /// For one that repeats, the day its rule gave it.
+    pub of_day: Option<NaiveDate>,
+    pub url: Option<String>,
+    pub description: Option<String>,
+}
+
 /// An event on one of its days.
 #[derive(Serialize, Clone, Debug)]
 pub struct Item {
@@ -109,11 +129,14 @@ pub struct Item {
     pub until: Option<NaiveDate>,
     pub remind: Option<String>,
     pub color: Option<String>,
+    pub location: Option<String>,
     pub wants_notes: bool,
     pub tags: Vec<String>,
     pub notes: Option<Notes>,
     pub task: Option<Sitting>,
     pub warning: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar: Option<FromCalendar>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -282,7 +305,7 @@ pub(crate) static TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)#([^\s#\[\](),;]+)").unwrap());
 
 /// The keys that make up an event, which are not part of its title.
-pub(crate) const KEYS: [&str; 13] = [
+pub(crate) const KEYS: [&str; 14] = [
     "date",
     "starttime",
     "endtime",
@@ -293,6 +316,7 @@ pub(crate) const KEYS: [&str; 13] = [
     "endrecur",
     "remind",
     "color",
+    "location",
     "notes",
     "type",
     "completed",
@@ -350,7 +374,10 @@ impl Fields<'_> {
             end: self.time("endTime").filter(|_| !all_day),
             all_day,
             repeat: self.text("repeat"),
-            days_of_week: false,
+            foreign: false,
+            rrule: None,
+            location: self.text("location"),
+            ics: self.text("icsUid").map(|uid| (uid, self.date("icsDay"))),
             skip: self.dates("skipDates"),
             until: self.date("endRecur"),
             remind: self.text("remind"),
@@ -375,6 +402,7 @@ fn from_json(v: Option<&Value>, key: &str) -> Option<Value> {
 
 fn check_repeat(d: &mut Def) {
     if let Some(r) = &d.repeat
+        && d.rrule.is_none()
         && next_after(r, d.date).is_none()
     {
         d.warning = Some(format!("Ox does not understand this repeat: {r}"));
@@ -484,11 +512,27 @@ fn of_note(path: &str, note: &ParsedNote) -> Option<Def> {
             let rule = format!("every {}", names.join(" and "));
             d.date = tasks::next_date(&rule, d.date.pred_opt()?)?;
             d.repeat = Some(rule);
-            d.days_of_week = true;
+            d.foreign = true;
         }
     } else if kind == "rrule" && d.repeat.is_none() {
-        d.warning =
-            Some("Only its first day is shown: Ox does not read `rrule` yet, only `repeat`".into());
+        let rule = f.text("rrule").unwrap_or_default();
+        if let Some(w) = crate::calendars::words(&rule, d.date) {
+            d.date = w.first;
+            d.until = d.until.or(w.until);
+            d.repeat = Some(w.repeat);
+            d.foreign = true;
+        } else if let Some(first) =
+            crate::calendars::days_of(&rule, d.date, d.date, d.date + Duration::days(366 * 8))
+                .and_then(|l| l.first().copied())
+        {
+            d.date = first;
+            d.repeat = Some(rule.clone());
+            d.rrule = Some(rule);
+        } else {
+            d.warning = Some(format!(
+                "Only its first day is shown: Ox cannot work out this rrule: {rule}"
+            ));
+        }
     }
     check_repeat(&mut d);
     Some(d)
@@ -562,28 +606,44 @@ pub fn days(d: &Def, from: NaiveDate, to: NaiveDate) -> Vec<NaiveDate> {
         + i64::from(d.end.is_some_and(|e| d.start.is_some_and(|s| e < s)));
     let first_wanted = from - Duration::days(span);
     let until = d.until.map_or(to, |u| u.min(to));
-    let mut out = vec![];
-    let mut add = |x: NaiveDate| {
-        if x >= first_wanted && x <= until && !d.skip.contains(&x) {
-            out.push(x);
-        }
-    };
     let Some(rule) = &d.repeat else {
         if d.date >= first_wanted && d.date <= to {
             return vec![d.date];
         }
         return vec![];
     };
+    let mut out = match &d.rrule {
+        Some(_) if first_wanted > until => vec![],
+        Some(r) => crate::calendars::days_of(r, d.date, first_wanted, until).unwrap_or_default(),
+        None => rule_days(rule, d.date, first_wanted, until),
+    };
+    out.retain(|x| !d.skip.contains(x));
+    out
+}
+
+/// The days between two that a rule gives, counted from its first day.
+pub(crate) fn rule_days(
+    rule: &str,
+    first: NaiveDate,
+    from: NaiveDate,
+    until: NaiveDate,
+) -> Vec<NaiveDate> {
+    let mut out = vec![];
+    let mut add = |x: NaiveDate| {
+        if x >= from && x <= until {
+            out.push(x);
+        }
+    };
     if let Some(n) = plain_months(rule) {
         for k in 0..4000u32 {
-            match add_months(d.date, n * k) {
+            match add_months(first, n * k) {
                 Some(x) if x <= until => add(x),
                 _ => break,
             }
         }
         return out;
     }
-    let mut at = d.date;
+    let mut at = first;
     add(at);
     for _ in 0..20_000 {
         match next_after(rule, at) {
@@ -635,11 +695,13 @@ fn item(path: &str, d: &Def, day: NaiveDate) -> Item {
         until: d.until,
         remind: d.remind.clone(),
         color: d.color.clone(),
+        location: d.location.clone(),
         wants_notes: d.notes,
         tags: d.tags.clone(),
         notes: None,
         task: None,
         warning: d.warning.clone(),
+        calendar: None,
     }
 }
 
@@ -648,6 +710,9 @@ pub fn list(index: &Index, cfg: &Config, from: NaiveDate, to: NaiveDate) -> Vec<
     let mut out: Vec<Item> = vec![];
     // Sections of daily notes, which may be the notes of an event on their day.
     let mut sections: Vec<(NaiveDate, &str, &Section)> = vec![];
+    // Notes made from a calendar's events: the event is shown once, by the calendar, which knows
+    // when it was moved; the note is its notes. One that is gone from there is the note's own.
+    let mut made: Vec<(Def, &str)> = vec![];
     for (path, entry) in &index.files {
         let Some(note) = entry.note.as_deref() else {
             continue;
@@ -659,7 +724,13 @@ pub fn list(index: &Index, cfg: &Config, from: NaiveDate, to: NaiveDate) -> Vec<
         }
         let day = daily.or_else(|| note_day(cfg, path, note));
         if let Some(d) = of_note(path, note) {
-            out.extend(days(&d, from, to).into_iter().map(|x| item(path, &d, x)));
+            if let Some((uid, on)) = &d.ics
+                && index.calendars.iter().any(|c| c.holds(uid, *on))
+            {
+                made.push((d, path));
+            } else {
+                out.extend(days(&d, from, to).into_iter().map(|x| item(path, &d, x)));
+            }
         }
         for e in &note.events {
             let Some(mut d) = inline(e, day) else {
@@ -704,6 +775,27 @@ pub fn list(index: &Index, cfg: &Config, from: NaiveDate, to: NaiveDate) -> Vec<
                     }
                 }
             }
+        }
+    }
+    for c in &index.calendars {
+        for mut i in c.items(from, to) {
+            let of_day = i.calendar.as_ref().and_then(|c| c.of_day);
+            let mine = made.iter().find(|(d, _)| {
+                d.ics
+                    .as_ref()
+                    .is_some_and(|(uid, on)| *uid == i.raw && (on.is_none() || *on == of_day))
+            });
+            if let Some((d, path)) = mine {
+                i.remind = d.remind.clone();
+                i.notes = Some(Notes {
+                    path: path.to_string(),
+                    line: 0,
+                    raw: String::new(),
+                    written: true,
+                    times: false,
+                });
+            }
+            out.push(i);
         }
     }
     // Two events with one title on a day go with the sections in order, by time.
@@ -934,7 +1026,11 @@ pub fn reminders(
             continue;
         };
         out.push(crate::reminders::Reminder {
-            path: i.path.clone(),
+            // A calendar's event is reminded of by the note made from it.
+            path: match &i.notes {
+                Some(n) if i.kind == Kind::Calendar => n.path.clone(),
+                _ => i.path.clone(),
+            },
             line: i.line,
             raw: i.raw.clone(),
             description: i.title.clone(),

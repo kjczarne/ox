@@ -16,6 +16,7 @@ import { openView } from "../../actions";
 import { minutes } from "../../render/dateinput";
 import { type CalendarOptions, DeadlineCalendar } from "./calendar";
 import { calendarCount, isSpan, shiftSpan, type Span, SPANS, spanLabel, spanRange } from "./calendar-model";
+import { calendarStatus } from "./calendars";
 import { addDays, filterLine, labelText, rangeLabel, sourceLine, todayIso, whoLine } from "./dates";
 import { TaskGraphView } from "./graph";
 import { Timeline, type Scale, type TeamOverlay } from "./timeline";
@@ -71,6 +72,8 @@ interface State {
   /** Tasks from sources (GitHub projects), and the sources switched off. */
   src?: boolean;
   srcOff?: string[];
+  /** Calendars from elsewhere switched off, by ID. */
+  calOff?: string[];
 }
 
 /** The query a view state stands for (exported for tests). */
@@ -83,6 +86,7 @@ export function viewSource(s: State, sources: string[] = []): string {
   if (s.sched || (calendar && s.span !== "month")) lines.push("show scheduled");
   if (calendar && s.events === false) lines.push("hide events");
   if (calendar && s.late === false) lines.push("hide late");
+  if (calendar) for (const id of s.calOff ?? []) lines.push(`hide calendar ${id}`);
   lines.push(s.deps ? "show dependencies" : "hide dependencies");
   if (s.crit) lines.push("show critical path");
   return lines.filter(Boolean).join("\n");
@@ -139,6 +143,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     filter: typeof saved.filter === "string" ? saved.filter : "",
     who: typeof saved.who === "string" ? saved.who : "",
     src: saved.src ?? true,
+    calOff: Array.isArray(saved.calOff) ? saved.calOff.filter((x): x is string => typeof x === "string") : [],
     srcOff: Array.isArray(saved.srcOff) ? saved.srcOff.filter((x): x is string => typeof x === "string") : [],
   };
   /** The sources the last result listed. */
@@ -159,6 +164,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
       <label class="dl-field dl-lanes-field">Lanes <select class="dl-lanes">${LANES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
       <label class="dl-field dl-who-field">Whose <select class="dl-who"><option value="">Everyone's</option><option value="me">Mine</option></select></label>
       <span class="dl-sources" hidden><label class="dl-field dl-layer" data-tip="Tasks from sources, such as GitHub projects"><input type="checkbox" data-src-all> Sources</label><span class="dl-source-list"></span></span>
+      <span class="dl-calendars" role="group" aria-label="Calendars from elsewhere" hidden></span>
       ${LAYERS.map(([k, l, t]) => `<label class="dl-field dl-layer" data-layers="${k}" data-tip="${t}"><input type="checkbox" data-layer="${k}"> ${l} <span class="dl-n" data-layer-count="${k}"></span></label>`).join("")}
       <span class="dl-focus" hidden>Around <b class="dl-focus-name"></b><button type="button" class="btn small dl-unfocus" title="Every task again (Esc)">Show all</button></span>
       <input type="search" class="dl-filter" placeholder="Filter: text, #tag or a Tasks line (/)" spellcheck="false" aria-label="Filter">
@@ -203,6 +209,30 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
             .map((s) => `<label class="dl-field dl-layer" title="${escapeHtml(s.name)}: ${s.tasks} tasks"><input type="checkbox" data-src="${escapeHtml(s.name)}"${st.srcOff?.includes(s.name) ? "" : " checked"}> ${escapeHtml(s.title)}</label>`)
             .join("")
         : "";
+  };
+
+  /** The calendars from elsewhere, each with a box, and a mark on one that could not be fetched. */
+  let calendars: { id: string; name: string; color: string }[] = [];
+  const showCalendars = () => {
+    const box = $<HTMLElement>(".dl-calendars");
+    const failed = new Map(calendarStatus().map((c) => [c.id, c.error]));
+    // One never fetched is not in the answer, but why is worth saying.
+    const all = [...calendars, ...calendarStatus().filter((c) => c.on && c.error && !calendars.some((x) => x.id === c.id))];
+    box.hidden = !all.length;
+    const html = all
+      .map((c) => {
+        const error = failed.get(c.id);
+        const color = c.color && CSS.supports("color", c.color) ? c.color : "var(--accent)";
+        const tip = `${c.name}: a calendar from elsewhere, only read${error ? `\nNot fetched: ${error}` : ""}`;
+        return `<label class="dl-field dl-layer" title="${escapeHtml(tip)}"><input type="checkbox" data-cal="${escapeHtml(c.id)}"${st.calOff?.includes(c.id) ? "" : " checked"}> <i class="dl-cal-dot" style="background:${escapeHtml(color)}"></i>${escapeHtml(c.name)}${error ? ' <span class="dl-cal-error" aria-label="not fetched">⚠</span>' : ""}</label>`;
+      })
+      .join("");
+    // Drawn again only when it differs, so that a box keeps the focus.
+    if (html === box.dataset.drawn) return;
+    const had = (document.activeElement as HTMLElement | null)?.dataset?.cal;
+    box.dataset.drawn = html;
+    box.innerHTML = html;
+    if (had) box.querySelector<HTMLElement>(`[data-cal="${CSS.escape(had)}"]`)?.focus();
   };
 
   const s = plugin.settings();
@@ -343,6 +373,8 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
         if (st.src && st.srcOff?.length) return void run();
       }
       sources = listed;
+      calendars = r.calendars ?? [];
+      showCalendars();
       const { ms: _ms, ...rest } = r;
       const j = `${st.layout} ${calendar ? JSON.stringify(shown) : ""} ${JSON.stringify(rest)}`;
       if (j === lastJson && !tl.localEdits) {
@@ -409,6 +441,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     lanesSel.value = st.lanes;
     whoSel.value = st.who ?? "";
     showSources();
+    showCalendars();
     if (document.activeElement !== filter) filter.value = st.filter;
   };
   // A filter typed in the last moment, not applied yet: any other change takes it along, as
@@ -482,7 +515,12 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
     else if (t === (lanesSel as unknown)) update({ lanes: lanesSel.value });
     else if (t === (whoSel as unknown)) update({ who: whoSel.value });
     else if (t.dataset.srcAll != null) update({ src: t.checked });
-    else if (t.dataset.src) {
+    else if (t.dataset.cal) {
+      const off = new Set(st.calOff ?? []);
+      if (t.checked) off.delete(t.dataset.cal);
+      else off.add(t.dataset.cal);
+      update({ calOff: [...off] });
+    } else if (t.dataset.src) {
       const off = new Set(st.srcOff ?? []);
       if (t.checked) off.delete(t.dataset.src);
       else off.add(t.dataset.src);
@@ -539,6 +577,7 @@ export function mountDeadlinesView(el: HTMLElement, vctx: ViewContext, plugin: P
   // The roster is in the settings: read it again when they change.
   const offPeople = createRoot((dispose) => {
     createEffect(on(() => config()?.people, loadPeople, { defer: true }));
+    createEffect(on(calendarStatus, showCalendars, { defer: true }));
     return dispose;
   });
   return () => {

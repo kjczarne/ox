@@ -90,6 +90,20 @@ pub fn render_with(
         return jinja::render(name, text, ctx, inputs, lookup());
     }
     let mut out = render(text, ctx);
+    if WORKLOG.is_match(&out) {
+        let lookup = lookup();
+        let (events, usual) = (lookup.events(ctx.date), lookup.working_day());
+        out = WORKLOG
+            .replace_all(&out, |c: &Captures| {
+                match Worklog::parse(c.get(1).map_or("", |m| m.as_str()), usual) {
+                    Ok(w) => w.write(&events, ctx.date),
+                    // As any placeholder that is not understood.
+                    Err(_) => c[0].to_string(),
+                }
+            })
+            .into_owned();
+        out = drop_nothing(&out);
+    }
     if MEETINGS.is_match(&out) {
         let events = lookup().events(ctx.date);
         out = MEETINGS
@@ -126,6 +140,111 @@ pub(crate) fn meetings(events: &[serde_json::Value], level: usize) -> String {
         NOTHING.to_string()
     } else {
         heads.join("\n\n")
+    }
+}
+
+/// `{{worklog}}`, `{{worklog:08:00-18:00}}`, `{{worklog:gaps}}` or both, with a comma.
+pub(crate) static WORKLOG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\{\{\s*worklog\s*(?::([^{}\n]*))?\}\}").unwrap());
+
+/// The hours a work log covers when its placeholder names none, in minutes from midnight, and
+/// how long an event with no end takes.
+#[derive(Clone, Copy, Debug)]
+pub struct WorkingDay {
+    pub from: u32,
+    pub to: u32,
+    pub length: u32,
+}
+
+impl Default for WorkingDay {
+    fn default() -> Self {
+        WorkingDay {
+            from: 8 * 60,
+            to: 18 * 60,
+            length: 30,
+        }
+    }
+}
+
+/// The day's events as a list, for a log of the work done.
+pub(crate) struct Worklog {
+    from: i64,
+    to: i64,
+    length: i64,
+    pub gaps: bool,
+}
+
+impl Worklog {
+    pub fn parse(spec: &str, usual: WorkingDay) -> Result<Worklog, String> {
+        let mut w = Worklog {
+            from: usual.from as i64,
+            to: usual.to as i64,
+            length: usual.length as i64,
+            gaps: false,
+        };
+        let time = |s: &str| match s.trim() {
+            "24:00" => Some(1440),
+            s => crate::events::parse_time(s).map(i64::from),
+        };
+        for part in spec.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            if part.eq_ignore_ascii_case("gaps") {
+                w.gaps = true;
+                continue;
+            }
+            let span = part
+                .split_once(['-', '–'])
+                .and_then(|(a, z)| Some((time(a)?, time(z)?)))
+                .filter(|(a, z)| a < z);
+            (w.from, w.to) = span.ok_or_else(|| {
+                format!("worklog: {part:?} is neither hours (08:00-18:00) nor \"gaps\"")
+            })?;
+        }
+        Ok(w)
+    }
+
+    /// Every event with a time in those hours, by its start, and with `gaps` a line to fill in
+    /// wherever nothing is on between two of them.
+    pub fn write(&self, events: &[serde_json::Value], day: NaiveDate) -> String {
+        let minutes = |e: &serde_json::Value, date: &str, time: &str| {
+            let days = e[date]
+                .as_str()
+                .and_then(|d| d.parse::<NaiveDate>().ok())
+                .map_or(0, |d| (d - day).num_days());
+            let t = crate::events::parse_time(e[time].as_str()?)?;
+            Some(days * 1440 + t as i64)
+        };
+        let mut on: Vec<(i64, i64, String)> = events
+            .iter()
+            .filter(|e| e["all_day"] != true)
+            .filter_map(|e| {
+                let start = minutes(e, "date", "start")?;
+                let end = match minutes(e, "end_date", "end") {
+                    None => start + self.length,
+                    // It ends the next day, and does not say so.
+                    Some(z) if z < start => z + 1440,
+                    Some(z) => z,
+                };
+                // Fields in a title from elsewhere would make an event of the line.
+                let title = e["title"].as_str().unwrap_or("").replace("::", ":");
+                Some((start, end, title))
+            })
+            .filter(|(a, z, _)| *a < self.to && (*z > self.from || *a >= self.from))
+            .collect();
+        on.sort_by_key(|(a, z, _)| (*a, *z));
+        if on.is_empty() {
+            return NOTHING.to_string();
+        }
+        let clock = |m: i64| crate::events::hhmm(m.rem_euclid(1440) as u32);
+        let mut lines = vec![];
+        let mut busy = on[0].0;
+        for (a, z, title) in on {
+            if self.gaps && a > busy {
+                lines.push("- ... - ... - ...".to_string());
+            }
+            busy = busy.max(z);
+            lines.push(format!("- {} - {} - {title}", clock(a), clock(z)));
+        }
+        lines.join("\n")
     }
 }
 
@@ -373,5 +492,48 @@ mod tests {
         assert_eq!(d("# T\n\nMM\n\n## Log\n"), "# T\n\n## Log\n");
         assert_eq!(d("# T\nMM\n## Log\n"), "# T\n## Log\n");
         assert_eq!(d("Today: MM."), "Today: .");
+    }
+
+    #[test]
+    fn a_work_log_of_the_days_events() {
+        let day: NaiveDate = "2027-01-12".parse().unwrap();
+        let e = |title: &str, start: &str, end: Option<&str>| {
+            serde_json::json!({ "title": title, "start": start, "end": end, "all_day": false,
+                "date": "2027-01-12", "end_date": "2027-01-12" })
+        };
+        let mut fair = e("Fair", "", None);
+        fair["all_day"] = true.into();
+        let mut late = e("Night shift", "22:00", Some("08:30"));
+        late["date"] = "2027-01-11".into();
+        let events = [
+            fair,
+            e("Review", "14:00", Some("15:00")),
+            e("Early", "06:00", Some("07:00")),
+            e("Call", "14:30", Some("14:45")),
+            e("Stand-up", "09:00", None),
+            e("Next", "15:00", Some("16:00")),
+            e("Talk [date:: x]", "17:30", Some("19:00")),
+            late,
+        ];
+        let w =
+            |spec: &str| Worklog::parse(spec, WorkingDay::default()).map(|w| w.write(&events, day));
+        let all = "- 22:00 - 08:30 - Night shift\n- 09:00 - 09:30 - Stand-up\n- 14:00 - 15:00 - Review\n- 14:30 - 14:45 - Call\n- 15:00 - 16:00 - Next\n- 17:30 - 19:00 - Talk [date: x]";
+        assert_eq!(w("").unwrap(), all);
+        // Not where events overlap, or follow one another at once.
+        let gap = "- ... - ... - ...\n";
+        assert_eq!(
+            w("gaps").unwrap(),
+            all.replace("- 09:00", &format!("{gap}- 09:00"))
+                .replace("- 14:00", &format!("{gap}- 14:00"))
+                .replace("- 17:30", &format!("{gap}- 17:30"))
+        );
+        assert_eq!(
+            w(" Gaps, 5:30-9am ").unwrap(),
+            "- 22:00 - 08:30 - Night shift\n- 06:00 - 07:00 - Early"
+        );
+        assert_eq!(w("20:00-24:00").unwrap(), NOTHING);
+        for bad in ["18:00-08:00", "all", "8-18"] {
+            assert!(w(bad).is_err(), "{bad}");
+        }
     }
 }

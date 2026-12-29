@@ -105,8 +105,9 @@ On Android, *Yes* means the same core and the same editor as on the desktop. Che
 | [Calendar](calendar.md) views of a day, 3 days, 5 days and a week, with events from list items, notes and sections of notes, and times on tasks | Yes | Yes | Yes: day and 3 days first; the month shows dots, with the selected day's items below |
 | Late and coming-up tasks under today, a list by day, and a calendar block in notes | Yes | Yes | Yes |
 | Moving, resizing and making calendar items by dragging | Yes | Yes | Yes: press and hold a box to drag it, tap it for handles |
-| The day's meetings as headings in a new daily note, from its template | Yes | Yes | Yes |
+| The day's meetings as headings in a new daily note, or its events as a work log, from its template | Yes | Yes | Yes |
 | Reminders of events | Yes: while Ox is open | Yes: while Ox is open | Yes: a notice in Ox while it is open, as for tasks |
-| Calendars from Outlook or Google shown read-only, `.ics` import and export (P25, phase B) | Planned | Planned | Planned |
+| [Calendars from Outlook or Google](calendar.md#calendars-from-outlook-google-and-elsewhere) shown read-only, with notes on their meetings | Yes: added on each device, as the address is a secret | Yes: the same | Yes: the same; fetched while Ox is open |
+| `.ics` files imported and exported | Yes | Yes | Yes |
 
 The vault itself is the same folder everywhere; Ox keeps nothing about your notes outside it except, on Android, the settings for that device, and on every device how to reach Syncthing there and its Git token.

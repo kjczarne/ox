@@ -336,6 +336,18 @@ const github = createServer((req, res) => {
 await new Promise((r) => github.listen(0, "127.0.0.1", r));
 const ghMutations = () => ghCalls.filter((c) => c.body?.query?.trim().startsWith("mutation"));
 
+// Calendars as Outlook and Google publish them: what is served at /work.ics, and with what status.
+const icsServed = { status: 200, body: "" };
+const icsServer = createServer((req, res) => {
+  if (req.url.startsWith("/sign-in")) {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    return res.end("<!doctype html><title>Sign in</title>");
+  }
+  res.writeHead(icsServed.status, { "Content-Type": "text/calendar" });
+  res.end(icsServed.body);
+});
+await new Promise((r) => icsServer.listen(0, "127.0.0.1", r));
+
 // This computer's settings (where Syncthing's key goes) and Syncthing's own (none) are kept
 // out of the user's home.
 const xdgDir = mkdtempSync(join(tmpdir(), "ox-e2e-xdg-"));
@@ -6381,6 +6393,11 @@ await check("the Mermaid plugin: its theme, look and layout apply to diagrams at
 const CAL_DAY = "Daily/2031-01-14.md";
 const MEETINGS = "Calendar/Meetings.md";
 const WORK = "Calendar/Mill work.md";
+/** From phone size back to a desktop's, which loads the page again: done once it can be used. */
+const backToDesktop = async () => {
+  await page.setViewport({ width: 1400, height: 900 });
+  await waitFor(() => page.evaluate(() => window.innerWidth === 1400 && !!document.querySelector(".app:not(.phone) .pane.active .ox-deadlines .dc-day, .app:not(.phone) .pane.active .ox-deadlines .dc-col")), "the desktop layout again", 10000);
+};
 const calBox = (title, date) =>
   page.evaluate(
     (title, date) => {
@@ -6610,6 +6627,23 @@ await check("a daily template's {{meetings}}: notes taken on a meeting to come m
   }
 });
 
+await check("a daily template's {{worklog}}: the day's events as a list, with lines for the gaps", async () => {
+  const template = disk("Templates/Daily.md");
+  put("Templates/Daily.md", "# {{title}}\n\n## Work Log\n\n{{worklog:gaps}}\n");
+  put("Daily/2031-02-03.md", "# Monday\n\n```timeline\nlayout calendar\nspan 3 days\n#cal\n```\n");
+  try {
+    await openFresh("2031-02-03", "2031-02-03");
+    await waitFor(() => calBox("Stock check", "2031-02-04"), "the meeting", 8000);
+    await calFocus("Stock check");
+    await press("N");
+    await waitTab("2031-02-04");
+    // The two meetings: 14:00 to 15:00, and 16:00 with no end.
+    await waitFor(() => disk("Daily/2031-02-04.md").includes("## Work Log\n\n- 14:00 - 15:00 - Weekly sync\n- ... - ... - ...\n- 16:00 - 16:30 - Stock check\n"), "the log");
+  } finally {
+    put("Templates/Daily.md", template);
+  }
+});
+
 await check("a section made an event: the time in its heading is offered, and written under it", async () => {
   put("Calendar/Mill plans.md", "# Plans\n\n## 14:00 Roof talk\n\nSlates.\n");
   await openFresh("Mill plans", "Mill plans");
@@ -6715,8 +6749,186 @@ await check("the calendar on a phone: a month of dots with the day below, a swip
     await waitFor(() => page.$(".pane.active .dc-below .dc-item"), "the day's items below");
     assert((await page.$$(".pane.active .dc-day .dc-dots i")).length > 0, "dots");
   } finally {
-    await page.setViewport({ width: 1400, height: 900 });
+    await backToDesktop();
   }
+});
+
+// Calendars from elsewhere (P25, phase B). 11 March 2031 is a Tuesday.
+const SUB_DAY = "Daily/2031-03-11.md";
+const icsText = (...events) => ["BEGIN:VCALENDAR", "VERSION:2.0", "X-WR-CALNAME:Elsewhere", ...events.flatMap((e) => ["BEGIN:VEVENT", ...e, "END:VEVENT"]), "END:VCALENDAR", ""].join("\r\n");
+const icsDay = (iso) => iso.replaceAll("-", "");
+const icsReview = ["UID:review", "SUMMARY:Otter review", "LOCATION:Room 4", "DESCRIPTION:Bring <b>figures</b>\\nand tea", "URL:https://example.org/meet", "DTSTART:20310304T140000", "DTEND:20310304T150000", "RRULE:FREQ=WEEKLY;BYDAY=TU"];
+const icsLunch = ["UID:lunch", "SUMMARY:Otter lunch", `DTSTART:${icsDay(TODAY)}T120000`, `DTEND:${icsDay(TODAY)}T130000`];
+const icsAddress = () => `http://127.0.0.1:${icsServer.address().port}/work.ics?key=otter-secret`;
+const notice = (text) => waitFor(() => page.$$eval(".notice", (els, t) => els.some((e) => e.textContent.includes(t)), text), `the notice “${text}”`);
+const fill = async (sel, text) => {
+  await page.$eval(sel, (i) => {
+    i.focus();
+    i.select();
+  });
+  await type(text);
+};
+const calClick = (title, date) =>
+  page.evaluate((title, date) => [...document.querySelectorAll(`.pane.active .ox-dcal ${date ? `.dc-col[data-date="${date}"] ` : ""}.dc-item`)].find((e) => e.textContent.includes(title)).click(), title, date ?? null);
+
+await check("a calendar from elsewhere is added by its address, which stays out of the vault, and shows read-only", async () => {
+  icsServed.body = icsText(icsReview, icsLunch);
+  put(SUB_DAY, `# Tuesday\n\n${fence}timeline\nlayout calendar\nspan 3 days\ndescription includes otter\n${fence}\n`);
+  await openFresh("2031-03-11", "2031-03-11");
+  await waitFor(() => page.$('.pane.active .dc-col[data-date="2031-03-11"]'), "the calendar", 8000);
+  await palette("calendars:add");
+  await page.waitForSelector(".calendar-form");
+  await waitFor(() => page.evaluate(() => document.activeElement?.classList.contains("cal-name")), "the name asked first");
+  await type("Work");
+  await fill(".calendar-form .cal-address", icsAddress().replace("/work.ics", "/sign-in"));
+  await press("Enter");
+  const error = await waitFor(() => page.$eval(".calendar-form .task-editor-error", (e) => e.textContent).catch(() => null), "what is wrong with it");
+  assert(error.includes("web page") && !error.includes("otter-secret"), error);
+  assert(!deviceToml().includes("otter-secret"), "nothing saved");
+  await fill(".calendar-form .cal-address", icsAddress());
+  await press("Enter");
+  await waitFor(async () => !(await page.$(".calendar-form")), "saved");
+  await notice("Work: 2 events");
+  const box = await waitFor(() => calBox("Otter review", "2031-03-11"), "its meeting");
+  assert(box.cls.includes("from-cal") && !box.cls.includes("can-move") && box.text.includes("14:00 – 15:00"), JSON.stringify(box));
+  assert(deviceToml().includes("otter-secret"), "kept in this device's settings");
+  assert(!disk(".ox/config.toml").includes("otter-secret") && !disk(".ox/config.toml").includes("calendars"), "not in the vault's");
+  assert(existsSync(join(xdgDir, "config/ox/calendars/work.json")), "its copy is on the device");
+  // Neither a drag nor a key moves it.
+  await calScroll(12);
+  await calDrag(await calPoint("2031-03-11", "14:20"), await calPoint("2031-03-12", "15:20"));
+  await waitFor(async () => !(await page.$(".modal, .event-scope")), "nothing asked");
+  await calFocus("Otter review");
+  await press("L");
+  await notice("which Ox only reads");
+  assert(await calBox("Otter review", "2031-03-11"), "where it was");
+});
+
+await check("a subscribed meeting's details: its place and text, a section for its notes, or a note of its own", async () => {
+  await calClick("Otter review", "2031-03-11");
+  await page.waitForSelector(".event-details");
+  const said = await page.$eval(".event-details", (e) => e.innerText);
+  assert(said.includes("Room 4") && said.includes("Bring <b>figures</b>\nand tea") && said.includes("From the calendar Work"), said);
+  await press("Enter");
+  await waitFor(() => disk(SUB_DAY).includes("\n## Otter review\n"), "a section in the day's note");
+  // An empty heading is no notes yet.
+  assert(!(await calBox("Otter review", "2031-03-11")).text.includes("✎"), "no notes yet");
+  put(SUB_DAY, disk(SUB_DAY).replace("## Otter review\n", "## Otter review\n\nThe otters agreed.\n"));
+  await waitFor(async () => (await calBox("Otter review", "2031-03-11"))?.text.includes("✎"), "it has notes");
+  // A note for the meeting picked from the days around today.
+  await palette("events:from-subscription");
+  await waitFor(async () => (await pickerRows()).some((r) => r.includes("12:00 · Otter lunch · Work")), "today's meeting");
+  await press("Enter");
+  await waitFor(async () => (await pickerRows())[0] === "An event note", "which kind");
+  await press("Enter");
+  const note = `Events/${TODAY} Otter lunch.md`;
+  await waitFor(() => existsSync(join(vault, note)), "the note");
+  await waitTab(`${TODAY} Otter lunch`);
+  assert(disk(note).includes("icsUid: lunch") && /startTime: "?12:00/.test(disk(note)), disk(note));
+});
+
+await check("the Deadlines tab: a box for each calendar, a mark when it cannot be fetched, and its settings", async () => {
+  await palette("timeline:calendar-day");
+  await waitTab("Deadlines");
+  await setDlFilter("");
+  await press("Enter");
+  const lunches = () => page.$$eval(".pane.active .ox-deadlines .dc-item", (els) => els.filter((e) => e.textContent.includes("Otter lunch")).map((e) => e.className));
+  await waitFor(async () => (await lunches()).length === 1, "the meeting, once though it has a note", 8000);
+  assert((await lunches())[0].includes("from-cal"), "by its calendar");
+  await page.click('.pane.active .dl-calendars [data-cal="work"]');
+  await waitFor(async () => (await lunches()).length === 0, "switched off");
+  await page.click('.pane.active .dl-calendars [data-cal="work"]');
+  await waitFor(async () => (await lunches()).length === 1, "and on");
+  icsServed.status = 403;
+  await palette("calendars:refresh");
+  await notice("Work: its server refuses it");
+  await waitFor(() => page.$(".pane.active .dl-cal-error"), "marked");
+  assert((await lunches()).length === 1, "the copy still shows");
+  icsServed.status = 200;
+  icsServed.body = icsText(icsReview, icsLunch.map((l) => l.replace("T120000", "T123000")));
+  await palette("calendars:refresh");
+  await waitFor(async () => (await calBox("Otter lunch", TODAY))?.text.includes("12:30"), "moved there, moved here");
+  assert(!(await page.$(".pane.active .dl-cal-error")), "the mark is gone");
+  // Its name and colour, without its address asked again.
+  await palette("calendars:edit");
+  await page.waitForSelector(".calendar-form");
+  assert((await page.$eval(".calendar-form .cal-address", (i) => i.value)) === "", "the address is not shown");
+  await page.click('.calendar-form [aria-label="Purple"]');
+  await fill(".calendar-form .cal-name", "Office");
+  await press("Enter");
+  await waitFor(() => page.$eval(".pane.active .dl-calendars", (e) => e.textContent.includes("Office")), "its new name");
+  assert(deviceToml().includes("otter-secret") && deviceToml().includes("#8e6bbf"), "the address kept, the colour new");
+});
+
+await check("a subscribed calendar on a phone: the meeting's details and the form fit", async () => {
+  await page.setViewport({ width: 412, height: 860, isMobile: true, hasTouch: true });
+  const fits = (sel) =>
+    page.$eval(sel, (e) => {
+      const out = [e, ...e.querySelectorAll("button, input, .cal-colors")].map((x) => x.getBoundingClientRect()).filter((r) => r.width && (r.left < 0 || r.right > window.innerWidth + 0.5));
+      return out.length === 0;
+    });
+  try {
+    await waitFor(() => calBox("Otter lunch", TODAY), "the meeting", 8000);
+    await calClick("Otter lunch", TODAY);
+    await page.waitForSelector(".event-details");
+    assert(await fits(".event-details"), "the details fit");
+    if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "cal-details-phone.png") });
+    await press("Escape");
+    await page.evaluate(() => document.querySelector(".pane.active .ox-dcal").focus());
+    await palette("calendars:edit");
+    await page.waitForSelector(".calendar-form");
+    assert(await fits(".calendar-form"), "the form fits");
+    if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "cal-form-phone.png") });
+    await press("Escape");
+    await waitFor(async () => !(await page.$(".calendar-form")), "closed");
+  } finally {
+    await backToDesktop();
+  }
+  if (process.env.OX_E2E_DEBUG) await page.screenshot({ path: join(process.env.OX_E2E_DEBUG, "cal-desktop.png") });
+});
+
+await check("a calendar taken out: its events, address and copy go, the notes stay", async () => {
+  await palette("calendars:edit");
+  await page.waitForSelector(".calendar-form .btn.danger");
+  await page.click(".calendar-form .btn.danger");
+  await waitFor(() => page.evaluate(() => [...document.querySelectorAll(".prompt button")].some((b) => b.textContent.startsWith("Take it out"))), "asked first");
+  await press("Enter");
+  await notice("Office taken out");
+  assert(!deviceToml().includes("otter-secret") && !existsSync(join(xdgDir, "config/ox/calendars/work.json")), "nothing left on the device");
+  await waitFor(() => page.$eval(".pane.active .dl-calendars", (e) => e.hidden), "no box");
+  const box = await waitFor(() => calBox("Otter lunch", TODAY), "the note made of it is an event by itself");
+  assert(!box.cls.includes("from-cal"), box.cls);
+});
+
+await check("an .ics file is imported into a note, with one Undo, and a note's events are exported", async () => {
+  const file = join(exportDir, "Regatta.ics");
+  writeFileSync(file, icsText(["UID:a", "SUMMARY:Boat race", "DTSTART:20310318T100000", "DTEND:20310318T113000", "LOCATION:Pier"], ["UID:b", "SUMMARY:Rowing", "DTSTART:20310319T180000", "RRULE:FREQ=WEEKLY;COUNT=3"], ["UID:c", "SUMMARY:Harvest feast", "DTSTART;VALUE=DATE:20311127", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=4TH"]));
+  const run = async () => {
+    const [chooser] = await Promise.all([page.waitForFileChooser(), palette("events:import-ics")]);
+    await chooser.accept([file]);
+    await page.waitForSelector(".ics-import");
+  };
+  await run();
+  const said = await page.$eval(".ics-import", (e) => e.innerText);
+  assert(said.includes("3 events in Regatta.ics") && said.includes("1 event repeats in a way"), said);
+  await press("Enter");
+  await waitFor(() => page.evaluate(() => document.activeElement?.value === "Regatta"), "the note's name");
+  await press("Enter");
+  await waitFor(() => existsSync(join(vault, "Regatta.md")), "the note");
+  const lines = "- Boat race [date:: 2031-03-18] [startTime:: 10:00] [endTime:: 11:30] [location:: Pier]\n- Rowing [repeat:: every week on Wednesday] [date:: 2031-03-19] [startTime:: 18:00] [endRecur:: 2031-04-02]\n";
+  assert(disk("Regatta.md") === `# Regatta\n\n${lines}`, disk("Regatta.md"));
+  assert(disk("Events/2031-11-27 Harvest feast.md").includes("FREQ=YEARLY"), "what lines cannot say is a note");
+  await waitTab("Regatta");
+  await palette("events:export-ics");
+  await waitFor(async () => (await pickerRows())[0] === "The events of Regatta", "what to export");
+  await press("Enter");
+  await notice("2 events exported");
+  // The file of that name is not Ox's: it is left alone.
+  assert(readFileSync(file, "utf8").includes("Harvest feast"), "the other file is as it was");
+  const out = readFileSync(join(exportDir, "Regatta 2.ics"), "utf8");
+  assert(out.includes("SUMMARY:Boat race\r\n") && out.includes("RRULE:FREQ=WEEKLY") && out.includes("LOCATION:Pier"), out);
+  await noticeUndo("3 events imported");
+  await waitFor(() => !existsSync(join(vault, "Regatta.md")) && !existsSync(join(vault, "Events/2031-11-27 Harvest feast.md")), "all of it undone");
 });
 
 // Flashcards (P24). Their notes are written here, so that no earlier check has cards to count.
@@ -6909,6 +7121,7 @@ ollama.close();
 tsa.close();
 syncthing.close();
 github.close();
+icsServer.close();
 rmSync(exportDir, { recursive: true, force: true });
 rmSync(quartoDir, { recursive: true, force: true });
 rmSync(xdgDir, { recursive: true, force: true });

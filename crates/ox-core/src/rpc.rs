@@ -588,6 +588,9 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
     if method.starts_with("flashcards.") {
         return Ok(crate::flashcards::dispatch(v, method, p)?);
     }
+    if method.starts_with("calendars.") {
+        return Ok(crate::calendars::dispatch(v, method, p)?);
+    }
     match method {
         "vault.info" => {
             let mut info = config_payload(v);
@@ -1360,6 +1363,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
         "events.update" => ok(crate::eventedit::update(v, &params(p)?)?),
         "events.to_note" => ok(crate::eventedit::to_note(v, &params(p)?)?),
         "events.take_notes" => ok(crate::eventedit::take_notes(v, &params(p)?)?),
+        "events.from_calendar" => ok(crate::eventedit::from_calendar(v, &params(p)?)?),
         "events.add_sections" => {
             let t: TimelineP = params(p)?;
             ok(crate::eventedit::add_sections(v, parse_day(&t.from)?)?)

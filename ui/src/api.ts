@@ -36,7 +36,7 @@ export interface AgentChange {
 export interface GitResult {
   summary: string;
 }
-import type { BaseResult, CalendarEvent, EventCreate, EventDone, EventFields, EventRef, EventScope, CellSpan, CellThread, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, Member, PeopleList, SourceEdit, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, GraphResult, LineChange, LineEdit, LinkChange, LinkResult, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
+import type { BaseResult, CalendarEvent, CalendarInfo, CalendarSet, IcsPreview, EventCreate, EventDone, EventFields, EventRef, EventScope, CellSpan, CellThread, ConfigPayload, Diagnostic, FileInfo, GraphData, Hit, LintResult, McpStatus, Member, PeopleList, SourceEdit, MentionFile, NbOutput, NoteMeta, NotebookPayload, OxEvent, QueryResult, Reminder, SearchResult, TagCount, TagRegistryInfo, GraphResult, LineChange, LineEdit, LinkChange, LinkResult, TaskFields, TasksResult, TimelineResult, VaultInfo } from "./types";
 
 /** What `comments.edit` does (crates/ox-core/src/comments.rs `Op`). */
 export type CommentOp =
@@ -411,6 +411,16 @@ export const api = {
     call("events.update", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day, ...change }),
   eventsToNote: (e: EventRef): Promise<EventDone> => call("events.to_note", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day }),
   eventsTakeNotes: (e: EventRef): Promise<EventDone> => call("events.take_notes", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day }),
+  /** An event note for a meeting of a calendar elsewhere. */
+  eventsFromCalendar: (e: EventRef): Promise<EventDone> => call("events.from_calendar", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day }),
+  /** Calendars from elsewhere (P25): fetched by the core, kept on this device. */
+  calendarsList: (): Promise<CalendarInfo[]> => call("calendars.list", {}),
+  calendarsSync: (force: boolean): Promise<CalendarInfo[]> => call("calendars.sync", { force }),
+  calendarsSet: (c: CalendarSet): Promise<{ id: string; calendars: CalendarInfo[] }> => call("calendars.set", c),
+  calendarsRemove: (id: string): Promise<CalendarInfo[]> => call("calendars.remove", { id }),
+  icsPreview: (text: string): Promise<IcsPreview> => call("calendars.import", { text, dry_run: true }),
+  icsImport: (text: string, note: string | null): Promise<EventDone & { counts: IcsPreview }> => call("calendars.import", { text, note }),
+  icsExport: (path: string | null, folder: string): Promise<{ path: string; events: number }> => call("calendars.export", { path, folder }),
   /** Headings in a day's daily note for its meetings that have none. */
   eventsAddSections: (day: string): Promise<EventDone> => call("events.add_sections", { from: day }),
   /** Change keys of a section's metadata (P26); null takes one away. */

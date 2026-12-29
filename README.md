@@ -23,7 +23,7 @@ Version 1.15.0 covers milestones M1 to M4 of the design doc (editor and navigati
 | Search and connections | Full-text search with filters, search and replace, backlinks, a local graph, the tag tree | [Search](docs/src/search.md), [Connections](docs/src/connections.md) |
 | Daily notes and templates | Daily notes, a calendar, templates with Obsidian's placeholders or Jinja, made by agents too | [Daily notes and templates](docs/src/daily.md) |
 | Tasks and queries | The Tasks plugin's formats and query language, tasks that wait for others (with help writing them, and moves that push the waiting ones along), a Dataview-like `query` block with sandboxed HTML views | [Tasks](docs/src/tasks.md), [Queries](docs/src/queries.md) |
-| Calendar | Tasks and events by the hour, day, week or month, moved and resized by dragging or by keys; repeating meetings, with their notes in the daily note | [Calendar](docs/src/calendar.md) |
+| Calendar | Tasks and events by the hour, day, week or month, moved and resized by dragging or by keys; repeating meetings, with their notes in the daily note; calendars from Outlook and Google beside them, read-only; `.ics` files | [Calendar](docs/src/calendar.md) |
 | Deadlines and reminders | A deadline timeline and dependency graph with the critical path; reminders on tasks, at a time or counted from the due date, with notifications | [Timeline](docs/src/timeline.md), [Reminders](docs/src/reminders.md) |
 | Flashcards | Cards written in notes, reviewed with spaced repetition (FSRS), offline on the phone too | [Flashcards](docs/src/flashcards.md) |
 | Capture and review | An inbox from anywhere (Alt+C, the CLI, Android's Share menu, agents), and a weekly review | [Capture and review](docs/src/inbox.md) |
@@ -77,11 +77,11 @@ The editor, the CLI and the MCP server share one save path and one index. Saves 
 
 ```sh
 make test              # everything below
-cargo test             # 621 tests: the core (499, and 3 run by hand: a real kernel, a corpus of
+cargo test             # 637 tests: the core (515, and 3 run by hand: a real kernel, a corpus of
                        # real notes, timings at scale), the Logbook's rules (104), ox-gate (4),
                        # and Hydrox's acceptance list through `ox` (14)
-cd ui && npm test      # 253 UI unit tests, in node without a DOM
-cd ui && npm run e2e   # 236 end-to-end checks in headless Chrome against a throwaway vault
+cd ui && npm test      # 255 UI unit tests, in node without a DOM
+cd ui && npm run e2e   # 243 end-to-end checks in headless Chrome against a throwaway vault
                        # (needs `cargo build` and `npm run build`)
 make docs              # the user guide, with mdBook (installed into .tools/ on first use)
 ```

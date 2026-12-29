@@ -106,6 +106,12 @@ On the table cell being edited, or the table the cursor is in. See [Tables](tabl
 | `events:add-sections` | Add a heading to the daily note for each of the day's meetings that has none | |
 | `events:from-heading` | Make the section at the cursor an event | |
 | `events:to-note` | Make the event at the cursor a note | |
+| `events:from-subscription` | Make a note, or a section in the daily note, from a meeting of a [subscribed calendar](calendar.md#calendars-from-outlook-google-and-elsewhere) | |
+| `events:import-ics` | Import the events of an `.ics` file | |
+| `events:export-ics` | Export the note's events, or the vault's, to an `.ics` file | |
+| `calendars:add` | Show a calendar from Outlook, Google or another address, read-only | |
+| `calendars:edit` | Change a subscribed calendar, or take it out | |
+| `calendars:refresh` | Fetch the subscribed calendars now | |
 | `timeline:insert-block` | Insert a deadline timeline block | |
 | `tasks:wait-for` | Make the task at the cursor wait for another (picked by description; it is given an ID if it has none) | |
 | `tasks:block` | Make another task wait for the one at the cursor | |

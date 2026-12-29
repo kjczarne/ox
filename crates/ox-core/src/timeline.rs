@@ -131,6 +131,10 @@ pub struct Options {
     /// The calendar's span: "day", "3", "5", "week", "month" or "list".
     pub span: String,
     pub show_events: bool,
+    /// Calendars from elsewhere: whether they are shown, and those left out, by ID or name in
+    /// lower case.
+    pub show_calendars: bool,
+    pub hide_calendars: Vec<String>,
     /// Late tasks and those due soon, under today in the calendar.
     pub show_late: bool,
     pub later_chips: usize,
@@ -152,6 +156,8 @@ impl Options {
             layout: "timeline".into(),
             span: "day".into(),
             show_events: true,
+            show_calendars: true,
+            hide_calendars: vec![],
             show_late: true,
             later_chips: s.later_chips as usize,
             soon_days: s.soon_days as i64,
@@ -221,6 +227,11 @@ pub fn parse_options(source: &str, opts: &mut Options) -> (String, Vec<String>) 
             "layout calendar" => opts.layout = "calendar".into(),
             "show events" => opts.show_events = true,
             "hide events" => opts.show_events = false,
+            "show calendars" => opts.show_calendars = true,
+            "hide calendars" => opts.show_calendars = false,
+            l if l.starts_with("hide calendar ") => opts
+                .hide_calendars
+                .push(l["hide calendar ".len()..].trim().to_string()),
             "show late" => opts.show_late = true,
             "hide late" => opts.show_late = false,
             "span day" | "span 1 day" => opts.span = "day".into(),
@@ -343,6 +354,9 @@ pub struct Output {
     pub layers: Layers,
     /// The sources of tasks from outside the vault, for a view's toggles (P14).
     pub sources: Vec<SourceInfo>,
+    /// The calendars from elsewhere, for the same (P25).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub calendars: Vec<CalendarInfo>,
     /// For the calendar: the events of these days, and the open tasks that are late or due soon.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub events: Option<Vec<events::Item>>,
@@ -350,6 +364,14 @@ pub struct Output {
     pub late: Vec<Row>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub soon: Vec<Row>,
+}
+
+/// A calendar from elsewhere, as a view's toggles list it.
+#[derive(Serialize, Clone, Debug)]
+pub struct CalendarInfo {
+    pub id: String,
+    pub name: String,
+    pub color: String,
 }
 
 /// A source a view can show: its name, its title and how many tasks it has.
@@ -572,6 +594,15 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
                 iterations: s.iterations.clone(),
             })
             .collect(),
+        calendars: index
+            .calendars
+            .iter()
+            .map(|c| CalendarInfo {
+                id: c.id.clone(),
+                name: c.name().to_string(),
+                color: c.color().to_string(),
+            })
+            .collect(),
         events: None,
         late: vec![],
         soon: vec![],
@@ -738,7 +769,16 @@ pub fn run(index: &Index, source: &str, ctx: &Ctx) -> Output {
     out.late.sort_by_key(|r| (first(r), r.description.clone()));
     out.soon.sort_by_key(|r| (r.due, r.description.clone()));
     if ctx.calendar {
-        let all = events::list(index, ctx.cfg, from, to);
+        let mut all = events::list(index, ctx.cfg, from, to);
+        all.retain(|e| {
+            e.calendar.as_ref().is_none_or(|c| {
+                opts.show_calendars
+                    && !opts
+                        .hide_calendars
+                        .iter()
+                        .any(|h| *h == c.id || *h == c.name.to_lowercase())
+            })
+        });
         let plain: Vec<taskquery::Plain> = all
             .iter()
             .map(|e| taskquery::Plain {

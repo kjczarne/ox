@@ -44,8 +44,12 @@ pub trait Lookup: Send + Sync {
     /// A Tasks query, run from `from`: the `tasks.query` result.
     fn tasks(&self, query: &str, from: &str) -> Result<J, String>;
     /// The events of a day (P25), in order: `title`, `start`, `end`, `all_day`, `notes` (it
-    /// wants some), `tags`, `path`, `line`.
+    /// wants some), `tags`, `path`, `line`, `date` and `end_date` (its first and last day).
     fn events(&self, day: NaiveDate) -> Vec<J>;
+    /// The hours of a work log that names none.
+    fn working_day(&self) -> crate::template::WorkingDay {
+        Default::default()
+    }
     /// A query in the query language, run from `from`: the `query.run` result.
     fn query(&self, query: &str, from: &str) -> Result<J, String>;
     /// A wikilink to a note.
@@ -163,6 +167,10 @@ pub fn translate(src: &str) -> String {
 }
 
 fn translate_part(s: &str) -> String {
+    let s = &crate::template::WORKLOG.replace_all(s, |c: &Captures| {
+        let spec = c.get(1).map_or("", |m| m.as_str().trim());
+        format!("{{{{ worklog({}) }}}}", quote(spec))
+    });
     let s = crate::template::MEETINGS.replace_all(s, |c: &Captures| {
         format!(
             "{{{{ meetings({}) }}}}",
@@ -747,6 +755,19 @@ pub fn render(
     }
     {
         let lookup = lookup.clone();
+        let day = ctx.date;
+        env.add_function("worklog", move |spec: Option<String>, kw: Kwargs| {
+            let gaps: Option<bool> = kw.get("gaps")?;
+            kw.assert_all_used()?;
+            let spec = spec.unwrap_or_default();
+            let mut w =
+                crate::template::Worklog::parse(&spec, lookup.working_day()).map_err(bad)?;
+            w.gaps = gaps.unwrap_or(w.gaps);
+            Ok::<_, Error>(w.write(&lookup.events(day), day))
+        });
+    }
+    {
+        let lookup = lookup.clone();
         let here = here.clone();
         env.add_function("query", move |query: String| {
             let out = lookup
@@ -871,6 +892,11 @@ fn with_note(t: &J, lookup: &Arc<dyn Lookup>) -> Value {
         .flatten()
         .map(|(k, v)| (k.clone(), from_json(v)))
         .collect();
+    // An event of a calendar elsewhere is in no note.
+    if path.starts_with(crate::calendars::PREFIX) {
+        pairs.push(("link".into(), Value::from("")));
+        return Value::from_pairs(pairs);
+    }
     pairs.push(("link".into(), Value::from(lookup.link(&path))));
     pairs.push(("note".into(), Note::value(path, lookup)));
     Value::from_pairs(pairs)
@@ -1208,7 +1234,25 @@ mod tests {
             t(&c, "a\n\n{{meetings:3}}\n\nb"),
             "a\n\n### Weekly sync\n\nb"
         );
+        let log = "- 12:00 - 12:30 - Lunch\n- ... - ... - ...\n- 14:00 - 15:00 - Weekly sync";
+        for s in [
+            "{{worklog:gaps}}",
+            "---\nox-template: jinja\n---\n{{worklog: gaps}}",
+            "---\nox-template: jinja\n---\n{{ worklog(\"11:00-15:00\", gaps=true) }}",
+        ] {
+            assert_eq!(t(&c, s).trim(), log, "{s}");
+        }
+        // One that is not understood stays, as others do.
+        let plain = |s: &str| {
+            crate::template::render_with("T.md", s, &c, &Inputs::default(), fake)
+                .unwrap()
+                .text
+                .unwrap()
+        };
+        assert_eq!(plain("{{worklog:never}}"), "{{worklog:never}}");
+        assert_eq!(plain("{{worklog:gaps}}"), log);
         c.date = tuesday + chrono::Duration::days(1);
+        assert_eq!(t(&c, "a\n\n{{worklog}}\n\nb"), "a\n\nb");
         assert_eq!(t(&c, "a\n\n{{meetings}}\n\nb"), "a\n\nb");
     }
 }

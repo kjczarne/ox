@@ -3583,6 +3583,94 @@ h5.ox-group {
   justify-self: start;
   margin: 7px 0;
 }
+/* Calendars from elsewhere (P25) */
+.dc-item.k-event.from-cal {
+  /* Only read: an open box, where the vault's own are filled. */
+  background: color-mix(in srgb, var(--c-own) 7%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-own) 45%, transparent);
+}
+.dc-item.k-event.from-cal:hover {
+  background: color-mix(in srgb, var(--c-own) 18%, var(--bg));
+}
+.dl-calendars {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.dl-calendars[hidden],
+.ox-deadlines:not(.dl-calendar) .dl-calendars {
+  display: none;
+}
+.dl-cal-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 4px;
+  border-radius: 50%;
+}
+.dl-cal-error {
+  color: var(--danger);
+}
+.cal-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.task-editor .cal-colors input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--c);
+  cursor: pointer;
+}
+.task-editor .cal-colors input:checked {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c);
+}
+.task-editor .cal-colors input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 5px;
+}
+.task-editor .field.cal-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.task-editor .field.cal-switch input {
+  flex: none;
+  width: auto;
+}
+.event-details-text {
+  max-height: 30vh;
+  margin: 8px 0 0;
+  padding: 0 16px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.event-details-when,
+.event-details-place,
+.event-details-repeat {
+  padding: 4px 16px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ics-import > .event-warning,
+.calendar-form > .event-warning {
+  padding: 8px 16px 0;
+  font-size: 12.5px;
+}
+.ics-sample {
+  margin: 6px 0 0;
+  padding: 0 16px 0 34px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .event-scope .prompt-buttons {
   flex-wrap: wrap;
 }

@@ -58,6 +58,7 @@ Placeholders:
 | `{{selection}}` | The text that was selected (when inserting) |
 | `{{clipboard}}` | The clipboard's text |
 | `{{meetings}}`, `{{meetings:3}}` | A heading for each of the day's meetings, of level 2 or the level given |
+| `{{worklog}}`, `{{worklog:08:00-18:00}}`, `{{worklog:gaps}}` | The day's events as a list with their times ([below](#a-work-log)) |
 | `{{cursor}}` | Where the cursor goes afterwards |
 
 In a daily note, `{{date}}` is the note's day, not today, so creating next week's note gives next week's date. When Ox makes a note from a template by itself (a new daily note), a prompt takes its suggested answer, the cursor marker is dropped and the selection and clipboard are empty. Other placeholders, including Templater's `<% … %>`, are left as they are.
@@ -81,7 +82,21 @@ time_format = "HH:mm"
 ## Work Log
 ```
 
-Meetings are the [calendar's events](calendar.md) that have a time, repeating or not. All-day events and tasks do not count, nor do events with `[notes:: false]`. On a day with none, the line goes. The headings are made once, with the note: for a meeting added later, run `events:add-sections`. A template with logic can lay them out differently with `events()`, below.
+Meetings are the [calendar's events](calendar.md) that have a time, repeating or not. All-day events and tasks do not count, nor do events with `[notes:: false]`. Those of a [subscribed calendar](calendar.md#notes-on-a-subscribed-meeting) count when its switch says so. On a day with none, the line goes. The headings are made once, with the note: for a meeting added later, run `events:add-sections`. A template with logic can lay them out differently with `events()`, below.
+
+### A work log
+
+`{{worklog}}` becomes a plain list of the day's events in the [calendar](calendar.md), in order of time:
+
+```markdown
+- 09:00 - 09:15 - Stand-up
+- 14:00 - 15:00 - Weekly sync
+```
+
+- **The hours:** those of your working day (*Settings → Deadline timeline*, 8:00 to 18:00 at first). `{{worklog:07:00-20:00}}` gives others. An event partly in them is listed, with its own times.
+- **Gaps:** `{{worklog:gaps}}` puts a line to fill in, `- ... - ... - ...`, wherever nothing is on between two events. Both together: `{{worklog:07:00-20:00, gaps}}`.
+- **Every event with a time is in it,** also those with `[notes:: false]` and all those of your [subscribed calendars](calendar.md#calendars-from-outlook-google-and-elsewhere). All-day events and tasks are not. An event with no end gets the calendar's usual length.
+- **It is written once,** when the note is made. Fill it in and change it as you like: the lines are text, and changing them moves nothing in the calendar. On a day with no events, the line goes.
 
 ## Templates with logic
 
@@ -134,8 +149,9 @@ Filters change a value: `{{ title | upper }}`, `{{ note("Alpha").status | defaul
 | `note("Projects/Alpha")` | Another note, by path or by name as in a link. `.frontmatter`, `.title`, `.headings` (each with `level`, `text` and `line`), `.tags`, `.aliases`, `.text`, `.link`, `.name`, `.path`, `.folder`; any other name is a frontmatter field: `note("Alpha").status`. Printed, a note is a link to it |
 | `files(folder="Literature", tag="paper")` | Notes in a folder (and below it) and/or with a tag (or a tag below it), sorted by path |
 | `tasks("not done\ndue today")` | The tasks a [Tasks query](tasks.md) finds, as a `tasks` block would show them: `description`, `due`, `scheduled`, `start`, `done`, `priority`, `tags`, `status`, `path`, `line`, `link` (to its note) and `note` |
-| `events()`, `events("2027-01-12")`, `events(offset="+1d")` | The [events](calendar.md) of the note's date, or of another: `title`, `start`, `end`, `all_day`, `notes` (false when it wants none), `tags`, `path`, `line`, `link` and `note` |
+| `events()`, `events("2027-01-12")`, `events(offset="+1d")` | The [events](calendar.md) of the note's date, or of another: `title`, `start`, `end`, `date`, `end_date`, `all_day`, `notes` (false when it wants none), `tags`, `path`, `line`, `link` and `note`; `location`, and `calendar`, the name of the [calendar elsewhere](calendar.md#calendars-from-outlook-google-and-elsewhere) it is from (those have no `link` or `note`) |
 | `meetings(level)` | What `{{meetings}}` gives |
+| `worklog("07:00-20:00", gaps=true)` | What `{{worklog}}` gives; both can be left out |
 | `query("TABLE status FROM #project")` | The rows of a [query](queries.md): each has `file` (the note), `link`, `path`, the columns by name (`r.status`), `cells` in order, and `task` for a TASK query |
 
 `tasks()` runs as a `tasks` block in the new note would, so `this.date` in its query is a daily note's day. `tasks()` and `query()` read the vault as saved: Ox saves open notes first, unless autosave is off.

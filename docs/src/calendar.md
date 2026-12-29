@@ -81,7 +81,7 @@ An event with `repeat` takes place again and again. `date` is its first day:
 - Budget review [repeat:: every month on the first Monday] [date:: 2027-01-04] [startTime:: 10:00] [skipDates:: 2027-04-05]
 ```
 
-It can stand in any note. One note that lists them all works well; name it in the settings (*Note for repeating events*) and new ones go there. `skipDates` lists days left out, and `endRecur` is the last day. The rules are those of [repeating tasks](tasks.md). Full Calendar's `daysOfWeek` is read too. Its `rrule` is not: such a note shows on its first day only, with a warning.
+It can stand in any note. One note that lists them all works well; name it in the settings (*Note for repeating events*) and new ones go there. `skipDates` lists days left out, and `endRecur` is the last day. The rules are those of [repeating tasks](tasks.md). Full Calendar's `daysOfWeek` and `rrule` are read too. When you change the days of such a note, Ox writes it with `repeat` instead. A few `rrule`s say what `repeat` has no words for, such as the fourth Thursday of each November. Those show on the right days, and you can move or drop one day, or change the time of all of them; other changes to their days are made in the note's `rrule`.
 
 When you change one in the calendar, Ox asks which days you mean:
 
@@ -105,6 +105,7 @@ Nothing else is needed. The calendar shows the meeting once, marks that it has n
 - **Typing `## `** in a daily note offers the day's meetings that have no section yet.
 - **`events:add-sections`** puts in a heading for each of those meetings.
 - **`{{meetings}}`** in your daily template does so when the note is made ([Templates](daily.md#the-days-meetings)).
+- **`{{worklog}}`** there lists the day's events with their times instead, to fill in as a log of the day ([Templates](daily.md#a-work-log)).
 - **A meeting that ran late:** times in the section's metadata win for that day.
 - **A heading that says more,** such as "Weekly sync: the budget", names its meeting in its metadata: `event: Weekly sync`.
 
@@ -223,6 +224,37 @@ An event takes a `remind` field, as a task does, and it can count from the start
 - Hold a box to pick it up and drag it.
 - Tap a box to show handles at its ends, for resizing; tap it again to edit it. One that cannot be resized opens at the first tap.
 
+## Calendars from Outlook, Google and elsewhere
+
+A calendar kept elsewhere can show beside your own events, read-only and in a colour of its own. Ox needs its ICS address:
+
+- **Outlook on the web:** *Settings → Calendar → Shared calendars → Publish a calendar*, with all details. Copy the **ICS** link. An organization can switch this off.
+- **Google Calendar:** the calendar's *Settings → Integrate calendar → Secret address in iCal format*.
+- **Others:** any address beginning with `https://` or `webcal://` that gives an `.ics` file.
+
+Run `calendars:add`, and give a name and the address. Ox fetches the calendar once before it saves, so a wrong address is reported at once.
+
+- **The address is as good as a password:** whoever has it can read the calendar. So Ox keeps it, and its copy of the calendar, on this device only, never in the vault. Add the calendar again on each device.
+- **It is fetched every 30 minutes** while Ox is in sight (*Settings → Deadline timeline → Fetch calendars every*), and by `calendars:refresh`. Outlook and Google themselves can take hours to put a change into the address.
+- **Offline,** the last copy shows. A ⚠ at the calendar's name means the last try failed; the tip says why.
+- **Times** are converted to this device's time zone.
+- **Each calendar has a box** in the Deadlines tab's toolbar, to hide it there. In a [timeline block](#in-a-note), `hide calendars` leaves them all out, and `hide calendar Work` one of them.
+- **`calendars:edit`** changes a calendar, switches it off, or takes it out.
+
+Nothing in Ox changes such a calendar. Clicking a meeting (or Enter) shows its place and description. Agents connected through [MCP](mcp.md) see the titles and times of these meetings too, and so do exports of a note with a calendar block, unless the block hides them.
+
+### Notes on a subscribed meeting
+
+- **Take notes** (`N`) makes a section in that day's daily note, as for any meeting.
+- **Event note** makes a note in the events folder, with the meeting's time and place. The calendar still shows the meeting once, with the note as its notes. If the meeting moves in Outlook or Google, the note goes with it; if it is cancelled, the note stays, as an event of its own. The note's `icsUid` and `icsDay` say which meeting it is for.
+- **`events:from-subscription`** does either, for a meeting you pick from the last week to a month ahead.
+- **Headings for its meetings:** switch on *Its meetings get headings in daily notes* in the calendar's form, and `{{meetings}}`, `events:add-sections` and the list after `## ` include them. It is off at first, as a work calendar can be full.
+
+## `.ics` files
+
+- **`events:import-ics`** reads a file, such as an invitation, and shows what is in it. Its events become lines in one note, or a note each. Events you have already (the same title, day and time) are left out, and one Undo takes back the rest. An event that repeats in a way `repeat` cannot say becomes a note with an `rrule`.
+- **`events:export-ics`** writes the open note's events, or the whole vault's, to a file in the [Export](export.md) folder. Repeating events stay repeating, and days with times of their own are kept. Tasks and subscribed calendars are not in it.
+
 ## Not included
 
-Calendars from Outlook or Google, and `.ics` files, are not read yet.
+Ox does not change events in Outlook or Google, answer invitations, or sign in to either.

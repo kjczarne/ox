@@ -6,7 +6,7 @@ tags:
   - logbook
   - requirements
 created: 2026-11-26
-updated: 2026-12-28
+updated: 2026-12-29
 status: draft
 ---
 
@@ -484,6 +484,18 @@ Of Hydrox's other requirements: NFR-2 and NFR-3, the scale, are measured in the 
 | OX-226 | The MCP tool `calendar` lists events and tasks for a range of days. | S |
 | OX-227 | On a phone: a swipe changes the days, a month shows dots with the selected day below, a held box is dragged, and a tapped one shows handles. | S |
 
+**Calendars from elsewhere** — added 2026-12-29 from [P25](proposals/P25-calendar.md) (phase B), when it was implemented.
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| OX-238 | Calendars published at an ICS address (Outlook on the web, Google) show beside the vault's events, read-only, each in its own colour with a box in the toolbar, and `hide calendar …` in a block. Times are converted from their zones, those a file describes itself included; days moved, called off and added are followed. | S |
+| OX-239 | A calendar's address is a secret. It and the device's copy of the calendar are kept on the device, never in the vault, an error message or a list. An address in the vault's settings is ignored. | M |
+| OX-240 | Calendars are fetched at an interval while Ox is in sight, and by command; what has not changed is not sent again. When one cannot be fetched, the last copy shows, with a mark saying why. | S |
+| OX-241 | A note, or a section of the daily note, for a subscribed meeting (`events:from-subscription`, `N`). An event note is tied to its meeting (`icsUid`, `icsDay`), shows as its notes and follows it when it moves; if the meeting goes, the note is an event by itself. A switch for each calendar lets its meetings count for `{{meetings}}`. | S |
+| OX-242 | Full Calendar's `rrule` notes are read. A rule is put in `repeat`'s words only where both give the same days; one without such words shows on its days, and can be changed a day at a time. | S |
+| OX-243 | `.ics` files are imported as lines in a note or as a note each, without those the vault has, with a preview and one Undo; and the events of a note or the vault are exported, repeats and exceptions included. | S |
+| OX-244 | `{{worklog}}` in a template, or `worklog()` in one with logic, lists the day's events with a time as `- hh:mm - hh:mm - title`, subscribed calendars included, within the working day or the hours it names; with `gaps`, a line to fill in stands between events where nothing is on. Asked for directly. | S |
+
 **Flashcards** — added 2026-12-28 from [P24](proposals/P24-flashcards.md), when it was implemented.
 
 | ID | Requirement | Priority |
@@ -611,7 +623,8 @@ After M4, features are proposed in [proposals/](proposals/), one note each (P1, 
 - **A build's plugins:** OX-202–206, built 2026-12-26 ([P23](proposals/P23-build-selection.md)), on the branch `proposals-22-23`. Unit tests for the choice, `ox-build.toml`, every `plugin.json` and imports between plugins; `make check-builds` builds the UI without each plugin and checks the core without each feature, then drives a build with two plugins in headless Chrome on a vault with settings, a board, a chart and a tab of plugins it lacks. End to end, Mermaid's settings, the theme followed, and the plugin off. Checked in WebKitGTK off screen (a diagram with a theme and ELK) and on the Android 16 emulator (a build without two plugins). The desktop app went from 70.7 to 50.7 MB with every plugin, and to 35.7 MB with four.
 - **Outside plugins:** OX-207–211, built 2026-12-26 ([P22](proposals/P22-plugin-standard.md)), on the branch `proposal-22-plugin-standard`. Core tests for allowing, changes, the manifest's problems and their lines, names taken, and the skill's copies; twelve end-to-end checks in a vault of their own (`ui/test/e2e-plugins.mjs`), with both examples, a plugin that uses every part of the standard, and typing in a note a plugin changes. Checked in WebKitGTK off screen and on the Android 16 emulator (an example allowed and drawn). The skill was tried by three fresh agents, and what they found was fixed.
 - **Metadata on sections:** OX-213–215, built 2026-12-27 ([P26](proposals/P26-section-metadata.md)), on the branch `calendar`. Core tests for reading, extent, attributes, one key changed, checks and exports; unit tests for the block's line and the command; end to end in headless Chrome.
-- **Events and the calendar:** OX-216–227, built 2026-12-27 ([P25](proposals/P25-calendar.md), phase A), on the branch `calendar`. Core tests for events in every form, repeats, matching by title, each kind of change and its Undo, reminders, templates and the MCP tool; unit tests for the spans, boxes, drags and typed times; end to end in headless Chrome at desktop and phone size; dragging, resizing and keys in WebKitGTK off screen with Gdk events; holding, dragging, resizing, scrolling and swiping on the Android emulator with real touches. Indexing 5,000 made-up notes takes as long as before (about 0.65 s). Phase B, calendars from elsewhere, is not built.
+- **Events and the calendar:** OX-216–227, built 2026-12-27 ([P25](proposals/P25-calendar.md), phase A), on the branch `calendar`. Core tests for events in every form, repeats, matching by title, each kind of change and its Undo, reminders, templates and the MCP tool; unit tests for the spans, boxes, drags and typed times; end to end in headless Chrome at desktop and phone size; dragging, resizing and keys in WebKitGTK off screen with Gdk events; holding, dragging, resizing, scrolling and swiping on the Android emulator with real touches. Indexing 5,000 made-up notes takes as long as before (about 0.65 s).
+- **Calendars from elsewhere:** OX-238–243, and the work log in templates (OX-244), built 2026-12-29 ([P25](proposals/P25-calendar.md), phase B), on the branch `calendar-subscriptions`. Core tests with invented calendars in Outlook's and Google's forms (zones, clock changes, days moved and called off, broken files), a pretend server (kept copies, refusals, what is not sent again), rules in words and back, and exports that read back the same; unit tests; end to end in headless Chrome at desktop and phone size; by keys in WebKitGTK off screen; adding one by touch on the Android emulator, in another time zone. Not tried against a real Outlook or Google address.
 - **Flashcards:** OX-228–237, built 2026-12-28 ([P24](proposals/P24-flashcards.md)), on the branch `feature/flashcards`; Refinery on the branch `rust` of its own repository. Core tests for the format (the specification's files), the schedule, merging logs, IDs, limits and exports; unit tests for the model and the syntax; end to end in headless Chrome at desktop and phone size; a review by keys in WebKitGTK off screen; on the Android emulator with real touches, the daily notification with Ox closed, starting the review from it, tapping, swiping, going on after Android closed Ox, and back. Refinery reads and writes packages that Anki 26.11's own importer takes back as updates, with 1,500 random cards among others.
 
 **Acceptance tests (end-to-end):**

@@ -231,6 +231,8 @@ pub struct Index {
     ids: HashMap<String, Vec<String>>,
     /// Tasks from outside the vault, by source name (sources/).
     pub sources: BTreeMap<String, Arc<crate::sources::SourceTasks>>,
+    /// Calendars from elsewhere (calendars/).
+    pub calendars: Vec<Arc<crate::calendars::Calendar>>,
 }
 
 /// A frontmatter value as an ID: a string, or a number (`id: 202612141030`).

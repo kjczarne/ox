@@ -8,7 +8,7 @@ tags:
   - plugins
   - calendar
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-29
 status: implemented
 ---
 
@@ -18,7 +18,7 @@ status: implemented
 
 It comes in two phases. **Phase A** is the calendar itself. **Phase B** shows calendars from elsewhere (Outlook, Google) read-only, and exports events. Phase A is useful without phase B.
 
-Phase A was built on 2026-12-27, on the branch `calendar`, as OX-216 to OX-227 in the [design doc](../DESIGN_DOC.md). Phase B (calendars from elsewhere, 3.10) waits until phase A has been in use. Section 7 says what turned out differently.
+Phase A was built on 2026-12-27, on the branch `calendar`, as OX-216 to OX-227 in the [design doc](../DESIGN_DOC.md). Phase B (calendars from elsewhere, 3.10) was built on 2026-12-29, on the branch `calendar-subscriptions`, as OX-238 to OX-243. Section 7 says what turned out differently.
 
 ## 1. Today
 
@@ -370,3 +370,11 @@ Taken by the user on 2026-12-27: the recommendations, except for 7 and 12, which
 - **The scroll at the grid's edges** waits a moment, so that a drag only passing over an edge does not move the hours.
 - **An event note made from a line** takes the line's tags as its own; the link left behind has none.
 - **The count of what would show** (Risks) was not made: it needs a copy of a real vault, which the work had no access to.
+
+In phase B:
+
+- **Only `RRULE`s are worked out by the `rrule` crate.** The `.ics` format, its zones and its exceptions are read by Ox's own code (`crates/ox-core/src/calendars/`), as Outlook names zones in Windows' way and describes them in the file.
+- **An event note made from a meeting is tied to it** by two keys, `icsUid` and `icsDay`. Without them the calendar would show the meeting twice, and the note would stay behind when the meeting moved.
+- **A rule is translated only if it can be checked:** the days of the `rrule` and of `repeat` are compared over about nine years. Otherwise the rule stays as it is.
+- **The calendars are not in Settings** as a list, but added and changed by commands (`calendars:add`, `calendars:edit`), as GitHub's projects are.
+- **A calendar is added on each device,** as its address is not in the vault.

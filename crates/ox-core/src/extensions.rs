@@ -65,6 +65,7 @@ const TAKEN_IDS: &[&str] = &[
     "backlinks",
     "banners",
     "calendar",
+    "calendars",
     "capture",
     "citations",
     "comment",

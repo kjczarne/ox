@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod agent_changes;
 pub mod bases;
+pub mod calendars;
 pub mod cite;
 pub mod comments;
 pub mod config;

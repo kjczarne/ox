@@ -121,7 +121,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "calendar",
             "Calendar",
-            "The user's calendar for some days: events (list items with [startTime:: 14:00] or [allDay:: true], event notes, sections with such metadata; repeating ones on each of their days) and tasks with a time, scheduled or due. Lists each with its file and line, and says where a meeting has notes. To add an event, append a line such as `- Dentist [date:: 2027-01-12] [startTime:: 14:00] [endTime:: 15:00]` to a note; one that repeats has [repeat:: every week on Tuesday], with date as its first day. Notes on a meeting go in that day's daily note under a heading with the meeting's title.",
+            "The user's calendar for some days: events (list items with [startTime:: 14:00] or [allDay:: true], event notes, sections with such metadata; repeating ones on each of their days) and tasks with a time, scheduled or due. Lists each with its file and line, and says where a meeting has notes. To add an event, append a line such as `- Dentist [date:: 2027-01-12] [startTime:: 14:00] [endTime:: 15:00]` to a note; one that repeats has [repeat:: every week on Tuesday], with date as its first day. Notes on a meeting go in that day's daily note under a heading with the meeting's title. Meetings from calendars the user subscribes to (Outlook, Google) are listed too, and cannot be changed.",
             json!({ "type": "object", "properties": {
                 "from": { "type": "string", "description": "YYYY-MM-DD; default: today" },
                 "to": { "type": "string", "description": "YYYY-MM-DD, at most a year later; default: the same day" }
@@ -1620,6 +1620,10 @@ fn calendar_days(
     to: chrono::NaiveDate,
 ) -> Vec<(chrono::NaiveDate, Vec<DayLine>)> {
     let at = |x: &Value| {
+        // An event of a calendar elsewhere is in no note.
+        if let Some(name) = x["calendar"]["name"].as_str() {
+            return format!("from the calendar {name}, read-only");
+        }
         format!(
             "{}:{}",
             x["path"].as_str().unwrap_or(""),

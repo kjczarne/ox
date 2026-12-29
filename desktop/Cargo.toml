@@ -50,7 +50,7 @@ strip = "symbols"
 [features]
 # Serve the built UI (../ui/dist) from the binary. Without it, debug builds load the Vite dev
 # server at http://localhost:5173 (useful with `npm run dev` in ui/).
-default = ["custom-protocol", "terminal", "kernels", "libgit", "citations", "sheets", "flashcards"]
+default = ["custom-protocol", "terminal", "kernels", "libgit", "citations", "sheets", "flashcards", "ics"]
 custom-protocol = ["tauri/custom-protocol"]
 # What belongs to plugins, for a build that leaves some out (`make desktop WITHOUT=…`).
 terminal = ["ox-core/terminal"]
@@ -59,3 +59,4 @@ libgit = ["ox-core/libgit"]
 citations = ["ox-core/citations"]
 sheets = ["ox-core/sheets"]
 flashcards = ["ox-core/flashcards"]
+ics = ["ox-core/ics"]

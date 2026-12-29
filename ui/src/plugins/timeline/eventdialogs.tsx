@@ -265,6 +265,72 @@ export function askNewItem(at: Slot & { endDate?: string }, opts: { repeatingNot
   });
 }
 
+/** An event of a calendar elsewhere: what it says, and what can be done with it here. */
+export function showCalendarEvent(e: CalendarEvent): Promise<"notes" | "note" | null> {
+  return new Promise((resolve) => {
+    openModal(
+      () => {
+        let first!: HTMLButtonElement;
+        onMount(() => first.focus());
+        const done = (a: "notes" | "note" | null) => {
+          resolve(a);
+          closeModal(!a);
+        };
+        const c = e.calendar!;
+        const days = e.end_date > e.date ? `${dayDate(e.date)} – ${dayDate(e.end_date)}` : dayDate(e.date);
+        const url = /^https?:\/\//i.test(c.url ?? "") ? c.url! : null;
+        return (
+          <div
+            class="prompt event-details"
+            onKeyDown={(ev) => {
+              ev.stopPropagation();
+              if (ev.key === "Escape") {
+                ev.preventDefault();
+                done(null);
+              }
+            }}
+          >
+            <div class="prompt-title">{e.title || "(no title)"}</div>
+            <div class="event-details-when">
+              {days}
+              {e.start ? `, ${e.start}${e.end ? ` – ${e.end}` : ""}` : ", all day"}
+            </div>
+            <Show when={e.location}>
+              <div class="event-details-place">{e.location}</div>
+            </Show>
+            <Show when={e.repeat}>
+              <div class="event-details-repeat">↻ {e.repeat}</div>
+            </Show>
+            <Show when={c.description}>
+              <div class="event-details-text" tabIndex={0}>
+                {c.description}
+              </div>
+            </Show>
+            <div class="event-where">From the calendar {c.name}. Ox only reads it: change the event there.</div>
+            <div class="prompt-buttons">
+              <Show when={url}>
+                <button type="button" class="btn" onClick={() => window.open(url!, "_blank", "noopener")}>
+                  Open its page
+                </button>
+              </Show>
+              <span class="hint" />
+              <Show when={!e.notes}>
+                <button type="button" class="btn" title="A note of its own, in the events folder" onClick={() => done("note")}>
+                  Event note
+                </button>
+              </Show>
+              <button ref={first} type="button" class="btn primary" title={e.notes ? "" : "A heading in that day's daily note"} onClick={() => done("notes")}>
+                {e.notes ? "Its notes" : "Take notes"}
+              </button>
+            </div>
+          </div>
+        );
+      },
+      () => resolve(null),
+    );
+  });
+}
+
 export type EventAnswer = { do: "save"; set: EventFields; what: string } | { do: "delete" } | { do: "notes" } | { do: "open" };
 
 /** The editor of an event: its answer is what to do with it. */

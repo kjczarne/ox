@@ -24,7 +24,7 @@ const ORDER =
   "mermaid timeline team github calendar templates export agent database kanban notebook threedmd tabletab citations syncthing git banners reminders inbox flashcards comments logbook terminal sendto lint quarto".split(" ");
 
 /** The core's features that belong to plugins (crates/ox-core/Cargo.toml). */
-export const CARGO = ["terminal", "kernels", "libgit", "citations", "sheets", "flashcards"];
+export const CARGO = ["terminal", "kernels", "libgit", "citations", "sheets", "flashcards", "ics"];
 
 export function manifests() {
   const at = (id) => (ORDER.indexOf(id) + 1 || ORDER.length + 1);

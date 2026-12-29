@@ -45,12 +45,14 @@ import {
   underToday,
 } from "./calendar-model";
 import { addDays, dayDate, dayOfMonth, diffDays, labelText, todayIso, weekday } from "./dates";
-import { askNewItem, askWhen, editEvent } from "./eventdialogs";
-import { applyChange, changeEvent, createEvent, deleteEvent, eventRef, runEvent } from "./eventops";
+import { askNewItem, askWhen, editEvent, showCalendarEvent } from "./eventdialogs";
+import { applyChange, changeEvent, createEvent, deleteEvent, eventRef, noteFrom, runEvent } from "./eventops";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const KIND_MARK: Record<CalKind, string> = { event: "", due: "", scheduled: "⏳ ", repeat: "↻ ", done: "✓ " };
 const KIND_WORD: Record<CalKind, string> = { event: "Event", due: "Due", scheduled: "Scheduled", repeat: "Repeats", done: "Done" };
+/** Why an event of a calendar elsewhere does not move. */
+const readOnly = (i: CalItem) => (i.event?.calendar ? `It is from the calendar ${i.event.calendar.name}, which Ox only reads: change it there` : null);
 /** The height of an hour. */
 const HOUR = 48;
 /** A line of the strip, and of a month's day. */
@@ -265,14 +267,15 @@ export class DeadlineCalendar {
       time && `${time}${i.assumed ? " (no end given)" : ""}`,
       e?.repeat ? `Repeats ${e.repeat}` : "",
       r?.due && i.kind === "scheduled" ? `Due ${dayDate(r.due)}` : "",
-      path.replace(/\.md$/, ""),
+      e?.location ?? "",
+      e?.calendar ? `Calendar: ${e.calendar.name}` : path.replace(/\.md$/, ""),
       notes ? "Has notes" : "",
       blocked ? `Waiting for: ${r!.blocked_by.map(labelText).join(", ")}` : "",
       e?.warning ?? "",
     ]
       .filter(Boolean)
       .join("\n");
-    const cls = ["dc-item", `k-${i.kind}`, r ? `lv-${r.level}` : "", blocked ? "blocked" : "", e?.task ? "sitting" : "", e?.task?.done ? "past" : "", canMove(i) ? "can-move" : "", i.id === this.touched ? "touched" : "", o.cls ?? ""].filter(Boolean).join(" ");
+    const cls = ["dc-item", `k-${i.kind}`, r ? `lv-${r.level}` : "", blocked ? "blocked" : "", e?.task ? "sitting" : "", e?.calendar ? "from-cal" : "", e?.task?.done ? "past" : "", canMove(i) ? "can-move" : "", i.id === this.touched ? "touched" : "", o.cls ?? ""].filter(Boolean).join(" ");
     const color = e?.color && CSS.supports("color", e.color) ? `--c:${e.color};` : "";
     const mark = `${blocked ? "⛔ " : ""}${i.kind === "scheduled" && i.start != null ? "" : KIND_MARK[i.kind]}${e?.repeat ? "↻ " : ""}`;
     const label = `${mark}${o.time && i.start != null ? `<span class="dc-time">${clock(i.start)}</span> ` : ""}${escapeHtml(i.title)}${notes ? ' <span class="dc-notes" aria-label="has notes">✎</span>' : ""}${under ? `<span class="dc-time">${escapeHtml(under)}</span>` : ""}`;
@@ -497,12 +500,20 @@ export class DeadlineCalendar {
     const n = this.note(i);
     // An event of a day opens at its notes for that day, if it has some.
     const at = i.event?.notes?.written ? i.event.notes : n;
+    // One of a calendar elsewhere has no other note.
+    if (i.event?.calendar && at === n) return void this.edit(i);
     host.open(at.path, { line: at.line, mode });
   }
 
   private async edit(i: CalItem) {
     if (i.row) return host.editTask({ ...i.row });
     const e = i.event!;
+    if (e.calendar) {
+      const a = await showCalendarEvent(e);
+      if (a === "notes") return this.takeNotes(i);
+      if (a === "note") await noteFrom(e, this.opts.openMode);
+      return;
+    }
     const a = await editEvent(e);
     if (!a) return;
     if (a.do === "open") return host.open(e.path, { line: e.line, mode: this.opts.openMode });
@@ -572,7 +583,7 @@ export class DeadlineCalendar {
         const i = this.now(item);
         const c = f(i);
         if (c) await this.write(i, c);
-        else if (!canMove(i)) host.notify(i.kind === "repeat" ? "This is a later date of a task that repeats: move the task itself" : "It is finished", "warn");
+        else if (!canMove(i)) host.notify(readOnly(i) ?? (i.kind === "repeat" ? "This is a later date of a task that repeats: move the task itself" : "It is finished"), "warn");
       })
       .catch(() => {})
       .finally(() => {
@@ -581,7 +592,7 @@ export class DeadlineCalendar {
   }
 
   private async retime(i: CalItem) {
-    if (!canMove(i)) return host.notify("It cannot be moved", "warn");
+    if (!canMove(i)) return host.notify(readOnly(i) ?? "It cannot be moved", "warn");
     const s = await askWhen(`When: ${i.title}`, slotOf(i));
     if (s) await this.apply(i, toSlot(i, s));
   }

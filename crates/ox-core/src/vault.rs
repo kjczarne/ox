@@ -351,6 +351,8 @@ pub struct Vault {
     sources: RwLock<Vec<Arc<dyn crate::sources::Source>>>,
     /// The GitHub plugin's queue, conflicts and what it learnt of projects (github/).
     pub(crate) github: crate::github::State,
+    /// Calendars from elsewhere (P25): this device's copies, and when each was fetched.
+    pub calendars: crate::calendars::State,
     /// Outside plugins (P22).
     pub extensions: crate::extensions::State,
     /// The vault's flashcards and their schedule (P24).
@@ -472,7 +474,7 @@ pub(crate) fn listing(
 pub(crate) fn listing_unopened(root: &Path) -> (Vec<String>, Vec<(String, PathBuf)>) {
     let local = config::Local {
         device_dir: None,
-        computer_dir: config::computer_dir(),
+        computer_dir: own_computer_dir(),
     };
     let (config, _) = config::load(root, &local);
     let (folders, files, _) = listing(root, crate::syncthing::hides_conflicts(&config));
@@ -524,6 +526,15 @@ fn atomic_write(abs: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// This computer's settings folder. The unit tests have none until they set one: they must not
+/// depend on the settings of whoever runs them, nor read what is private there.
+fn own_computer_dir() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    config::computer_dir()
+}
+
 impl Vault {
     /// Open a vault and build its index.
     pub fn open(root: impl AsRef<Path>) -> Result<Arc<Vault>> {
@@ -538,7 +549,7 @@ impl Vault {
         let started = Instant::now();
         let local = config::Local {
             device_dir: None,
-            computer_dir: config::computer_dir(),
+            computer_dir: own_computer_dir(),
         };
         let (config, warnings) = config::load(&root, &local);
         let hide = crate::syncthing::hides_conflicts(&config);
@@ -599,6 +610,7 @@ impl Vault {
             team: Mutex::new(None),
             sources: RwLock::new(Vec::new()),
             github: crate::github::State::default(),
+            calendars: crate::calendars::State::default(),
             extensions: crate::extensions::State::default(),
             flashcards: crate::flashcards::State::default(),
             root,
@@ -623,6 +635,7 @@ impl Vault {
         // GitHub's tasks, as last pulled on this device.
         vault.add_source(Arc::new(crate::github::GithubSource));
         crate::github::load_cache(&vault);
+        crate::calendars::on_config(&vault);
         Ok(vault)
     }
 
@@ -719,6 +732,7 @@ impl Vault {
         *self.config.write() = c;
         *self.team.lock() = None;
         crate::github::on_config(self);
+        crate::calendars::on_config(self);
         // `[links]`, with what logbooks add (`logbook::links_with_logbooks`).
         self.apply_links();
         if citations_changed {
@@ -1923,6 +1937,16 @@ impl Vault {
             source: name.to_string(),
             pending: 0,
         });
+    }
+
+    /// Show these calendars beside the vault's events.
+    pub fn set_calendars(&self, list: Vec<Arc<crate::calendars::Calendar>>) {
+        {
+            let mut idx = self.index.write();
+            idx.calendars = list;
+            idx.version += 1;
+        }
+        self.sources_changed("calendars", 0);
     }
 
     /// Tell windows a source's queue of edits changed.
@@ -3459,15 +3483,39 @@ impl crate::jinja::Lookup for TemplateLookup {
                     "title": crate::events::without_tags(&e.title),
                     "start": e.start,
                     "end": e.end,
+                    "date": e.date,
+                    "end_date": e.end_date,
                     "all_day": e.all_day,
                     // Time for a task, or a day that began before this one, is no meeting.
                     "notes": e.wants_notes && e.task.is_none() && e.day == day,
                     "tags": e.tags,
                     "path": e.path,
                     "line": e.line,
+                    "location": e.location,
+                    "calendar": e.calendar.map(|c| c.name),
                 })
             })
             .collect()
+    }
+
+    /// The calendar's working day, in the timeline plugin's settings.
+    fn working_day(&self) -> crate::template::WorkingDay {
+        let cfg = self.0.config();
+        let usual = crate::template::WorkingDay::default();
+        let time = |k: &str, or: u32| {
+            cfg.plugins
+                .get("timeline")
+                .and_then(|t| t.get(k)?.as_str())
+                .and_then(crate::events::parse_time)
+                .unwrap_or(or)
+        };
+        let (from, to) = (time("work_start", usual.from), time("work_end", usual.to));
+        crate::template::WorkingDay {
+            from,
+            // As the calendar has it.
+            to: if to > from { to } else { 1440 },
+            length: crate::timeline::Settings::from_config(&cfg).0.event_minutes,
+        }
     }
 
     fn query(&self, query: &str, from: &str) -> std::result::Result<Value, String> {

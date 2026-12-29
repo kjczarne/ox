@@ -688,6 +688,8 @@ pub const DEVICE_KEYS: &[&str] = &[
     // device's token to a server of its choosing.
     "plugins.github.token",
     "plugins.github.api",
+    // Calendars from elsewhere: whoever has such an address can read the calendar.
+    "plugins.timeline.calendars",
 ];
 
 /// Whether a dotted setting name is one of `DEVICE_KEYS`, or inside one of them (such as

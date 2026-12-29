@@ -4,6 +4,7 @@
 import { flushAll } from "../../docs";
 import { refreshFiles } from "../../actions";
 import { api, RpcError } from "../../api";
+import { host, type OpenMode } from "../../render/host";
 import { notify } from "../../state";
 import { setTaskFields, shortDescription } from "../../taskedit";
 import type { CalendarEvent, EventCreate, EventDone, EventFields, EventRef, EventScope } from "../../types";
@@ -21,7 +22,7 @@ async function undo(d: EventDone) {
   try {
     if (d.renamed) await api.rename(d.renamed[1], d.renamed[0]);
     if (d.undo.length) await api.tasksUpdateMany(d.undo);
-    if (d.created) await api.trash(d.created);
+    for (const p of [d.created, ...(d.also_created ?? [])]) if (p) await api.trash(p);
     if (d.trashed) await api.rename(d.trashed, d.path);
     if (d.renamed || d.created || d.trashed) await refreshFiles();
     notify("Undone");
@@ -78,3 +79,9 @@ export async function applyChange(i: CalItem, c: Change, opts: { push?: boolean 
 }
 
 export const createEvent = (c: EventCreate) => runEvent(() => api.eventsCreate(c), c.what === "task" ? "Task made" : c.what === "section" ? "Section made" : c.what === "note" ? "Event note made" : "Event made", c.title);
+
+/** An event note for a meeting of a calendar elsewhere, opened; the one it has, if there is one. */
+export async function noteFrom(e: CalendarEvent, mode?: OpenMode) {
+  const d = await runEvent(() => api.eventsFromCalendar(eventRef(e)), "Event note made", e.title);
+  if (d) host.open(d.path, { line: d.line, mode });
+}

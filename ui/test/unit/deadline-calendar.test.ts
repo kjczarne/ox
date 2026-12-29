@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boxesOn, calendarCount, calendarItems, calendarMonth, calendarRange, type CalItem, change, daysOf, lengthText, nudge, plannedMinutes, shiftSpan, spanLabel, spanRange, strip, timeIn, toSlot, underToday } from "../../src/plugins/timeline/calendar-model.ts";
+import { boxesOn, calendarCount, calendarItems, calendarMonth, calendarRange, type CalItem, canMove, canResize, change, daysOf, lengthText, nudge, plannedMinutes, shiftSpan, spanLabel, spanRange, strip, timeIn, toSlot, underToday } from "../../src/plugins/timeline/calendar-model.ts";
+import { calendarWords, COLORS, eventChoice, isAddress, nextColor } from "../../src/plugins/timeline/calendars-model.ts";
 import { leadingTime, parseSlot, slotText } from "../../src/render/dateinput.ts";
-import type { CalendarEvent, TimelineResult, TimelineRow } from "../../src/types.ts";
+import type { CalendarEvent, CalendarInfo, TimelineResult, TimelineRow } from "../../src/types.ts";
 
 const row = (key: string, extra: Partial<TimelineRow>): TimelineRow => ({
   key,
@@ -264,4 +265,30 @@ test("calendar: the time a heading has in it", () => {
   assert.equal(timeIn("Plans for 2027"), null);
   assert.equal(timeIn("Room 12"), null);
   assert.equal(timeIn("Review of 2027-01-12"), null);
+});
+
+const theirs = { id: "work", name: "Work", uid: "u", of_day: null, url: null, description: null };
+
+test("calendar: an event of a calendar elsewhere stays where it is", () => {
+  const i = ev({ kind: "calendar", path: "calendar:work", start: "14:00", end: "15:00", calendar: theirs });
+  assert.equal(canMove(i), false);
+  assert.equal(canResize(i), false);
+  assert.equal(change(i, "move", { date: "2027-01-13" }), null);
+  assert.equal(nudge(i, { days: 1 }), null);
+  assert.deepEqual(calendarCount([i], [DAY]), { tasks: 0, events: 1 });
+});
+
+test("calendars from elsewhere: colours, addresses, and how they are told of", () => {
+  assert.equal(nextColor([]), COLORS[0][0]);
+  assert.equal(nextColor([COLORS[0][0].toUpperCase(), COLORS[2][0]]), COLORS[1][0]);
+  assert.equal(nextColor(COLORS.map(([c]) => c)), COLORS[0][0]);
+  for (const a of ["https://example.org/a.ics", " webcal://example.org/x "]) assert.ok(isAddress(a), a);
+  for (const a of ["example.org/a.ics", "file:///etc/passwd", "https://", ""]) assert.ok(!isAddress(a), a);
+  const c: CalendarInfo = { id: "work", name: "Work", color: "", meetings: false, on: true, events: 1, fetched: null, error: null, unknown_zones: [] };
+  assert.equal(calendarWords(c), "Work: 1 event");
+  assert.equal(calendarWords({ ...c, error: "its server did not answer in time" }), "Work: its server did not answer in time");
+  assert.equal(calendarWords({ ...c, on: false }), "Work is off");
+  const e = event("Sync", { start: "14:00", calendar: theirs });
+  const names = [e, e].map(eventChoice);
+  assert.ok(names[0].includes("14:00 · Sync · Work") && names[1] === `${names[0]} (2)`, names.join("\n"));
 });

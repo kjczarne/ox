@@ -3,6 +3,7 @@
   "name": "Deadline timeline",
   "description": "Open tasks as bars from their start or scheduled date to their due date: a timeline block for notes and a Deadlines view, with a calendar of tasks and events and a graph of what each task waits for.",
   "defaultEnabled": true,
+  "cargo": ["ics"],
   "contributes": {
     "views": [
       {"id":"timeline","title":"Deadlines"}
@@ -26,7 +27,8 @@
       {"key":"planner_heading","type":"text","name":"Day planner heading","desc":"The heading in daily notes where new events and tasks go, and under which a time at the start of a task counts for that day. Empty: the whole note.","default":"Day planner","placeholder":"Day planner"},
       {"key":"repeating_note","type":"text","name":"Note for repeating events","desc":"The note that lists meetings that repeat, a line each. Empty: asked when one is made.","default":"","placeholder":"Recurring meetings"},
       {"key":"events_folder","type":"text","name":"Events folder","desc":"Where event notes go.","default":"Events","placeholder":"Events"},
-      {"key":"event_template","type":"text","name":"Event note template","desc":"A template for new event notes. Empty: the event's properties and a heading.","default":"","placeholder":"Templates/Event"}
+      {"key":"event_template","type":"text","name":"Event note template","desc":"A template for new event notes. Empty: the event's properties and a heading.","default":"","placeholder":"Templates/Event"},
+      {"key":"calendar_interval","type":"number","name":"Fetch calendars every","desc":"How often the calendars from elsewhere are fetched. 0: only by command.","default":30,"min":0,"max":1440,"unit":"minutes"}
     ]
   }
 }

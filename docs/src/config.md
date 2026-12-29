@@ -4,7 +4,7 @@ Ox's settings live in `.ox/config.toml` in the vault. Every key is optional: a k
 
 On Android, the `[editor]` and `[appearance]` settings are the phone's own: Settings writes them in the app, over the vault's, so the phone and your computer can differ ([Ox on Android](android.md)). `vim` starts off there.
 
-A few settings belong to each device wherever Ox runs, because they say how to reach a program on it or are secrets: the Syncthing plugin's `address` and `api_key`, the Git plugin's `username`, `token`, `author_name` and `author_email`, the Logbook plugin's `user`, and the Agent plugin's own harnesses (`agents`). Settings writes them to `~/.config/ox/device.toml` (`$XDG_CONFIG_HOME/ox/device.toml`) on a computer, and into the app on Android, never into `.ox/config.toml`; there they are ignored, with a warning.
+A few settings belong to each device wherever Ox runs, because they say how to reach a program on it or are secrets: the Syncthing plugin's `address` and `api_key`, the Git plugin's `username`, `token`, `author_name` and `author_email`, the Logbook plugin's `user`, the Agent plugin's own harnesses (`agents`), and the [calendars from elsewhere](calendar.md#calendars-from-outlook-google-and-elsewhere) (`plugins.timeline.calendars`). Settings writes them to `~/.config/ox/device.toml` (`$XDG_CONFIG_HOME/ox/device.toml`) on a computer, and into the app on Android, never into `.ox/config.toml`; there they are ignored, with a warning.
 
 ## daily
 
@@ -178,6 +178,8 @@ Each plugin has a table with `enabled` and its options.
 | `repeating_note` | `""` | The note that lists repeating events; `""`: asked when one is made |
 | `events_folder` | `"Events"` | Where event notes go |
 | `event_template` | `""` | A template for new event notes |
+| `calendar_interval` | `30` | Minutes between fetches of the calendars from elsewhere; `0`: only by `calendars:refresh` |
+| `calendars.<id>` | | This device only: a [calendar from elsewhere](calendar.md#calendars-from-outlook-google-and-elsewhere), with its `name`, `address`, `color`, `meetings` (its meetings get headings) and `on` |
 
 **`[plugins.inbox]`** ([Capture and review](inbox.md))
 

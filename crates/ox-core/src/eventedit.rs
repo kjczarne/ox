@@ -29,6 +29,9 @@ pub struct Done {
     /// A note made for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created: Option<String>,
+    /// The notes made besides it, by an import.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub also_created: Vec<String>,
     /// An event note whose name began with its old date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub renamed: Option<(String, String)>,
@@ -244,9 +247,9 @@ impl<'a> Drafts<'a> {
     }
 
     /// Write them all, or none. Returns what undoes it.
-    fn commit(&self) -> Result<(bool, Vec<LineEdit>, Option<String>)> {
+    fn commit(&self) -> Result<(bool, Vec<LineEdit>, Vec<String>)> {
         let mut undo = vec![];
-        let mut created = None;
+        let mut created = vec![];
         let mut done: Vec<(&String, &Draft, String)> = vec![];
         for (path, d) in &self.notes {
             if d.hash.is_some() && d.before == d.after {
@@ -271,20 +274,21 @@ impl<'a> Drafts<'a> {
             }
             match d.hash {
                 Some(_) => undo.push(diff(path, &d.after, &d.before)),
-                None => created = Some(path.clone()),
+                None => created.push(path.clone()),
             }
         }
         Ok((!done.is_empty(), undo, created))
     }
 
     fn done(&self, path: &str, line: u32) -> Result<Done> {
-        let (written, undo, created) = self.commit()?;
+        let (written, undo, mut created) = self.commit()?;
         Ok(Done {
+            also_created: created.split_off(created.len().min(1)),
             path: path.to_string(),
             line,
             written,
             undo,
-            created,
+            created: created.pop(),
             ..Default::default()
         })
     }
@@ -410,6 +414,7 @@ fn write_keys(
     keys: &[(&str, Value)],
 ) -> Result<String> {
     match def.kind {
+        Kind::Calendar => Err(read_only()),
         Kind::Note => {
             let mut t = text.to_string();
             if let Some(title) = title {
@@ -481,12 +486,7 @@ fn keys_for(def: &Def, set: &Fields, first: NaiveDate) -> Result<Vec<(&'static s
     let mut keys: Vec<(&'static str, Value)> = vec![];
     // A date the note already gives is not written.
     if first != def.date {
-        let from_note = !def.own_date;
-        if def.days_of_week {
-            // Rewritten by the caller.
-        } else if !(from_note && first == def.date) {
-            keys.push(("date", day(first)));
-        }
+        keys.push(("date", day(first)));
     }
     let by = first - def.date;
     match set.end_date {
@@ -593,11 +593,15 @@ fn keys_for(def: &Def, set: &Fields, first: NaiveDate) -> Result<Vec<(&'static s
     Ok(keys)
 }
 
-/// Put a note with Full Calendar's `daysOfWeek` into the words Ox writes: `repeat` and `date`.
+/// Put a note with Full Calendar's `daysOfWeek` or `rrule` into the words Ox writes: `repeat`,
+/// `date` and `endRecur`.
 fn plain_repeat(text: &str, def: &Def) -> String {
     let mut t = text.to_string();
-    for k in ["type", "daysOfWeek", "startRecur"] {
+    for k in ["type", "daysOfWeek", "startRecur", "rrule", "startDate"] {
         t = crate::yamlw::set_property(&t, k, None);
+    }
+    if let Some(u) = def.until {
+        t = crate::yamlw::set_property(&t, "endRecur", Some(&crate::yamlw::from_json(&day(u))));
     }
     for (k, v) in [
         ("repeat", json!(def.repeat.clone().unwrap_or_default())),
@@ -629,6 +633,18 @@ fn find(v: &Vault, text: &str, w: &Which) -> Result<(ParsedNote, Def)> {
     Ok((note, def))
 }
 
+fn read_only() -> Error {
+    invalid("this event is from a calendar elsewhere, which Ox only reads: change it there")
+}
+
+/// Only the vault's own events change.
+fn own(w: &Which) -> Result<()> {
+    if w.kind == Kind::Calendar {
+        return Err(read_only());
+    }
+    Ok(())
+}
+
 /// The event on its day, as the calendar shows it (with its notes).
 fn occurrence(v: &Vault, w: &Which, line: u32) -> Option<Item> {
     let cfg = v.config();
@@ -636,6 +652,7 @@ fn occurrence(v: &Vault, w: &Which, line: u32) -> Option<Item> {
     events::list(&idx, &cfg, w.day, w.day)
         .into_iter()
         .find(|i| i.path == w.path && i.line == line && i.kind == w.kind && i.day == w.day)
+        .filter(|i| i.kind != Kind::Calendar || i.raw == w.raw)
 }
 
 fn settings(v: &Vault) -> Settings {
@@ -646,6 +663,7 @@ fn settings(v: &Vault) -> Settings {
 // Changing
 
 pub fn update(v: &Vault, u: &Update) -> Result<Done> {
+    own(&u.which)?;
     let mut d = Drafts::new(v);
     let w = &u.which;
     let text = d.read(&w.path)?;
@@ -666,13 +684,29 @@ pub fn update(v: &Vault, u: &Update) -> Result<Done> {
     if !repeats {
         return change_once(v, d, w, &def, set, title.as_deref(), to);
     }
+    if def.rrule.is_some() && u.scope != Scope::This {
+        // Its days are by a rule with no words: only as a whole, or with another repeat.
+        if to != w.day || (u.scope == Scope::Later && w.day > def.date) {
+            return Err(invalid(
+                "Ox has no words for how this event repeats, so its days can only be changed one by one, or in the rrule of its note",
+            ));
+        }
+        let mut text = d.read(&w.path)?;
+        if set.repeat.is_some() {
+            text = plain_repeat(&text, &def);
+        }
+        let keys = keys_for(&def, set, def.date)?;
+        let next = write_keys(&text, &def, title.as_deref(), &keys)?;
+        d.set(&w.path, next);
+        return d.done(&w.path, def.line);
+    }
     match u.scope {
         Scope::This => change_this(v, d, w, &def, set, title.as_deref(), to),
         Scope::Later if w.day > def.date => change_later(v, d, w, &def, set, title.as_deref(), to),
         _ => {
             let mut text = d.read(&w.path)?;
             let (keys, _) = series_keys(&def, set, w.day, to)?;
-            if def.days_of_week {
+            if def.foreign {
                 text = plain_repeat(&text, &def);
             }
             let next = write_keys(&text, &def, title.as_deref(), &keys)?;
@@ -903,7 +937,7 @@ fn skip_day(d: &mut Drafts, w: &Which, def: &Def) -> Result<()> {
     skip.sort();
     skip.dedup();
     let mut t = d.read(&w.path)?;
-    if def.days_of_week {
+    if def.foreign {
         t = plain_repeat(&t, def);
     }
     let t = write_keys(&t, def, None, &[("skipDates", day_list(&skip))])?;
@@ -928,7 +962,7 @@ fn change_later(
     rest.end_date = def.end_date.map(|e| e + (w.day - def.date));
     rest.skip.retain(|s| *s > w.day);
     let old = d.read(&w.path)?;
-    let old = if def.days_of_week {
+    let old = if def.foreign {
         plain_repeat(&old, def)
     } else {
         old
@@ -964,6 +998,7 @@ fn change_later(
         keys.push(("endDate", day(e)));
     }
     match def.kind {
+        Kind::Calendar => Err(read_only()),
         Kind::Inline => {
             let mut line = def.raw.clone();
             // A block ID stays with the first of the two.
@@ -1038,7 +1073,7 @@ fn delete(v: &Vault, mut d: Drafts, w: &Which, def: &Def, scope: Scope) -> Resul
             }
             Scope::Later if w.day > def.date => {
                 let mut t = d.read(&w.path)?;
-                if def.days_of_week {
+                if def.foreign {
                     t = plain_repeat(&t, def);
                 }
                 let t = write_keys(
@@ -1054,6 +1089,7 @@ fn delete(v: &Vault, mut d: Drafts, w: &Which, def: &Def, scope: Scope) -> Resul
         }
     }
     match def.kind {
+        Kind::Calendar => Err(read_only()),
         Kind::Note => {
             let to = v.trash(&w.path)?;
             Ok(Done {
@@ -1357,6 +1393,7 @@ fn note_text(v: &Vault, path: &str, c: &Create, title: &str, extra: &str) -> Res
 
 /// An inline event made into a note of its own, with a link left in its place.
 pub fn to_note(v: &Vault, w: &Which) -> Result<Done> {
+    own(w)?;
     let mut d = Drafts::new(v);
     let t = d.read(&w.path)?;
     let (_, def) = find(v, &t, w)?;
@@ -1390,6 +1427,9 @@ pub fn to_note(v: &Vault, w: &Which) -> Result<Done> {
     }
     if let Some(c) = &def.color {
         keys.push(("color", json!(c)));
+    }
+    if let Some(l) = &def.location {
+        keys.push(("location", json!(l)));
     }
     if !def.tags.is_empty() {
         keys.push(("tags", json!(def.tags)));
@@ -1454,17 +1494,22 @@ fn add_section(v: &Vault, path: &str, text: &str, date: NaiveDate, title: &str) 
 /// The section for a meeting's notes in that day's daily note, made if there is none.
 pub fn take_notes(v: &Vault, w: &Which) -> Result<Done> {
     let mut d = Drafts::new(v);
-    let t = d.read(&w.path)?;
-    let (_, def) = find(v, &t, w)?;
-    if def.kind == Kind::Note && def.repeat.is_none() {
-        // An event note is where its notes go.
-        return Ok(Done {
-            path: w.path.clone(),
-            line: 0,
-            ..Default::default()
-        });
-    }
-    let i = occurrence(v, w, def.line).ok_or_else(|| invalid("it is not on that day"))?;
+    let line = if w.kind == Kind::Calendar {
+        0
+    } else {
+        let t = d.read(&w.path)?;
+        let (_, def) = find(v, &t, w)?;
+        if def.kind == Kind::Note && def.repeat.is_none() {
+            // An event note is where its notes go.
+            return Ok(Done {
+                path: w.path.clone(),
+                line: 0,
+                ..Default::default()
+            });
+        }
+        def.line
+    };
+    let i = occurrence(v, w, line).ok_or_else(|| invalid("it is not on that day"))?;
     if let Some(n) = i.notes {
         return Ok(Done {
             path: n.path,
@@ -1479,7 +1524,7 @@ pub fn take_notes(v: &Vault, w: &Which) -> Result<Done> {
     }
     let path = d.daily(i.date)?;
     // A daily note just made may have the heading from its template.
-    if let Some(n) = occurrence(v, w, def.line).and_then(|i| i.notes) {
+    if let Some(n) = occurrence(v, w, line).and_then(|i| i.notes) {
         return Ok(Done {
             path: n.path,
             line: n.line,
@@ -1490,6 +1535,165 @@ pub fn take_notes(v: &Vault, w: &Which) -> Result<Done> {
     let before = d.read(&path)?;
     let (next, line) = add_section(v, &path, &before, i.date, &i.title);
     d.set(&path, next);
+    d.done(&path, line)
+}
+
+/// An event note for an event of a calendar elsewhere, for its minutes: tied to it, so that the
+/// calendar shows the event once, where the calendar has it, with the note as its notes.
+pub fn from_calendar(v: &Vault, w: &Which) -> Result<Done> {
+    let i = occurrence(v, w, 0)
+        .filter(|i| i.kind == Kind::Calendar)
+        .ok_or_else(|| invalid("that event is not in its calendar any more"))?;
+    if let Some(n) = &i.notes {
+        return Ok(Done {
+            path: n.path.clone(),
+            line: n.line,
+            ..Default::default()
+        });
+    }
+    let c = Create {
+        what: What::Note,
+        title: events::plain_name(&i.title),
+        date: i.date,
+        end_date: (i.end_date > i.date && i.all_day).then_some(i.end_date),
+        start: i.start.clone(),
+        end: i.end.clone(),
+        all_day: i.all_day,
+        repeat: None,
+        remind: None,
+        note: None,
+    };
+    let title = one_line(&c.title).unwrap_or_else(|_| "Meeting".into());
+    let mut d = Drafts::new(v);
+    let path = free_path(v, &settings(v).events_folder, i.date, &title);
+    let mut text = note_text(v, &path, &c, &title, "")?;
+    let mut keys: Vec<(&str, Value)> = vec![];
+    if let Some(l) = &i.location {
+        keys.push(("location", json!(l)));
+    }
+    keys.push(("icsUid", json!(i.raw)));
+    if let Some(of) = i.calendar.as_ref().and_then(|c| c.of_day) {
+        keys.push(("icsDay", day(of)));
+    }
+    for (k, val) in keys {
+        text = crate::yamlw::set_property(&text, k, Some(&crate::yamlw::from_json(&val)));
+    }
+    d.set(&path, text);
+    d.done(&path, 0)
+}
+
+/// An event to write into the vault, from an `.ics` file.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Incoming {
+    pub title: String,
+    pub date: NaiveDate,
+    pub end_date: Option<NaiveDate>,
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub repeat: Option<String>,
+    /// A rule Ox has no words for: only a note can hold it, in Full Calendar's keys.
+    pub rrule: Option<String>,
+    pub until: Option<NaiveDate>,
+    pub skip: Vec<NaiveDate>,
+    pub location: Option<String>,
+}
+
+/// Write events into one note, a line each (`into`), or as notes in the events folder. One undo
+/// for all of them.
+pub fn import(v: &Vault, all: &[Incoming], into: Option<&str>) -> Result<Done> {
+    // Brackets and `::` in a title or a place would make fields of it, or a task.
+    let tame = |s: &str| {
+        s.replace('[', "(")
+            .replace(']', ")")
+            .replace("::", ":")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut d = Drafts::new(v);
+    let mut lines = vec![];
+    let mut first = None;
+    for i in all {
+        let create = Create {
+            what: What::Note,
+            title: tame(&i.title),
+            date: i.date,
+            end_date: i.end_date,
+            start: i.start.clone(),
+            end: i.end.clone(),
+            all_day: i.start.is_none(),
+            repeat: i.repeat.clone(),
+            remind: None,
+            note: None,
+        };
+        if into.is_some() && i.rrule.is_none() {
+            let mut l = item_line(&create, None)?;
+            if let Some(u) = i.until {
+                l = set_item_field(&l, "endRecur", Some(&u.to_string()));
+            }
+            if !i.skip.is_empty() {
+                let skip: Vec<String> = i.skip.iter().map(|s| s.to_string()).collect();
+                l = set_item_field(&l, "skipDates", Some(&skip.join(", ")));
+            }
+            if let Some(p) = &i.location {
+                let p = tame(p).replace(['(', ')'], "");
+                l = set_item_field(&l, "location", Some(p.trim()));
+            }
+            lines.push(l);
+            continue;
+        }
+        let title = one_line(&events::plain_name(&create.title)).unwrap_or("Event".into());
+        let folder = settings(v).events_folder;
+        let mut path = free_path(v, &folder, i.date, &title);
+        let mut n = 2;
+        while d.notes.contains_key(&path) {
+            path = free_path(v, &folder, i.date, &format!("{title} {n}"));
+            n += 1;
+        }
+        let mut text = note_text(v, &path, &create, &title, "")?;
+        let mut keys: Vec<(&str, Value)> = vec![];
+        if let Some(r) = &i.rrule {
+            keys.push(("date", Value::Null));
+            keys.push(("type", json!("rrule")));
+            keys.push(("rrule", json!(r)));
+            keys.push(("startDate", day(i.date)));
+        }
+        if let Some(u) = i.until {
+            keys.push(("endRecur", day(u)));
+        }
+        if !i.skip.is_empty() {
+            keys.push(("skipDates", day_list(&i.skip)));
+        }
+        if let Some(p) = &i.location {
+            keys.push(("location", json!(p)));
+        }
+        for (k, val) in keys {
+            let val = (!val.is_null()).then(|| crate::yamlw::from_json(&val));
+            text = crate::yamlw::set_property(&text, k, val.as_ref());
+        }
+        d.set(&path, text);
+        first.get_or_insert((path, 0));
+    }
+    if let Some(note) = into.filter(|_| !lines.is_empty()) {
+        let path = if note.ends_with(".md") {
+            note.to_string()
+        } else {
+            format!("{note}.md")
+        };
+        let before = if v.root().join(&path).exists() {
+            d.read(&path)?
+        } else {
+            let name = path.rsplit('/').next().unwrap_or("");
+            format!("# {}\n", crate::index::strip_markdown_ext(name))
+        };
+        let next = insert_under(&before, "", &lines);
+        let at = line_of(&next, &lines[0], &before);
+        d.set(&path, next);
+        first = Some((path, at));
+    }
+    let Some((path, line)) = first else {
+        return Err(invalid("there is nothing to import"));
+    };
     d.done(&path, line)
 }
 
@@ -1795,7 +1999,7 @@ mod tests {
     }
 
     #[test]
-    fn days_of_week_notes_are_put_in_ox_words_when_a_day_is_skipped() {
+    fn foreign_notes_are_put_in_ox_words_when_a_day_is_skipped() {
         let (_t, v) = vault(&[(
             "Standup.md",
             "---\ntype: recurring\ndaysOfWeek: [M, R]\nstartTime: 09:00\nstartRecur: 2027-01-05\nendRecur: 2027-02-01\n---\n",
@@ -1818,6 +2022,24 @@ mod tests {
             "---\nstartTime: 09:00\nendRecur: 2027-02-01\nrepeat: every monday and thursday\ndate: 2027-01-07\nskipDates:\n  - 2027-01-11\n---\n"
         );
         assert_eq!(on(&v, "2027-01-01", "2027-01-15").len(), 2);
+    }
+
+    #[test]
+    fn all_of_a_foreign_series_moves_with_its_first_day() {
+        let (_d, v) = vault(&[(
+            "Gym.md",
+            "---\ntype: recurring\ndaysOfWeek: [T]\nstartTime: 09:00\nstartRecur: 2027-01-05\n---\n",
+        )]);
+        let i = on(&v, "2027-01-12", "2027-01-12").remove(0);
+        change(&v, &i, Scope::All, json!({ "date": "2027-01-13" }));
+        let t = read(&v, "Gym.md");
+        assert!(t.contains("date: 2027-01-06"), "{t}");
+        assert!(t.contains("repeat: every wednesday"), "{t}");
+        let days: Vec<String> = on(&v, "2027-01-01", "2027-01-20")
+            .iter()
+            .map(|i| i.day.to_string())
+            .collect();
+        assert_eq!(days, ["2027-01-06", "2027-01-13", "2027-01-20"]);
     }
 
     fn make(j: Value) -> Create {

@@ -623,7 +623,8 @@ export interface TimelineRow {
   time?: { date: string; start: string; end: string | null; title: string };
 }
 
-export type EventKind = "inline" | "note" | "section";
+/** "calendar": from a calendar elsewhere, only read. */
+export type EventKind = "inline" | "note" | "section" | "calendar";
 
 /** An event on one of its days (P25). */
 export interface CalendarEvent {
@@ -646,6 +647,7 @@ export interface CalendarEvent {
   until: string | null;
   remind: string | null;
   color: string | null;
+  location?: string | null;
   wants_notes: boolean;
   tags: string[];
   /** The section with its notes in that day's daily note. */
@@ -653,6 +655,45 @@ export interface CalendarEvent {
   /** The task this is time for. */
   task: { line: number; raw: string; done: boolean } | null;
   warning: string | null;
+  /** The calendar elsewhere it is from. */
+  calendar?: { id: string; name: string; uid: string; of_day: string | null; url: string | null; description: string | null };
+}
+
+/** A calendar from elsewhere (never with its address, which is a secret). */
+export interface CalendarInfo {
+  id: string;
+  name: string;
+  color: string;
+  /** Its meetings count for the headings of a day's meetings. */
+  meetings: boolean;
+  on: boolean;
+  /** How many it has; null: not fetched yet. */
+  events: number | null;
+  fetched: string | null;
+  error: string | null;
+  unknown_zones: string[];
+}
+
+export interface CalendarSet {
+  /** None: a new one. */
+  id?: string;
+  name: string;
+  /** None: the one it has. */
+  address?: string;
+  color: string;
+  meetings: boolean;
+  on: boolean;
+}
+
+/** What an `.ics` file has. */
+export interface IcsPreview {
+  name: string | null;
+  /** New here, and those the vault has already. */
+  events: number;
+  there: number;
+  need_notes: number;
+  unknown_zones: string[];
+  sample: { title: string; date: string; start: string | null; repeat: string | null }[];
 }
 
 export interface EventFields {
@@ -701,6 +742,7 @@ export interface EventDone {
   written: boolean;
   undo: LineEdit[];
   created?: string;
+  also_created?: string[];
   /** From, to. */
   renamed?: [string, string];
   /** Where a deleted note went. */
@@ -718,6 +760,8 @@ export interface TimelineResult {
   edges: { from: string; to: string; conflict: boolean; critical?: boolean }[];
   total: number;
   errors: string[];
+  /** The calendars from elsewhere, shown or not. */
+  calendars?: { id: string; name: string; color: string }[];
   options: {
     before: number;
     after: number;
@@ -732,6 +776,7 @@ export interface TimelineResult {
     /** The calendar's span: "day", "3", "5", "week", "month" or "list". */
     span?: string;
     show_events?: boolean;
+    show_calendars?: boolean;
     show_late?: boolean;
     later_chips: number;
     soon_days: number;
