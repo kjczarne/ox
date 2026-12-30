@@ -4138,7 +4138,7 @@ mod tests {
             ("Secret.md", "secret\n"),
             (
                 "Projects/Alpha.md",
-                "---\nstatus: active\nlead: Ann\n---\n# Alpha\n- [ ] Write the report 📅 2026-11-26\n- [ ] Later 📅 2026-12-30\n",
+                "---\nstatus: active\nlead: Ann\n---\n# Alpha\n- [ ] Write the report 📅 2026-11-26\n- [ ] Later 📅 2099-12-30\n",
             ),
             ("Projects/Beta.md", "# Beta\n"),
             ("People/Ann.md", "---\ntags: [person]\n---\n"),

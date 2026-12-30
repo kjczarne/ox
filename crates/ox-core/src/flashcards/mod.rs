@@ -60,12 +60,30 @@ impl Settings {
     }
 }
 
-fn enabled(cfg: &Config) -> bool {
+pub(crate) fn enabled(cfg: &Config) -> bool {
     cfg.plugins
         .get("flashcards")
         .and_then(|p| p.get("enabled"))
         .and_then(Value::as_bool)
         .unwrap_or(true)
+}
+
+/// How to write cards, for agents: the skill in the repository, without its frontmatter.
+pub fn guide() -> &'static str {
+    let skill = include_str!("../../../../skills/ox-flashcards/SKILL.md");
+    skill
+        .strip_prefix("---\n")
+        .and_then(|s| s.split_once("\n---\n"))
+        .map_or(skill, |(_, body)| body.trim_start())
+}
+
+/// The vault's decks with how many cards each has, by name.
+pub fn decks(v: &Vault) -> Vec<(String, usize)> {
+    let mut n = std::collections::BTreeMap::new();
+    for e in &cards(v).cards {
+        *n.entry(e.deck.clone()).or_insert(0) += 1;
+    }
+    n.into_iter().collect()
 }
 
 /// A card in the vault.

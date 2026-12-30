@@ -35,7 +35,7 @@ open = "5"
 # The desktop's clipboard, for files copied in a file manager, which WebKitGTK keeps from the
 # page (the version Tauri uses).
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
+gtk = "0.19"
 
 [target.'cfg(target_os = "android")'.dependencies]
 ox-core = { path = "../crates/ox-core", default-features = false }

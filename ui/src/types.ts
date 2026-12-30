@@ -747,6 +747,8 @@ export interface EventDone {
   renamed?: [string, string];
   /** Where a deleted note went. */
   trashed?: string;
+  /** Notes whose links to an extracted section stay as they were (a logbook's). */
+  skipped?: string[];
 }
 
 export interface TimelineResult {

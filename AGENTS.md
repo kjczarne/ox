@@ -18,6 +18,7 @@ Ox is a keyboard-first editor for a folder of Markdown and HTML notes. It opens 
 | `ui/test/unit/`, `ui/test/e2e.mjs` | UI unit tests (node, no DOM) and end-to-end tests (headless Chrome against a throwaway vault) |
 | `desktop/` | The Tauri 2 shell: the same UI, with the core in-process. The desktop app (WebKitGTK on Linux), and the Android app: its project is `desktop/gen/android`, built with `make android`, with the core's `desktop` feature off |
 | `standard/plugin/`, `skills/ox-plugin/`, `examples/plugins/` | The plugin standard (P22), under MIT: the manifest's schema, the API's types, the skill for agents, two examples. Its page is `docs/src/plugin-standard.md`; `crates/ox-core/src/extensions.rs` and `ui/src/extapi.ts` implement it. After a change to it, run `make skill`. Within version 1, only add |
+| `skills/ox-flashcards/` | The skill for agents that write flashcards (P24). The MCP tool `flashcards_guide` serves its text, so change it there; its format is `standard/flashcards/` |
 | `AGENTS.local.md` | Notes about the user's own machine: where the vault is, the system, the build tools. Git ignores it, so only that machine has it |
 | `.github/dependabot.yml` | Dependabot: a pull request for each package manager (Cargo twice, npm, Gradle) when a dependency has a known vulnerability; routine version bumps are off. There is no CI, so check such a pull request with the suites below before merging it |
 

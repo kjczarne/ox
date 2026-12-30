@@ -411,6 +411,8 @@ export const api = {
     call("events.update", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day, ...change }),
   eventsToNote: (e: EventRef): Promise<EventDone> => call("events.to_note", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day }),
   eventsTakeNotes: (e: EventRef): Promise<EventDone> => call("events.take_notes", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day }),
+  /** The section under a heading, moved to a new note with a link in its place. */
+  extractSection: (path: string, line: number, raw: string, to: string): Promise<EventDone> => call("note.extract", { path, line, raw, to }),
   /** An event note for a meeting of a calendar elsewhere. */
   eventsFromCalendar: (e: EventRef): Promise<EventDone> => call("events.from_calendar", { path: e.path, line: e.line, raw: e.raw, kind: e.kind, day: e.day }),
   /** Calendars from elsewhere (P25): fetched by the core, kept on this device. */

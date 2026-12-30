@@ -15,6 +15,7 @@ pub mod eventedit;
 pub mod events;
 pub mod export;
 pub mod extensions;
+pub mod extract;
 pub mod flashcards;
 pub mod git;
 pub mod github;

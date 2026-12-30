@@ -155,6 +155,7 @@ export const HELP: Record<string, string> = {
   "fold:unfold-all": "Unfolds everything in the note.",
   "view:toggle-source": "Switches the open Markdown note between live preview (formatting shown as you write) and plain Markdown source. For an HTML note, between the rendered page and its source.",
   "view:toggle-reading": "Switches the open note between live preview and reading view, where nothing can be changed by accident.",
+  "editor:extract-heading": "Moves the section the cursor is in, its subsections included, to a note of its own, and leaves a link in its place. Asks for the note's name; the heading's text is suggested.\n\nLinks to the section in other notes follow it, and its footnotes and comments go along. The notice has Undo.",
   "section:edit-metadata": "Goes to the metadata of the section the cursor is in: the meta block of YAML right under its heading. Makes one if there is none.",
   "frontmatter:insert-required": "Adds the frontmatter keys the note's schema requires and the note lacks, with empty values to fill in.",
 

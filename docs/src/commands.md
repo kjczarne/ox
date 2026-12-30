@@ -56,6 +56,7 @@ To read what a command does inside Ox, run **Help: explain a command** (`help:co
 | `view:toggle-source` | Live preview ↔ Markdown source | Ctrl+E |
 | `view:toggle-reading` | Toggle reading view | |
 | `template:insert` | Insert template at the cursor | |
+| `editor:extract-heading` | Extract this heading into a new note, with a link in its place | |
 | `section:edit-metadata` | Edit this section's metadata | |
 | `frontmatter:insert-required` | Insert the schema's required frontmatter keys | |
 

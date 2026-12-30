@@ -6457,6 +6457,39 @@ await check("a section's metadata: a command makes the block under its heading, 
   await waitFor(() => page.$eval(".pane.active .ox-meta-line", (e) => e.textContent.includes("9:30")), "shown as a line");
 });
 
+await check("a heading extracted: its section becomes a note, a link takes its place, other notes' links follow, and Undo", async () => {
+  const src = "# Camping trip\n\nIntro.\n\n## Packing: tents\n\nTwo of them.\n\n### Food\n\nOats.\n\n## Route\n\nNorth.\n";
+  put("Extract/Camping trip.md", src);
+  put("Extract/Camping links.md", "Bring [[Camping trip#Food]], see [[Camping trip#Route]].\n");
+  await openFresh("Camping trip", "Camping trip");
+  await editorFocused();
+  await putCursor(src.indexOf("Oats"));
+  await palette("Extract this heading into a new note");
+  await waitFor(() => page.$eval(".prompt input", (e) => e.value === "Food"), "the heading's text suggested");
+  await press("Escape");
+  await putCursor(src.indexOf("Two of"));
+  await palette("Extract this heading into a new note");
+  await waitFor(() => page.$eval(".prompt input", (e) => e.value === "Packing tents"), "a name that a file can have");
+  await press("Enter");
+  await waitFor(() => existsSync(join(vault, "Extract/Packing tents.md")), "the new note");
+  assert(disk("Extract/Packing tents.md") === "# Packing: tents\n\nTwo of them.\n\n## Food\n\nOats.\n", disk("Extract/Packing tents.md"));
+  assert(disk("Extract/Camping trip.md") === "# Camping trip\n\nIntro.\n\n[[Packing tents]]\n\n## Route\n\nNorth.\n", disk("Extract/Camping trip.md"));
+  assert(disk("Extract/Camping links.md") === "Bring [[Packing tents#Food]], see [[Camping trip#Route]].\n", disk("Extract/Camping links.md"));
+  await waitFor(() => page.$eval(".pane.active .cm-content", (e) => !e.textContent.includes("Two of them")), "the open note without it");
+  // The notice comes once the file list is read again.
+  await waitFor(
+    () =>
+      page.evaluate(() => {
+        const b = [...document.querySelectorAll(".notice")].find((n) => n.textContent.includes("Extracted into"))?.querySelector(".btn");
+        b?.click();
+        return !!b;
+      }),
+    "the notice with Undo",
+  );
+  await waitFor(() => !existsSync(join(vault, "Extract/Packing tents.md")), "undone");
+  assert(disk("Extract/Camping trip.md") === src && disk("Extract/Camping links.md").includes("[[Camping trip#Food]]"), "as it was");
+});
+
 await check("a calendar in a daily note: the note's day and the two after it, with its tasks and events", async () => {
   put(MEETINGS, "# Meetings\n\n- Weekly sync #cal [date:: 2031-01-07] [startTime:: 14:00] [endTime:: 15:00] [repeat:: every week on Tuesday]\n");
   put(WORK, "# Work\n\n- [ ] send the invoice #cal [due:: 2031-01-15]\n- Fair #cal [date:: 2031-01-15] [endDate:: 2031-01-16] [allDay:: true]\n");

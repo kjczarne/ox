@@ -48,6 +48,17 @@ Typing `#` and a letter offers tags, registered tags first; in frontmatter, keys
 
 Headings and lists fold. Use the arrows in the gutter, `za` and friends in Vim, or `fold:toggle`, `fold:all` and `fold:unfold-all`.
 
+## Extracting a heading
+
+*Extract this heading into a new note* (`editor:extract-heading`) takes the section the cursor is in, subsections included, out of the note and leaves a link to the new note in its place. It asks for the name, with the heading's text filled in; the note goes where new notes go, unless you type a path. The notice has **Undo**.
+
+- **The heading** becomes the new note's first line, as a level 1 heading, and those under it move up as much.
+- **Links follow.** A link to the heading, to one below it or to a block in the section, `[[Trip#Packing]]`, points to the new note afterwards, whichever note it is in. Links in the section still lead where they did. Links in a [logbook](cli.md#logbooks) are left alone and reported.
+- **Footnotes and comments** the section refers to go with it; a footnote that the rest of the note uses too is copied.
+- **[Metadata](sections.md)** in a `meta` block becomes the new note's frontmatter. A section that is an event in a daily note is given its date.
+
+It has no default hotkey; `note-composer:extract-heading` comes along when you import Obsidian's hotkeys.
+
 ## Other editing commands
 
 | Command | Does |

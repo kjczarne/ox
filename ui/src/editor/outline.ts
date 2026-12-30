@@ -53,6 +53,18 @@ export function currentHeading(headings: OutlineHeading[], pos: number): number 
   return idx;
 }
 
+/** A heading as a note's name: links by the text they show, no markup, and none of the
+ * characters file names and links cannot have. */
+export function noteNameFrom(heading: string): string {
+  return heading
+    .replace(/!?\[\[(?:[^\]|]*\|)?([^\]|]*)\]\]/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*`~=]/g, "")
+    .replace(/[\\/:?"<>|#^[\]]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s.]+|[\s.]+$/g, "");
+}
+
 /** Line (zero-based) a `#heading` or `#^block` subpath points at. */
 export function findSubpath(state: EditorState, subpath: string, kind = "markdown"): number | null {
   const sub = subpath.replace(/^#/, "");

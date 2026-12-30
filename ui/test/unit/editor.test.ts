@@ -6,7 +6,7 @@ import { EditorState } from "@codemirror/state";
 import { checklistAction, lineChanges } from "../../src/editor/checklist.ts";
 import { linkAt, linkClickMode, linkText, parseWikiInner } from "../../src/editor/links.ts";
 import { obsidianMarkdown } from "../../src/editor/mdext.ts";
-import { currentHeading, findSubpath, headingsOf } from "../../src/editor/outline.ts";
+import { currentHeading, findSubpath, headingsOf, noteNameFrom } from "../../src/editor/outline.ts";
 
 const md = (doc: string) => EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage, extensions: [obsidianMarkdown] })] });
 
@@ -27,6 +27,16 @@ test("clicks on links: a new tab, or a split with Alt; and the text Copy link gi
   assert.equal(linkText({ kind: "wiki", target: "", subpath: "#Head", embed: false }), "[[#Head]]");
   assert.equal(linkText({ kind: "markdown", target: "sub/My Note.md", embed: false }), "sub/My Note.md");
   assert.equal(linkText({ kind: "url", target: "https://example.org", embed: false }), "https://example.org");
+});
+
+test("a heading as a note's name", () => {
+  for (const [heading, name] of [
+    ["Packing list", "Packing list"],
+    ["**Call** with [[People/Ana|Ana]]: what/why?", "Call with Ana what why"],
+    ["See [the plan](Plan.md) #1", "See the plan 1"],
+    ["...", ""],
+  ])
+    assert.equal(noteNameFrom(heading), name);
 });
 
 test("outline headings, current section and subpaths", () => {

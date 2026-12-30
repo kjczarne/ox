@@ -33,7 +33,8 @@ in one vault (an Obsidian-style folder). Paths are relative to the vault root, e
 read_note and the other note tools also accept a note name as a wikilink would (`Alpha`). \
 get_active_note and get_selection return what the user has open in Ox right now, including unsaved edits. \
 Writes appear in Ox at once. To change an existing note, read it first and pass its hash as base_hash, \
-or use mode \"append\". Notes may have YAML frontmatter checked against schemas; validate reports problems.";
+or use mode \"append\". Notes may have YAML frontmatter checked against schemas; validate reports problems. \
+Before you write or change flashcards, call flashcards_guide: Ox has a syntax of its own for them.";
 
 // ---------------------------------------------------------------------------------------------
 // Tools
@@ -185,6 +186,13 @@ pub fn tools() -> Vec<Value> {
             "Open a note in Ox for the user, optionally at a line (1-based), in the main pane or a new tab.",
             json!({ "type": "object", "properties": { "path": path, "line": { "type": "integer", "minimum": 1 }, "new_tab": { "type": "boolean", "default": false } }, "required": ["path"] }),
             false,
+        ),
+        tool(
+            "flashcards_guide",
+            "How to write flashcards",
+            "How flashcards are written in Ox's notes (questions, clozes, lists of terms, decks), and the decks the user has. Call it before you create or change flashcards; then write them with write_note.",
+            json!({ "type": "object", "properties": {} }),
+            true,
         ),
         tool(
             "write_note",
@@ -1502,6 +1510,27 @@ fn call_tool(v: &Vault, name: &str, args: &Value, agent: &str) -> ToolResult {
             }
             if o.ok { Ok(s) } else { Err(ToolError(s)) }
         }
+        "flashcards_guide" => {
+            if !cfg!(feature = "flashcards") || !crate::flashcards::enabled(&v.config()) {
+                return Err(ToolError(
+                    "Flashcards are off in this Ox: the Flashcards plugin is not on. Tell the user before you write any."
+                        .into(),
+                ));
+            }
+            let mut out = crate::flashcards::guide().to_string();
+            let decks = crate::flashcards::decks(v);
+            out.push_str("\n## The user's decks\n\n");
+            if decks.is_empty() {
+                out.push_str("None yet.\n");
+            }
+            for (d, n) in decks.iter().take(200) {
+                let _ = writeln!(out, "- {d} ({n} card{})", if *n == 1 { "" } else { "s" });
+            }
+            if decks.len() > 200 {
+                let _ = writeln!(out, "- … and {} more", decks.len() - 200);
+            }
+            Ok(out)
+        }
         "validate" => {
             let fmt = |d: &crate::lint::Diagnostic| {
                 format!(
@@ -1773,7 +1802,8 @@ pub(crate) fn calendar_block(v: &Vault, source: &str, path: &str) -> Option<Stri
 /// The tools a notes-only conversation is offered: those on one of its notes. Left out are the
 /// ones that read across the vault (backlinks, queries, tasks, the team, templates, references)
 /// or write outside the list (the inbox, Send to), and the Logbook's.
-pub const SCOPED_TOOLS: [&str; 13] = [
+pub const SCOPED_TOOLS: [&str; 14] = [
+    "flashcards_guide",
     "read_note",
     "outline",
     "list_notes",
@@ -1794,7 +1824,8 @@ the user has given you some of their notes, and only those: the rest of their no
 and asking for one gets the answer that it is not one of this conversation's notes. These tools read and change \
 the notes you were given. list_notes lists them. Paths are relative to the vault root, e.g. `Projects/Alpha.md`; \
 a note's name works too (`Alpha`). To change a note, read it first and pass its hash to write_note as base_hash, \
-or use mode \"append\". A note you create with write_note joins this conversation's notes.";
+or use mode \"append\". A note you create with write_note joins this conversation's notes. \
+Before you write or change flashcards, call flashcards_guide: Ox has a syntax of its own for them.";
 
 /// The tools of `SCOPED_TOOLS`, described as they work within a scope.
 pub fn scoped_tools() -> Vec<Value> {
@@ -1953,6 +1984,15 @@ fn call_scoped(v: &Vault, name: &str, args: &Value, agent: &str, scope: &Scope) 
         "search" => {
             let limit = uint_arg(args, "limit").unwrap_or(30).clamp(1, 200) as usize;
             scoped_search(v, scope, req_str(args, "query")?, limit)
+        }
+        // Without the decks, which name notes outside the conversation.
+        "flashcards_guide" => {
+            let all = call_tool(v, name, args, agent)?;
+            Ok(all
+                .split("\n## The user's decks")
+                .next()
+                .unwrap_or("")
+                .to_string())
         }
         "validate" => match str_arg(args, "path") {
             Some(_) => call_tool(v, name, &on_listed("path")?, agent),
@@ -2658,6 +2698,46 @@ mod tests {
     }
 
     #[test]
+    fn agents_are_told_how_to_write_flashcards() {
+        let (_d, v) = vault();
+        v.create(
+            "Private deck.md",
+            "::: {.flashcard}\nQ\n\n. . .\n\nA\n:::\n",
+        )
+        .unwrap();
+        let guide = crate::flashcards::guide();
+        assert!(guide.starts_with("# Writing flashcards"), "{guide}");
+        // Its examples are cards, without problems.
+        let mut kinds = vec![];
+        for block in guide.split("```markdown\n").skip(1) {
+            let (cards, problems) =
+                crate::flashcards::format::read(block.split("\n```").next().unwrap());
+            assert!(problems.is_empty(), "{block}");
+            assert!(cards.iter().all(|c| c.id.is_none()));
+            kinds.push(cards.iter().map(|c| c.asks().len()).sum::<usize>());
+        }
+        assert_eq!(kinds, [1, 2, 4]);
+        let formula = "::: {.flashcard}\n[$E = mc^2$]{.cloze n=1}\n:::";
+        assert!(guide.contains("[$E = mc^2$]{.cloze n=1}"));
+        assert_eq!(crate::flashcards::format::read(formula).0.len(), 1);
+        if cfg!(feature = "flashcards") {
+            let (t, err) = call(&v, "flashcards_guide", json!({}));
+            assert!(!err && t.contains("- Private deck (1 card)"), "{t}");
+            let s = Scope::default();
+            let (t, err) = call_in(&v, &s, "flashcards_guide", json!({}));
+            assert!(!err && t.starts_with(guide.trim_end()) && !t.contains("Private"));
+        }
+        std::fs::create_dir_all(v.root().join(".ox")).unwrap();
+        std::fs::write(
+            v.root().join(".ox/config.toml"),
+            "[plugins.flashcards]\nenabled = false\n",
+        )
+        .unwrap();
+        v.reload_config();
+        assert!(call(&v, "flashcards_guide", json!({})).1);
+    }
+
+    #[test]
     fn handshake_and_tool_list() {
         let (_d, v) = vault();
         let r = handle(&v, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } } })).unwrap();
@@ -2701,6 +2781,7 @@ mod tests {
                 "get_active_note",
                 "get_selection",
                 "open_note",
+                "flashcards_guide",
                 "write_note",
                 "list_templates",
                 "new_note_from_template",

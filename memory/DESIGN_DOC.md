@@ -6,7 +6,7 @@ tags:
   - logbook
   - requirements
 created: 2026-11-26
-updated: 2026-12-29
+updated: 2026-12-30
 status: draft
 ---
 
@@ -495,6 +495,8 @@ Of Hydrox's other requirements: NFR-2 and NFR-3, the scale, are measured in the 
 | OX-242 | Full Calendar's `rrule` notes are read. A rule is put in `repeat`'s words only where both give the same days; one without such words shows on its days, and can be changed a day at a time. | S |
 | OX-243 | `.ics` files are imported as lines in a note or as a note each, without those the vault has, with a preview and one Undo; and the events of a note or the vault are exported, repeats and exceptions included. | S |
 | OX-244 | `{{worklog}}` in a template, or `worklog()` in one with logic, lists the day's events with a time as `- hh:mm - hh:mm - title`, subscribed calendars included, within the working day or the hours it names; with `gaps`, a line to fill in stands between events where nothing is on. Asked for directly. | S |
+| OX-245 | `editor:extract-heading` moves the section at the cursor to a note of its own and leaves a link. Links into the section follow it from any note, footnotes and comments it refers to go along, its `meta` block becomes frontmatter, and one Undo puts everything back. Asked for directly, as Obsidian's Note composer has it. | S |
+| OX-246 | Agents are told how flashcards are written: the MCP tool `flashcards_guide`, also in notes-only conversations (there without the user's decks), serves the text of the skill `skills/ox-flashcards`, whose examples a test reads as cards. Asked for directly. | S |
 
 **Flashcards** — added 2026-12-28 from [P24](proposals/P24-flashcards.md), when it was implemented.
 

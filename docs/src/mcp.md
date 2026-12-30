@@ -41,6 +41,7 @@ Then start Claude Code in the vault, for example with `terminal:claude` in Ox, a
 | `get_active_note` | The note you were last in, with your unsaved edits, the cursor line and the other open notes |
 | `get_selection` | The text you have selected there |
 | `open_note` | Opens a note in Ox for you, beside the note you were in |
+| `flashcards_guide` | How [flashcards](flashcards.md) are written in Ox, and the decks you have, for an agent to read before it makes any |
 | `write_note` | Creates a note, replaces one, or appends to one |
 | `list_templates` | Your note [templates](daily.md#templates), each with its engine (plain or Jinja) |
 | `new_note_from_template` | Makes a note from one of them, as Ox does when you pick one; a template's questions come back first (see below) |

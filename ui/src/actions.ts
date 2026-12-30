@@ -19,7 +19,7 @@ import { emitAgentEvent, emitAgentResync, emitFileEvent, emitFlashcards, emitInd
 import { handleUiRequest, noteFocused } from "./bridge";
 import { editMeta } from "./editor/metablock";
 import { insertRequiredKeys, refreshNoteChecks } from "./editor/notecheck";
-import { currentHeading, headingsOf } from "./editor/outline";
+import { currentHeading, headingsOf, noteNameFrom } from "./editor/outline";
 import { openLintPanel } from "@codemirror/lint";
 import { host } from "./render/host";
 import { allEditors, configureEditors, destroyEditor, editorFor, existingEditor, TabEditor, type Target } from "./editor/tabeditor";
@@ -1069,6 +1069,50 @@ function withView(fn: (v: EditorView) => void) {
   else notify("No editor is focused", "warn");
 }
 
+/** The section the cursor is in, made a note of its own with a link in its place. */
+async function extractHeading(v: EditorView) {
+  const path = TabEditor.of(v)?.path;
+  if (!path || !isMarkdownPath(path)) return notify("Open a Markdown note first", "warn");
+  const doc = v.state.doc;
+  const all = headingsOf(v.state);
+  const h = all[currentHeading(all, doc.lineAt(v.state.selection.main.head).to)];
+  if (!h) return notify("The cursor is not under a heading", "warn");
+  const raw = doc.line(h.line + 1).text;
+  const folder = newNoteFolder();
+  const name = await promptModal({
+    title: `Extract "${h.text}" into a note`,
+    value: noteNameFrom(h.text),
+    placeholder: folder ? `Name (in ${folder}/), or a path` : "Name, or a path",
+  });
+  if (!name?.trim()) return;
+  // A heading may end like a file name ("Ox 1.16"): the new file is a note all the same.
+  const typed = notePathFor(name, folder);
+  const to = isMarkdownPath(typed) ? typed : `${typed}.md`;
+  try {
+    // From what is on the screen; the core checks that the heading is still there.
+    await flushAll();
+    const d = await api.extractSection(path, h.line, raw, to);
+    await refreshFiles();
+    const undo = async () => {
+      try {
+        // The text is back before the note goes.
+        await flushAll();
+        await api.tasksUpdateMany(d.undo);
+        await api.trash(to);
+        await refreshFiles();
+        notify("Undone");
+      } catch (e) {
+        notify(`Not undone: ${(e as Error)?.message ?? e}`, "error");
+      }
+    };
+    notify(`Extracted into ${to}`, "info", 9000, { label: "Undo", run: () => void undo() });
+    if (d.skipped?.length) notify(`Links to this section in ${d.skipped.join(", ")} were left as they are: a logbook looks after them.`, "warn");
+  } catch (e) {
+    if (e instanceof RpcError && e.code === "exists") notify(`${to} exists already: choose another name`, "warn");
+    else notify(`Not extracted: ${(e as Error)?.message ?? e}`, "error");
+  }
+}
+
 /** To the metadata of the section the cursor is in (P26), made if there is none. */
 function editSectionMeta(v: EditorView) {
   const doc = v.state.doc;
@@ -1494,6 +1538,7 @@ export function registerCommands() {
         notify(await insertRequiredKeys(ed.view, ed.path));
       },
     },
+    { id: "editor:extract-heading", title: "Extract this heading into a new note", run: () => withView((v) => void extractHeading(v)) },
     {
       id: "section:edit-metadata",
       title: "Edit this section's metadata",

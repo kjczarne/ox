@@ -38,6 +38,9 @@ pub struct Done {
     /// An event note deleted: moved to the trash.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trashed: Option<String>,
+    /// Notes with a link to an extracted section that Ox does not change (a logbook's).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -194,20 +197,20 @@ struct Draft {
 }
 
 /// New texts for notes, written together.
-struct Drafts<'a> {
+pub(crate) struct Drafts<'a> {
     v: &'a Vault,
     notes: BTreeMap<String, Draft>,
 }
 
 impl<'a> Drafts<'a> {
-    fn new(v: &'a Vault) -> Drafts<'a> {
+    pub(crate) fn new(v: &'a Vault) -> Drafts<'a> {
         Drafts {
             v,
             notes: BTreeMap::new(),
         }
     }
 
-    fn read(&mut self, path: &str) -> Result<String> {
+    pub(crate) fn read(&mut self, path: &str) -> Result<String> {
         if let Some(d) = self.notes.get(path) {
             return Ok(d.after.clone());
         }
@@ -223,7 +226,7 @@ impl<'a> Drafts<'a> {
         Ok(r.content)
     }
 
-    fn set(&mut self, path: &str, text: String) {
+    pub(crate) fn set(&mut self, path: &str, text: String) {
         match self.notes.get_mut(path) {
             Some(d) => d.after = text,
             None => {
@@ -280,7 +283,7 @@ impl<'a> Drafts<'a> {
         Ok((!done.is_empty(), undo, created))
     }
 
-    fn done(&self, path: &str, line: u32) -> Result<Done> {
+    pub(crate) fn done(&self, path: &str, line: u32) -> Result<Done> {
         let (written, undo, mut created) = self.commit()?;
         Ok(Done {
             also_created: created.split_off(created.len().min(1)),

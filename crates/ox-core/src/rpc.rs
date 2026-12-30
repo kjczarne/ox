@@ -1518,6 +1518,7 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             let w = v.write(&q.path, &next, Some(&cur.hash), false)?;
             Ok(json!({ "written": next != cur.content, "hash": w.hash }))
         }
+        "note.extract" => ok(crate::extract::section(v, &params(p)?)?),
         "note.set_property" => {
             // One frontmatter property of a note (a database cell); null empties it.
             #[derive(Deserialize)]

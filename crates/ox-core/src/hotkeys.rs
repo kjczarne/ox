@@ -45,6 +45,7 @@ pub const OBSIDIAN_COMMANDS: &[(&str, &str)] = &[
     ("editor:open-link-in-new-split", "editor:follow-link-split"),
     ("editor:save-file", "file:save"),
     ("obsidian-go-to-line:go-to-line", "editor:go-to-line"),
+    ("note-composer:extract-heading", "editor:extract-heading"),
     ("file-explorer:new-file", "file:new"),
     ("file-explorer:new-file-in-new-pane", "file:new"),
     ("file-explorer:reveal-active-file", "file:reveal"),

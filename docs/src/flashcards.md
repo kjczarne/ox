@@ -78,6 +78,12 @@ A card's progress is kept under its ID, `#k7m2xa` in `::: {.flashcard #k7m2xa}` 
 
 A card copied with its ID gets a warning, in the box and in the text. Until it has an ID of its own, only the first of the two is reviewed (the first note by its path). Use *Give it a new ID* in the warning, or `flashcard:new-id`.
 
+### Cards written by an agent
+
+Ask Claude Code or the [agent chat](agent-chat.md) for cards: "make flashcards from this note". The MCP tool `flashcards_guide` tells an agent how Ox's cards are written and which decks you have, and `write_note` reports a card that is not one. In a notes-only conversation it leaves your decks out.
+
+An agent that does not use Ox's [MCP server](mcp.md) can read the same guide as a skill: copy [`skills/ox-flashcards`](https://github.com/kjczarne/ox/tree/main/skills/ox-flashcards) into `~/.claude/skills/`.
+
 ## Reviewing
 
 `flashcards:review` (*Review flashcards*), or a click on 🃏 in the status bar, reviews every deck. `flashcards:open` shows the decks in the Flashcards tab: Enter or a click reviews one with the decks under it, and `x` picks several.
