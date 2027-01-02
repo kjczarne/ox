@@ -2,6 +2,7 @@
 //! credential helpers and SSH keys apply. Commands never wait for a password: prompts are off,
 //! they run without a terminal (their own session), and each has a time limit.
 
+use super::clone::{Job, Progress};
 use super::{
     Author, Backend, Blame, Commit, Creds, FileChange, Problem, RepoStatus, commit_id_ok, to_vault,
 };
@@ -42,6 +43,24 @@ impl Out {
     }
 }
 
+/// Start the command without a terminal, in a session it leads.
+fn own_session(cmd: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: setsid is async-signal-safe. Without a controlling terminal, ssh cannot
+        // stop to ask for a passphrase.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
 fn run(
     dir: &Path,
     args: &[&str],
@@ -67,18 +86,7 @@ fn run(
     if args.first() == Some(&"status") {
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // SAFETY: setsid is async-signal-safe. Without a controlling terminal, ssh cannot
-        // stop to ask for a passphrase.
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::setsid();
-                Ok(())
-            });
-        }
-    }
+    own_session(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|e| Problem::new("not_installed", format!("Could not run git: {e}")))?;
@@ -126,6 +134,103 @@ fn run(
             .trim()
             .to_string(),
     })
+}
+
+/// A line of `git clone --progress`: `Receiving objects:  45% (450/1000), 1.20 MiB | 2 MiB/s`.
+fn clone_progress(line: &str) -> Option<Progress> {
+    let (name, rest) = line.split_once(':')?;
+    let phase = match name.trim() {
+        "Receiving objects" => "receive",
+        "Resolving deltas" => "resolve",
+        "Updating files" => "files",
+        _ => return None,
+    };
+    let (done, total) = rest.split_once('(')?.1.split_once(')')?.0.split_once('/')?;
+    Some(Progress {
+        phase,
+        done: done.parse().ok()?,
+        total: total.parse().ok()?,
+        bytes: 0,
+    })
+}
+
+/// Clone `url` into the new folder `dest` (`clone.rs`), with the user's own settings and keys. It
+/// takes as long as it takes; cancelling stops it.
+pub(crate) fn clone(url: &str, dest: &Path, job: &Job) -> Result<(), Problem> {
+    let mut cmd = Command::new("git");
+    cmd.args(["clone", "--progress", "--"])
+        .arg(url)
+        .arg(dest)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    own_session(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| Problem::new("not_installed", format!("Could not run git: {e}")))?;
+    let mut err = child.stderr.take().expect("piped");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut b = [0; 4096];
+        while let Ok(n @ 1..) = err.read(&mut b) {
+            if tx.send(b[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let (mut line, mut said) = (vec![], String::new());
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(bytes) => {
+                for c in bytes {
+                    if c != b'\r' && c != b'\n' {
+                        line.push(c);
+                        continue;
+                    }
+                    let l = String::from_utf8_lossy(&line).trim().to_string();
+                    line.clear();
+                    if let Some(p) = clone_progress(&l) {
+                        *job.progress.lock() = p;
+                    } else if c == b'\n' && !l.is_empty() && !l.starts_with("Cloning into") {
+                        said.push_str(&l);
+                        said.push('\n');
+                    }
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if job.cancelled() {
+            // Its helpers (ssh, index-pack) too: the whole session it leads.
+            #[cfg(unix)]
+            // SAFETY: the group is the child's own, which has not been waited for.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGTERM);
+            }
+            #[cfg(not(unix))]
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Problem::new("cancelled", "Cancelled"));
+        }
+    }
+    let status = child
+        .wait()
+        .map_err(|e| Problem::new("git", e.to_string()))?;
+    if status.success() {
+        return Ok(());
+    }
+    if said.contains("Host key verification failed") {
+        return Err(Problem::new(
+            "ssh_host_new",
+            format!(
+                "SSH does not know this server yet, or its key has changed. Connect to it once in a terminal (ssh -T git@<host>) to check and accept it, then try again ({})",
+                said.trim()
+            ),
+        ));
+    }
+    Err(network_problem("clone", said.trim()))
 }
 
 /// What a failed network command's message means.

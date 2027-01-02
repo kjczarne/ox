@@ -14,6 +14,8 @@ thread_local! {
     /// The credentials for this thread's fetch or push: libgit2 calls the transport on the
     /// thread that asked it to fetch or push.
     static CREDS: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    /// Whether it is a clone, which may take long and can be cancelled as it goes.
+    static CLONING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The credentials the next fetch or push on this thread sends (none without a token).
@@ -27,6 +29,7 @@ pub(crate) fn set_credentials(c: &Creds) {
         (user.to_string(), c.token.clone())
     });
     CREDS.with(|cell| *cell.borrow_mut() = creds);
+    CLONING.set(c.cancel.is_some());
 }
 
 /// Use this transport for http:// and https:// remotes (once per process).
@@ -95,7 +98,11 @@ impl Stream {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_global(Some(Duration::from_secs(600)))
+            .timeout_global(Some(Duration::from_secs(if CLONING.get() {
+                4 * 3600
+            } else {
+                600
+            })))
             .user_agent("git/2.0 (Ox)")
             .build()
             .into();

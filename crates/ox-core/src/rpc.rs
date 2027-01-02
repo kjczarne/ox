@@ -1785,6 +1785,8 @@ pub fn dispatch(v: &Vault, method: &str, p: Value) -> Result<Value, RpcError> {
             open_external(&url).map_err(|e| invalid(e.to_string()))?;
             Ok(json!({ "url": url }))
         }
+        // This device's SSH key and the servers it knows, for Ox's own Git.
+        m if m.starts_with("setup.ssh_") => crate::setup::ssh(&m["setup.".len()..], p),
         "git.status" => {
             // Every repository's status; with `repo`, that one's.
             let RepoP { repo } = params(p)?;

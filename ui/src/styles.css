@@ -5935,6 +5935,119 @@ input.setting-agent-line {
   color: var(--danger);
 }
 
+.vc-setup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.vc-setup p {
+  flex: 1 0 100%;
+}
+.vc-setup .btn {
+  flex: 1;
+}
+
+/* The welcome screen's dialogs, and the SSH key's (P27) */
+.setup-backdrop {
+  padding: max(16px, env(safe-area-inset-top)) 0 max(16px, env(safe-area-inset-bottom));
+}
+.setup-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(520px, calc(100vw - 24px));
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 18px 18px 16px;
+}
+.setup-dialog h2 {
+  margin: 0;
+  font-size: 1.15em;
+}
+.prompt.setup-dialog {
+  width: auto;
+  max-height: 80vh;
+}
+.setup-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.setup-field .vc-input {
+  flex: none;
+}
+.setup-name {
+  font-weight: 600;
+  font-size: 0.9em;
+}
+.setup-field small,
+.setup-folder small,
+.setup-folder span {
+  color: var(--muted);
+  line-height: 1.4;
+}
+.setup-key {
+  width: 100%;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+  color: var(--text);
+  font: 12px/1.5 var(--font-mono);
+  word-break: break-all;
+}
+.setup-row {
+  display: flex;
+  gap: 8px;
+}
+.setup-server {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+}
+.setup-server.changed {
+  border-color: var(--danger);
+}
+.setup-server p {
+  margin: 0;
+}
+.setup-server code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+.setup-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.setup-folder:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.setup-folder span {
+  font-size: 0.9em;
+  word-break: break-all;
+}
+.vc-dirs .setup-none {
+  padding: 12px 14px;
+}
+.setup-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.setup-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
 /* A phone (or a window as narrow as one): one pane, the sidebars as drawers over it, and a bar
    along the bottom instead of the status bar. */
 .app.phone {

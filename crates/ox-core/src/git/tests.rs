@@ -1764,3 +1764,341 @@ fn ox_164_blobs_kept_by_git_lfs_are_never_committed_without_it_by_the_git_progra
 fn ox_164_blobs_kept_by_git_lfs_are_never_committed_without_it_by_the_library() {
     lfs_blobs_need_lfs("library");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Cloning, and SSH (P27)
+
+/// An OpenSSH server of the test's own, as this user, that lets in the keys in `authorized`.
+struct Sshd {
+    child: std::process::Child,
+    port: u16,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Sshd {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Sshd {
+    /// None where there is no sshd to run.
+    fn start(dir: &Path) -> Option<Sshd> {
+        let program = ["/usr/sbin/sshd", "/usr/bin/sshd"]
+            .into_iter()
+            .find(|p| Path::new(p).exists())?;
+        std::fs::create_dir_all(dir).unwrap();
+        Self::host_key(dir);
+        std::fs::write(dir.join("authorized"), "").unwrap();
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut s = Sshd {
+            child: Self::run(program, dir, port),
+            port,
+            dir: dir.to_path_buf(),
+        };
+        s.ready();
+        Some(s)
+    }
+
+    fn host_key(dir: &Path) {
+        let _ = std::fs::remove_file(dir.join("host"));
+        let ok = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(dir.join("host"))
+            .status()
+            .unwrap();
+        assert!(ok.success());
+    }
+
+    fn run(program: &str, dir: &Path, port: u16) -> std::process::Child {
+        let d = dir.display();
+        std::fs::write(
+            dir.join("config"),
+            format!(
+                "ListenAddress 127.0.0.1\nPort {port}\nHostKey {d}/host\nAuthorizedKeysFile {d}/authorized\n\
+                 StrictModes no\nUsePAM no\nPasswordAuthentication no\nPidFile none\n"
+            ),
+        )
+        .unwrap();
+        std::process::Command::new(program)
+            .args(["-D", "-e", "-f"])
+            .arg(dir.join("config"))
+            .stderr(std::fs::File::create(dir.join("log")).unwrap())
+            .spawn()
+            .unwrap()
+    }
+
+    fn ready(&mut self) {
+        for _ in 0..100 {
+            if std::net::TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("sshd: {}", read(&self.dir.join("log")));
+    }
+
+    /// The same server with another key, as a machine in between would have.
+    fn new_key(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        Self::host_key(&self.dir);
+        self.child = Self::run("/usr/sbin/sshd", &self.dir, self.port);
+        self.ready();
+    }
+
+    fn url(&self, path: &Path) -> String {
+        let user = std::process::Command::new("id")
+            .arg("-un")
+            .output()
+            .unwrap();
+        let user = String::from_utf8(user.stdout).unwrap();
+        format!(
+            "ssh://{}@127.0.0.1:{}{}",
+            user.trim(),
+            self.port,
+            path.display()
+        )
+    }
+}
+
+fn ssh_creds(dir: &Path) -> Creds {
+    Creds {
+        ssh_dir: Some(dir.to_path_buf()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn ssh_addresses() {
+    let p = |u: &str| ssh::parse_url(u).map(|r| (r.user, r.host, r.port, r.path));
+    let is = |u: &str, h: &str, port: u16, path: &str| {
+        Some((u.to_string(), h.to_string(), port, path.to_string()))
+    };
+    assert_eq!(
+        p("git@Example.org:me/n.git"),
+        is("git", "example.org", 22, "me/n.git")
+    );
+    assert_eq!(p("example.org:n"), is("git", "example.org", 22, "n"));
+    assert_eq!(
+        p("ssh://a@h.org:2222/me/n"),
+        is("a", "h.org", 2222, "/me/n")
+    );
+    assert_eq!(p("ssh://h.org/~/n"), is("git", "h.org", 22, "~/n"));
+    assert_eq!(
+        p("ssh://a@[2001:db8::1]:23/n"),
+        is("a", "2001:db8::1", 23, "/n")
+    );
+    assert_eq!(
+        p("ssh://a@[2001:db8::1]/n"),
+        is("a", "2001:db8::1", 22, "/n")
+    );
+    for no in [
+        "https://example.org/n",
+        "/srv/n",
+        "./a:b",
+        "ssh://h.org",
+        "ssh://h:port/n",
+        "ssh:///n",
+        "git@:n",
+        "git@h:",
+    ] {
+        assert_eq!(p(no), None, "{no}");
+    }
+}
+
+#[test]
+fn the_devices_ssh_key_is_made_once_and_private() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("ssh");
+    let public = ssh::public_key(&dir).unwrap();
+    assert!(
+        public.starts_with("ssh-ed25519 AAAA") && public.ends_with(" Ox"),
+        "{public}"
+    );
+    assert_eq!(ssh::public_key(&dir).unwrap(), public);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let m = std::fs::metadata(dir.join("id_ed25519")).unwrap();
+        assert_eq!(m.permissions().mode() & 0o777, 0o600);
+    }
+    // One that cannot be read is said to be so, not replaced.
+    std::fs::write(dir.join("id_ed25519"), "broken").unwrap();
+    assert_eq!(ssh::public_key(&dir).unwrap_err().code, "ssh_key");
+    assert_eq!(read(&dir.join("id_ed25519")), "broken");
+}
+
+#[test]
+fn the_library_over_ssh() {
+    let (d, r) = repos();
+    let root = d.path().canonicalize().unwrap();
+    let Some(mut sshd) = Sshd::start(&root.join("sshd")) else {
+        eprintln!("no sshd here: SSH is not tested");
+        return;
+    };
+    let keys = root.join("keys");
+    let creds = ssh_creds(&keys);
+    let url = sshd.url(&r.remote);
+    let job = clone::Job::default();
+    let try_clone =
+        |name: &str, url: &str| clone::clone(url, &root, name, creds.clone(), &job, false);
+
+    // No key; then a server not accepted; then a key the server does not know.
+    assert_eq!(try_clone("c", &url).unwrap_err().code, "ssh_key");
+    let public = ssh::public_key(&keys).unwrap();
+    let p = try_clone("c", &url).unwrap_err();
+    assert_eq!(p.code, "ssh_host_new", "{}", p.message);
+    let remote = ssh::parse_url(&url).unwrap();
+    let (key, known) = ssh::server_key(&keys, &remote).unwrap();
+    assert_eq!(known, ssh::Known::New);
+    let seen = ssh::describe(&remote, &key, known)["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let shown = std::process::Command::new("ssh-keygen")
+        .arg("-lf")
+        .arg(root.join("sshd/host.pub"))
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&shown.stdout).contains(&seen),
+        "{seen}"
+    );
+    assert_eq!(
+        ssh::trust(&keys, &remote, "SHA256:other").unwrap_err().code,
+        "ssh_host"
+    );
+    ssh::trust(&keys, &remote, &seen).unwrap();
+    assert_eq!(ssh::server_key(&keys, &remote).unwrap().1, ssh::Known::Yes);
+    let p = try_clone("c", &url).unwrap_err();
+    assert_eq!(p.code, "auth", "{}", p.message);
+    std::fs::write(root.join("sshd/authorized"), format!("{public}\n")).unwrap();
+
+    // A repository that is not there, with what the server says of it.
+    let p = try_clone("c", &sshd.url(&root.join("gone.git"))).unwrap_err();
+    assert_eq!(p.code, "repository", "{}", p.message);
+    assert!(p.message.contains("gone.git"), "{}", p.message);
+    assert!(!root.join("c").exists());
+
+    // Cloned, whole; enough in it for more than one window of data.
+    let big: String = (0..400_000u32)
+        .map(|i| format!("{:08x}\n", i.wrapping_mul(2654435761)))
+        .collect();
+    other_device(&r.b, "Big.md", &big);
+    let c = try_clone("c", &url).unwrap();
+    assert_eq!(read(&c.join("Big.md")), big);
+    assert!(job.progress().total > 0);
+    test_repo_config(&c);
+
+    // Fetched, rebased and pushed, a big file too.
+    let b = open(&c, &settings_for("library")).unwrap();
+    other_device(&r.b, "Other.md", "theirs\n");
+    let mine: String = big.chars().rev().collect();
+    std::fs::write(c.join("Mine.md"), &mine).unwrap();
+    b.commit(&["Mine.md".into()], "mine", &Author::default())
+        .unwrap();
+    b.fetch(&creds).unwrap();
+    assert!(b.rebase(&Author::default()).unwrap().is_empty());
+    assert_eq!(read(&c.join("Other.md")), "theirs\n");
+    b.push(&creds).unwrap();
+    git_cmd(&r.b, &["pull", "-q", "--rebase"]);
+    assert_eq!(read(&r.b.join("Mine.md")), mine);
+
+    // A server whose key has changed is refused, and cannot just be accepted.
+    sshd.new_key();
+    let p = b.fetch(&creds).unwrap_err();
+    assert_eq!(p.code, "ssh_host_changed", "{}", p.message);
+    let (key, known) = ssh::server_key(&keys, &remote).unwrap();
+    assert_eq!(known, ssh::Known::Changed);
+    let now = ssh::describe(&remote, &key, known)["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        ssh::trust(&keys, &remote, &now).unwrap_err().code,
+        "ssh_host_changed"
+    );
+    ssh::forget(&keys, &remote).unwrap();
+    ssh::trust(&keys, &remote, &now).unwrap();
+    b.fetch(&creds).unwrap();
+}
+
+#[test]
+fn clones_are_whole_or_not_there() {
+    let (d, r) = repos();
+    let root = d.path().canonicalize().unwrap();
+    let url = r.remote.to_str().unwrap();
+    let leftovers = || {
+        std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".ox-clone"))
+            .count()
+    };
+    for program in [true, false] {
+        let job = clone::Job::default();
+        let go = |url: &str, name: &str, job: &clone::Job| {
+            clone::clone(url, &root, name, Creds::default(), job, program)
+        };
+        let name = format!("clone-{program}");
+        // Into an empty folder; never into one with something in it.
+        std::fs::create_dir(root.join(&name)).unwrap();
+        let c = go(url, &name, &job).unwrap();
+        assert_eq!(read(&c.join("Old.md")), "old\n");
+        let st = open(&c, &settings_for("library"))
+            .unwrap()
+            .status()
+            .unwrap();
+        assert!(st.changes.is_empty() && st.upstream.as_deref() == Some("origin/main"));
+        assert_eq!(go(url, &name, &job).unwrap_err().code, "exists");
+        // Failed and cancelled ones leave nothing.
+        assert!(go(root.join("gone").to_str().unwrap(), "x", &job).is_err());
+        let stopped = clone::Job::default();
+        stopped.cancel();
+        assert_eq!(go(url, "x", &stopped).unwrap_err().code, "cancelled");
+        assert!(!root.join("x").exists());
+        assert_eq!(leftovers(), 0);
+
+        // A new, empty repository: the first commit makes its branch.
+        let empty = root.join(format!("empty-{program}.git"));
+        std::fs::create_dir(&empty).unwrap();
+        git_cmd(&empty, &["init", "-q", "--bare", "-b", "main"]);
+        let e = go(empty.to_str().unwrap(), &format!("first-{program}"), &job).unwrap();
+        test_repo_config(&e);
+        std::fs::write(e.join("New.md"), "new\n").unwrap();
+        let b = open(&e, &settings_for("library")).unwrap();
+        b.commit(&["New.md".into()], "first", &Author::default())
+            .unwrap();
+        b.push(&Creds::default()).unwrap();
+        assert_eq!(b.status().unwrap().upstream.as_deref(), Some("origin/main"));
+    }
+}
+
+#[test]
+fn cloning_over_http_with_a_token() {
+    let (d, r) = repos();
+    let root = d.path().canonicalize().unwrap();
+    let base = http_server(r.remote.parent().unwrap().to_path_buf());
+    let creds = |token: &str| Creds {
+        username: "me".into(),
+        token: token.into(),
+        ..Default::default()
+    };
+    let job = clone::Job::default();
+    let url = format!("{base}/remote.git");
+    // The transport itself, as a test server has no https; `clone` refuses a token over http.
+    let p = clone::clone(&url, &root, "t", creds("secret"), &job, false).unwrap_err();
+    assert_eq!(p.code, "bad_address");
+    let p = clone::clone(&url, &root, "t", Creds::default(), &job, false).unwrap_err();
+    assert_eq!(p.code, "auth", "{}", p.message);
+    let to = root.join("t");
+    libgit::clone(&url, &to, &creds("secret"), &job).unwrap();
+    assert_eq!(read(&to.join("Old.md")), "old\n");
+    assert!(!read(&to.join(".git/config")).contains("secret"));
+}

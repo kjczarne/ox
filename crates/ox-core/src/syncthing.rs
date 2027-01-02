@@ -482,6 +482,52 @@ pub fn match_folder(
     })
 }
 
+/// A folder Syncthing keeps on this device, to choose a vault from.
+pub struct Shared {
+    pub id: String,
+    pub label: String,
+    pub path: PathBuf,
+    pub paused: bool,
+}
+
+/// Syncthing's folders here, before any vault is open (P27), and the address it answered at.
+/// Folders kept encrypted for others hold nothing to read, and are left out.
+pub fn folders(s: &Settings) -> Result<(String, Vec<Shared>), Problem> {
+    let conn = State::default().connection(s)?;
+    let tilde = home(&get(&conn, "/rest/system/status", &[])?);
+    let folders = get(&conn, "/rest/config/folders", &[])?;
+    let out = folders
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| f["type"] != "receiveencrypted")
+        .filter_map(|f| {
+            let id = f["id"].as_str()?.to_string();
+            let path = f["path"].as_str()?;
+            let path = match (path.strip_prefix('~'), &tilde) {
+                (Some(rest), Some(h)) => h.join(rest.trim_start_matches(['/', '\\'])),
+                _ => PathBuf::from(path),
+            };
+            let label = f["label"].as_str().filter(|l| !l.is_empty());
+            Some(Shared {
+                label: label.unwrap_or(&id).to_string(),
+                id,
+                path,
+                paused: f["paused"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect();
+    Ok((conn.base, out))
+}
+
+/// The home folder Syncthing puts for `~`, from its status.
+fn home(status: &Value) -> Option<PathBuf> {
+    status["tilde"]
+        .as_str()
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+}
+
 // ---------------------------------------------------------------------------------------------
 // The plugin's state in a vault
 
@@ -578,10 +624,7 @@ impl State {
         }
         let status = get(conn, "/rest/system/status", &[])?;
         let folders = get(conn, "/rest/config/folders", &[])?;
-        let tilde = status["tilde"]
-            .as_str()
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+        let tilde = home(&status);
         let f = match_folder(
             &folders,
             v.root(),
@@ -1109,6 +1152,30 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn folders_before_any_vault_is_open() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("notes/.obsidian")).unwrap();
+        std::fs::create_dir_all(root.join("photos")).unwrap();
+        let st = fake(&root);
+        let ask = |key: &str| {
+            let p = json!({ "address": st.base, "api_key": key });
+            crate::setup::dispatch("syncthing", p)
+        };
+        assert_eq!(ask("wrong").unwrap_err().code, "unauthorized");
+        let r = ask("key").unwrap();
+        assert_eq!(r["address"], st.base);
+        let f = &r["folders"][0];
+        assert_eq!((&f["id"], &f["label"]), (&json!("vault"), &json!("Vault")));
+        assert_eq!(f["path"], json!(root));
+        assert_eq!(
+            (&f["readable"], &f["vault_like"]),
+            (&json!(true), &json!(false))
+        );
+        assert_eq!(f["inside"], json!([root.join("notes")]));
     }
 
     #[test]

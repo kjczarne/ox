@@ -1,6 +1,7 @@
 // Transport to ox-core: Tauri IPC inside the desktop app, a WebSocket to `ox serve` otherwise.
 // Both speak the same methods (crates/ox-core/src/rpc.rs).
 
+import type { CloneProgress, SharedFolder, SshServer } from "./setup";
 import type { Conflict as SyncConflict, SyncStatus } from "./plugins/syncthing/model";
 import type { BlameData, Commit, GitOverview, GitRepoList, GitStatus, Person } from "./plugins/git/model";
 import type { Acted, Action, ReviewItem, ReviewStatus, Step } from "./plugins/inbox/model";
@@ -342,6 +343,18 @@ export const api = {
   appScheduleCards: (items: { at: number; title: string; text: string }[]): Promise<unknown> => call("app.schedule_cards", { items }),
   /** Whether the flashcards' notification opened Ox, since last asked (Android). */
   appPendingCards: (): Promise<{ cards: boolean }> => call("app.pending_cards"),
+  // Setting up Git or Syncthing with no vault open (the app only; P27).
+  setupGit: (): Promise<{ program: boolean; library: boolean }> => call("setup.git"),
+  clone: (p: { url: string; parent: string; name: string; username?: string; token?: string }): Promise<{ path: string }> => call("setup.clone", p),
+  cloneProgress: (): Promise<CloneProgress | null> => call("setup.clone_progress"),
+  cloneCancel: (): Promise<unknown> => call("setup.clone_cancel"),
+  setupSyncthing: (address: string, api_key: string): Promise<{ address: string; folders: SharedFolder[] }> => call("setup.syncthing", { address, api_key }),
+  /** This device's SSH key for Ox's own Git (made the first time), and the servers it knows; in
+   * an open vault too. */
+  sshKey: (): Promise<{ public: string }> => call("setup.ssh_key"),
+  sshServer: (url: string): Promise<SshServer> => call("setup.ssh_server", { url }),
+  sshTrust: (url: string, fingerprint: string): Promise<unknown> => call("setup.ssh_trust", { url, fingerprint }),
+  sshForget: (url: string): Promise<unknown> => call("setup.ssh_forget", { url }),
   /** Android: open the settings page that grants All files access. */
   appRequestStorage: (): Promise<unknown> => call("app.request_storage"),
   /** The desktop app: save the image files on the clipboard (a file manager's copy, which

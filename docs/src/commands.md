@@ -216,6 +216,7 @@ These need the Syncthing plugin; see [Syncing with Syncthing](syncthing.md).
 | `git:panel` | Show the Git panel | |
 | `git:add-repo`, `git:remove-repo` | Add a folder of the vault to the repositories to sync; stop syncing one | |
 | `git:repo-options` | A repository's own options | |
+| `git:ssh` | This device's SSH key for Ox's own Git, and the remote's server to check and accept | |
 | `git:history` | The active note's commits; each one's change in the compare view | |
 | `git:blame` | Who wrote each line: a gutter, on or off in this tab | |
 | `git:line-history` | What last changed the line at the cursor | |

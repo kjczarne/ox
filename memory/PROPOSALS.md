@@ -5,7 +5,7 @@ tags:
   - ox
   - proposals
 created: 2026-11-27
-updated: 2026-12-28
+updated: 2027-01-02
 ---
 
 # Ox proposals
@@ -41,6 +41,7 @@ Features proposed after M4 and the first round of UI changes. Each proposal is a
 | [P24](proposals/P24-flashcards.md) | Flashcards: cards written in Quarto's syntax (divs, cloze spans, definition lists), reviewed with FSRS in a tab and on Android, with progress in `.ox/flashcards/` only; and Refinery rewritten in Rust to convert Anki packages to these cards and back | about 2.75 hours of an agent's time, one of them for Refinery; built 2026-12-28 | — (now OX-228–237 in the design doc) |
 | [P25](proposals/P25-calendar.md) | A full calendar: events as list items, notes or sections of a note (Full Calendar's and Day Planner's formats), times on tasks, day, 3-day, 5-day and week views beside the month in the Deadlines tab, and moving, resizing and making items by dragging or by keys; from Org mode, late work carried to today, a list by day, typed times and a calendar block; the day's meetings as headings in a new daily note, from its template; then read-only calendars from Outlook or Google (phase B) | about two hours and 25 minutes of an agent's time, and 25 minutes for phase B; phase A built 2026-12-27, phase B 2026-12-29 | — (now OX-216–227 and OX-238–243 in the design doc) |
 | [P26](proposals/P26-section-metadata.md) | Metadata on sections: a `meta` block of YAML under a heading is that section's frontmatter, with completion, checks and schemas; first used for meeting notes in daily notes as calendar events (P25) | about 35 minutes of an agent's time; built 2026-12-27 | — (now OX-213–215 in the design doc) |
+| [P27](proposals/P27-clone-and-setup.md) | Cloning a repository, Git over SSH for Ox's own Git (Android), and setting up Git or Syncthing from the welcome screen before a vault is open | about an hour of an agent's time; agreed and built 2027-01-02 | — (all taken on 2027-01-02; now OX-247–251 in the design doc) |
 
 ## History
 
@@ -59,3 +60,4 @@ Features proposed after M4 and the first round of UI changes. Each proposal is a
 - **P24,** flashcards in Ox and a converter for Anki's packages, was proposed on 2026-12-27, with four of its decisions taken that day.
 - **P25,** events and a full calendar in the Deadlines tab, was proposed and agreed on 2026-12-27. The user changed how repeats are written: a line in a note, matched by title to the sections of the daily notes. Phase A was built the same day (OX-216 to OX-227), and phase B, calendars from elsewhere and `.ics` files, on 2026-12-29 (OX-238 to OX-243).
 - **P26,** metadata on a note's sections, was proposed and agreed on 2026-12-27, so that meeting notes under a heading of a daily note can be events in P25's calendar. It was built the same day, first (OX-213 to OX-215).
+- **P27,** cloning, Git over SSH and setup from the welcome screen, was proposed, agreed and built on 2027-01-02 (OX-247 to OX-251).

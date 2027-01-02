@@ -47,6 +47,8 @@ export interface GitStatus {
   conflicts?: string[];
   operation?: "rebase" | "merge" | null;
   has_remote?: boolean;
+  /** The remote's address, when Ox's own Git reaches it over SSH. */
+  ssh?: string | null;
   /** Changed notes an agent wrote, and which agents: the next commit names them. */
   agents?: Record<string, string[]>;
 }

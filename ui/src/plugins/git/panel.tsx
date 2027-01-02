@@ -32,6 +32,7 @@ import {
   statusOf,
   sync,
   syncAll,
+  showSsh,
 } from "./ops";
 
 const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/i, "");
@@ -200,6 +201,7 @@ function RepoSection(props: { folder: string; single: boolean }) {
       [
         { label: "Give up the pull", run: () => void abort(s), disabled: !s.operation },
         { label: "Options…", run: () => void options(s) },
+        ...(s.ssh ? [{ label: "SSH key and server…", run: () => void showSsh(s) }] : []),
         { label: "Stop syncing this repository…", run: () => void removeRepo(s), disabled: !s.listed },
       ],
       { x: b.left, y: b.bottom + 2 },

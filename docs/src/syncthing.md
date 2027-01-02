@@ -4,6 +4,8 @@
 
 ## Setting it up
 
+With no vault open yet, the app's welcome screen does this for you: **Set up Syncthing…** asks for Syncthing's API key and address, lists the folders Syncthing keeps on this device and the vaults in them, and opens the one you pick with the plugin on. Syncthing must be running, with the folder shared to this device. With a vault open:
+
 1. Share the vault's folder in Syncthing between your devices. On a phone, put it in shared storage ([Ox on Android](android.md#syncthing)).
 2. Switch the plugin on: Settings → Plugins → **Syncthing**.
 3. Tell Ox how to reach Syncthing on this device:

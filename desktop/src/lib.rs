@@ -5,7 +5,8 @@
 //! Before a vault is open (on Android, until one is chosen), `rpc` answers the shell's own
 //! methods, `app.*`: what platform this is and which vault is open, the folders to choose one
 //! from, opening a vault, and (on Android) All files access, which reading a vault in shared
-//! storage needs. The chosen vault is remembered in the app's own config folder.
+//! storage needs. The chosen vault is remembered in the app's own config folder. The welcome
+//! screen's Git and Syncthing dialogs call the core's `setup.*`, which needs no vault either.
 
 use ox_core::rpc::{self, RpcError};
 use ox_core::{Vault, watch};
@@ -183,7 +184,7 @@ fn list_dirs(path: &Path) -> Result<Value, String> {
         .filter(|n| !n.starts_with('.'))
         .collect();
     dirs.sort_by_key(|n| n.to_lowercase());
-    let vault_like = path.join(".obsidian").is_dir() || path.join(".ox").is_dir();
+    let vault_like = ox_core::setup::vault_like(path);
     Ok(json!({
         "path": path, "parent": path.parent(), "dirs": dirs, "vault_like": vault_like,
     }))
@@ -334,6 +335,11 @@ async fn rpc(
 ) -> Result<Value, RpcError> {
     if let Some(m) = method.strip_prefix("app.") {
         return app_call(&app, &state, m, params);
+    }
+    if let Some(m) = method.strip_prefix("setup.").map(str::to_string) {
+        return tauri::async_runtime::spawn_blocking(move || ox_core::setup::dispatch(&m, params))
+            .await
+            .map_err(|e| err("internal", e.to_string()))?;
     }
     let capture = state.capture.lock().unwrap().clone();
     if let Some(root) = capture {
@@ -556,6 +562,11 @@ pub fn run_with(vault: Option<PathBuf>, capture: bool) {
         .setup(move |app| {
             let handle = app.handle().clone();
             let state = app.state::<OxState>();
+            // The phone's SSH key for Git, in the app's private storage (not backed up).
+            #[cfg(mobile)]
+            if let Ok(dir) = app.path().app_data_dir() {
+                ox_core::git::set_ssh_dir(dir.join("ssh"));
+            }
             let path = vault.or_else(|| load_settings(&handle).vault);
             #[cfg(desktop)]
             if capture {

@@ -1,10 +1,12 @@
 //! The Git plugin through libgit2, inside Ox: where there is no `git` program (Android). Remotes
-//! are reached over HTTPS with a token (`http.rs`), or on the same device by path. A pull
+//! are reached over HTTPS with a token (`http.rs`), over SSH with the device's key (`ssh.rs`), or
+//! on the same device by path. A pull
 //! rebases local commits as `git rebase` does. A rebase stopped at conflicts is carried on by
 //! the library: libgit2 keeps its state in the older form (`rebase-merge` without a todo list),
 //! which today's `git` does not read, so one device should not switch backends in the middle of
 //! one.
 
+use super::clone::{Job, Progress};
 use super::sign::Signer;
 use super::{
     Author, Backend, Blame, Commit, Creds, FileChange, Problem, RepoStatus, coauthors_in,
@@ -33,13 +35,16 @@ fn ge(e: git2::Error) -> Problem {
 
 /// What a failed fetch or push means.
 fn network_problem(what: &str, e: git2::Error) -> Problem {
+    if let Some(p) = super::ssh::take_problem() {
+        return p;
+    }
     let m = e.message().to_string();
     let l = m.to_ascii_lowercase();
     let code = if l.contains("unsupported url protocol") || l.contains("unsupported protocol") {
         return Problem::new(
             "network",
             format!(
-                "Ox reaches Git remotes over HTTPS here, not SSH: give the remote an https:// address ({m})"
+                "Ox reaches Git remotes over HTTPS and SSH here: give the remote an https:// or ssh:// address ({m})"
             ),
         );
     } else if l.contains("authentication") || l.contains("401") || l.contains("403") {
@@ -84,6 +89,64 @@ fn trust_shared_storage() {
     });
 }
 
+/// What libgit2 needs once, before any repository or remote.
+fn prepare() {
+    super::http::register();
+    super::ssh::register();
+    #[cfg(target_os = "android")]
+    trust_shared_storage();
+}
+
+fn set_credentials(creds: &Creds) {
+    super::http::set_credentials(creds);
+    super::ssh::set_credentials(creds);
+}
+
+/// Clone `url` into the new folder `dest` (`clone.rs`).
+pub(crate) fn clone(url: &str, dest: &Path, creds: &Creds, job: &Job) -> Result<(), Problem> {
+    prepare();
+    set_credentials(creds);
+    let mut cb = RemoteCallbacks::new();
+    cb.transfer_progress(|p| {
+        let resolving = p.received_objects() == p.total_objects() && p.total_deltas() > 0;
+        *job.progress.lock() = Progress {
+            phase: if resolving { "resolve" } else { "receive" },
+            done: if resolving {
+                p.indexed_deltas()
+            } else {
+                p.received_objects()
+            },
+            total: if resolving {
+                p.total_deltas()
+            } else {
+                p.total_objects()
+            },
+            bytes: p.received_bytes(),
+        };
+        !job.cancelled()
+    });
+    let mut fo = FetchOptions::new();
+    fo.remote_callbacks(cb);
+    let mut co = CheckoutBuilder::new();
+    co.safe().progress(|_, done, total| {
+        *job.progress.lock() = Progress {
+            phase: "files",
+            done,
+            total,
+            bytes: 0,
+        };
+    });
+    let r = git2::build::RepoBuilder::new()
+        .fetch_options(fo)
+        .with_checkout(co)
+        .clone(url, dest)
+        .map(drop)
+        .map_err(|e| network_problem("clone", e));
+    // The token is not for anything else this thread does.
+    set_credentials(&Creds::default());
+    r
+}
+
 fn rebase_opts<'a>() -> RebaseOptions<'a> {
     let mut co = CheckoutBuilder::new();
     co.safe().allow_conflicts(true).conflict_style_merge(true);
@@ -97,12 +160,10 @@ impl Lib {
         let no_repo = || {
             Problem::new(
                 "no_repo",
-                "The vault is not in a Git repository. Make one outside Ox (clone it with a Git app, or copy it with its .git folder), then come back",
+                "The vault is not in a Git repository. Clone one from the welcome screen, or make one outside Ox, then come back",
             )
         };
-        super::http::register();
-        #[cfg(target_os = "android")]
-        trust_shared_storage();
+        prepare();
         // libgit2 writes fetched packs into `objects/pack`, and only if the folder is there when
         // the repository opens: a repository copied without its empty folders lacks it.
         if let Ok(git_dir) = Repository::discover_path(root, std::iter::empty::<&Path>()) {
@@ -466,7 +527,7 @@ impl Backend for Lib {
     fn fetch(&self, creds: &Creds) -> Result<(), Problem> {
         let name = self.remote_name(self.branch().as_deref())?;
         let mut remote = self.repo.find_remote(&name).map_err(ge)?;
-        super::http::set_credentials(creds);
+        set_credentials(creds);
         let mut fo = FetchOptions::new();
         remote
             .fetch(&[] as &[&str], Some(&mut fo), None)
@@ -531,7 +592,7 @@ impl Backend for Lib {
             .and_then(|c| c.get_string(&format!("branch.{branch}.merge")).ok())
             .unwrap_or_else(|| full.clone());
         let mut remote = self.repo.find_remote(&remote_name).map_err(ge)?;
-        super::http::set_credentials(creds);
+        set_credentials(creds);
         let rejected = RefCell::new(None);
         // What the remote says while it receives: a gate's refusal is in it, line by line.
         let said = RefCell::new(Vec::<u8>::new());

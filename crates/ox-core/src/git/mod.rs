@@ -1,11 +1,12 @@
 //! The Git plugin's half in the core: the vault's repository, committed, pulled (rebasing local
 //! commits on the remote's) and pushed from the Ox window, as Obsidian Git does in Obsidian. The
-//! repository and its remote are set up outside Ox.
+//! repository is set up outside Ox, or cloned from the app's welcome screen (`clone.rs`).
 //!
 //! Two backends do the same things: the `git` program in the vault's folder on a computer, so the
 //! user's own settings and credentials (SSH keys, credential helpers) apply (`cli.rs`); and
 //! libgit2 inside Ox where there is no `git` program, as on Android (`libgit.rs`), reaching
-//! remotes over HTTPS with a personal access token kept on the device (`http.rs`).
+//! remotes over HTTPS with a personal access token kept on the device (`http.rs`), or over SSH
+//! with the device's own key (`ssh.rs`).
 //!
 //! The plugin syncs one or more repositories, each a folder of the vault (`repos.rs`): the
 //! vault's root, a folder at the top of its own repository, or a folder inside a bigger one.
@@ -20,6 +21,7 @@
 //! repository's folder, which this module turns into vault paths and back.
 
 mod cli;
+pub mod clone;
 mod gate;
 #[cfg(feature = "libgit")]
 mod http;
@@ -28,6 +30,8 @@ pub mod ignore;
 mod libgit;
 pub mod repos;
 mod sign;
+#[cfg(feature = "libgit")]
+pub(crate) mod ssh;
 
 pub use repos::Repo;
 
@@ -106,7 +110,9 @@ pub fn settings(cfg: &Config) -> Settings {
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Problem {
     /// no_repo, not_installed, busy, conflicts, dirty, no_remote, no_upstream, rejected, auth,
-    /// network, timeout, gate (the Logbook's gate refused it) or git.
+    /// network, timeout, gate (the Logbook's gate refused it) or git; over SSH also ssh_key (none
+    /// here), ssh_host_new, ssh_host_changed or repository; cloning, bad_address, exists,
+    /// cancelled or io.
     pub code: &'static str,
     pub message: String,
     /// The Logbook's gate's problems, by vault path, when it refused a commit or a push.
@@ -250,12 +256,30 @@ pub(crate) struct Author {
     pub sign: Option<sign::Signer>,
 }
 
-/// HTTPS credentials for the library's transport.
+/// Credentials for the library's transports.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(not(feature = "libgit"), allow(dead_code))]
-pub(crate) struct Creds {
+pub struct Creds {
+    /// For HTTPS.
     pub username: String,
     pub token: String,
+    /// The folder of this device's SSH key and the servers it knows (`ssh_dir`).
+    pub ssh_dir: Option<PathBuf>,
+    /// Set to stop a clone.
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+static SSH_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Keep this device's SSH key in `dir` (the Android app's private storage).
+pub fn set_ssh_dir(dir: PathBuf) {
+    *SSH_DIR.lock() = Some(dir);
+}
+
+/// Where Ox's own Git keeps this device's SSH key: outside every vault.
+pub(crate) fn ssh_dir() -> Option<PathBuf> {
+    let set = SSH_DIR.lock().clone();
+    set.or_else(|| crate::config::computer_dir().map(|d| d.join("ssh")))
 }
 
 /// Ox's own files that belong to this machine (its index, its layout, its record of agents'
@@ -307,6 +331,11 @@ pub(crate) fn to_vault(prefix: &str, repo_path: &str) -> Option<String> {
 fn cli_available() -> bool {
     static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *HAS.get_or_init(|| !cfg!(target_os = "android") && cli::available())
+}
+
+/// Whether Git here is the `git` program.
+pub fn has_program() -> bool {
+    cli_available()
 }
 
 /// libgit2, where this build of Ox has it (the `libgit` feature).
@@ -506,6 +535,8 @@ fn creds(s: &Settings) -> Creds {
     Creds {
         username: s.username.clone(),
         token: s.token.clone(),
+        ssh_dir: ssh_dir(),
+        cancel: None,
     }
 }
 
@@ -738,6 +769,14 @@ fn repo_status(v: &Vault, sc: &Scope) -> Value {
                 c.from = c.from.as_deref().map(|f| sc.repo.vault_path(f));
             }
             st.conflicts = sc.vault_paths(&st.conflicts);
+            // An SSH remote that Ox's own Git reaches: with this device's key (`git:ssh`).
+            #[cfg(feature = "libgit")]
+            if b.name() == "library" {
+                out["ssh"] = json!(
+                    b.setting("remote.origin.url")
+                        .filter(|u| ssh::parse_url(u).is_some())
+                );
+            }
             for (k, val) in json!(st).as_object().expect("a struct") {
                 out[k] = val.clone();
             }

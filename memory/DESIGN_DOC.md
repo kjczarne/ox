@@ -6,7 +6,7 @@ tags:
   - logbook
   - requirements
 created: 2026-11-26
-updated: 2026-12-30
+updated: 2027-01-02
 status: draft
 ---
 
@@ -498,6 +498,16 @@ Of Hydrox's other requirements: NFR-2 and NFR-3, the scale, are measured in the 
 | OX-245 | `editor:extract-heading` moves the section at the cursor to a note of its own and leaves a link. Links into the section follow it from any note, footnotes and comments it refers to go along, its `meta` block becomes frontmatter, and one Undo puts everything back. Asked for directly, as Obsidian's Note composer has it. | S |
 | OX-246 | Agents are told how flashcards are written: the MCP tool `flashcards_guide`, also in notes-only conversations (there without the user's decks), serves the text of the skill `skills/ox-flashcards`, whose examples a test reads as cards. Asked for directly. | S |
 
+**Cloning, Git over SSH, and setup before a vault** ([P27](proposals/P27-clone-and-setup.md)), added 2027-01-02.
+
+| ID | Requirement | Priority |
+| --- | --- | --- |
+| OX-247 | Ox's own Git reaches SSH remotes (clone, fetch, pull, push) through a transport of its own over `russh` and `ring`, without OpenSSL or libssh2. The key is the device's own (Ed25519), made by Ox and kept outside every vault, readable by the user alone; only its public half is shown. | M |
+| OX-248 | An SSH server is refused until its fingerprint has been shown and accepted, before anything is sent to it. One whose key has changed is refused, and must be forgotten before it can be accepted again. `git:ssh` shows the key and the server in an open vault. | M |
+| OX-249 | The app's welcome screen clones a repository, with progress and a way to cancel, through the `git` program or Ox's own Git. The clone is made beside its destination and renamed when whole, so a failed or stopped one leaves nothing. Addresses that hold a password, or would run a program, are refused, and a token is not sent over plain http. | M |
+| OX-250 | The welcome screen finds the vault among Syncthing's folders on the device. After either, the vault opens with the plugin on and its settings where the plugin keeps them, the device's own outside the vault. | S |
+| OX-251 | Android's backups and device transfers leave out the app's private storage, which holds the SSH key, tokens and API keys. | M |
+
 **Flashcards** — added 2026-12-28 from [P24](proposals/P24-flashcards.md), when it was implemented.
 
 | ID | Requirement | Priority |
@@ -645,6 +655,7 @@ After M4, features are proposed in [proposals/](proposals/), one note each (P1, 
 - [ ] `[[SMP-01JD…]]` opens the record wherever it sits in the tree.
 - [ ] Claude Code, via MCP, reads the active note and selection and writes a reply note that appears in Ox without a reload.
 - [ ] Delete `.ox/index.sqlite` and rebuild; switcher, backlinks and task queries return the same results.
+- **Cloning, SSH and setup:** OX-247–251 ([P27](proposals/P27-clone-and-setup.md)), built 2027-01-02 on the branch `proposal-27-clone-and-setup`. Core tests against a real `sshd` (no key, a server not accepted, a key not authorised, no such repository, a clone, a rebase and a push larger than a window, a host key changed), clones stopped and failed, and a pretend Syncthing; unit tests; end to end in headless Chrome at phone size, with a stand-in for the app's shell. On the Android emulator: cloned over SSH from the welcome screen, committed and pushed. The dialogs, by keys too, in WebKitGTK off screen. Not tried against a public Git host or a real Syncthing on a phone.
 
 ## Open decisions
 

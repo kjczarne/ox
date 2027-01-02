@@ -7140,6 +7140,223 @@ await check("flashcards on a phone: a tap shows the answer, large grades below, 
   await waitFor(async () => !(await page.$(".app.phone")), "the desktop layout again");
 });
 
+// The app's welcome screen (P27): the page as the app has it, with no vault open. A stand-in for
+// the shell answers `app.*` and `setup.*`; everything else goes to `ox serve`.
+async function welcome(answers, size = { width: 412, height: 860, isMobile: true, hasTouch: true }) {
+  const context = await browser.createBrowserContext();
+  const p = await context.newPage();
+  p.on("pageerror", (e) => pageErrors.push(`${e.message} (welcome screen, during: ${currentTest})`));
+  await p.setViewport(size);
+  await p.evaluateOnNewDocument(
+    (url, given) => {
+      if (window.top !== window) return;
+      const calls = (window.__calls = []);
+      const turns = {};
+      let opened = null;
+      const ws = new WebSocket(url);
+      const ready = new Promise((r) => ws.addEventListener("open", r));
+      const waiting = new Map();
+      let n = 0;
+      ws.addEventListener("message", (m) => {
+        const d = JSON.parse(m.data);
+        waiting.get(d.id)?.(d);
+      });
+      const serve = async (method, params) => {
+        await ready;
+        const id = ++n;
+        const d = await new Promise((r) => {
+          waiting.set(id, r);
+          ws.send(JSON.stringify({ id, method, params }));
+        });
+        if (d.error) throw d.error;
+        return d.result;
+      };
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: () => 0,
+        invoke: async (cmd, a) => {
+          if (cmd !== "rpc") return 0;
+          const { method, params } = a;
+          calls.push([method, params]);
+          if (method === "app.status") return { platform: "android", mobile: true, vault: opened, remembered: null, start: "/storage/emulated/0", storage: true, error: null };
+          if (method === "app.dirs") return { path: params.path, parent: "/storage", dirs: ["Documents", "Music"], vault_like: false };
+          if (method === "app.open") return void (opened = params.path);
+          if (method === "app.pending_capture") return { shared: [], open: false, review: false };
+          if (method === "app.pending_cards") return { cards: false };
+          if (method.startsWith("app.") || method === "config.set" || method === "workspace.save") return {};
+          if (given[method]) {
+            // One answer after another; the last one stays.
+            const i = (turns[method] = (turns[method] ?? -1) + 1);
+            const r = given[method][Math.min(i, given[method].length - 1)];
+            if (r?.wait) await new Promise((done) => setTimeout(done, r.wait));
+            if (r?.fail) throw r.fail;
+            return r?.value ?? r;
+          }
+          const result = await serve(method, params);
+          // Earlier checks switch the plugin on in the shared vault: here each check says.
+          if (method === "vault.info") result.config.plugins.git = { ...result.config.plugins.git, enabled: !!window.__gitOn };
+          return result;
+        },
+      };
+    },
+    `ws://127.0.0.1:${PORT}/ws?token=e2e`,
+    answers,
+  );
+  await p.goto(`http://127.0.0.1:${PORT}/`);
+  await p.waitForSelector(".vc-setup");
+  const button = async (text) => {
+    const h = await p.evaluateHandle((t) => [...document.querySelectorAll("button")].filter((b) => !b.disabled && b.textContent.includes(t)).pop(), text);
+    assert(h.asElement(), `no button ${text}`);
+    await h.asElement().evaluate((b) => b.scrollIntoView({ block: "center" }));
+    await h.asElement().click();
+  };
+  const field = async (label, text) => {
+    const h = await p.evaluateHandle((l) => [...document.querySelectorAll(".setup-field")].find((f) => f.querySelector(".setup-name")?.textContent === l)?.querySelector("input"), label);
+    assert(h.asElement(), `no field ${label}`);
+    if (text !== undefined) {
+      await h.asElement().evaluate((i) => i.select());
+      await h.asElement().type(text);
+    }
+    return h.asElement().evaluate((i) => i.value);
+  };
+  const calls = (m) => p.evaluate((x) => window.__calls.filter((c) => c[0] === x).map((c) => c[1]), m);
+  const shot = async (name) => {
+    if (process.env.OX_E2E_DEBUG) await p.screenshot({ path: join(process.env.OX_E2E_DEBUG, `${name}.png`) });
+  };
+  return { p, button, field, calls, shot, close: () => context.close() };
+}
+
+await check("the welcome screen clones over SSH: the key, the server accepted, progress, and the vault opens with the plugin on", async () => {
+  const server = (state) => ({ server: "example.org", fingerprint: "SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG", state });
+  const w = await welcome({
+    "setup.git": [{ program: false, library: true }],
+    "setup.ssh_key": [{ public: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample Ox" }],
+    "setup.ssh_server": [server("new"), server("known")],
+    "setup.ssh_trust": [{}],
+    "setup.clone_progress": [{ phase: "receive", done: 1, total: 4, bytes: 1500000 }],
+    "setup.clone": [{ fail: { code: "auth", message: "example.org does not accept this key (git:ssh shows it)" } }, { wait: 1200, value: { path: "/storage/emulated/0/Documents/notes" } }],
+  });
+  try {
+    await w.shot("welcome");
+    await w.button("Clone with Git");
+    await w.p.waitForSelector(".setup-dialog");
+    await w.field("The repository's address", "git@example.org:me/notes.git");
+    await w.p.waitForFunction(() => document.querySelector(".setup-key")?.value.startsWith("ssh-ed25519 "));
+    assert((await w.field("The new folder's name")) === "notes", "named after the repository");
+    assert((await w.field("Clone into")) === "/storage/emulated/0/Documents", "into Documents");
+    assert(!(await w.p.evaluate(() => document.body.textContent.includes("Access token"))), "no token over SSH");
+    await w.field("Your name", "Ann Lee");
+    await w.button("Clone");
+    await w.p.waitForSelector(".setup-server code");
+    assert((await w.calls("setup.clone")).length === 0 && (await w.calls("setup.ssh_trust")).length === 0, "nothing before the server is accepted");
+    await w.shot("welcome-ssh");
+    await w.button("Accept and clone");
+    // What went wrong is said, without pointing at a command that cannot be run here.
+    await w.p.waitForFunction(() => document.querySelector(".setup-dialog .vc-error")?.textContent === "example.org does not accept this key");
+    assert((await w.calls("setup.ssh_trust"))[0].fingerprint === server("new").fingerprint, "the fingerprint shown is the one accepted");
+    await w.button("Clone");
+    await w.p.waitForFunction(() => document.querySelector(".setup-progress")?.textContent.includes("Receiving: 25% (1.5 MB)"));
+    await w.p.waitForSelector(".app", { timeout: 15000 });
+    assert((await w.calls("app.open"))[0].path === "/storage/emulated/0/Documents/notes", "the clone is opened");
+    const set = (await w.calls("config.set"))[0].values;
+    assert(JSON.stringify(set) === JSON.stringify({ "plugins.git.enabled": true, "plugins.git.author_name": "Ann Lee" }), JSON.stringify(set));
+  } finally {
+    await w.close();
+  }
+});
+
+await check("the welcome screen refuses a server whose key changed, asks for a token over https, and Back closes the dialog", async () => {
+  const w = await welcome({
+    "setup.git": [{ program: false, library: true }],
+    "setup.ssh_key": [{ public: "ssh-ed25519 AAAA Ox" }],
+    "setup.ssh_server": [{ server: "example.org", fingerprint: "SHA256:other", state: "changed" }],
+    "setup.clone": [{ fail: { code: "network", message: "Could not reach the remote" } }],
+  });
+  try {
+    await w.button("Clone with Git");
+    await w.p.waitForSelector(".setup-dialog");
+    await w.field("The repository's address", "git@example.org:me/notes.git");
+    await w.button("Clone");
+    await w.p.waitForSelector(".setup-server.changed");
+    await w.shot("welcome-changed");
+    assert(await w.p.$eval(".setup-dialog button[type=submit]", (b) => b.disabled), "it cannot go on");
+    await w.field("The repository's address", "https://example.org/me/notes.git");
+    await w.field("User name", "ann");
+    await w.field("Access token", "t0ken");
+    await w.button("Clone");
+    await w.p.waitForSelector(".setup-dialog .vc-error");
+    const c = (await w.calls("setup.clone"))[0];
+    assert(c.token === "t0ken" && c.username === "ann" && c.url.startsWith("https:"), JSON.stringify(c));
+    await w.p.evaluate(() => history.back());
+    await w.p.waitForFunction(() => !document.querySelector(".setup-dialog"));
+    assert(await w.p.$(".vault-chooser"), "the welcome screen is still there");
+  } finally {
+    await w.close();
+  }
+});
+
+await check("the welcome screen finds the vault among Syncthing's folders", async () => {
+  const folder = (id, more) => ({ id, label: id, path: `/storage/emulated/0/${id}`, paused: false, readable: true, vault_like: false, inside: [], ...more });
+  const w = await welcome({
+    "setup.syncthing": [
+      { fail: { code: "unauthorized", message: "Syncthing refused the API key" } },
+      { address: "https://127.0.0.1:8384", folders: [folder("Photos", { readable: false }), folder("Sync", { inside: ["/storage/emulated/0/Sync/notes"] })] },
+    ],
+  });
+  try {
+    await w.button("Set up Syncthing");
+    await w.p.waitForSelector(".setup-dialog");
+    await w.field("API key", "wrong");
+    await w.button("Find the folders");
+    await w.p.waitForSelector(".setup-dialog .vc-error");
+    await w.field("API key", "k3y");
+    await w.button("Find the folders");
+    await w.p.waitForSelector(".setup-folder");
+    await w.shot("welcome-syncthing");
+    assert(await w.p.$eval(".setup-folder", (b) => b.disabled), "a folder that cannot be read cannot be chosen");
+    await w.button("Sync / notes");
+    await w.p.waitForSelector(".app", { timeout: 15000 });
+    assert((await w.calls("app.open"))[0].path === "/storage/emulated/0/Sync/notes", "the vault inside the folder");
+    const values = (await w.calls("config.set"))[0]?.values ?? {};
+    assert(values["plugins.syncthing.api_key"] === "k3y" && values["plugins.syncthing.address"] === "https://127.0.0.1:8384", JSON.stringify(values));
+  } finally {
+    await w.close();
+  }
+});
+
+await check("git:ssh shows the key and accepts the server of an open vault's remote", async () => {
+  const server = (state) => ({ server: "example.org", fingerprint: "SHA256:abc", state });
+  const w = await welcome(
+    {
+      "setup.ssh_key": [{ public: "ssh-ed25519 AAAA Ox" }],
+      "setup.ssh_server": [server("new"), server("known")],
+      "setup.ssh_trust": [{}],
+      "git.status": [{ repos: [{ folder: "", name: "notes", listed: false, auto: { every: 0, on_start: false, when_hidden: false }, running: null, last: null, pending_push: false, problem: null, backend: "library", branch: "main", changes: [], conflicts: [], has_remote: true, ssh: "git@example.org:me/notes.git" }] }],
+    },
+    { width: 1400, height: 900 },
+  );
+  try {
+    await w.p.evaluate(() => (window.__gitOn = true));
+    await w.button("Open this folder");
+    await w.p.waitForSelector(".app", { timeout: 15000 });
+    await w.p.keyboard.down("Control");
+    await w.p.keyboard.press("p");
+    await w.p.keyboard.up("Control");
+    await w.p.waitForSelector(".picker-input");
+    await w.p.keyboard.type("this device's SSH key");
+    await w.p.waitForFunction(() => document.querySelector(".picker")?.textContent.includes("SSH key and the server"));
+    await w.p.keyboard.press("Enter");
+    await w.p.waitForSelector(".setup-server code");
+    await w.shot("git-ssh");
+    await w.button("Accept this server");
+    await w.p.waitForFunction(() => document.querySelector(".setup-server")?.textContent.includes("is accepted"));
+    assert((await w.calls("setup.ssh_trust"))[0].url === "git@example.org:me/notes.git", "the remote's server");
+    await w.p.keyboard.press("Escape");
+    await w.p.waitForFunction(() => !document.querySelector(".setup-server"));
+  } finally {
+    await w.close();
+  }
+});
+
 await check("no errors in the page", async () => {
   const errors = pageErrors.filter((e) => !e.includes("frame is sandboxed")); // the sandbox blocking scripts is expected
   assert(errors.length === 0, errors.join("\n"));

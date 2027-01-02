@@ -34,7 +34,7 @@ An app signed with another key does not install over Ox. Should the key be lost,
 ## The first start
 
 1. **All files access.** Ox reads your vault as a folder, where your sync app keeps it, and Android allows that only to apps with All files access. Ox asks: tap **Allow All files access**, turn on *Allow access to manage all files* for Ox, and come back.
-2. **The vault.** Pick the folder that holds your notes (an Obsidian vault works as it is; a folder with `.obsidian` or `.ox` in it says so), and tap **Open**. Ox remembers it and opens it on later starts.
+2. **The vault.** With your notes not on the phone yet, **Clone with Git…** gets them from a repository ([Git](#git)); with Syncthing running, **Set up Syncthing…** finds its folder ([Syncthing](#syncthing)). Or pick the folder that holds your notes (an Obsidian vault works as it is; a folder with `.obsidian` or `.ox` in it says so), and tap **Open**. Ox remembers it and opens it on later starts.
 
 ## On a phone
 
@@ -59,14 +59,19 @@ Your sync app writes into the vault while Ox runs. Ox reads the folder again whe
 1. Install Syncthing on your computer, and a Syncthing app on the phone (Syncthing-Fork, from F-Droid or Google Play).
 2. Share the vault's folder from the computer to the phone, and on the phone put it in shared storage, such as `Documents/notes`.
 3. Leave Ox's own files out of syncing that should differ per device: add `.ox/index.sqlite*` to the folder's ignore patterns. `.ox/config.toml` and the tag registry are shared; the phone's layout is not in the vault.
-4. In Ox, switch on the **Syncthing** plugin and paste Syncthing's API key into its options (Syncthing-Fork keeps its settings private, so Ox cannot read them on the phone), with the address `https://127.0.0.1:8384`. The status at the foot of the Files drawer then says how the vault syncs; Ox has Syncthing send each note as soon as you save it, and conflict copies open in the compare view. See [Syncing with Syncthing](syncthing.md).
+4. On Ox's welcome screen, tap **Set up Syncthing…**, paste Syncthing's API key, and pick the folder. With the vault open already, switch on the **Syncthing** plugin instead and paste Syncthing's API key into its options (Syncthing-Fork keeps its settings private, so Ox cannot read them on the phone), with the address `https://127.0.0.1:8384`. The status at the foot of the Files drawer then says how the vault syncs; Ox has Syncthing send each note as soon as you save it, and conflict copies open in the compare view. See [Syncing with Syncthing](syncthing.md).
 
 ### Git
 
-With the vault in a Git repository, Ox commits, pulls and pushes it itself, with its own Git: no Git app is needed after the first copy.
+With the vault in a Git repository, Ox clones, commits, pulls and pushes it itself, with its own Git: no Git app is needed.
 
-1. Put the repository into shared storage once: clone it with a Git app (such as MGit), or copy the vault's folder with its `.git` folder from your computer.
-2. Give the repository's remote an `https://` address (Ox reaches remotes over HTTPS on the phone, not SSH).
-3. In Ox, switch on the **Git** plugin, and in its options set your user name at the Git host and an access token that may read and write the repository.
+1. On the welcome screen, tap **Clone with Git…** and give the repository's address ([Cloning a repository](git.md#cloning-a-repository)):
+   - **SSH** (`git@host:me/notes.git`): copy the phone's public key and add it at your Git host, then check the server's fingerprint.
+   - **HTTPS:** your user name and an access token that may read and write the repository.
+2. Give your name and email, for the commits, and tap **Clone**. The vault goes into `Documents` unless you say otherwise, and opens with the Git plugin on.
+
+A repository already in shared storage, from a Git app or copied with its `.git` folder, works too: open its folder, switch on the **Git** plugin, and set a token in its options, or add the phone's key (`git:ssh`) for an SSH remote.
+
+The phone's key and tokens are in the app's private storage, and Android's backups leave all of it out.
 
 `git:sync` then commits, pulls and pushes; its status is at the foot of the Files drawer, and conflicts open in the compare view, one column on a phone. Ox never commits its own files for each device, such as `.ox/index.sqlite*` and `.ox/workspace.json`. Run [`ox gitignore`](cli.md#setting-up-a-vault) in the vault once on a computer, so the `git` program leaves them out too. See [Syncing with Git](git.md).

@@ -32,6 +32,7 @@ import {
   showConflicts,
   sync,
   syncAll,
+  showSsh,
 } from "./ops";
 import { focusGitPanel, GitPanel } from "./panel";
 import { blameExtension, clearBlame, lineHistory, refreshBlame, toggleBlame } from "./gutter";
@@ -157,6 +158,7 @@ export const gitPlugin = definePlugin(manifest, {
       { id: "git:add-repo", title: "Git: add a repository (a folder of the vault)…", run: () => addRepo() },
       { id: "git:remove-repo", title: "Git: stop syncing a repository…", run: () => removeRepo() },
       { id: "git:repo-options", title: "Git: a repository's options…", run: () => options() },
+      { id: "git:ssh", title: "Git: this device's SSH key and the server…", run: () => showSsh() },
     );
     ctx.registerPanel({ id: "git", title: "Git", render: () => <GitPanel />, home: { side: "right", section: "top" } });
     ctx.registerStatusItem({

@@ -2,7 +2,7 @@
 
 Ox is built from source. You need:
 
-- Rust 1.85 or newer
+- Rust 1.95 or newer (1.97 for the desktop and Android apps)
 - Node 22.12 or newer
 - Chrome or Chromium, for the app window
 

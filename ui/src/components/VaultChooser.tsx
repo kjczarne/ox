@@ -1,9 +1,13 @@
 // Choosing the vault, in the app (desktop and Android) when none is open: on Android, first All
 // files access (Ox reads the vault where the sync app keeps it, in shared storage), then a folder.
-// The app remembers the choice (desktop/src/lib.rs).
+// The app remembers the choice (desktop/src/lib.rs). Or the vault comes from a Git repository or
+// Syncthing (SetupDialogs.tsx), and opens with that plugin set up.
 
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { plugins } from "virtual:ox-plugins";
 import { api, type AppStatus } from "../api";
+import { pluginSettings } from "../setup";
+import { type Chosen, CloneDialog, SyncthingDialog } from "./SetupDialogs";
 
 export function VaultChooser(props: { status: AppStatus; onOpen: () => void }) {
   const [status, setStatus] = createSignal(props.status);
@@ -13,6 +17,8 @@ export function VaultChooser(props: { status: AppStatus; onOpen: () => void }) {
   const [vaultLike, setVaultLike] = createSignal(false);
   const [error, setError] = createSignal<string | null>(props.status.error ?? null);
   const [busy, setBusy] = createSignal(false);
+  const [dialog, setDialog] = createSignal<"git" | "syncthing" | null>(null);
+  const has = (id: string) => plugins.some((p) => p.id === id);
 
   const list = async (p: string) => {
     try {
@@ -42,16 +48,26 @@ export function VaultChooser(props: { status: AppStatus; onOpen: () => void }) {
   });
   onCleanup(() => document.removeEventListener("visibilitychange", onVisible));
 
-  const open = async (p = path()) => {
+  const open = async (p = path(), setup?: Chosen) => {
     setBusy(true);
     try {
       await api.appOpen(p);
+      if (setup) {
+        const on = (await api.info()).config.plugins?.[setup.id]?.enabled === true;
+        const values = pluginSettings(setup.id, setup.given, on);
+        if (Object.keys(values).length) await api.configSet(values);
+      }
       props.onOpen();
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
+  };
+
+  const chosen = (c: Chosen) => {
+    setDialog(null);
+    void open(c.path, c);
   };
 
   const join = (dir: string) => (path().endsWith("/") ? path() : `${path()}/`) + dir;
@@ -100,9 +116,30 @@ export function VaultChooser(props: { status: AppStatus; onOpen: () => void }) {
         <button type="button" class="btn primary big" disabled={busy()} onClick={() => void open()}>
           {busy() ? "Opening…" : vaultLike() ? `Open ${path().split("/").filter(Boolean).pop() ?? path()}` : "Open this folder"}
         </button>
+        <Show when={has("git") || has("syncthing")}>
+          <div class="vc-setup">
+            <p>Your notes are not on this device yet, or Syncthing keeps them here?</p>
+            <Show when={has("git")}>
+              <button type="button" class="btn big" disabled={busy()} onClick={() => setDialog("git")}>
+                Clone with Git…
+              </button>
+            </Show>
+            <Show when={has("syncthing")}>
+              <button type="button" class="btn big" disabled={busy()} onClick={() => setDialog("syncthing")}>
+                Set up Syncthing…
+              </button>
+            </Show>
+          </div>
+        </Show>
       </Show>
       <Show when={error()}>
         <p class="vc-error">{error()}</p>
+      </Show>
+      <Show when={dialog() === "git"}>
+        <CloneDialog status={status()} folder={path()} onDone={chosen} onClose={() => setDialog(null)} />
+      </Show>
+      <Show when={dialog() === "syncthing"}>
+        <SyncthingDialog status={status()} folder={path()} onDone={chosen} onClose={() => setDialog(null)} />
       </Show>
     </div>
   );

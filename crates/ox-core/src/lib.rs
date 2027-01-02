@@ -44,6 +44,7 @@ pub mod schema;
 pub mod search;
 pub mod sections;
 pub mod sendto;
+pub mod setup;
 pub mod sources;
 pub mod switcher;
 pub mod syncthing;

@@ -8,6 +8,7 @@ import { api, type GitResult } from "../../api";
 import { notePath, openPath } from "../../actions";
 import { runCommand } from "../../commands";
 import { confirmModal, Picker, pickFolder, promptModal } from "../../components/modals";
+import { SshSetup } from "../../components/SshSetup";
 import { noteForCompare, openCompareDialog, saveCompared } from "../../components/MergeDialog";
 import { flushAll } from "../../docs";
 import { rank } from "../../fuzzy";
@@ -423,4 +424,36 @@ export async function options(r?: GitStatus) {
   if (!target.listed) return void runCommand("settings:open", "plugin:git");
   await repoOptions(target.folder);
   await refresh();
+}
+
+/** This device's SSH key, and the server of the repository's remote, for Ox's own Git. */
+export async function showSsh(r?: GitStatus) {
+  if (!r) await refresh();
+  const all = r ? [r] : repos();
+  if (all.length && all.every((x) => x.backend === "git")) return notify("The git program reaches your repositories here, with your own SSH keys (~/.ssh)");
+  const url = all.find((x) => x.ssh)?.ssh ?? null;
+  let first!: HTMLButtonElement;
+  openModal(() => {
+    queueMicrotask(() => first?.focus());
+    return (
+      <div
+        class="prompt setup-dialog"
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") {
+            e.preventDefault();
+            closeModal();
+          }
+        }}
+      >
+        <h2>Git over SSH</h2>
+        <SshSetup url={url} />
+        <div class="dialog-buttons">
+          <button ref={first} type="button" class="btn" onClick={() => closeModal()}>
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  });
 }

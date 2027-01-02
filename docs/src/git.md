@@ -4,7 +4,7 @@ The **Git** plugin commits, pulls and pushes Git repositories in the vault from 
 
 A repository can be the whole vault, or a folder of it: a team's notes in a repository of their own, say, while the rest of the vault syncs another way. One vault can hold several.
 
-Ox does not make the repositories or their remotes: set those up outside Ox (`git init`, then `git remote add origin <url>` and a first push, or `git clone`).
+Make the repository and its remote outside Ox (`git init`, then `git remote add origin <url>` and a first push), or [clone one](#cloning-a-repository) from the app's welcome screen.
 
 ## Setting it up
 
@@ -14,15 +14,43 @@ Ox does not make the repositories or their remotes: set those up outside Ox (`gi
 
 **On a computer**, Ox runs the `git` program in each repository's folder, so your own Git settings, SSH keys and credential helpers apply. Ox never waits for a password: if Git would have to ask for one, the command fails with Git's message. Use an SSH agent or a credential helper.
 
-**On Android**, or on a computer without `git`, Ox uses its own Git (libgit2). It reaches remotes over HTTPS:
+**On Android**, or on a computer without `git`, Ox uses its own Git (libgit2). It reaches remotes over SSH, with a [key of this device's own](#ssh-keys-and-servers), or over HTTPS:
 
-- In the plugin's options, set your **HTTPS user name** at the Git host and an **access token** that may read and write the repository. On GitHub, that is a fine-grained personal access token with *Contents: read and write* for that repository.
+- For HTTPS, in the plugin's options, set your **HTTPS user name** at the Git host and an **access token** that may read and write the repository. On GitHub, that is a fine-grained personal access token with *Contents: read and write* for that repository.
 - A repository on another host or of another owner can have its own user name and token, in its own options (below).
-- Remotes with `git@…` (SSH) addresses need an `https://` address there.
-- Get each repository onto the phone once, with a Git app or by copying its folder with its `.git` folder; Ox then keeps it in sync.
+- Clone the vault's repository from the welcome screen. Get any other onto the phone once, with a Git app or by copying its folder with its `.git` folder; Ox then keeps it in sync.
 - If a repository names no author, set **Author name** and **Author email**.
 
 The user names, tokens and authors are kept on this device only, never in the vault ([Configuration reference](config.md)).
+
+## Cloning a repository
+
+The app, on a computer or a phone, asks for a vault when none is open. **Clone with Git…** there gets one from its repository:
+
+1. Give the **address**: SSH (`git@host:me/notes.git`, or `ssh://…`), or one that starts with `https://`.
+2. With Ox's own Git (on a phone), add what the address needs:
+   - **SSH:** copy this device's public key, add it at your Git host, and press **Clone**. At the first connection Ox shows the server's fingerprint; compare it with those your host publishes, then press **Accept and clone**.
+   - **HTTPS:** your user name and an access token. A public repository needs neither to be cloned.
+3. Choose the folder to clone into and the new folder's name, and **Clone**. **Cancel** stops it.
+
+The vault then opens with the Git plugin on, and the token, your name and your email kept on this device. That switches the plugin on in the vault's `.ox/config.toml`, so the first sync commits that file, unless the vault had it on already.
+
+On a computer with the `git` program, Ox clones with it, and with your own keys and credentials. If SSH does not know the server yet, connect to it once in a terminal.
+
+The whole history is fetched. A clone that fails or is stopped leaves nothing behind. Ox's own Git does not fetch submodules or Git LFS files.
+
+## SSH keys and servers
+
+This is for Ox's own Git. The `git` program uses your own SSH settings.
+
+`git:ssh` (also **SSH key and server…** in the Git panel's ⋯ menu) shows:
+
+- **This device's public key**, made the first time it is needed (Ed25519). Add it to your account at the Git host, or to the one repository as a deploy key that may write. The private key stays on this device: in the app's private storage on a phone, and in `~/.config/ox/ssh/` on a computer. Uninstalling the Android app removes it: take the old key off your Git host, and add the new one.
+- **The server** of the repository's remote, with its fingerprint. Ox connects only to servers accepted here or while cloning.
+
+If a server shows another key than before, Ox stops: something may be between you and it. If its owner really replaced the key, **Forget the old key**, and check the new one.
+
+Ox's own Git uses Ed25519 keys only, its own and the server's. GitHub, GitLab, Codeberg and Bitbucket have them. Hosts with RSA only, such as Azure DevOps and AWS CodeCommit, need an `https://` address.
 
 ## Several repositories
 
