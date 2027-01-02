@@ -51,26 +51,36 @@ ANDROID_TARGET ?= aarch64
 ANDROID_PROFILE ?=
 ANDROID_ENV = ANDROID_HOME=$(ANDROID_HOME) JAVA_HOME=$(ANDROID_JAVA) PATH=$(ANDROID_JAVA)/bin:$$PATH \
 	NDK_HOME=$(ANDROID_HOME)/ndk/$$(ls $(ANDROID_HOME)/ndk | sort -V | tail -1)
-ANDROID_KEY ?= $(HOME)/.config/ox/android-release.jks
+# The signing key, with its password in keystore.properties beside it: outside the repository, so
+# that a new clone finds both again. The build reads the password through a link.
+ANDROID_KEY ?= $(HOME)/ox-signing/android-release.jks
+ANDROID_PW = $(dir $(ANDROID_KEY))keystore.properties
+ANDROID_PW_LINK = desktop/gen/android/keystore.properties
 
 android: ui/node_modules
+	@if [ ! -e $(ANDROID_PW_LINK) ] && [ -e "$(ANDROID_PW)" ]; then ln -sfn "$(ANDROID_PW)" $(ANDROID_PW_LINK); fi
+	@case "$(ANDROID_PROFILE)" in *--debug*) ;; *) test -e $(ANDROID_PW_LINK) || { \
+		echo "No signing key: a phone does not install an unsigned release. Run \`make android-key\` once,"; \
+		echo "or put your key and its keystore.properties back in $(dir $(ANDROID_KEY)) (docs/src/android.md)."; exit 1; };; esac
 	$(CHOSEN_UI)
 	@$(LEFT_OUT) && features=$$($(CHOICE) node ui/plugins.mjs features) && \
 	(cd desktop && $(ANDROID_ENV) cargo tauri android build --apk --target $(ANDROID_TARGET) $(ANDROID_PROFILE) \
 		--features "custom-protocol,$$features" -- --no-default-features) && $(SAY_LEFT_OUT)
 	@find desktop/gen/android/app/build/outputs/apk -name '*.apk' -newer desktop/Cargo.toml
 
-# A signing key of your own for release builds, made once. Its password is random and kept in
-# desktop/gen/android/keystore.properties, which git ignores.
+# A signing key of your own for release builds, made once, with a random password in
+# keystore.properties beside it. Git ignores the link to that in desktop/gen/android.
 android-key:
-	@test ! -e $(ANDROID_KEY) || { echo "$(ANDROID_KEY) exists already"; exit 1; }
-	mkdir -p $(dir $(ANDROID_KEY))
-	pw=$$(head -c 24 /dev/urandom | base64 | tr -d '/+=') && \
-	$(ANDROID_JAVA)/bin/keytool -genkeypair -keystore $(ANDROID_KEY) -alias ox -keyalg RSA -keysize 4096 \
-		-validity 36500 -storepass "$$pw" -keypass "$$pw" -dname "CN=Ox" && \
-	printf 'storeFile=%s\nkeyAlias=ox\npassword=%s\n' "$(ANDROID_KEY)" "$$pw" > desktop/gen/android/keystore.properties
-	chmod 600 $(ANDROID_KEY) desktop/gen/android/keystore.properties
-	@echo "Made $(ANDROID_KEY). Keep it: updates of the app must be signed with it."
+	@for f in "$(ANDROID_KEY)" "$(ANDROID_PW)" $(ANDROID_PW_LINK); do \
+		test ! -e "$$f" || { echo "$$f exists already"; exit 1; }; done
+	@umask 077 && mkdir -p "$(dir $(ANDROID_KEY))" && \
+	export OX_KEY_PW=$$(head -c 24 /dev/urandom | base64 | tr -d '/+=') && \
+	$(ANDROID_JAVA)/bin/keytool -genkeypair -keystore "$(ANDROID_KEY)" -alias ox -keyalg RSA -keysize 4096 \
+		-validity 36500 -storepass:env OX_KEY_PW -keypass:env OX_KEY_PW -dname "CN=Ox" && \
+	printf 'storeFile=%s\nkeyAlias=ox\npassword=%s\n' "$(ANDROID_KEY)" "$$OX_KEY_PW" > "$(ANDROID_PW)" && \
+	ln -sfn "$(ANDROID_PW)" $(ANDROID_PW_LINK)
+	@echo "Made $(ANDROID_KEY) and its password in $(ANDROID_PW)."
+	@echo "Back up both: updates of the app must be signed with this key."
 
 test: test-rust test-ui e2e
 

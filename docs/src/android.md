@@ -21,11 +21,15 @@ cargo install tauri-cli --version "^2" --locked
 ## Build and install
 
 ```sh
-make android-key     # once: a signing key of your own, in ~/.config/ox/
+make android-key     # once: a signing key of your own, in ~/ox-signing/
 make android         # builds desktop/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
 ```
 
 Install the APK over USB with `adb install -r` and the path above (with USB debugging on), or copy it to the phone and open it there; Android asks you to allow installing apps from that source. Later builds signed with the same key install over the old one and keep its settings.
+
+**Keep the key.** `~/ox-signing/` holds the key (`android-release.jks`) and its password (`keystore.properties`), and one is no use without the other. Back up the folder. It is outside the repository, so a new clone finds it, and `make android` links the password into `desktop/gen/android/`, where Git ignores it. Without it, a release build stops, since Android does not install an unsigned app.
+
+An app signed with another key does not install over Ox. Should the key be lost, make a new one, let the phone finish syncing, and uninstall Ox before you install the new build. That removes Ox's settings on the phone, not the vault.
 
 ## The first start
 
